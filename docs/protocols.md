@@ -1,28 +1,28 @@
 # 协议与订阅
 
-支持 Shadowsocks（含 SS2022）、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、Naive、SOCKS 和 HTTP。受支持的传输和安全参数按实际实现转换；未知字段和未实现参数会明确报告位置，避免导入后静默丢失设置。不提供 ShadowTLS、Snell。
+支持 Shadowsocks（含 SS2022）、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、Naive、SOCKS 和 HTTP。受支持的传输和安全参数按实际实现转换；未知字段和未实现参数会明确报告位置，避免导入后静默丢失设置。不提供 ShadowTLS、Snell。最近的上游检查、修复和待补功能见 [2026-12-01 协议检查](protocol-review-2026-12-01.md)。
 
 Clash 订阅为未使用 TLS 的节点附带 `client-fingerprint` 时，该字段不参与连接，也不会导致节点被跳过。VLESS 中附带的 VMess 模板字段 `alterId`、`cipher` 不参与 VLESS 连接；`encryption`、`flow` 等实际协议参数会保留并校验。
 
 Shadowsocks 支持应用内实现的 `obfs-local`（HTTP / TLS 混淆）和 `v2ray-plugin`（WebSocket、TLS、Xray mux 帧、QUIC）。Clash 的 `plugin-opts` 和 SIP003 分享链接参数会转换到同一实现；插件证书文件在启动时读取。原生 SS UDP 直接使用服务器的 UDP 端口，TCP 插件不会改变 UDP 的线协议。WebSocket mux 当前每个连接使用一个逻辑流，不跨连接共享会话；QUIC 则复用会话中的双向流。
 
-`client-fingerprint: chrome` / `firefox`、分享链接 `fp` 和 JSON `tls.utls` 使用应用内的 Rust TLS 实现，覆盖普通 TLS 与 REALITY。Chrome 按 [sing-box 1.14.4](https://github.com/SagerNet/sing-box/tree/v1.14.4/common/tls)固定使用的 [uTLS 1.8.7 Chrome133 模板](https://github.com/metacubex/utls/blob/v1.8.7/u_parrots.go)构造握手：15 种真实密码套件（包括 TLS 1.2 CBC / RSA）、GREASE、扩展顺序随机化、Brotli 证书解压及 h2 ALPS 17613。X25519MLKEM768 与 X25519 分别生成独立密钥。ALPS 17513/17613 的参数交换、重试、恢复和早期数据由 TLS 层实现，但应用 Chrome 配置按固定模板关闭会话恢复及 0-RTT。
+`client-fingerprint: chrome` / `firefox`、分享链接 `fp` 和 JSON `tls.utls` 使用应用内的 Rust TLS 实现，覆盖普通 TLS 与 REALITY。Chrome 按 Xray 26.11.9 固定使用的 [uTLS Chrome155 模板](https://github.com/refraction-networking/utls/blob/a13c59ffe98b/u_parrots.go)构造握手：15 种真实密码套件（包括 TLS 1.2 CBC / RSA）、GREASE、扩展顺序随机化、Brotli 证书解压及 h2 ALPS 17613。新增 ML-DSA-44/65/87 的真实证书链与握手签名验证、独立签名 GREASE，以及 Chrome155 的信任锚标识扩展。该扩展仅影响服务端证书选择，不改变配置的信任根。X25519MLKEM768 与 X25519 分别生成独立密钥。ALPS 17513/17613 的参数交换、重试、恢复和早期数据由 TLS 层实现，但应用 Chrome 配置按固定模板关闭会话恢复及 0-RTT。
 
-普通 Chrome TLS 1.2 允许一次服务端发起的安全重协商，校验此前 Finished、证书、ALPN 和 EMS，重新认证后再继续发送应用数据。Chrome 的显式版本、密码套件、曲线设置必须与模板相符；Vision / ECH / REALITY 内部仍强制 TLS 1.3。Chrome133 是 TCP TLS 模板，不能用于 QUIC。Firefox 仍是基于实际能力的 Firefox120 风格布局，提供第二份独立 P-256 共享，不宣称完整浏览器模拟。两者都不包含浏览器的 HTTP 行为。
+普通 Chrome TLS 1.2 允许一次服务端发起的安全重协商，校验此前 Finished、证书、ALPN 和 EMS，重新认证后再继续发送应用数据。Chrome 的显式版本、密码套件、曲线设置必须与模板相符；Vision / ECH / REALITY 内部仍强制 TLS 1.3。Chrome155 是 TCP TLS 模板，不能用于 QUIC。Firefox 仍是基于实际能力的 Firefox120 风格布局，提供第二份独立 P-256 共享，不宣称完整浏览器模拟。两者都不包含浏览器的 HTTP 行为。
 
-未启用 ECH 时带 GREASE ECH；启用后使用真实加密 ClientHello。REALITY 的 Chrome / Firefox 握手同时提供 X25519MLKEM768 和独立 X25519 共享，以独立 X25519 密钥派生认证信息，TLS 交换由目标服务器协商；其特殊证书验签规则仅限 REALITY。
+未启用 ECH 时带 GREASE ECH；启用后使用真实加密 ClientHello。REALITY 的 Chrome / Firefox 握手同时提供 X25519MLKEM768 和独立 X25519 共享，以独立 X25519 密钥派生认证信息，TLS 交换由目标服务器协商；其特殊证书验签规则仅限 REALITY。客户端认证版本标识为 1.8.2，与当前 sing-box / Mihomo 一致。
 
-TLS 默认使用 Firefox 指纹；明确指定 `chrome` 时使用 Chrome，其他名称（如 `safari`）按 Firefox 处理。JSON 可通过 `tls.utls.enabled: false` 关闭浏览器指纹。普通 TCP 浏览器握手默认 ALPN 为 `h2`、`http/1.1`；WebSocket / HTTP Upgrade 默认 `http/1.1`，gRPC / HTTP2 / Naive 默认 `h2`（Naive QUIC 使用 `h3`）。HTTP 代理与 XHTTP 按所选 HTTP 版本设置 ALPN；显式列表必须包含所选版本，开始传输前校验协商结果。REALITY 支持显式 ALPN 和已实现的 TLS 1.3 密码套件。
+TLS 默认使用 Firefox 指纹；明确指定 `chrome` 时使用 Chrome，未实现的名称（如 `safari`、`random`）会明确拒绝，不再替换为 Firefox。JSON 可通过 `tls.utls.enabled: false` 关闭浏览器指纹。普通 TCP 浏览器握手默认 ALPN 为 `h2`、`http/1.1`；WebSocket / HTTP Upgrade 默认 `http/1.1`，gRPC / HTTP2 / Naive 默认 `h2`（Naive QUIC 使用 `h3`）。HTTP 代理与 XHTTP 按所选 HTTP 版本设置 ALPN；显式列表必须包含所选版本，开始传输前校验协商结果。REALITY 支持显式 ALPN 和已实现的 TLS 1.3 密码套件。
 
 TLS 接收 `P256`、`P384`、`P521`、`X25519` 和 `X25519MLKEM768` 曲线名称，证书与客户端密钥可用 PEM 文本、按行数组或文件路径，非空内联值优先。`certificate_sha256` 校验完整叶证书，`certificate_public_key_sha256` 校验叶证书公钥，均使用 Base64 SHA-256；任一固定哈希匹配即可认证自签名证书，仍验证握手签名，不能与自定义信任证书同用。Clash `fingerprint` 为证书 SHA-256 十六进制值，命中 CA 时还会验证证书链和服务名；`certificate` / `private-key` 为客户端证书和私钥，与浏览器指纹无关。字段语义参考 [sing-box TLS](https://sing-box.sagernet.org/configuration/shared/tls/) 和 [Mihomo TLS](https://wiki.metacubex.one/config/proxies/tls/)。
 
-VMess / VLESS 的用户标识支持 UUID 和字符串。VLESS 支持 `encryption: none` 与 `mlkem768x25519plus` 原生加密（`native` / `xorpub` / `random`，`0rtt` / `1rtt`），Clash、JSON 与分享链接均保留参数。REALITY 未填写 `short-id` 时使用协议的空 ID。AnyTLS 支持 `idle-session-check-interval`、`idle-session-timeout`（整数秒）、`min-idle-session` 和 `client-metadata`，UDP 通过原生 UoT v2 传输；`udp: false` 或 `udp-over-tcp: false` 会禁用 UDP。
+VMess / VLESS 的用户标识支持 UUID 和字符串。VLESS 支持 `encryption: none` 与 `mlkem768x25519plus` 原生加密（`native` / `xorpub` / `random`，`0rtt` / `1rtt`），Clash、JSON 与分享链接均保留参数。REALITY 未填写 `short-id` 时使用协议的空 ID。AnyTLS 支持 `idle-session-check-interval`、`idle-session-timeout`（整数秒）、`min-idle-session`、`client-metadata` 和 `disable-reuse`，`disable-reuse: true` 在流结束时关闭承载连接，后续流重新拨号；JSON / 分享链接使用 `disable_reuse`。`min-idle-session: 0` 仍允许复用。UDP 通过原生 UoT v2 传输；`udp: false` 或 `udp-over-tcp: false` 会禁用 UDP。
 
 导入和更新保留有效节点，无法导入的节点记录序号、名称和具体字段原因；界面提示跳过数量，不另设导入结果页面。
 
 协议名称相同不代表所有参数组合都已完成互通验证。节点导入、运行配置校验和本地协议测试覆盖各自的边界；具体服务端仍须用实际连接验证。
 
-VMess 同时支持 AEAD（`alter_id: 0`）与仍在使用的旧认证协议（`alter_id: 1–65535`），载荷加密支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`aes-128-cfb`、`none` 和 `zero`，支持 TCP、UDP、TLS 及已有传输组合。`global_padding` 与 `authenticated_length` 按所选密码方案应用。Clash 的 `alterId` 和分享链接的 `aid` 会保留并校验。
+VMess 仅支持 AEAD 认证，已删除 alter-ID / MD5 旧认证和 `aes-128-cfb` 的加解密、旧响应头及相关状态机。载荷支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`none` / `zero`，保留 TCP、UDP、TLS 及现有传输组合。Clash `alterId`、分享链接 `aid` 与 JSON `alter_id` 缺省或为零时导入 AEAD，非零和格式错误明确拒绝，运行时不再保存该字段。`global_padding` 与 `authenticated_length` 按所选载荷方案应用。
 
 VLESS 的 `xtls-rprx-vision` 使用 TLS、REALITY 或 VLESS 原生加密，不与 WebSocket、gRPC 等额外传输或多路复用叠加；Vision UDP 使用 XUDP。节点声明 `network: "tcp"` 时禁止转发 UDP，`network: "udp"` 时禁止转发 TCP；选择器不会为被禁止的请求改用其他节点。限制作用于业务流量，UDP 所需的 TCP 承载（如 UoT）仍可使用。
 
@@ -48,7 +48,7 @@ HTTP 传输的 `host` 支持多个候选，每次建立传输时随机选择。C
 
 HTTP 代理出站支持 HTTP/1.1 和 HTTP/2 CONNECT。`version` 可指定 `1` 或 `2`；默认在启用 TLS 且未设置路径或 Host 请求头时使用 HTTP/2，否则使用 HTTP/1.1。TLS 协商允许 HTTP/1.1 回退，`disable_version_fallback: true` 可关闭回退；不会在发送业务数据失败后重放请求。HTTP/2 支持连接复用以及 `idle_timeout`、`ping_timeout`。
 
-当前覆盖上述客户端功能，并非 sing-box 全部配置。HTTP 代理出站的 HTTP/3、Hysteria2 Realm、BBR profile、TCP Brutal 多路复用、SOCKS4/4a 尚未实现。Naive 的 HTTP/2、HTTP/3 与 HTTP 代理出站是不同实现。单节点 DNS 由应用设置统一管理。
+当前覆盖上述客户端功能，并非 sing-box 全部配置。HTTP 代理出站的 HTTP/3、Hysteria2 Realm、Mimic、BBR profile、TCP Brutal 多路复用、SOCKS4/4a 尚未实现。Naive 的 HTTP/2、HTTP/3 与 HTTP 代理出站是不同实现。单节点 DNS 由应用设置统一管理。
 
 `tcp_fast_open`、`tcp_multi_path` 使用 Linux 的 TCP Fast Open 和 MPTCP 套接字；它们只适用于 TCP 传输。MPTCP 是否使用多条路径取决于操作系统和服务端配置。`udp_fragment` 控制 IPv4 / IPv6 UDP 套接字的分片策略，并同步作用于 QUIC 和 Hysteria2 端口跳跃创建的套接字。
 
@@ -60,3 +60,12 @@ ECH 支持 `tls.ech.enabled`、内联 PEM `config`、PEM 文件 `config_path` �
 
 
 互通测试入口为 `scripts/test-protocols.sh`，使用固定依赖的独立 Go 服务。`scripts/test-protocols.sh --ktls` 单独运行全部 kTLS 环境测试，要求 Linux 6.14+ 且已启用 kTLS 与所需密码算法；普通 `--unit` 回归不依赖这些内核能力。
+
+代理节点的普通 TLS 证书链额外拒绝 NaiveProxy 公布的八个已泄露 eMudhra 公钥，覆盖叶证书、中间证书和 ECH 公共名称重试验证。该检查在证书固定与信任策略外层执行，更换证书序列号无法绕过公钥拒绝名单；这不是完整的浏览器动态吊销服务。
+
+
+XHTTP 新增 `session_id_placement` / `seq_placement`（`path`、`header`、`cookie`、`query`）、`session_id_key` / `seq_key` 和 `uplink_http_method`。Clash 使用对应连字符拼写；分享链接 `extra` 使用 Xray 的 `sessionIDPlacement`、`sessionIDKey`、`seqPlacement`、`seqKey`、`uplinkHTTPMethod`。保持默认路径方式，非默认方式已通过 Xray HTTP/1、HTTP/2、HTTP/3、REALITY 与四种模式的 TCP / UDP 互通。应用目前仍不接受 downloadSettings、XMUX 生命周期策略、载荷头部 / Cookie 放置和自定义填充策略。
+
+Hysteria2 支持 `congestion_control: bbr | reno`，在未协商固定带宽时生效；固定带宽继续使用 Brutal。`disable_loss_compensation: true` 关闭客户端上行 Brutal 的丢包补偿，发生丢包时保持配置速率。Clash 对应 `congestion-controller`、`disable-loss-compensation`；分享链接沿用 JSON 拼写。此开关不会修改远端服务端的下载策略。
+
+“绕过局域网”独立于全局 / 规则模式，在 IPv6 禁用策略之后、普通路由和兜底代理之前生效。TUN 与混合代理入口共用这组规则，模式切换不会丢失局域网绕过；关闭开关后恢复所选模式的正常路由。

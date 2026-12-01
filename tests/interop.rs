@@ -141,7 +141,7 @@ fn https_echo(certified: &rcgen::CertifiedKey<rcgen::KeyPair>) -> support::Serve
 
 #[test]
 #[ignore = "requires an explicitly supplied independent server in AEROBOX_TEST_PEER"]
-fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_transports() {
+fn aead_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_transports() {
     let _serial = support::runtime_lock();
     let executable = PathBuf::from(
         std::env::var_os("AEROBOX_TEST_PEER")
@@ -158,10 +158,9 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
     fs::write(&key_path, certified.signing_key.serialize_pem()).unwrap();
     // UUID version/variant bits are part of the VMess identity, not a v4
     // eligibility check. Independent authentication verifies their exact bytes.
-    for (name, aid, identity, cipher, tls, transport, xudp) in [
+    for (name, identity, cipher, tls, transport, xudp) in [
         (
             "tcp-aes-gcm",
-            64,
             "6ba7b810-9dad-31d1-80b4-00c04fd430c8",
             "aes-128-gcm",
             false,
@@ -170,7 +169,6 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         ),
         (
             "tcp-chacha",
-            1,
             "6ba7b810-9dad-31d1-c0b4-00c04fd430c8",
             "chacha20-poly1305",
             false,
@@ -179,7 +177,6 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         ),
         (
             "tcp-none",
-            64,
             "00000000-0000-0000-0000-000000000000",
             "none",
             false,
@@ -188,7 +185,6 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         ),
         (
             "tls-auto",
-            64,
             "6ba7b810-9dad-51d1-80b4-00c04fd430c8",
             "auto",
             true,
@@ -197,20 +193,18 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         ),
         (
             "ws-tls",
-            64,
             "AeroBox VMess",
             "aes-128-gcm",
             true,
-            Some(json!({"type":"ws","path":"/legacy"})),
+            Some(json!({"type":"ws","path":"/aead"})),
             false,
         ),
         (
             "grpc-tls-xudp",
-            64,
             "6BA7B8109DAD11D180B400C04FD430C8",
             "chacha20-poly1305",
             true,
-            Some(json!({"type":"grpc","service_name":"legacy"})),
+            Some(json!({"type":"grpc","service_name":"aead"})),
             true,
         ),
     ] {
@@ -223,8 +217,8 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
                 break candidate;
             }
         };
-        let mut inbound = json!({"type":"vmess", "tag":"legacy-vmess", "listen":"127.0.0.1", "listen_port":port, "users":[{"name":"fixture", "uuid":identity, "alterId":aid}]});
-        let mut node = json!({"type":"vmess", "tag":name, "server":"127.0.0.1", "server_port":port, "uuid":identity, "alter_id":aid, "security":cipher});
+        let mut inbound = json!({"type":"vmess", "tag":"aead-vmess", "listen":"127.0.0.1", "listen_port":port, "users":[{"name":"fixture", "uuid":identity, "alterId":0}]});
+        let mut node = json!({"type":"vmess", "tag":name, "server":"127.0.0.1", "server_port":port, "uuid":identity, "security":cipher});
         if tls {
             inbound["tls"] = json!({"enabled":true,"server_name":"localhost","certificate_path":certificate_path,"key_path":key_path});
             node["tls"] =
@@ -243,7 +237,7 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
             "outbounds":[{"type":"direct","tag":"direct"}],
             "route":{"final":"direct"}
         });
-        let body = format!("legacy-{name}:{}", "AeroBox-数据-".repeat(8192));
+        let body = format!("aead-{name}:{}", "AeroBox-数据-".repeat(8192));
         let (origin, hits) = support::http(body.as_bytes().to_vec());
         let peer = Peer::start(&executable, &case, &config, ready);
         let app = App::new();
@@ -254,12 +248,12 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         for entry in ["http", "socks5h"] {
             let result = support::request_via(
                 &app.service,
-                &format!("http://{}/legacy", origin.address),
+                &format!("http://{}/aead", origin.address),
                 entry,
             );
             assert_eq!(
                 result.unwrap_or_else(|error| panic!(
-                    "legacy {name}/{entry}: {error:#}\nclient:\n{}\npeer:\n{}",
+                    "aead {name}/{entry}: {error:#}\nclient:\n{}\npeer:\n{}",
                     app.service.logs(),
                     peer.logs()
                 )),
@@ -303,7 +297,7 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
             .and_then(reqwest::blocking::Response::bytes)
             .unwrap_or_else(|error| {
                 panic!(
-                    "legacy {name} upload: {error:#}\nclient:\n{}\npeer:\n{}",
+                    "aead {name} upload: {error:#}\nclient:\n{}\npeer:\n{}",
                     app.service.logs(),
                     peer.logs()
                 )
@@ -311,7 +305,7 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         assert_eq!(response.as_ref(), payload);
         support::udp_roundtrip(app.service.local_proxy_port()).unwrap_or_else(|error| {
             panic!(
-                "legacy {name} UDP: {error}\nclient:\n{}\npeer:\n{}",
+                "aead {name} UDP: {error}\nclient:\n{}\npeer:\n{}",
                 app.service.logs(),
                 peer.logs()
             )
@@ -319,7 +313,7 @@ fn legacy_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_tra
         app.service.stop().unwrap();
         let _released =
             std::net::TcpListener::bind(("127.0.0.1", app.service.local_proxy_port())).unwrap();
-        eprintln!("independent legacy VMess peer: {name}, alterId={aid}, TCP/UDP payload passed");
+        eprintln!("independent aead VMess peer: {name}, TCP/UDP payload passed");
     }
 }
 
@@ -512,7 +506,7 @@ fn android_protocols_exchange_payload_with_an_independent_server() {
 }
 
 #[test]
-#[ignore = "requires an explicitly supplied independent server in AEROBOX_TEST_PEER"]
+#[ignore = "requires independent servers in AEROBOX_TEST_PEER and AEROBOX_TEST_XRAY"]
 fn subscription_transports_exchange_payload_with_an_independent_server() {
     let _serial = support::runtime_lock();
     let executable = PathBuf::from(
@@ -720,7 +714,26 @@ fn subscription_transports_exchange_payload_with_an_independent_server() {
         // whether a successful HTTP status can fit in the first packet.
         let body = format!("{name}:{}", "AeroBox-传输-".repeat(16384));
         let (origin, hits) = support::http(body.as_bytes().to_vec());
-        let peer = Peer::start(&executable, &case, &config, ready);
+        let peer = if kind == "trojan" && transport_name == "httpupgrade" {
+            // sing-box 1.14.6 reads its 56-byte Trojan key with a single Read.
+            // net/http's upgrade hijack can return a one-byte buffered read,
+            // which that peer incorrectly rejects as "bad request size".
+            // Keep the full payload checks against Xray for this combination.
+            let xray = std::env::var_os("AEROBOX_TEST_XRAY")
+                .expect("Trojan HTTPUpgrade requires AEROBOX_TEST_XRAY");
+            let config = json!({"log":{"loglevel":"warning"},"inbounds":[
+                {"listen":"127.0.0.1","port":port,"protocol":"trojan",
+                 "settings":{"clients":[{"password":"transport-password"}]},
+                 "streamSettings":{"network":"httpupgrade","security":"tls",
+                    "httpupgradeSettings":{"host":"localhost","path":"/aerobox"},
+                    "tlsSettings":{"alpn":["http/1.1"],"certificates":[
+                        {"certificateFile":certificate_path,"keyFile":key_path}]}}},
+                {"listen":"127.0.0.1","port":ready,"protocol":"socks","settings":{"auth":"noauth"}}],
+                "outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1"]}]}}]});
+            Peer::start_with_args(Path::new(&xray), &case, &config, ready, &["run", "-config"])
+        } else {
+            Peer::start(&executable, &case, &config, ready)
+        };
         let app = App::new();
         app.import(&name, vec![node]);
         app.service
@@ -909,76 +922,94 @@ fn xhttp_subscriptions_reach_xray_through_application_start_and_selection() {
         ("reality", "h2", "chrome"),
     ] {
         for mode in ["packet-up", "stream-up", "stream-one", "auto"] {
-            let port = support::free_port();
-            let ready = support::free_port();
-            let mut stream = json!({"network":"xhttp","security":"tls","tlsSettings":{"alpn":[alpn],"certificates":[{"certificateFile":cert,"keyFile":key}]},
+            for (session, sequence, method) in [
+                ("path", "path", "POST"),
+                ("header", "query", "PUT"),
+                ("cookie", "header", "PATCH"),
+                ("query", "cookie", "POST"),
+                ("header", "path", "POST"),
+            ] {
+                let port = support::free_port();
+                let ready = support::free_port();
+                let mut stream = json!({"network":"xhttp","security":"tls","tlsSettings":{"alpn":[alpn],"certificates":[{"certificateFile":cert,"keyFile":key}]},
                 "xhttpSettings":{"path":"/aerobox","mode":mode,"extra":{"scMaxEachPostBytes":32768}}});
-            let mut uri =
-                url::Url::parse(&format!("vless://{UUID}@127.0.0.1:{port}#XHTTP")).unwrap();
-            uri.query_pairs_mut().extend_pairs([
-                ("type", "xhttp"),
-                ("path", "/aerobox"),
-                ("mode", mode),
-                ("sni", "localhost"),
-                ("alpn", alpn),
-                ("fp", fingerprint),
-            ]);
-            if version == "reality" {
-                stream.as_object_mut().unwrap().remove("tlsSettings");
-                stream["security"] = "reality".into();
-                stream["realitySettings"] = json!({"target":reality_target.address.to_string(),"serverNames":["localhost"],"privateKey":private_key,"shortIds":["0123456789abcdef"]});
+                let extra = json!({"sessionIDPlacement":session,"seqPlacement":sequence,"uplinkHTTPMethod":method,"sessionIDKey":"x-test-session","seqKey":"x-test-seq","scMaxEachPostBytes":32768});
+                stream["xhttpSettings"]["extra"] = extra.clone();
+                eprintln!("XHTTP {version}/{mode}/{fingerprint}: {session}/{sequence}/{method}");
+                let mut uri =
+                    url::Url::parse(&format!("vless://{UUID}@127.0.0.1:{port}#XHTTP")).unwrap();
                 uri.query_pairs_mut().extend_pairs([
-                    ("security", "reality"),
-                    ("pbk", &public_key),
-                    ("sid", "0123456789abcdef"),
+                    ("type", "xhttp"),
+                    ("path", "/aerobox"),
+                    ("mode", mode),
+                    ("sni", "localhost"),
+                    ("alpn", alpn),
+                    ("fp", fingerprint),
                 ]);
-            } else {
-                uri.query_pairs_mut().append_pair("security", "tls");
-            }
-            let config = json!({"log":{"loglevel":"warning"},"inbounds":[
+                uri.query_pairs_mut()
+                    .append_pair("extra", &extra.to_string());
+                if version == "reality" {
+                    stream.as_object_mut().unwrap().remove("tlsSettings");
+                    stream["security"] = "reality".into();
+                    stream["realitySettings"] = json!({"target":reality_target.address.to_string(),"minClientVer":"1.8.2","serverNames":["localhost"],"privateKey":private_key,"shortIds":["0123456789abcdef"]});
+                    uri.query_pairs_mut().extend_pairs([
+                        ("security", "reality"),
+                        ("pbk", &public_key),
+                        ("sid", "0123456789abcdef"),
+                    ]);
+                } else {
+                    uri.query_pairs_mut().append_pair("security", "tls");
+                }
+                let config = json!({"log":{"loglevel":"warning"},"inbounds":[
                 {"listen":"127.0.0.1","port":port,"protocol":"vless","settings":{"clients":[{"id":UUID}],"decryption":"none"},"streamSettings":stream},
                 {"listen":"127.0.0.1","port":ready,"protocol":"socks","settings":{"auth":"noauth"}}],
                 "outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1"]}]}}]});
-            let peer =
-                Peer::start_with_args(&executable, dir.path(), &config, ready, &["run", "-config"]);
-            let mut node = aerobox_for_linux::subscription::parse(uri.as_str())
-                .unwrap()
-                .remove(0);
-            if version != "reality" {
-                node["tls"]["certificate"] = certified.cert.pem().into();
-            }
-            node["transport"]["sc_max_each_post_bytes"] = 32768.into();
-            node["transport"]["sc_min_posts_interval_ms"] = 1.into();
-            let app = App::new();
-            app.import("XHTTP", vec![node]);
-            app.service
-                .start()
-                .unwrap_or_else(|error| panic!("{version}/{mode}: {error:#}\n{}", peer.logs()));
-            let port = app.service.local_proxy_port();
-            let client = reqwest::blocking::Client::builder()
-                .no_proxy()
-                .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())
-                .timeout(Duration::from_secs(8))
-                .build()
-                .unwrap();
-            for _ in 0..2 {
-                let body = client
-                    .get(format!("http://{}/xray", origin.address))
-                    .send()
-                    .and_then(|r| r.bytes())
-                    .unwrap_or_else(|error| {
-                        panic!(
-                            "{version}/{mode}/{fingerprint}: {error:?}\n{}\n{}",
-                            app.service.logs(),
-                            peer.logs()
-                        )
+                let peer = Peer::start_with_args(
+                    &executable,
+                    dir.path(),
+                    &config,
+                    ready,
+                    &["run", "-config"],
+                );
+                let mut node = aerobox_for_linux::subscription::parse(uri.as_str())
+                    .unwrap()
+                    .remove(0);
+                if version != "reality" {
+                    node["tls"]["certificate"] = certified.cert.pem().into();
+                }
+                node["transport"]["sc_max_each_post_bytes"] = 32768.into();
+                node["transport"]["sc_min_posts_interval_ms"] = 1.into();
+                let app = App::new();
+                app.import("XHTTP", vec![node]);
+                app.service
+                    .start()
+                    .unwrap_or_else(|error| panic!("{version}/{mode}: {error:#}\n{}", peer.logs()));
+                let port = app.service.local_proxy_port();
+                let client = reqwest::blocking::Client::builder()
+                    .no_proxy()
+                    .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())
+                    .timeout(Duration::from_secs(8))
+                    .build()
+                    .unwrap();
+                for _ in 0..2 {
+                    let body = client
+                        .get(format!("http://{}/xray", origin.address))
+                        .send()
+                        .and_then(|r| r.bytes())
+                        .unwrap_or_else(|error| {
+                            panic!(
+                                "{version}/{mode}/{fingerprint}: {error:?}\n{}\n{}",
+                                app.service.logs(),
+                                peer.logs()
+                            )
+                        });
+                    assert_eq!(body.as_ref(), vec![b'x'; 65537]);
+                    support::udp_roundtrip(port).unwrap_or_else(|error| {
+                        panic!("{version}/{mode} UDP: {error}\n{}", peer.logs())
                     });
-                assert_eq!(body.as_ref(), vec![b'x'; 65537]);
-                support::udp_roundtrip(port).unwrap_or_else(|error| {
-                    panic!("{version}/{mode} UDP: {error}\n{}", peer.logs())
-                });
+                }
+                app.service.stop().unwrap();
             }
-            app.service.stop().unwrap();
         }
     }
 }

@@ -48,7 +48,7 @@ fn network() -> Result<()> {
     ])?;
     cargo(&["test", "--manifest-path", manifest, "--locked"])?;
     let files =
-        task_owner::check(&root().join("vendor/shoes/src/lib.rs")).map_err(anyhow::Error::msg)?;
+        task_owner::check_network(&root().join("src/net/mod.rs")).map_err(anyhow::Error::msg)?;
     println!("Task ownership: {files} production modules checked");
     Ok(())
 }
@@ -94,9 +94,10 @@ fn run() -> Result<()> {
         Some("network") => network()?,
         Some("test") => {
             network()?;
-            cargo(&["fmt", "--package", "aerobox-for-linux", "--check"])?;
+            cargo(&["fmt", "--all", "--check"])?;
             cargo(&[
                 "clippy",
+                "--workspace",
                 "--all-targets",
                 "--locked",
                 "--",
@@ -114,8 +115,7 @@ fn run() -> Result<()> {
                 "-D",
                 "warnings",
             ])?;
-            cargo(&["test", "--locked"])?;
-            process::run(Command::new("scripts/test-protocols.sh").arg("--unit"))?;
+            cargo(&["test", "--workspace", "--locked", "--", "--test-threads=1"])?;
         }
         Some("wayland") => {
             cargo(&[

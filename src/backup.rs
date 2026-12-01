@@ -82,7 +82,7 @@ pub fn read(path: &Path) -> Result<(State, HashMap<String, Vec<u8>>)> {
                 if let Some(encoded) = item.binary_data.take() {
                     ensure!(item.rule.binary, "JSON 规则集不能包含 SRS 数据");
                     let bytes = STANDARD.decode(encoded).context("SRS 规则数据无效")?;
-                    shoes::rule_set::validate_bytes(&bytes, true)
+                    crate::net::rule_set::validate_bytes(&bytes, true)
                         .map_err(|error| anyhow::anyhow!("SRS 规则数据无效：{error}"))?;
                     files.insert(item.rule.id.clone(), bytes);
                 }

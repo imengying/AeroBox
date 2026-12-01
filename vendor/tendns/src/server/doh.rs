@@ -1,7 +1,7 @@
 use std::{convert::Infallible, fs::File, io::Read, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use aerobox_primitives::{constant_time, digest};
+use aerobox_crypto::primitives::{constant_time, digest};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use hickory_proto::{

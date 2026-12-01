@@ -15,14 +15,7 @@ fn imported_protocol(source: &str) -> Value {
 
 #[test]
 fn vmess_padding_authenticated_lengths_and_ciphers_survive_import() {
-    for cipher in [
-        "auto",
-        "aes-128-gcm",
-        "chacha20-poly1305",
-        "aes-128-cfb",
-        "none",
-        "zero",
-    ] {
+    for cipher in ["auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero"] {
         for padding in [false, true] {
             for auth in [false, true] {
                 let link = json!({"v":"2","ps":"fixture","add":"offline.invalid","port":"443","id":UUID,"net":"tcp","scy":cipher,"global_padding":padding,"authenticated_length":auth});
@@ -65,6 +58,92 @@ fn vless_encryption_is_preserved_in_links_clash_and_native_subscriptions() {
                     assert_eq!(protocol["packet_encoding"], "xudp");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn hysteria2_congestion_options_are_validated_in_all_import_formats() {
+    for controller in ["bbr", "reno"] {
+        for disabled in [true, false] {
+            let native = json!({"type":"hysteria2","tag":"fixture","server":"offline.invalid","server_port":443,"password":"test","congestion_control":controller,"disable_loss_compensation":disabled,"tls":{"enabled":true}});
+            let clash = json!({"proxies":[{"type":"hysteria2","name":"fixture","server":"offline.invalid","port":443,"password":"test","congestion-controller":controller,"disable-loss-compensation":disabled}]});
+            for source in [
+                json!([native.clone()]).to_string(),
+                clash.to_string(),
+                format!(
+                    "hy2://test@offline.invalid:443?congestion_control={controller}&disable_loss_compensation={disabled}"
+                ),
+            ] {
+                let protocol = imported_protocol(&source);
+                assert_eq!(protocol["congestion_control"], controller);
+                assert_eq!(protocol["disable_loss_compensation"], disabled);
+            }
+            for (field, value) in [
+                ("congestion_control", json!("unknown")),
+                ("disable_loss_compensation", json!("true")),
+            ] {
+                let mut invalid = native.clone();
+                invalid[field] = value;
+                assert!(subscription::parse(&json!([invalid]).to_string()).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn xhttp_metadata_imports_reject_header_and_cookie_injection() {
+    let base = json!({"type":"vless","tag":"fixture","server":"offline.invalid","server_port":443,"uuid":UUID,
+        "transport":{"type":"xhttp","path":"/api","session_id_placement":"header","session_id_key":"X-Session","seq_placement":"cookie","seq_key":"sequence","uplink_http_method":"PUT"}});
+    let converted = imported_protocol(&json!([base.clone()]).to_string());
+    assert_eq!(converted["request_options"]["seq_placement"], "cookie");
+    for (field, value) in [
+        ("session_id_key", "Content-Length"),
+        ("session_id_key", "Cookie"),
+        ("session_id_key", "X-Test\r\nInjected"),
+        ("seq_key", "x; injected"),
+        ("uplink_http_method", "HEAD"),
+        ("session_id_placement", "unsupported"),
+    ] {
+        let mut invalid = base.clone();
+        invalid["transport"][field] = value.into();
+        assert!(
+            subscription::parse(&json!([invalid]).to_string()).is_err(),
+            "{field}={value}"
+        );
+    }
+    for (cookie, accepted) in [
+        ("session=custom; sequence=old", false),
+        ("session=custom; unrelated=ok", true),
+    ] {
+        let mut node = base.clone();
+        node["transport"]["headers"] = json!({"Cookie":cookie});
+        assert_eq!(
+            subscription::parse(&json!([node]).to_string()).is_ok(),
+            accepted
+        );
+    }
+}
+
+#[test]
+fn anytls_disable_reuse_reaches_the_session_pool_from_every_import_format() {
+    for disabled in [true, false] {
+        let clash = json!({"proxies":[{"name":"fixture","type":"anytls","server":"offline.invalid","port":443,"password":"test","disable-reuse":disabled}]});
+        let native = json!({"outbounds":[{"tag":"fixture","type":"anytls","server":"offline.invalid","server_port":443,"password":"test","disable_reuse":disabled,"tls":{"enabled":true}}]});
+        for source in [
+            clash.to_string(),
+            native.to_string(),
+            format!("anytls://test@offline.invalid:443?disable_reuse={disabled}#fixture"),
+        ] {
+            assert_eq!(
+                imported_protocol(&source)["protocol"]["disable_reuse"],
+                disabled
+            );
+        }
+        for invalid in [json!("true"), json!(1), Value::Null] {
+            let mut node = native.clone();
+            node["outbounds"][0]["disable_reuse"] = invalid;
+            assert!(subscription::parse(&node.to_string()).is_err());
         }
     }
 }

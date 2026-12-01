@@ -955,7 +955,7 @@ pub(super) fn smoke_import(ui: &Rc<Ui>, step: u32) -> Result<()> {
 }
 
 #[cfg(feature = "ui-smoke")]
-pub(super) fn smoke_dialog_release(ui: &Rc<Ui>) -> Result<()> {
+pub(super) async fn smoke_dialog_release(ui: &Rc<Ui>) -> Result<()> {
     let mut retained = Vec::<glib::WeakRef<glib::Object>>::new();
     let app = ui.window.application().context("缺少应用")?;
     ui.navigate(Page::Subscriptions);
@@ -1042,13 +1042,26 @@ pub(super) fn smoke_dialog_release(ui: &Rc<Ui>) -> Result<()> {
         }
         editor.close();
     }
+    // GTK may hold widget references in queued frame/idle callbacks. Allow
+    // those callbacks to run before distinguishing them from ownership cycles.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while retained.iter().any(|widget| widget.upgrade().is_some())
+        && std::time::Instant::now() < deadline
+    {
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
     anyhow::ensure!(
         retained.iter().all(|widget| widget.upgrade().is_none()),
-        "关闭订阅弹窗后仍有 {} 个控件或缓冲区未释放",
+        "关闭订阅弹窗后仍有 {} 个控件或缓冲区未释放：{:?}",
         retained
             .iter()
             .filter(|widget| widget.upgrade().is_some())
-            .count()
+            .count(),
+        retained
+            .iter()
+            .filter_map(|widget| widget.upgrade())
+            .map(|widget| widget.type_().name().to_owned())
+            .collect::<Vec<_>>()
     );
     Ok(())
 }

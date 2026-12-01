@@ -1039,6 +1039,13 @@ impl ClientExtensions<'_> {
                 }
                 return;
             }
+            if value == 0xca34 {
+                typ.encode(bytes);
+                let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
+                body.buf
+                    .extend_from_slice(crate::client::hello_layout::TRUST_ANCHORS);
+                return;
+            }
             if typ == ExtensionType::SupportedVersions {
                 if let Some(versions) = self.supported_versions {
                     typ.encode(bytes);
@@ -1137,7 +1144,7 @@ impl ClientExtensions<'_> {
                     .extensions
                     .iter()
                     .copied()
-                    .filter(|t| used.contains(t)),
+                    .filter(|t| u16::from(*t) == 0xca34 || used.contains(t)),
             );
             for typ in [ExtensionType::Cookie, ExtensionType::EarlyData] {
                 if used.contains(&typ) {

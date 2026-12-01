@@ -414,7 +414,7 @@ impl fmt::Display for ResetToken {
 mod test {
     use super::*;
     #[cfg(feature = "rustcrypto")]
-    use aerobox_primitives::hkdf;
+    use aerobox_crypto::primitives::hkdf;
     #[cfg(all(
         feature = "aws-lc-rs",
         not(feature = "ring"),

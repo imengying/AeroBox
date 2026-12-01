@@ -74,16 +74,14 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             p
         }
         "vmess" => {
-            let alter_id = f.take("alter_id").unwrap_or(json!(0));
-            let alter_id = alter_id
-                .as_u64()
-                .and_then(|value| u16::try_from(value).ok())
-                .ok_or_else(|| {
-                    error(
-                        format!("{path}.alter_id"),
-                        "expected an integer in 0..65535",
-                    )
-                })?;
+            if let Some(value) = f.take("alter_id")
+                && value.as_u64() != Some(0)
+            {
+                return Err(error(
+                    format!("{path}.alter_id"),
+                    "VMess 仅支持 AEAD（alter_id 必须为 0），旧认证已移除",
+                ));
+            }
             let global_padding = f.boolean("global_padding", false)?;
             let authenticated_length = f.boolean("authenticated_length", false)?;
             let packet_encoding = packet_encoding(&mut f, false)?;
@@ -93,7 +91,7 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             } else {
                 cipher
             };
-            json!({"type":"vmess", "cipher":cipher, "user_id":f.text("uuid")?, "alter_id":alter_id, "global_padding":global_padding, "authenticated_length":authenticated_length, "udp_enabled":udp, "packet_encoding":packet_encoding})
+            json!({"type":"vmess", "cipher":cipher, "user_id":f.text("uuid")?, "global_padding":global_padding, "authenticated_length":authenticated_length, "udp_enabled":udp, "packet_encoding":packet_encoding})
         }
         "vless" => {
             let encryption = f.string("encryption")?.unwrap_or_else(|| "none".into());
@@ -148,12 +146,19 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 }
             }
             f.copy("min_idle_session", &mut p, "min_idle_session");
+            f.copy("disable_reuse", &mut p, "disable_reuse");
             p
         }
         "hysteria2" => {
             let mut p =
                 json!({"type":"hysteria2", "password":f.text("password")?, "udp_enabled":udp});
             f.copy("obfs", &mut p, "obfs");
+            f.copy(
+                "disable_loss_compensation",
+                &mut p,
+                "disable_loss_compensation",
+            );
+            f.copy("congestion_control", &mut p, "congestion_control");
             for key in ["up_mbps", "down_mbps"] {
                 f.copy(key, &mut p, key);
             }

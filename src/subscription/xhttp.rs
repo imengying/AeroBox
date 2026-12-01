@@ -15,6 +15,11 @@ pub(super) fn clash(options: &Value) -> Result<Value> {
             "sc-max-each-post-bytes" => "sc_max_each_post_bytes",
             "sc-min-posts-interval-ms" => "sc_min_posts_interval_ms",
             "no-grpc-header" => "no_grpc_header",
+            "session-id-placement" => "session_id_placement",
+            "session-id-key" => "session_id_key",
+            "seq-placement" => "seq_placement",
+            "seq-key" => "seq_key",
+            "uplink-http-method" => "uplink_http_method",
             _ => bail!("Clash xhttp-opts 不支持参数: {key}"),
         };
         transport[target] = value.clone();
@@ -36,6 +41,11 @@ pub(super) fn link(path: &str, host: &str, mode: &str, extra: &str) -> Result<Va
                 "scMaxEachPostBytes" => "sc_max_each_post_bytes",
                 "scMinPostsIntervalMs" => "sc_min_posts_interval_ms",
                 "noGRPCHeader" => "no_grpc_header",
+                "sessionIDPlacement" => "session_id_placement",
+                "sessionIDKey" => "session_id_key",
+                "seqPlacement" => "seq_placement",
+                "seqKey" => "seq_key",
+                "uplinkHTTPMethod" => "uplink_http_method",
                 _ => bail!("XHTTP extra 不支持参数: {key}"),
             };
             transport[target] = value.clone();

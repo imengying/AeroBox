@@ -190,7 +190,7 @@ impl fmt::Debug for EndpointConfig {
 impl Default for EndpointConfig {
     fn default() -> Self {
         #[cfg(feature = "rustcrypto")]
-        use aerobox_primitives::hmac;
+        use aerobox_crypto::primitives::hmac;
         #[cfg(all(
             feature = "aws-lc-rs",
             not(feature = "ring"),
@@ -417,7 +417,7 @@ impl ServerConfig {
     /// Uses a randomized handshake token key.
     pub fn with_crypto(crypto: Arc<dyn crypto::ServerConfig>) -> Self {
         #[cfg(feature = "rustcrypto")]
-        use aerobox_primitives::hkdf;
+        use aerobox_crypto::primitives::hkdf;
         #[cfg(all(
             feature = "aws-lc-rs",
             not(feature = "ring"),

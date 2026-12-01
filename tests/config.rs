@@ -18,6 +18,79 @@ fn setup() -> App {
 }
 
 #[test]
+fn lan_bypass_survives_mode_changes_and_is_shared_with_tun() {
+    use std::sync::atomic::Ordering;
+    let _serial = support::runtime_lock();
+    let app = App::new();
+    let (origin, direct_hits) = support::http("local");
+    let (proxy, proxy_hits) = support::socks_http("proxy");
+    app.import("fixture", vec![socks_node("fixture", proxy.address)]);
+    app.service.start().unwrap();
+    let url = format!("http://{}/lan", origin.address);
+    for mode in ["rule", "global", "rule", "global"] {
+        for bypass in [true, false] {
+            let mut settings = app.service.snapshot().settings;
+            settings.routing_mode = mode.into();
+            settings.bypass_lan = bypass;
+            app.service.apply_settings(settings).unwrap();
+            for scheme in ["http", "socks5h"] {
+                let direct_before = direct_hits.load(Ordering::Relaxed);
+                let proxy_before = proxy_hits.load(Ordering::Relaxed);
+                assert_eq!(
+                    support::request_via(&app.service, &url, scheme).unwrap(),
+                    if bypass { "local" } else { "proxy" }
+                );
+                assert_eq!(
+                    direct_hits.load(Ordering::Relaxed) - direct_before,
+                    usize::from(bypass)
+                );
+                assert_eq!(
+                    proxy_hits.load(Ordering::Relaxed) - proxy_before,
+                    usize::from(!bypass)
+                );
+            }
+        }
+    }
+    app.service.stop().unwrap();
+    for mode in ["rule", "global"] {
+        for ipv6 in [false, true] {
+            let mut settings = app.service.snapshot().settings;
+            settings.routing_mode = mode.into();
+            settings.bypass_lan = true;
+            settings.tun_enabled = true;
+            settings.ipv6 = ipv6;
+            app.service.apply_settings(settings).unwrap();
+            let config = app.service.generate_current().unwrap();
+            let rules = |name| {
+                config
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry["name"] == name)
+                    .unwrap()["rules"]
+                    .clone()
+            };
+            let mixed = rules("mixed-in");
+            assert_eq!(mixed, rules("tun-in"));
+            let lan = &mixed[usize::from(!ipv6)];
+            assert_eq!(lan["client_chains"], json!({"chain":"direct"}));
+            for network in ["192.168.0.0/16", "10.0.0.0/8", "fc00::/7", "fe80::/10"] {
+                assert!(
+                    lan["conditions"]["ip_cidr"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(network))
+                );
+            }
+            if !ipv6 {
+                assert_eq!(mixed[0]["action"], "block");
+            }
+            app.service.check(&config).unwrap();
+        }
+    }
+}
+
+#[test]
 fn native_runtime_validates_dns_transports_and_domain_bootstrap() {
     let _serial = support::runtime_lock();
     let app = setup();

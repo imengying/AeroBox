@@ -6,14 +6,14 @@ this backend; upstream defaults and optional native backends are preserved.
 When multiple provider features are enabled, the RustCrypto feature selects
 the provider, but it cannot remove other Cargo dependencies enabled elsewhere.
 
-`aerobox-crypto` implements TLS/QUIC through rustls. `aerobox-primitives`
+`aerobox-crypto` implements TLS/QUIC through rustls. `aerobox_crypto::primitives`
 supplies Retry AES-GCM, handshake-token HKDF/AEAD and stateless-reset HMAC.
 The default endpoint/server constructors are enabled for this backend.
 
 Independent validation that avoids upstream native crypto development
-dependencies is in `vendor/support/aerobox-crypto/validation/transport` at the
+dependencies is in `tests/crypto_transport.rs` at the
 repository root. The provider's experimental status and limitations are
-documented in `vendor/support/aerobox-crypto/README.md`.
+documented in `crates/crypto/README.md`.
 
 ## Application-negotiated congestion control
 

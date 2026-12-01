@@ -219,20 +219,20 @@ pub fn validate(node: &Value) -> anyhow::Result<()> {
     }
     let name = node["tag"].as_str().unwrap_or("未命名节点");
     let value = convert_outbound(node.clone(), &format!("节点「{name}」"))?;
-    let config: shoes::config::Config =
+    let config: crate::net::config::Config =
         serde_json::from_value(value).with_context(|| format!("节点「{name}」参数无效"))?;
-    let shoes::config::Config::ClientConfigGroup(group) = config else {
+    let crate::net::config::Config::ClientConfigGroup(group) = config else {
         anyhow::bail!("节点「{name}」未转换成客户端配置");
     };
     let mut members = group.client_chains.into_vec().into_iter();
-    let Some(shoes::config::ClientGroupMember::Client(shoes::config::ConfigSelection::Config(
-        client,
-    ))) = members.next()
+    let Some(crate::net::config::ClientGroupMember::Client(
+        crate::net::config::ConfigSelection::Config(client),
+    )) = members.next()
     else {
         anyhow::bail!("节点「{name}」必须转换成一个独立客户端");
     };
     anyhow::ensure!(members.next().is_none(), "节点「{name}」包含多个客户端");
-    shoes::config::validate_client_config(client)
+    crate::net::config::validate_client_config(client)
         .with_context(|| format!("节点「{name}」参数无效"))?;
     cache
         .lock()

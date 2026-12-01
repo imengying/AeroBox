@@ -43,6 +43,17 @@ pub(super) fn convert(
     ] {
         fields.copy(key, &mut out, key);
     }
+    let mut request_options = json!({});
+    for key in [
+        "session_id_placement",
+        "session_id_key",
+        "seq_placement",
+        "seq_key",
+        "uplink_http_method",
+    ] {
+        fields.copy(key, &mut request_options, key);
+    }
+    out["request_options"] = request_options;
     fields.finish()?;
     Ok((out, quic))
 }

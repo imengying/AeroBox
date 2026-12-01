@@ -1,13 +1,13 @@
+pub use crate::net::session::ConnectionSnapshot;
 use crate::{
     model::{self, NodeSelection, RuleSet, Settings, State, Store, atomic_write, now, pretty},
     network, platform,
-    runtime::{self, EmbeddedCore, Prepared},
+    runtime::{self, Prepared, Session},
     subscription,
 };
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::blocking::Client;
 use serde_json::Value;
-pub use shoes::embedding::ConnectionSnapshot;
 use std::{
     collections::{HashMap, VecDeque},
     fs,
@@ -17,14 +17,14 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Default)]
-pub struct CoreStatus {
+pub struct NetworkStatus {
     pub running: bool,
     pub generation: Option<u64>,
     pub uptime: u64,
@@ -40,13 +40,15 @@ pub struct SubscriptionNode {
 }
 #[derive(Default)]
 struct Running {
-    core: Option<Arc<EmbeddedCore>>,
+    session: Option<Arc<Session>>,
     prepared: Option<Prepared>,
     started: Option<Instant>,
     generation: Option<u64>,
     delays: HashMap<NodeSelection, u64>,
 }
 pub struct Service {
+    this: Weak<Self>,
+    changes: tokio::sync::watch::Sender<u64>,
     store: Mutex<Store>,
     local_port: NonZeroU16,
     running: Mutex<Running>,
@@ -59,7 +61,7 @@ pub struct Service {
     subscriptions: Mutex<HashMap<String, SubscriptionAttempt>>,
     subscription_revision: AtomicU64,
     next_generation: AtomicU64,
-    starting: Mutex<Option<shoes::embedding::CancellationToken>>,
+    starting: Mutex<Option<crate::net::session::CancellationToken>>,
 }
 #[derive(Default)]
 struct SubscriptionAttempt {
@@ -73,7 +75,9 @@ impl Service {
     /// Isolated service instances and benchmarks can select a private local
     /// endpoint. This is not a persisted preference or an application option.
     pub fn with_local_port(store: Store, local_port: NonZeroU16) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|this| Self {
+            this: this.clone(),
+            changes: tokio::sync::watch::channel(0).0,
             store: Mutex::new(store),
             local_port,
             running: Mutex::new(Running::default()),
@@ -103,7 +107,18 @@ impl Service {
         self.store.lock().unwrap().state.clone()
     }
     pub fn update(&self, edit: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
-        self.store.lock().unwrap().update(edit)
+        self.store.lock().unwrap().update(edit)?;
+        self.changed();
+        Ok(())
+    }
+    /// Coalesced notifications: slow views read the latest state without building
+    /// an unbounded queue of obsolete snapshots.
+    pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+    fn changed(&self) {
+        self.changes
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
     }
     pub fn log(&self, line: impl Into<String>) {
         let mut logs = self.logs.lock().unwrap();
@@ -124,10 +139,13 @@ impl Service {
     pub fn clear_logs(&self) {
         self.logs.lock().unwrap().clear();
     }
-    pub fn status(&self) -> CoreStatus {
+    pub fn status(&self) -> NetworkStatus {
         let run = self.running.lock().unwrap();
-        let running = run.core.as_ref().is_some_and(|core| core.is_running());
-        CoreStatus {
+        let running = run
+            .session
+            .as_ref()
+            .is_some_and(|session| session.is_running());
+        NetworkStatus {
             running,
             generation: run.generation.filter(|_| running),
             uptime: run
@@ -137,29 +155,9 @@ impl Service {
             proxy: self.proxy_active.load(Ordering::SeqCst),
         }
     }
-    pub fn poll(&self) {
-        if self.closing.load(Ordering::SeqCst) {
-            return;
-        }
-        let Ok(_op) = self.operation.try_lock() else {
-            return;
-        };
-        let failed = self
-            .running
-            .lock()
-            .unwrap()
-            .core
-            .as_ref()
-            .is_some_and(|core| !core.is_running());
-        if failed {
-            self.log("网络运行已结束");
-            if let Err(e) = self.stop_locked() {
-                self.log(format!("清理连接失败：{e:#}"));
-            }
-        }
-    }
     pub fn generate_current(&self) -> Result<Value> {
-        Ok(self.prepare_current(&self.snapshot())?.config)
+        serde_json::to_value(self.prepare_current(&self.snapshot())?.config)
+            .context("导出运行配置失败")
     }
     fn prepare_current(&self, state: &State) -> Result<Prepared> {
         runtime::prepare(state, &self.dir(), self.local_port)
@@ -167,18 +165,20 @@ impl Service {
     pub fn check_current(&self) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let prepared = self.prepare_current(&self.snapshot())?;
-        let cancelled = shoes::embedding::CancellationToken::new();
+        let cancelled = crate::net::session::CancellationToken::new();
         *self.starting.lock().unwrap() = Some(cancelled.clone());
         let _clear = DropGuard::new((), |()| {
             self.starting.lock().unwrap().take();
         });
         runtime::executor().block_on(self.fetch_missing_rules(&prepared, &cancelled))?;
         ensure!(!cancelled.is_cancelled(), "检查已取消");
-        self.check(&prepared.config)
+        runtime::executor()
+            .block_on(Session::check(prepared.config))
+            .context("运行配置检查失败")
     }
     pub fn check(&self, config: &Value) -> Result<()> {
         runtime::executor()
-            .block_on(EmbeddedCore::check(runtime::parse(config)?))
+            .block_on(Session::check(runtime::parse(config)?))
             .context("运行配置检查失败")
     }
     pub fn start(&self) -> Result<()> {
@@ -198,9 +198,9 @@ impl Service {
             "启动已取消"
         );
         self.ensure_tun_available(&prepared.settings)?;
-        shoes::embedding::set_state_directory(self.dir().join("network"))?;
+        crate::net::session::set_state_directory(self.dir().join("network"))?;
         runtime::configure(&prepared.settings, &self.logs);
-        let cancelled = shoes::embedding::CancellationToken::new();
+        let cancelled = crate::net::session::CancellationToken::new();
         *self.starting.lock().unwrap() = Some(cancelled.clone());
         if !self.desired_running.load(Ordering::SeqCst) {
             cancelled.cancel();
@@ -208,27 +208,48 @@ impl Service {
         let started = runtime::executor().block_on(async {
             self.fetch_missing_rules(&prepared, &cancelled).await?;
             Ok::<_, anyhow::Error>(
-                EmbeddedCore::start_cancellable(runtime::parse(&prepared.config)?, None, cancelled)
-                    .await?,
+                Session::start_cancellable(prepared.config.clone(), cancelled).await?,
             )
         });
         self.starting.lock().unwrap().take();
-        let core = Arc::new(started.context("启动失败")?);
+        let session = Arc::new(started.context("启动失败")?);
         if !self.desired_running.load(Ordering::SeqCst) || self.closing.load(Ordering::SeqCst) {
-            runtime::executor().block_on(core.shutdown())?;
+            runtime::executor().block_on(session.shutdown())?;
             bail!("启动已取消");
         }
+        let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
+        let stopped = session.stopped();
         *self.running.lock().unwrap() = Running {
-            core: Some(core),
+            session: Some(session),
             prepared: Some(prepared),
             started: Some(Instant::now()),
-            generation: Some(self.next_generation.fetch_add(1, Ordering::SeqCst)),
+            generation: Some(generation),
             delays: HashMap::new(),
         };
         if let Err(error) = self.set_proxy(proxy) {
             let cleanup = self.stop_locked();
             return Err(error.context(format!("设置系统代理失败；清理结果：{cleanup:?}")));
         }
+        let service = self.this.clone();
+        runtime::executor().spawn(async move {
+            stopped.await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let Some(service) = service.upgrade() else {
+                    return;
+                };
+                let _op = service.operation.lock().unwrap();
+                // A delayed exit from the old session must not stop its replacement.
+                if service.running.lock().unwrap().generation != Some(generation) {
+                    return;
+                }
+                service.log("网络运行已结束");
+                if let Err(error) = service.stop_locked() {
+                    service.log(format!("清理连接失败：{error:#}"));
+                }
+            })
+            .await;
+        });
+        self.changed();
         Ok(())
     }
     pub fn stop(&self) -> Result<()> {
@@ -241,20 +262,22 @@ impl Service {
     }
     fn stop_locked(&self) -> Result<()> {
         let restore = self.restore_proxy();
-        let core = self.running.lock().unwrap().core.clone();
-        if let Some(core) = core {
-            runtime::executor().block_on(core.shutdown())?;
-        }
+        let session = self.running.lock().unwrap().session.clone();
+        let stopped = session.map_or(Ok(()), |session| {
+            runtime::executor().block_on(session.shutdown())
+        });
         *self.running.lock().unwrap() = Running::default();
+        self.changed();
+        stopped?;
         restore
     }
-    fn core(&self) -> Result<Arc<EmbeddedCore>> {
+    fn session(&self) -> Result<Arc<Session>> {
         self.running
             .lock()
             .unwrap()
-            .core
+            .session
             .clone()
-            .filter(|core| core.is_running())
+            .filter(|session| session.is_running())
             .context("请先启动连接")
     }
     fn running_config(&self) -> Result<Prepared> {
@@ -279,6 +302,7 @@ impl Service {
             *saved = Some(snapshot);
         }
         self.proxy_active.store(true, Ordering::SeqCst);
+        self.changed();
         Ok(())
     }
     fn restore_proxy(&self) -> Result<()> {
@@ -287,6 +311,7 @@ impl Service {
             snapshot.restore()?;
             *saved = None;
             self.proxy_active.store(false, Ordering::SeqCst);
+            self.changed();
         }
         Ok(())
     }
@@ -318,7 +343,7 @@ impl Service {
         let _op = self.operation.lock().unwrap();
         let prepared = self.running_config()?;
         let mut connections = runtime::executor()
-            .block_on(self.core()?.connections())?
+            .block_on(self.session()?.connections())?
             .connections;
         let mut names = HashMap::from([
             ("proxy".to_owned(), "代理".to_owned()),
@@ -342,15 +367,15 @@ impl Service {
         Ok(connections)
     }
     pub fn close_connection(&self, id: &str) -> Result<()> {
-        runtime::executor().block_on(self.core()?.close_connection(id.into()))?;
+        runtime::executor().block_on(self.session()?.close_connection(id.into()))?;
         Ok(())
     }
     pub fn close_all_connections(&self) -> Result<()> {
-        runtime::executor().block_on(self.core()?.close_all())?;
+        runtime::executor().block_on(self.session()?.close_all())?;
         Ok(())
     }
     pub fn traffic(&self) -> Result<crate::traffic::Counters> {
-        let stats = runtime::executor().block_on(self.core()?.stats())?;
+        let stats = runtime::executor().block_on(self.session()?.stats())?;
         Ok(crate::traffic::Counters {
             download: stats.download_total,
             upload: stats.upload_total,
@@ -368,7 +393,7 @@ impl Service {
         let prepared = run
             .prepared
             .as_ref()
-            .filter(|_| run.core.as_ref().is_some_and(|c| c.is_running()));
+            .filter(|_| run.session.as_ref().is_some_and(|c| c.is_running()));
         Ok(model::selectable_nodes(&sub.nodes)
             .map(|source| {
                 let tag = source["tag"].as_str().unwrap_or_default();
@@ -446,31 +471,32 @@ impl Service {
             .context("节点不存在")?;
         let active = {
             let run = self.running.lock().unwrap();
-            run.core
+            run.session
                 .as_ref()
-                .filter(|core| core.is_running())
-                .and_then(|core| {
+                .filter(|session| session.is_running())
+                .and_then(|session| {
                     run.prepared
                         .as_ref()?
                         .nodes
                         .get(&key)
                         .filter(|node| node.source == *source)
-                        .map(|node| (core.clone(), node.tag.clone()))
+                        .map(|node| (session.clone(), node.tag.clone()))
                 })
         };
         let delay = runtime::executor().block_on(async {
-            if let Some((core, name)) = active {
+            if let Some((session, name)) = active {
                 Ok::<_, anyhow::Error>(
-                    core.urltest(
-                        name,
-                        state.settings.test_url.clone(),
-                        u64::from(state.settings.test_timeout),
-                    )
-                    .await?,
+                    session
+                        .urltest(
+                            name,
+                            state.settings.test_url.clone(),
+                            u64::from(state.settings.test_timeout),
+                        )
+                        .await?,
                 )
             } else {
                 let configs = runtime::prepare_probe(source, &state.settings)?;
-                Ok(shoes::embedding::probe_outbound(
+                Ok(crate::net::session::probe_outbound(
                     configs,
                     "probe-node",
                     &state.settings.test_url,
@@ -764,7 +790,7 @@ impl Service {
     async fn fetch_missing_rules(
         &self,
         prepared: &Prepared,
-        cancelled: &shoes::embedding::CancellationToken,
+        cancelled: &crate::net::session::CancellationToken,
     ) -> Result<()> {
         let mut builder = reqwest::Client::builder()
             .no_proxy()
@@ -777,21 +803,27 @@ impl Service {
         let client = builder.build()?;
         for source in prepared
             .config
-            .as_array()
-            .unwrap()
             .iter()
-            .filter_map(|entry| entry["rules"].as_array())
+            .filter_map(|entry| match entry {
+                crate::net::config::Config::RuleSourceGroup(group) => Some(&group.rules),
+                _ => None,
+            })
             .flatten()
-            .filter(|source| source["url"].is_string())
+            .filter_map(|entry| match entry {
+                crate::net::rules::Expression::Source(source) if source.url.is_some() => {
+                    Some(source)
+                }
+                _ => None,
+            })
         {
-            let path = PathBuf::from(source["path"].as_str().context("规则缓存路径无效")?);
+            let path = &source.path;
             if path.exists() {
                 continue;
             }
-            let binary = source["format"] == "srs";
+            let binary = source.format == Some(crate::net::rule_set::Format::Srs);
             let request = async {
                 let mut response = client
-                    .get(source["url"].as_str().unwrap())
+                    .get(source.url.as_deref().unwrap())
                     .send()
                     .await
                     .and_then(reqwest::Response::error_for_status)
@@ -808,8 +840,8 @@ impl Service {
                     );
                     bytes.extend_from_slice(&chunk);
                 }
-                shoes::rule_set::validate_bytes(&bytes, binary)?;
-                atomic_write(&path, &bytes, 0o600)
+                crate::net::rule_set::validate_bytes(&bytes, binary)?;
+                atomic_write(path, &bytes, 0o600)
             };
             tokio::select! {
                 biased;
@@ -975,10 +1007,10 @@ impl Service {
             if let Some(previous) = &old {
                 if let Some(next) = &next {
                     self.ensure_tun_available(&next.settings)?;
-                    if next.config != previous.config
+                    if !next.same_config(previous)
                         || next.settings.dns_cache != previous.settings.dns_cache
                     {
-                        let cancelled = shoes::embedding::CancellationToken::new();
+                        let cancelled = crate::net::session::CancellationToken::new();
                         *self.starting.lock().unwrap() = Some(cancelled.clone());
                         let _clear = DropGuard::new((), |()| {
                             self.starting.lock().unwrap().take();
@@ -988,7 +1020,7 @@ impl Service {
                         }
                         runtime::executor().block_on(self.fetch_missing_rules(next, &cancelled))?;
                         ensure!(self.desired_running.load(Ordering::SeqCst), "操作已取消");
-                        self.check(&next.config)?;
+                        runtime::executor().block_on(Session::check(next.config.clone()))?;
                         changed = true;
                         self.replace_running(next.clone())?;
                     } else {
@@ -1031,6 +1063,7 @@ impl Service {
             self.desired_running.store(false, Ordering::SeqCst);
         }
         self.subscription_revision.fetch_add(1, Ordering::SeqCst);
+        self.changed();
         Ok(())
     }
     fn replace_running(&self, next: Prepared) -> Result<()> {
@@ -1046,38 +1079,28 @@ impl Service {
             self.stop_locked()?;
             return self.start_config_locked(next, proxy);
         }
-        let mut comparable = previous.config.clone();
         let selected = next
             .selected_node
             .as_ref()
             .and_then(|key| next.nodes.get(key));
-        if let Some(selected) = selected
-            && let Some(group) = comparable
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|v| v["client_group"] == "proxy")
-        {
-            group["default"] = selected.tag.clone().into();
-        }
-        let core = self.core()?;
+        let session = self.session()?;
         runtime::configure(&next.settings, &self.logs);
-        let result = if comparable == next.config
+        let result = if previous.same_transports(&next)
             && previous.nodes == next.nodes
             && previous.settings.dns_cache == next.settings.dns_cache
         {
-            runtime::executor().block_on(core.select(
+            runtime::executor().block_on(session.select(
                 "proxy".into(),
                 selected.context("缺少选中节点")?.tag.clone(),
             ))
         } else {
-            runtime::executor().block_on(core.reload(runtime::parse(&next.config)?))
+            runtime::executor().block_on(session.reload(next.config.clone()))
         };
         if let Err(error) = result {
             runtime::configure(&previous.settings, &self.logs);
             return Err(error.into());
         }
-        runtime::executor().block_on(core.close_all())?;
+        runtime::executor().block_on(session.close_all())?;
         let mut run = self.running.lock().unwrap();
         run.prepared = Some(next);
         run.delays.clear();
@@ -1384,7 +1407,7 @@ impl Service {
         } else {
             fs::read(&rule.source).context("无法读取规则文件")?
         };
-        shoes::rule_set::validate_bytes(&bytes, rule.binary)?;
+        crate::net::rule_set::validate_bytes(&bytes, rule.binary)?;
         if !rule.binary {
             rule.content = serde_json::from_slice(&bytes)?;
             ensure!(rule.content["rules"].is_array(), "规则集缺少 rules 数组");
@@ -1466,11 +1489,11 @@ impl Service {
         if !rule.binary {
             return Ok(pretty(&serde_json::from_slice::<Value>(&bytes)?));
         }
-        Ok(pretty(&shoes::rule_set::decompile_srs(&bytes)?))
+        Ok(pretty(&crate::net::rule_set::decompile_srs(&bytes)?))
     }
     pub fn save_rule_source(&self, id: &str, text: &str) -> Result<()> {
         let value: Value = serde_json::from_str(text)?;
-        shoes::rule_set::validate_bytes(text.as_bytes(), false)?;
+        crate::net::rule_set::validate_bytes(text.as_bytes(), false)?;
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
         let mut candidate = before.clone();
@@ -1488,8 +1511,8 @@ impl Service {
 }
 impl Drop for Service {
     fn drop(&mut self) {
-        if let Some(core) = self.running.get_mut().unwrap().core.take() {
-            let _ = runtime::executor().block_on(core.shutdown());
+        if let Some(session) = self.running.get_mut().unwrap().session.take() {
+            let _ = runtime::executor().block_on(session.shutdown());
         }
         if let Some(snapshot) = self.proxy.get_mut().unwrap().take() {
             let _ = snapshot.restore();
@@ -1512,6 +1535,15 @@ mod tun_activation_tests {
 
     #[test]
     fn authorization_cancellation_keeps_live_connection_and_success_prepares_resume() {
+        const CHILD: &str = "AEROBOX_AUTHORIZATION_LIFECYCLE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            aerobox_test_support::isolated::run_isolated(
+                "engine::tun_activation_tests::authorization_cancellation_keeps_live_connection_and_success_prepares_resume",
+                CHILD,
+                "1",
+            );
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let mut store = Store::open(Some(directory.path().into())).unwrap();
         let port = std::net::TcpListener::bind("127.0.0.1:0")

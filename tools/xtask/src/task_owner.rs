@@ -714,7 +714,7 @@ impl Audit<'_> {
                     let name = self.name(&call.path);
                     if matches!(
                         name.as_str(),
-                        "crate::network_tasks::spawn" | "crate::network_tasks::spawn_in"
+                        "crate::net::network_tasks::spawn" | "crate::net::network_tasks::spawn_in"
                     ) {
                         return Kind::Tracked;
                     }
@@ -805,16 +805,13 @@ impl Audit<'_> {
             self.owner_type.as_deref(),
             signature.ident.to_string().as_str(),
         ) {
-            ("crate::embedding", Some("EmbeddedCore"), "start_cancellable") => Some(
-                "EmbeddedCore owns the command channel; Process::run stops when all senders close",
-            ),
-            ("crate::ffi::common", None, "spawn_service") => Some(
-                "TunServiceHandle owns the runtime and shutdown receiver; its caller joins the service",
-            ),
-            ("crate::wireguard", Some("PreparedEndpoint"), "start") => Some(
+            ("crate::net::session", Some("Session"), "start_cancellable") => {
+                Some("Session owns the command channel; Process::run stops when all senders close")
+            }
+            ("crate::net::wireguard", Some("PreparedEndpoint"), "start") => Some(
                 "EndpointRuntime cancels on Drop and Running::stop awaits device and socket retirement",
             ),
-            ("crate::certificates::runtime", Some("Registry"), "start")
+            ("crate::net::certificates::runtime", Some("Registry"), "start")
                 if self
                     .dropped_fields
                     .get("Worker")
@@ -1063,9 +1060,18 @@ impl<'ast> Visit<'ast> for Audit<'_> {
     }
 }
 
+#[cfg(test)]
 pub fn check(entry: &Path) -> Result<usize, String> {
+    check_module(entry, "crate")
+}
+
+pub fn check_network(entry: &Path) -> Result<usize, String> {
+    check_module(entry, "crate::net")
+}
+
+fn check_module(entry: &Path, name: &str) -> Result<usize, String> {
     let mut modules = Vec::new();
-    collect_modules(entry.to_path_buf(), "crate".into(), None, &mut modules)?;
+    collect_modules(entry.to_path_buf(), name.into(), None, &mut modules)?;
     let mut globals = Names::new();
     for module in &modules {
         let mut scope = Scope {
@@ -1091,7 +1097,7 @@ pub fn check(entry: &Path) -> Result<usize, String> {
         // Protocol handlers cannot opt into this exception via an annotation or directory name.
         let boundary = matches!(
             module.name.as_str(),
-            "crate::network_tasks" | "crate::quic_endpoint"
+            "crate::net::network_tasks" | "crate::net::quic_endpoint"
         );
         let dropped_fields = dropped_fields(&module.items);
         let mut audit = Audit {

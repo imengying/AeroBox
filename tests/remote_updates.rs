@@ -1,8 +1,8 @@
 mod support;
 
 use aerobox_for_linux::model::RuleSet;
+use aerobox_for_linux::net::session::Session;
 use serde_json::json;
-use shoes::embedding::EmbeddedCore;
 use std::{
     fs,
     io::Read,
@@ -74,7 +74,9 @@ fn status_polling_does_not_restart_slow_automatic_rule_downloads() {
     let (config, cache) = config(&app, &node, &source);
     let executor = executor();
     let core = executor
-        .block_on(EmbeddedCore::start_json(&config.to_string(), None))
+        .block_on(Session::start(
+            serde_json::from_value(config.clone()).unwrap(),
+        ))
         .unwrap();
     let (origin, hits) = support::http(b"updated direct rule".to_vec());
     let url = format!("http://{}/", origin.address);
@@ -134,7 +136,9 @@ fn stopping_cancels_a_pending_automatic_rule_download_and_keeps_its_cache() {
     let before = fs::read(&cache).unwrap();
     let executor = executor();
     let core = executor
-        .block_on(EmbeddedCore::start_json(&config.to_string(), None))
+        .block_on(Session::start(
+            serde_json::from_value(config.clone()).unwrap(),
+        ))
         .unwrap();
     pending.recv_timeout(Duration::from_secs(5)).unwrap();
     executor.block_on(core.stats()).unwrap();

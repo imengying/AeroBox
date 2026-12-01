@@ -1,0 +1,222 @@
+//! The application-owned network session.
+//!
+//! Runtime operations use typed configuration and commands.
+//! The runtime owns duplicates of supplied TUN descriptors. Call `shutdown`
+//! before destroying the Tokio runtime so connection cleanup can finish.
+
+use crate::net::config::Config;
+pub use crate::net::control::flows::{ConnectionSnapshot, ConnectionsSnapshot, Stats};
+pub use crate::net::control::probes::probe_outbound;
+use std::{
+    io,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+pub use tokio_util::sync::CancellationToken;
+
+type Reply<T> = oneshot::Sender<io::Result<T>>;
+pub(crate) enum Command {
+    Reload(Vec<Config>, Reply<()>),
+    Stats(Reply<Stats>),
+    Connections(Reply<ConnectionsSnapshot>),
+    Close(String, Reply<()>),
+    UrlTest {
+        name: String,
+        url: String,
+        timeout_ms: u64,
+        reply: Reply<u16>,
+    },
+    Select(String, String, Reply<()>),
+    CloseAll(Reply<()>),
+    Shutdown(Reply<()>),
+}
+
+/// A running network session. Process-wide resource budgets allow one active
+/// session; callers must shut it down before starting a replacement.
+pub struct Session {
+    commands: mpsc::Sender<Command>,
+    task: Mutex<Option<JoinHandle<io::Result<()>>>>,
+    running: watch::Receiver<bool>,
+}
+
+impl Session {
+    pub async fn check(configs: Vec<Config>) -> io::Result<()> {
+        crate::net::process::check_session(configs).await
+    }
+
+    pub async fn start(configs: Vec<Config>) -> io::Result<Self> {
+        Self::start_cancellable(configs, CancellationToken::new()).await
+    }
+
+    pub async fn start_cancellable(
+        configs: Vec<Config>,
+        cancelled: CancellationToken,
+    ) -> io::Result<Self> {
+        let context = SessionLease::acquire()?;
+        let process = crate::net::process::NetworkProcess::start(configs, &cancelled).await?;
+        let (commands, receiver) = mpsc::channel(32);
+        let (state, running) = watch::channel(true);
+        let task = tokio::spawn(async move {
+            struct RunningFlag(watch::Sender<bool>);
+            impl Drop for RunningFlag {
+                fn drop(&mut self) {
+                    self.0.send_replace(false);
+                }
+            }
+            let _running = RunningFlag(state);
+            process.run(receiver, context).await
+        });
+        Ok(Self {
+            commands,
+            task: Mutex::new(Some(task)),
+            running,
+        })
+    }
+
+    pub fn is_running(&self) -> bool {
+        *self.running.borrow()
+    }
+
+    /// Completes on normal shutdown, runtime failure, cancellation or panic.
+    /// The last value is retained, so subscribing after termination cannot miss it.
+    pub fn stopped(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut running = self.running.clone();
+        async move {
+            loop {
+                if !*running.borrow_and_update() || running.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    async fn request<T>(&self, make: impl FnOnce(Reply<T>) -> Command) -> io::Result<T> {
+        let (reply, received) = oneshot::channel();
+        self.commands
+            .send(make(reply))
+            .await
+            .map_err(|_| stopped())?;
+        received.await.map_err(|_| stopped())?
+    }
+
+    pub async fn reload(&self, configs: Vec<Config>) -> io::Result<()> {
+        self.request(|reply| Command::Reload(configs, reply)).await
+    }
+    pub async fn stats(&self) -> io::Result<Stats> {
+        self.request(Command::Stats).await
+    }
+    /// At most 500 live connection records; totals include every tracked flow.
+    pub async fn connections(&self) -> io::Result<ConnectionsSnapshot> {
+        self.request(Command::Connections).await
+    }
+    pub async fn close_connection(&self, id: String) -> io::Result<()> {
+        self.request(|reply| Command::Close(id, reply)).await
+    }
+    pub async fn urltest(&self, name: String, url: String, timeout_ms: u64) -> io::Result<u16> {
+        self.request(|reply| Command::UrlTest {
+            name,
+            url,
+            timeout_ms,
+            reply,
+        })
+        .await
+    }
+    pub async fn select(&self, group: String, member: String) -> io::Result<()> {
+        self.request(|reply| Command::Select(group, member, reply))
+            .await
+    }
+    pub async fn close_all(&self) -> io::Result<()> {
+        self.request(Command::CloseAll).await
+    }
+    pub async fn shutdown(&self) -> io::Result<()> {
+        let mut task = self.task.lock().await;
+        let Some(worker) = task.take() else {
+            return Ok(());
+        };
+        // The worker also shuts down when all command senders are dropped.
+        let _ = self.request(Command::Shutdown).await;
+        worker.await.map_err(io::Error::other)?
+    }
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "network session is stopped")
+}
+
+pub(crate) struct SessionLease {
+    _lease: OwnedSemaphorePermit,
+}
+
+impl SessionLease {
+    fn acquire() -> io::Result<Self> {
+        static ACTIVE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+        let lease = ACTIVE
+            .get_or_init(|| Arc::new(Semaphore::new(1)))
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "a network session is already active",
+                )
+            })?;
+        Ok(Self { _lease: lease })
+    }
+}
+
+static DNS_CACHE: AtomicBool = AtomicBool::new(true);
+/// Cache preference is applied to new resolver generations during start/reload.
+pub fn set_dns_cache(enabled: bool) {
+    DNS_CACHE.store(enabled, Ordering::Release);
+}
+pub(crate) fn dns_cache_enabled() -> bool {
+    DNS_CACHE.load(Ordering::Acquire)
+}
+
+static STATE_DIRECTORY: parking_lot::RwLock<Option<std::path::PathBuf>> =
+    parking_lot::RwLock::new(None);
+pub fn set_state_directory(path: std::path::PathBuf) -> io::Result<()> {
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "network state directory must be absolute",
+        ));
+    }
+    *STATE_DIRECTORY.write() = Some(path);
+    Ok(())
+}
+pub(crate) fn state_directory() -> std::path::PathBuf {
+    STATE_DIRECTORY
+        .read()
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("/run/aerobox"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn shutdown_notifies_existing_and_late_subscribers_and_releases_the_session() {
+        let session = Session::start(vec![]).await.unwrap();
+        let stopped = session.stopped();
+        assert!(session.is_running());
+        let second = Session::start(vec![]).await;
+        assert!(matches!(second, Err(error) if error.kind() == io::ErrorKind::AlreadyExists));
+        session.shutdown().await.unwrap();
+        assert!(!session.is_running());
+        tokio::time::timeout(std::time::Duration::from_secs(1), stopped)
+            .await
+            .expect("existing subscriber missed shutdown");
+        tokio::time::timeout(std::time::Duration::from_secs(1), session.stopped())
+            .await
+            .expect("late subscriber missed shutdown");
+        let replacement = Session::start(vec![]).await.unwrap();
+        assert!(replacement.is_running());
+        replacement.shutdown().await.unwrap();
+    }
+}

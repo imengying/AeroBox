@@ -165,7 +165,7 @@ pub struct ClientConfig {
     ///
     /// Firefox changes wire preferences while retaining the configured
     /// cryptographic capabilities, ALPN and certificate-verification policy.
-    /// Chrome133 uses `client_hello_layout` instead; the policies are exclusive.
+    /// Chrome155 uses `client_hello_layout` instead; the policies are exclusive.
     /// The default is `None`, preserving the standard rustls ClientHello.
     pub client_hello_profile: Option<super::ClientHelloProfile>,
 

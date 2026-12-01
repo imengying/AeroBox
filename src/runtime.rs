@@ -1,6 +1,7 @@
 //! The application's in-process proxy runtime. No executable or HTTP controller.
 use crate::{
     model::{self, NodeSelection, Settings, State},
+    net::config::Config,
     protocol,
 };
 use anyhow::{Context, Result, ensure};
@@ -13,7 +14,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-pub(crate) use shoes::embedding::EmbeddedCore;
+pub(crate) use crate::net::session::Session;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Node {
@@ -21,19 +22,34 @@ pub(crate) struct Node {
     pub source: Value,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Prepared {
-    pub config: Value,
+    pub config: Vec<Config>,
+    // Compare the effective configuration without serializing it on each action.
+    // Selector changes use the same transports and only need a direct select call.
+    identity: [u8; 32],
     pub nodes: HashMap<NodeSelection, Node>,
     pub selected_node: Option<NodeSelection>,
     pub settings: Settings,
 }
 
+impl Prepared {
+    pub fn same_transports(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+
+    pub fn same_config(&self, other: &Self) -> bool {
+        self.same_transports(other) && self.selected_node == other.selected_node
+    }
+}
+
 pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
     static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     EXECUTOR.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+        crate::net::thread_util::set_num_threads(threads);
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)))
+            .worker_threads(threads)
             .thread_name("aerobox-network")
             .enable_all()
             .build()
@@ -74,10 +90,10 @@ pub(crate) fn configure(settings: &Settings, logs: &Arc<LogBuffer>) {
             .parse()
             .unwrap_or(log::LevelFilter::Error),
     );
-    shoes::embedding::set_dns_cache(settings.dns_cache);
+    crate::net::session::set_dns_cache(settings.dns_cache);
 }
 
-pub(crate) fn parse(config: &Value) -> Result<Vec<shoes::config::Config>> {
+pub(crate) fn parse(config: &Value) -> Result<Vec<crate::net::config::Config>> {
     serde_json::from_value(config.clone()).context("原生运行配置无效")
 }
 
@@ -152,6 +168,11 @@ pub(crate) fn prepare(
         // so applications do not first attempt an unreachable IPv6 address.
         dns_rules.push(json!({"conditions":{"any_destination":true},"query_types":[28],"rcode":0}));
     }
+    if settings.bypass_lan {
+        // LAN bypass is an application setting in both routing modes. Keep
+        // the IPv6 policy first, then bypass before user rules and the proxy.
+        rules.push(json!({"conditions":{"ip_cidr":PRIVATE_NETWORKS},"action":"allow","client_chain":"direct"}));
+    }
     if settings.routing_mode == "rule" {
         let mut enabled: Vec<_> = state.rulesets.iter().filter(|r| r.enabled).collect();
         enabled.sort_by_key(|r| {
@@ -184,10 +205,6 @@ pub(crate) fn prepare(
             dns_rules.push(if rule.action == "reject" { json!({"conditions":conditions,"domain_only":true,"rcode":3}) }
                 else { json!({"conditions":conditions,"domain_only":true,"server":if rule.action == "direct" {"dns-direct"} else {"dns-remote"}}) });
         }
-        if settings.bypass_lan {
-            // Local destinations take precedence over downloaded country rules.
-            rules.insert(usize::from(!settings.ipv6), json!({"conditions":{"ip_cidr":PRIVATE_NETWORKS},"action":"allow","client_chain":"direct"}));
-        }
     }
     rules.push(
         json!({"conditions":{"any_destination":true},"action":"allow","client_chain":"proxy"}),
@@ -202,10 +219,17 @@ pub(crate) fn prepare(
         }
         entries.push(json!({"name":"tun-in","device_name":"aerobox0","addresses":addresses,"auto_route":true,"route_address":if settings.ipv6 {vec!["0.0.0.0/0","::/0"]} else {vec!["0.0.0.0/0"]},"auto_dns":false,"bootstrap_dns":["223.5.5.5:53","1.1.1.1:53"],"mtu":settings.tun_mtu,"tcp_enabled":true,"udp_enabled":true,"icmp_enabled":true,"sniff":settings.sniff,"dns_hijack":settings.dns_hijack,"rules":rules}));
     }
-    let config = Value::Array(entries);
-    parse(&config)?;
+    let mut value = Value::Array(entries);
+    let config = parse(&value)?;
+    for entry in value.as_array_mut().unwrap() {
+        if entry["client_group"] == "proxy" {
+            entry["default"] = Value::Null;
+        }
+    }
+    let identity = Sha256::digest(serde_json::to_vec(&value)?).into();
     Ok(Prepared {
         config,
+        identity,
         nodes,
         selected_node,
         settings: settings.clone(),
@@ -215,7 +239,7 @@ pub(crate) fn prepare(
 pub(crate) fn prepare_probe(
     source: &Value,
     settings: &Settings,
-) -> Result<Vec<shoes::config::Config>> {
+) -> Result<Vec<crate::net::config::Config>> {
     let mut node = source.clone();
     node["tag"] = "probe-node".into();
     node["domain_resolver"] = json!({"server":"dns-direct", "ip_strategy":strategy(settings)});

@@ -20,15 +20,20 @@ dependencies = [
 
 [[package]]
 name = "aerobox-crypto"
-version = "0.1.0"
+version = "2.2.0"
 dependencies = [
  "aes",
  "aes-gcm",
+ "aes-gcm-siv",
  "chacha20 0.9.1",
  "chacha20poly1305",
+ "ctr",
  "ed25519-dalek",
- "hmac 0.12.1",
+ "hkdf",
+ "hmac",
  "hpke",
+ "ml-dsa",
+ "ml-kem",
  "p256",
  "p384",
  "p521",
@@ -38,61 +43,145 @@ dependencies = [
  "rsa",
  "rustls",
  "rustls-rustcrypto",
+ "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
  "subtle",
+ "x25519-dalek",
  "x509-parser",
  "zeroize",
 ]
 
 [[package]]
 name = "aerobox-for-linux"
-version = "2.1.4"
+version = "2.2.0"
 dependencies = [
  "aerobox-crypto",
+ "aerobox-test-support",
+ "aes",
+ "aho-corasick",
  "anyhow",
+ "async-trait",
  "base64 0.23.1",
+ "blake2 0.11.0",
+ "blake3",
+ "bytes",
+ "chacha20poly1305",
+ "chrono",
+ "dashmap",
+ "digest 0.11.3",
+ "etherparse",
+ "flate2",
+ "futures",
+ "gotatun",
  "gtk4",
+ "h2",
+ "h3",
+ "h3-quinn",
+ "hickory-net",
+ "hickory-resolver",
+ "http",
+ "http-body-util",
+ "httparse",
+ "httpdate",
+ "hyper",
+ "hyper-tungstenite",
+ "hyper-util",
+ "indexmap",
+ "ipnetwork",
  "libadwaita",
  "libc",
  "log",
+ "lru",
+ "md-5",
+ "memchr",
+ "memory-stats",
+ "mime_guess",
+ "ml-kem",
+ "nftables",
+ "notify",
+ "parking_lot",
  "percent-encoding",
+ "portable-atomic",
+ "prost",
+ "quinn",
+ "quinn-proto",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
  "rcgen",
+ "regex",
+ "regex-automata",
  "reqwest",
+ "rtnetlink",
+ "rust-argon2",
+ "rustc-hash",
  "rustls",
+ "ruzstd",
  "serde",
  "serde_json",
+ "serde_yaml",
  "serde_yaml_ng",
  "sha2 0.11.1",
- "shoes",
+ "shake",
+ "smoltcp",
+ "sntpc",
+ "socket2",
  "sourceview5",
+ "subtle",
  "tempfile",
+ "tendns",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "tun",
  "url",
  "uuid",
+ "webpki-roots",
+ "x509-parser",
+ "yaml-rust2",
+ "yamux",
+ "zeroize",
 ]
 
 [[package]]
-name = "aerobox-primitives"
-version = "0.1.0"
+name = "aerobox-test-support"
+version = "2.2.0"
 dependencies = [
- "aes",
- "aes-gcm",
- "aes-gcm-siv",
- "chacha20poly1305",
- "ctr",
- "ed25519-dalek",
- "hkdf",
- "hmac 0.12.1",
- "ml-dsa",
- "ml-kem",
- "rand_core 0.6.4",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "subtle",
- "x25519-dalek",
- "zeroize",
+ "aerobox-crypto",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "rand 0.10.4",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "aerobox-xtask"
+version = "2.2.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "libc",
+ "log",
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "syn 2.0.119",
+ "tar",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -159,23 +248,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
 dependencies = [
  "alloc-no-stdlib",
-]
-
-[[package]]
-name = "android_log-sys"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84521a3cf562bc62942e294181d9eef17eb38ceb8c68677bc49f144e4c3d4f8d"
-
-[[package]]
-name = "android_logger"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbb4e440d04be07da1f1bf44fb4495ebd58669372fe0cffa6e48595ac5bd88a3"
-dependencies = [
- "android_log-sys",
- "env_filter",
- "log",
 ]
 
 [[package]]
@@ -505,15 +577,6 @@ dependencies = [
  "jobserver",
  "libc",
  "shlex",
-]
-
-[[package]]
-name = "cfb-mode"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "738b8d467867f80a71351933f70461f5b56f24d5c93e0cf216e59229c968d330"
-dependencies = [
- "cipher",
 ]
 
 [[package]]
@@ -951,6 +1014,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e92f10a49176cbffacaedabfaa11d51db1ea0f80a83c26e1873b43cd1742c24"
 
 [[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1014,16 +1083,6 @@ dependencies = [
  "sec1",
  "subtle",
  "zeroize",
-]
-
-[[package]]
-name = "env_filter"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bf3c259d255ca70051b30e2e95b5446cdb8949ac4cd22c0d7fd634d89f568e2"
-dependencies = [
- "log",
- "regex",
 ]
 
 [[package]]
@@ -1112,6 +1171,16 @@ checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
 dependencies = [
  "memoffset",
  "rustc_version",
+]
+
+[[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
 ]
 
 [[package]]
@@ -1461,7 +1530,7 @@ name = "gotatun"
 version = "0.10.3"
 dependencies = [
  "aead",
- "aerobox-primitives",
+ "aerobox-crypto",
  "base64 0.22.1",
  "bitfield-struct",
  "blake2 0.10.6",
@@ -1472,7 +1541,7 @@ dependencies = [
  "either",
  "eyre",
  "futures",
- "hmac 0.12.1",
+ "hmac",
  "ip_network",
  "ip_network_table",
  "ipnetwork",
@@ -1730,6 +1799,7 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -1783,7 +1853,7 @@ version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
 dependencies = [
- "hmac 0.12.1",
+ "hmac",
 ]
 
 [[package]]
@@ -1793,15 +1863,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest 0.10.7",
-]
-
-[[package]]
-name = "hmac"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
-dependencies = [
- "digest 0.11.3",
 ]
 
 [[package]]
@@ -1816,7 +1877,7 @@ dependencies = [
  "digest 0.10.7",
  "generic-array",
  "hkdf",
- "hmac 0.12.1",
+ "hmac",
  "p256",
  "p384",
  "p521",
@@ -2209,7 +2270,7 @@ dependencies = [
  "cfg-if",
  "combine",
  "jni-macros",
- "jni-sys 0.4.1",
+ "jni-sys",
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
@@ -2228,15 +2289,6 @@ dependencies = [
  "rustc_version",
  "simd_cesu8",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "jni-sys"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258"
-dependencies = [
- "jni-sys 0.4.1",
 ]
 
 [[package]]
@@ -2574,15 +2626,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
-name = "ndk-sys"
-version = "0.6.0+11769913"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
-dependencies = [
- "jni-sys 0.3.1",
-]
-
-[[package]]
 name = "netlink-packet-core"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2626,6 +2669,21 @@ dependencies = [
  "libc",
  "log",
  "tokio",
+]
+
+[[package]]
+name = "nftables"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c57e7343eed9e9330e084eef12651b15be3c8ed7825915a0ffa33736b852bed"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "strum",
+ "strum_macros",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3138,7 +3196,6 @@ name = "quinn-proto"
 version = "0.11.19"
 dependencies = [
  "aerobox-crypto",
- "aerobox-primitives",
  "aws-lc-rs",
  "bytes",
  "getrandom 0.4.3",
@@ -3279,7 +3336,7 @@ dependencies = [
 name = "rcgen"
 version = "0.14.10"
 dependencies = [
- "aerobox-primitives",
+ "aerobox-crypto",
  "ed25519-dalek",
  "p256",
  "p384",
@@ -3289,6 +3346,7 @@ dependencies = [
  "rustls-pki-types",
  "sha2 0.10.9",
  "time",
+ "x509-parser",
  "yasna",
 ]
 
@@ -3299,6 +3357,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3381,7 +3459,7 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dd2a808d456c4a54e300a23e9f5a67e122c3024119acbfd73e3bf664491cb2"
 dependencies = [
- "hmac 0.12.1",
+ "hmac",
  "subtle",
 ]
 
@@ -3564,7 +3642,7 @@ dependencies = [
  "digest 0.10.7",
  "ecdsa",
  "ed25519-dalek",
- "hmac 0.12.1",
+ "hmac",
  "p256",
  "p384",
  "paste",
@@ -3640,6 +3718,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9cb23c424d8ee841bb4d813677ca237e2a610067d594fec130f87d6093495ab5"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "schemars"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3722,6 +3825,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_derive_internals"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3734,6 +3848,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -3852,93 +3977,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "shoes"
-version = "0.3.8"
-dependencies = [
- "aerobox-crypto",
- "aerobox-primitives",
- "aes",
- "aho-corasick",
- "android_logger",
- "anyhow",
- "async-trait",
- "base64 0.23.1",
- "blake2 0.11.0",
- "blake3",
- "bytes",
- "cfb-mode",
- "chacha20poly1305",
- "chrono",
- "dashmap",
- "digest 0.11.3",
- "etherparse",
- "flate2",
- "futures",
- "gotatun",
- "h2",
- "h3",
- "h3-quinn",
- "hickory-resolver",
- "hmac 0.13.0",
- "http",
- "http-body-util",
- "httparse",
- "httpdate",
- "hyper",
- "hyper-tungstenite",
- "hyper-util",
- "indexmap",
- "ipnetwork",
- "jni",
- "libc",
- "log",
- "lru",
- "md-5",
- "memchr",
- "memory-stats",
- "mime_guess",
- "ml-kem",
- "ndk-sys",
- "notify",
- "parking_lot",
- "percent-encoding",
- "portable-atomic",
- "prost",
- "quinn",
- "quinn-proto",
- "rand 0.10.4",
- "rand_core 0.10.1",
- "rcgen",
- "regex",
- "regex-automata",
- "rtnetlink",
- "rust-argon2",
- "rustc-hash",
- "rustls",
- "ruzstd",
- "serde",
- "serde_json",
- "serde_yaml",
- "shake",
- "smoltcp",
- "sntpc",
- "socket2",
- "subtle",
- "tendns",
- "tokio",
- "tokio-util",
- "tracing",
- "tun",
- "url",
- "uuid",
- "webpki-roots",
- "x509-parser",
- "yaml-rust2",
- "yamux",
- "zeroize",
-]
 
 [[package]]
 name = "signal-hook-registry"
@@ -4117,6 +4155,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "strum"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
+
+[[package]]
+name = "strum_macros"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4229,6 +4285,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
 
 [[package]]
+name = "tar"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+dependencies = [
+ "filetime",
+ "libc",
+ "xattr",
+]
+
+[[package]]
 name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4251,7 +4318,7 @@ dependencies = [
 name = "tendns"
 version = "0.2.0"
 dependencies = [
- "aerobox-primitives",
+ "aerobox-crypto",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
@@ -5057,6 +5124,16 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
+]
+
+[[package]]
+name = "xattr"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
+dependencies = [
+ "libc",
+ "rustix",
 ]
 
 [[package]]

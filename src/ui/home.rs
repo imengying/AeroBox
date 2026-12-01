@@ -143,7 +143,19 @@ impl Ui {
         exit_ip.set_wrap_mode(gtk::pango::WrapMode::Char);
         exit_ip.set_width_chars(1);
         exit_ip.set_max_width_chars(39);
-        content.append(&exit_ip);
+        // Chinese status text can be taller than a numeric address with the
+        // runner's fallback font. Reserve both line metrics before the first
+        // reading so starting a probe cannot resize the card at another scale.
+        let ip_slot = gtk::Stack::new();
+        ip_slot.set_hhomogeneous(false);
+        ip_slot.set_vhomogeneous(true);
+        ip_slot.set_vexpand(true);
+        ip_slot.add_named(&exit_ip, Some("reading"));
+        let status_metrics = label("点击重新检测", "exit-ip");
+        status_metrics.set_xalign(0.0);
+        ip_slot.add_named(&status_metrics, Some("status-metrics"));
+        ip_slot.set_visible_child_name("reading");
+        content.append(&ip_slot);
         let exit_ipv6 = label("", "exit-ip-secondary muted");
         exit_ipv6.set_xalign(0.0);
         exit_ipv6.set_justify(gtk::Justification::Left);
@@ -755,8 +767,15 @@ pub(super) async fn smoke_ip_cache(ui: &Rc<Ui>) -> Result<()> {
             };
             super::smoke::screenshot(&ui.window, &directory.join(name)).await?;
             anyhow::ensure!(
-                dashboard.network.height() == height && dashboard.exit_ipv6.opacity() == 0.0,
-                "出口重新检测或只收到 IPv4 时卡片收缩或显示旧 IPv6"
+                dashboard.network.height() == height,
+                "出口卡片高度变化（partial={partial}）：{height} → {}，主行={}，IPv6 行={}",
+                dashboard.network.height(),
+                dashboard.exit_ip.height(),
+                dashboard.exit_ipv6.height()
+            );
+            anyhow::ensure!(
+                dashboard.exit_ipv6.opacity() == 0.0,
+                "出口重新检测时仍显示旧 IPv6（partial={partial}）"
             );
         }
         dashboard.network.set_sensitive(true);

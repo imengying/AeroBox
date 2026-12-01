@@ -1,7 +1,7 @@
 use std::{any::Any, io, str, sync::Arc};
 
 #[cfg(feature = "rustcrypto")]
-use aerobox_primitives::aead;
+use aerobox_crypto::primitives::aead;
 #[cfg(all(
     feature = "aws-lc-rs",
     not(feature = "ring"),

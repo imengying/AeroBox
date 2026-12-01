@@ -42,7 +42,7 @@ fn copy(source: &Path, destination: &Path) -> Result<()> {
 }
 
 pub fn build() -> Result<()> {
-    let here = root().join("vendor/shoes/tests/fixtures/tls12-renegotiation-peer");
+    let here = root().join("tests/network/fixtures/tls12-renegotiation-peer");
     let meta: Upstream = serde_json::from_slice(&fs::read(here.join("upstream.json"))?)?;
     let go = || {
         let mut command = Command::new("go");

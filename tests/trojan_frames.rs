@@ -1,8 +1,8 @@
 //! Exercise the public embedded server with independently encoded Trojan UDP.
 //! Only this local wire-format fixture omits TLS; application Trojan nodes still
 //! require TLS and have separate end-to-end interoperability coverage.
+use aerobox_for_linux::net::session::Session;
 use serde_json::json;
-use shoes::embedding::EmbeddedCore;
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
@@ -15,7 +15,7 @@ const PASSWORD_HASH: &[u8] = b"d63dc919e201d7bc4c825630d2cf25fdc93d4b2f0d46706d2
 
 struct Peer {
     runtime: tokio::runtime::Runtime,
-    core: EmbeddedCore,
+    core: Session,
     port: u16,
 }
 
@@ -37,7 +37,9 @@ impl Peer {
             "rules": [{"conditions": {"any_destination": true}, "action": "allow"}]
         }]);
         let core = runtime
-            .block_on(EmbeddedCore::start_json(&config.to_string(), None))
+            .block_on(Session::start(
+                serde_json::from_value(config.clone()).unwrap(),
+            ))
             .unwrap();
         Self {
             runtime,

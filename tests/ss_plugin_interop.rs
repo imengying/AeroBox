@@ -17,7 +17,7 @@ impl Drop for Peer {
 }
 
 #[test]
-#[ignore = "requires AEROBOX_OBFS_PEER built from vendor/shoes/tests/fixtures/obfs-peer"]
+#[ignore = "requires AEROBOX_OBFS_PEER built from tests/network/fixtures/obfs-peer"]
 fn imported_plugins_carry_payload_through_the_application() {
     let _serial = support::runtime_lock();
     let executable = std::env::var_os("AEROBOX_OBFS_PEER").expect("set AEROBOX_OBFS_PEER");

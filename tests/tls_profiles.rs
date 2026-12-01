@@ -5,6 +5,9 @@
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
+use aerobox_for_linux::net::config::tls::{
+    TlsClientFingerprint as ClientHelloProfile, TlsClientOptions,
+};
 use rustls::client::ClientHelloProfile as FirefoxProfile;
 use rustls::crypto::{ActiveKeyExchange, CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::{PrivatePkcs8KeyDer, ServerName};
@@ -12,7 +15,6 @@ use rustls::{
     ClientConfig, ClientConnection, HandshakeKind, NamedGroup, ProtocolVersion, RootCertStore,
     ServerConfig, ServerConnection, SupportedProtocolVersion,
 };
-use shoes::config::tls::{TlsClientFingerprint as ClientHelloProfile, TlsClientOptions};
 
 const PROFILES: [ClientHelloProfile; 2] = [ClientHelloProfile::Chrome, ClientHelloProfile::Firefox];
 
@@ -114,7 +116,7 @@ fn classical_provider() -> CryptoProvider {
 }
 
 fn chrome_template() -> ClientConfig {
-    shoes::try_create_client_config_with_options(
+    aerobox_for_linux::net::try_create_client_config_with_options(
         false,
         vec![],
         vec![],
@@ -284,7 +286,6 @@ fn profile_wire_contains_real_capabilities_and_browser_layout() {
             }
         );
         let signatures = numbers(&hello.extension(13)[2..]);
-        assert_eq!(signatures[0], 0x0403);
         match profile {
             ClientHelloProfile::Chrome => {
                 assert!(is_grease(hello.ciphers[0]));
@@ -311,7 +312,15 @@ fn profile_wire_contains_real_capabilities_and_browser_layout() {
                     hello.extension(43)[1..3].try_into().unwrap()
                 )));
                 assert!(hello.extension(18).is_empty());
-                assert_eq!(&signatures[..3], &[0x0403, 0x0804, 0x0401]);
+                assert!(is_grease(signatures[0]));
+                assert_eq!(
+                    &signatures[1..],
+                    &[
+                        0x0904, 0x0905, 0x0906, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501,
+                        0x0806, 0x0601
+                    ]
+                );
+                assert!(!hello.extension(0xca34).is_empty());
                 assert!(!(256..512).contains(&hello.handshake_len));
             }
             ClientHelloProfile::Firefox => {
@@ -323,6 +332,7 @@ fn profile_wire_contains_real_capabilities_and_browser_layout() {
                 );
                 assert_eq!(shares[0].1.len(), 32);
                 assert_eq!(shares[1].1.len(), 65);
+                assert_eq!(signatures[0], 0x0403);
                 assert_eq!(signatures[1], 0x0503);
                 let expected = [0, 23, 0xff01, 10, 11, 35, 16, 5, 51, 43, 13, 45];
                 let actual: Vec<_> = hello

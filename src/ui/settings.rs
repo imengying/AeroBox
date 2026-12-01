@@ -350,7 +350,9 @@ impl Ui {
         let ipv6 = switch_row("IPv6", "", settings.ipv6);
         network.add(&ipv6);
         let bypass = switch_row("绕过局域网", "", settings.bypass_lan);
-        bypass.set_tooltip_text(Some("规则模式下，局域网地址直接连接"));
+        bypass.set_tooltip_text(Some(
+            "规则和全局模式下，局域网地址均直接连接；虚拟网卡同样生效",
+        ));
         network.add(&bypass);
         let sniff = switch_row("流量嗅探", "", settings.sniff);
         sniff.set_tooltip_text(Some("识别连接中的域名，用于规则匹配"));

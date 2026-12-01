@@ -48,7 +48,7 @@ TUN 的路由与防回环由引擎统一管理，停止时清理。默认网络�
 
 自定义域名规则同时控制 DNS 分流和拦截，并优先于内置的大陆分流规则；拦截规则仍优先。带 IP、端口等条件的规则仅在域名本身足以确定匹配时影响 DNS，其余条件在连接时判断。关闭 IPv6 后，接管的 AAAA 查询返回空结果，不查询上游。
 
-内置与 AeroBoxForAndroid 同来源的中国大陆 IP、中国大陆域名、广告拦截规则，安装包附带初始 SRS 数据，运行时在线更新并缓存，默认每 1440 分钟更新。中国大陆规则默认直连，广告拦截默认关闭。规则支持直连、代理和拦截，以及域名、域名后缀、域名关键字、IP 网段和端口条件；全局模式忽略普通分流和广告规则，IPv6 等网络限制仍生效。
+内置与 AeroBoxForAndroid 同来源的中国大陆 IP、中国大陆域名、广告拦截规则，安装包附带初始 SRS 数据，运行时在线更新并缓存，默认每 1440 分钟更新。中国大陆规则默认直连，广告拦截默认关闭。规则支持直连、代理和拦截，以及域名、域名后缀、域名关键字、IP 网段和端口条件；全局模式忽略普通分流和广告规则，“绕过局域网”开关与 IPv6 等网络限制仍生效，TUN 和本机代理入口一致。
 
 可添加在线 JSON / SRS 规则或编辑本地规则。更换已有规则的来源或格式时先读取并校验新数据，失败保留原规则。格式有效的空规则集合表示清空匹配项；空响应或损坏数据不会替换已缓存的规则。SRS 由 Rust 直接读取，编辑后保存为 JSON，无需外部编译器。规则来源及许可见 [resources/rules/README.md](resources/rules/README.md)。
 
@@ -68,4 +68,4 @@ TUN 的路由与防回环由引擎统一管理，停止时清理。默认网络�
 
 ## 来源与许可
 
-项目源于 GUI-for-Cores / GUI.for.SingBox，遵循 [GPL-3.0](LICENSE)。界面参考 [Material 3](https://m3.material.io) 和 [FlClash](https://github.com/chen08209/FlClash)，订阅流程参考 [Hiddify](https://github.com/hiddify/hiddify-app)。第三方代码来源见[来源与许可](docs/third-party.md)，各组件许可与对应源码保存在一起。
+项目源于 GUI-for-Cores / GUI.for.SingBox，遵循 [GPL-3.0](LICENSE)。界面参考 [Material 3](https://m3.material.io) 和 [FlClash](https://github.com/chen08209/FlClash)，订阅流程参考 [Hiddify](https://github.com/hiddify/hiddify-app)。应用界面和网络实现共用一个 Cargo 包与版本，网络源码位于 `src/net`，共享密码实现位于 `crates/crypto`；应用、共享库和开发工具统一工作区、版本与构建锁文件。第三方代码来源见[来源与许可](docs/third-party.md)，各组件许可与对应源码保存在一起。

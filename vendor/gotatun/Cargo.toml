@@ -53,7 +53,7 @@ rustdoc-args = [
 ]
 
 [features]
-rustcrypto = ["dep:aerobox-primitives"]
+rustcrypto = ["dep:aerobox-crypto"]
 aws-lc-rs = ["dep:aws-lc-rs"]
 daita = [
     "device",
@@ -287,6 +287,6 @@ features = [
 ]
 default-features = false
 
-[dependencies.aerobox-primitives]
-path = "../support/aerobox-primitives"
+[dependencies.aerobox-crypto]
+path = "../../crates/crypto"
 optional = true

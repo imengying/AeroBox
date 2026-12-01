@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use aerobox_primitives::{aead, hkdf, rand};
+use aerobox_crypto::primitives::{aead, hkdf, rand};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hickory_proto::rr::Name;
 use zeroize::Zeroizing;

@@ -359,7 +359,7 @@ impl State {
         let mut rule_tags = HashSet::new();
         for rule in &self.rulesets {
             if !rule.binary {
-                shoes::rule_set::validate_bytes(&serde_json::to_vec(&rule.content)?, false)
+                crate::net::rule_set::validate_bytes(&serde_json::to_vec(&rule.content)?, false)
                     .with_context(|| format!("规则集「{}」无效", rule.name))?;
             }
             ensure!(rule_tags.insert(&rule.name), "规则名称重复");

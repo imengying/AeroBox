@@ -353,7 +353,12 @@ fn policy_lookups_request_recursion_for_both_address_families() {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let logs = loop {
         let logs = app.service.logs();
-        if logs.contains("DEBUG connection") || std::time::Instant::now() >= deadline {
+        if logs.lines().any(|line| {
+            line.contains("DEBUG connection")
+                && line.contains("failed.recursive.example.test")
+                && line.contains("stage=outbound_setup")
+        }) || std::time::Instant::now() >= deadline
+        {
             break logs;
         }
         std::thread::sleep(Duration::from_millis(10));

@@ -718,7 +718,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                     settings::smoke_tun_settings(&ui).await?;
                 }
                 50..=56 => settings::smoke_autostart(&ui, current - 50).await?,
-                57 => subscriptions::smoke_dialog_release(&ui)?,
+                57 => subscriptions::smoke_dialog_release(&ui).await?,
                 59 => ui.navigate(Page::Home),
                 60 => ui.navigate(Page::Settings),
                 61 => {

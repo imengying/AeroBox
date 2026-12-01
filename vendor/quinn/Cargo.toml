@@ -151,7 +151,7 @@ version = "2"
 optional = true
 
 [dependencies.aerobox-crypto]
-path = "../support/aerobox-crypto"
+path = "../../crates/crypto"
 optional = true
 
 [dependencies.async-std]

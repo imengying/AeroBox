@@ -4,13 +4,13 @@ mod support;
 #[path = "support/udp_policy.rs"]
 mod udp_policy;
 
+use aerobox_for_linux::net::session::Session;
 use aerobox_for_linux::protocol;
 use serde_json::{Value, json};
-use shoes::embedding::EmbeddedCore;
 use std::{net::TcpListener, path::Path, time::Duration};
 
 struct Running<'a> {
-    core: EmbeddedCore,
+    core: Session,
     runtime: &'a tokio::runtime::Runtime,
 }
 impl Drop for Running<'_> {
@@ -122,7 +122,9 @@ fn tcp_only_nodes_keep_tcp_and_never_fall_back_for_udp() {
                  "rules":[{"conditions":{"any_destination":true},"action":"allow","client_chain":"choice"}]}
             ]);
             let core = runtime
-                .block_on(EmbeddedCore::start_json(&config.to_string(), None))
+                .block_on(Session::start(
+                    serde_json::from_value(config.clone()).unwrap(),
+                ))
                 .unwrap_or_else(|error| panic!("{description} startup: {error}"));
             let running = Running {
                 core,
@@ -214,7 +216,9 @@ fn udp_only_nodes_keep_datagrams_and_block_tcp_without_switching_nodes() {
                 "rules":[{"conditions":{"any_destination":true},"action":"allow","client_chain":if selector {"choice"} else {"policy-node"}}]}));
             let running = Running {
                 core: runtime
-                    .block_on(EmbeddedCore::start_json(&config.to_string(), None))
+                    .block_on(Session::start(
+                        serde_json::from_value(config.clone()).unwrap(),
+                    ))
                     .unwrap(),
                 runtime: &runtime,
             };

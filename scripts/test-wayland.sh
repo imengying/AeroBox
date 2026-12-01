@@ -12,6 +12,9 @@ if [ "$test_scale" != 1 ]; then output_path="$output_path/scale-$test_scale"; fi
 if [ "$test_width" != 1400 ]; then output_path="$output_path/wide-$test_width"; fi
 mkdir -p "$output_path"
 output_dir=$(realpath "$output_path")
+# Headless runs have no desktop input-method service or real keyboard focus.
+# Keep IM contexts local so closing a dialog releases its text widgets.
+export GTK_IM_MODULE=simple
 if [ "$test_scale" = 1.25 ]; then
   exec "$(dirname "$0")/test-wayland-fractional.sh" "$binary" "$output_dir"
 fi

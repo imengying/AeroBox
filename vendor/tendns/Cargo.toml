@@ -112,8 +112,8 @@ version = "1.0"
 [dependencies.async-trait]
 version = "0.1"
 
-[dependencies.aerobox-primitives]
-path = "../support/aerobox-primitives"
+[dependencies.aerobox-crypto]
+path = "../../crates/crypto"
 
 [dependencies.base64]
 version = "0.22"

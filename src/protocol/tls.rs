@@ -218,17 +218,23 @@ pub(super) fn configure(
         let utls = f.take("utls").unwrap_or_else(|| json!({"enabled":true}));
         let mut u = Fields::new(utls, &format!("{}.utls", f.path))?;
         let requested = u.string("fingerprint")?;
-        // Firefox is the application default, including subscription profiles
-        // outside the two browser implementations we provide.
-        let fingerprint = if requested
-            .as_deref()
-            .is_some_and(|value| value.trim().eq_ignore_ascii_case("chrome"))
-        {
-            "chrome"
-        } else {
-            "firefox"
-        };
         if u.boolean("enabled", true)? {
+            let fingerprint = match requested
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "chrome" => "chrome",
+                "" | "firefox" => "firefox",
+                _ => {
+                    return Err(error(
+                        format!("{}.fingerprint", u.path),
+                        "仅支持 chrome 或 firefox，无法替代未实现的浏览器指纹",
+                    ));
+                }
+            };
             if out["type"] == "reality" {
                 out["client_fingerprint"] = fingerprint.into();
             } else {

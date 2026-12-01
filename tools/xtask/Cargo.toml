@@ -1,14 +1,10 @@
 [package]
 name = "aerobox-xtask"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 publish = false
-
-[workspace]
-members = ["."]
-exclude = ["fuzz"]
-resolver = "3"
 
 [features]
 default = ["tools"]
@@ -18,7 +14,7 @@ tools = [
 ]
 
 [dependencies]
-log = { version = "0.4.35", features = ["max_level_off"] }
+log = "0.4.35"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"], optional = true }
 syn = { version = "2.0.119", features = ["full", "visit"], optional = true }
 anyhow = { version = "1", optional = true }
@@ -35,6 +31,3 @@ toml = { version = "1", optional = true }
 name = "xtask"
 path = "src/main.rs"
 required-features = ["tools"]
-
-[profile.dev]
-debug = 0

@@ -29,4 +29,4 @@ pub use aws_lc_rs::{aead, error};
 pub use ring::{aead, error};
 
 #[cfg(all(feature = "rustcrypto", not(any(feature = "ring", feature = "aws-lc-rs"))))]
-pub use aerobox_primitives::{aead, error};
+pub use aerobox_crypto::primitives::{aead, error};

@@ -3,10 +3,10 @@
 //! the peer itself handles framing, PING ACKs and gRPC envelopes by hand.
 mod support;
 
+use aerobox_for_linux::net::session::Session;
 use aerobox_for_linux::{protocol, subscription};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use shoes::embedding::EmbeddedCore;
 use std::{
     io::{self, Read, Write},
     net::TcpStream,
@@ -324,7 +324,9 @@ fn grpc_and_http2_ping_health_checks_preserve_live_streams_and_close_blackholes(
                 {"address":format!("127.0.0.1:{tls_port}"), "protocol":{"type":"tls", "tls_targets":{"localhost":{"cert":cert, "key":key, "alpn_protocols":["h2"], "protocol":{"type":"forward", "targets":peer.address.to_string()}}}}, "rules":[{"conditions":{"any_destination":true}, "action":"allow"}]},
             ]);
             let core = rt
-                .block_on(EmbeddedCore::start_json(&config.to_string(), None))
+                .block_on(Session::start(
+                    serde_json::from_value(config.clone()).unwrap(),
+                ))
                 .unwrap();
             (None, Some(core), inbound)
         };

@@ -1,5 +1,5 @@
 //! Optional Service-level interoperability with the independent Go Naive peer.
-//! Build vendor/shoes/tests/fixtures/naive-peer, then set AEROBOX_NAIVE_PEER and
+//! Build tests/network/fixtures/naive-peer, then set AEROBOX_NAIVE_PEER and
 //! run `cargo test --test naive_interop -- --ignored --nocapture`.
 mod support;
 #[path = "support/udp_policy.rs"]

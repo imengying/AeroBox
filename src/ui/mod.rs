@@ -159,17 +159,6 @@ pub fn run(
         }
         ui.start_subscription_updates();
     });
-    let monitor = Arc::downgrade(&service);
-    std::thread::spawn(move || {
-        loop {
-            let Some(service) = monitor.upgrade() else {
-                break;
-            };
-            service.poll();
-            drop(service);
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    });
     let result = app.run_with_args::<&str>(&[]);
     #[cfg(feature = "ui-smoke")]
     let result = if failed.get() {
@@ -459,28 +448,19 @@ impl Ui {
                 });
         }
         let weak = Rc::downgrade(&ui);
+        let mut changes = ui.service.subscribe_changes();
+        let notifications = glib::spawn_future_local(async move {
+            while changes.changed().await.is_ok() {
+                let Some(ui) = weak.upgrade() else { break };
+                ui.sync_service_state();
+            }
+        });
+        ui.window.connect_destroy(move |_| notifications.abort());
+        let weak = Rc::downgrade(&ui);
         glib::timeout_add_local(Duration::from_secs(1), move || {
             let Some(ui) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            let status = ui.service.status();
-            if ui.last_generation.get() != status.generation
-                && (ui.jobs.get() == 0 || ui.page.get() == Page::Home)
-            {
-                ui.last_generation.set(status.generation);
-                if ui.page.get() == Page::Home {
-                    ui.refresh(Page::Home);
-                } else if let Some(panel) = ui.node_panel.borrow().clone() {
-                    panel.refresh(&ui);
-                }
-            }
-            let revision = ui.service.subscription_revision();
-            if ui.jobs.get() == 0
-                && ui.subscription_revision.replace(revision) != revision
-                && matches!(ui.page.get(), Page::Subscriptions | Page::Nodes)
-            {
-                ui.refresh(ui.page.get());
-            }
             if let Some(dashboard) = ui.dashboard.borrow().as_ref() {
                 dashboard.tick(&ui);
             }
@@ -502,6 +482,27 @@ impl Ui {
             retained.borrow_mut().take();
         });
         ui
+    }
+
+    fn sync_service_state(self: &Rc<Self>) {
+        let status = self.service.status();
+        if self.last_generation.get() != status.generation
+            && (self.jobs.get() == 0 || self.page.get() == Page::Home)
+        {
+            self.last_generation.set(status.generation);
+            if self.page.get() == Page::Home {
+                self.refresh(Page::Home);
+            } else if let Some(panel) = self.node_panel.borrow().clone() {
+                panel.refresh(self);
+            }
+        }
+        let revision = self.service.subscription_revision();
+        if self.jobs.get() == 0
+            && self.subscription_revision.replace(revision) != revision
+            && matches!(self.page.get(), Page::Subscriptions | Page::Nodes)
+        {
+            self.refresh(self.page.get());
+        }
     }
 
     fn notify(&self, message: &str) {
@@ -541,7 +542,7 @@ impl Ui {
         done: impl FnOnce(&Rc<Self>, Result<T>) + 'static,
     ) {
         self.jobs.set(self.jobs.get() + 1);
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = tokio::sync::oneshot::channel();
         let service = self.service.clone();
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&service)))
@@ -549,23 +550,19 @@ impl Ui {
             let _ = tx.send(result);
         });
         let weak = Rc::downgrade(self);
-        let mut done = Some(done);
-        glib::timeout_add_local(Duration::from_millis(40), move || {
-            let Some(ui) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let result = match rx.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("后台任务意外结束")),
-            };
+        glib::spawn_future_local(async move {
+            let result = rx
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")));
+            let Some(ui) = weak.upgrade() else { return };
             ui.jobs.set(ui.jobs.get().saturating_sub(1));
-            if let Some(done) = done.take() {
-                done(&ui, result);
-            }
-            glib::ControlFlow::Break
+            done(&ui, result);
+            // Changes received during a busy operation remain pending until its
+            // completion callback has updated the current view.
+            ui.sync_service_state();
         });
     }
+
     fn button_task<T: Send + 'static>(
         self: &Rc<Self>,
         button: &gtk::Button,

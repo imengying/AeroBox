@@ -8,7 +8,7 @@ use std::{
 #[cfg(feature = "rustls-rustcrypto")]
 use aerobox_crypto::provider as default_provider;
 #[cfg(feature = "rustcrypto")]
-use aerobox_primitives::hmac;
+use aerobox_crypto::primitives::hmac;
 use assert_matches::assert_matches;
 #[cfg(all(
     feature = "aws-lc-rs",

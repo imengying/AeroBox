@@ -117,19 +117,15 @@ fn number(v: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// Share links commonly encode alterId as decimal text; malformed input must
-/// never silently switch a legacy VMess node back to AEAD authentication.
-fn alter_id(value: Option<&Value>, field: &str) -> Result<u16> {
-    let Some(value) = value else { return Ok(0) };
-    let parsed = value.as_u64().or_else(|| {
-        let text = value.as_str()?;
-        (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| text.parse().ok())
-            .flatten()
-    });
-    parsed
-        .and_then(|value| u16::try_from(value).ok())
-        .with_context(|| format!("{field} 须为 0–65535 的整数；0 使用 AEAD，正数使用旧 VMess 认证"))
+/// A nonzero alterId denotes the removed MD5 authentication, never AEAD.
+fn require_vmess_aead(value: Option<&Value>, field: &str) -> Result<()> {
+    let valid = match value {
+        None => true,
+        Some(Value::String(text)) => !text.is_empty() && text.bytes().all(|b| b == b'0'),
+        Some(value) => value.as_u64() == Some(0),
+    };
+    ensure!(valid, "{field} 必须为 0；仅支持 VMess AEAD，旧认证已移除");
+    Ok(())
 }
 
 fn node_error(node: &Value, error: anyhow::Error) -> String {
@@ -505,8 +501,8 @@ pub fn uri(input: &str) -> Result<Value> {
                 .is_none_or(|v| matches!(v, "" | "none" | "tls")),
             "不支持的 VMess TLS 设置"
         );
-        let aid = alter_id(v.get("aid"), "VMess aid")?;
-        let mut node = json!({"type":"vmess","tag":v["ps"].as_str().unwrap_or("VMess"),"server":v["add"],"server_port":number(&v["port"]),"uuid":v["id"],"security":v["scy"].as_str().filter(|value| !value.is_empty()).unwrap_or("auto"),"alter_id":aid});
+        require_vmess_aead(v.get("aid"), "VMess aid")?;
+        let mut node = json!({"type":"vmess","tag":v["ps"].as_str().unwrap_or("VMess"),"server":v["add"],"server_port":number(&v["port"]),"uuid":v["id"],"security":v["scy"].as_str().filter(|value| !value.is_empty()).unwrap_or("auto")});
         for field in ["global_padding", "authenticated_length"] {
             if let Some(value) = v.get(field) {
                 ensure!(value.is_boolean(), "VMess {field} 须为开关");
@@ -723,6 +719,14 @@ pub fn uri(input: &str) -> Result<Value> {
             if !q("obfs").is_empty() {
                 node["obfs"] = json!({"type":q("obfs"),"password":q("obfs-password")})
             }
+            if typ == "hysteria2" && query_keys.contains("disable_loss_compensation") {
+                node["disable_loss_compensation"] =
+                    query_bool(&q("disable_loss_compensation"), "disable_loss_compensation")?
+                        .into();
+            }
+            if typ == "hysteria2" && query_keys.contains("congestion_control") {
+                node["congestion_control"] = q("congestion_control").into();
+            }
             if typ == "hysteria2" && query_keys.contains("mport") {
                 node["server_ports"] = quic::ports(&q("mport"))?;
             }
@@ -758,6 +762,9 @@ pub fn uri(input: &str) -> Result<Value> {
             } else {
                 format!("{user}:{pass}")
             });
+            if query_keys.contains("disable_reuse") {
+                node["disable_reuse"] = query_bool(&q("disable_reuse"), "disable_reuse")?.into();
+            }
             if query_keys.contains("client_metadata") {
                 node["client_metadata"] = q("client_metadata").into();
             }
@@ -960,11 +967,18 @@ fn clash(v: &Value) -> Result<Value> {
             "idle-session-check-interval",
             "idle-session-timeout",
             "min-idle-session",
+            "disable-reuse",
             "client-metadata",
         ]);
     }
     if typ == "hysteria2" {
-        fields.extend(["ports", "hop-interval", "up", "down"]);
+        fields.extend([
+            "ports",
+            "hop-interval",
+            "up",
+            "down",
+            "disable-loss-compensation",
+        ]);
     }
     if typ == "tuic" {
         fields.extend([
@@ -1099,8 +1113,13 @@ fn clash(v: &Value) -> Result<Value> {
             n[field] = value.clone();
         }
     }
+    if typ == "hysteria2"
+        && let Some(disabled) = v.get("disable-loss-compensation")
+    {
+        n["disable_loss_compensation"] = disabled.clone();
+    }
     if typ == "vmess" {
-        n["alter_id"] = alter_id(v.get("alterId"), "Clash alterId")?.into();
+        require_vmess_aead(v.get("alterId"), "Clash alterId")?;
     }
     if typ == "vless"
         && let Some(encryption) = v.get("encryption")
@@ -1108,6 +1127,9 @@ fn clash(v: &Value) -> Result<Value> {
         n["encryption"] = encryption.clone();
     }
     if typ == "anytls" {
+        if let Some(disable_reuse) = v.get("disable-reuse") {
+            n["disable_reuse"] = disable_reuse.clone();
+        }
         if let Some(metadata) = v.get("client-metadata") {
             n["client_metadata"] = metadata.clone();
         }

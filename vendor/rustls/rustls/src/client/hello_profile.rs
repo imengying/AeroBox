@@ -1,5 +1,5 @@
 //! Capability-constrained Firefox ClientHello preferences.
-//! Chrome133 uses the separately validated ClientHelloLayout policy.
+//! Chrome155 uses the separately validated ClientHelloLayout policy.
 use crate::crypto::SecureRandom;
 use crate::msgs::base::{PayloadU8, PayloadU16};
 use crate::msgs::enums::{ExtensionType, HpkeAead, HpkeKdf};

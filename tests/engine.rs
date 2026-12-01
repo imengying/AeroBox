@@ -32,6 +32,40 @@ fn service() -> (tempfile::TempDir, Arc<Service>) {
 }
 
 #[test]
+fn service_notifications_survive_rapid_restart_and_do_not_keep_the_app_alive() {
+    let _guard = runtime_lock();
+    let app = App::new();
+    let proxy = support::socks_forward();
+    let mut changes = app.service.subscribe_changes();
+    app.import("events", vec![socks_node("node", proxy.address)]);
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    for _ in 0..3 {
+        app.service.start().unwrap();
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        app.service.stop().unwrap();
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+    }
+    app.service.start().unwrap();
+    let generation = app.service.status().generation;
+    thread::sleep(Duration::from_millis(100));
+    assert!(app.service.status().running);
+    assert_eq!(app.service.status().generation, generation);
+    let weak = Arc::downgrade(&app.service);
+    drop(app);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while weak.upgrade().is_some() && std::time::Instant::now() < deadline {
+        thread::yield_now();
+    }
+    assert!(
+        weak.upgrade().is_none(),
+        "lifecycle observer retained the service"
+    );
+}
+
+#[test]
 fn failed_subscription_downloads_do_not_expose_url_credentials_in_errors_or_logs() {
     let (_dir, service) = service();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

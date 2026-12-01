@@ -31,15 +31,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev librsvg2-common pkg-config weston sway dbus-daemon gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin
       - name: Check formatting and lint
         run: |
-          cargo fmt --package aerobox-for-linux --check
-          cargo clippy --all-targets --locked -- -D warnings
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --bin AeroBox --features ui-smoke --locked -- -D warnings
       - name: Check task ownership and protocol state machines
         run: cargo xtask network
       - name: Test
-        run: cargo test --locked
-      - name: Test network and TLS components
-        run: scripts/test-protocols.sh --unit
+        run: cargo test --workspace --locked -- --test-threads=1
       - name: Build UI checks
         run: cargo build --bin AeroBox --features ui-smoke --locked
       - name: Test Wayland without X11
@@ -86,10 +84,14 @@ jobs:
 
             连接、分流、DNS 和 TUN 直接集成在应用中，无需下载或指定外部内核。
 
-            - 修复切换出站模式、系统代理和虚拟网卡时控制区整体变灰，以及重新检测 IPv6 出口时卡片收缩引起的界面闪烁。
-            - 批量测速逐个显示已完成节点的结果，空闲任务立即测试下一个节点，避免慢节点阻塞其余结果。
-            - 节点延迟优先使用已建立连接的第二次 HTTP HEAD 请求计时，减少代理与 HTTPS 握手开销；服务器关闭连接时保留首次实测耗时。
-            - 保留整个测速过程的超时限制，增加连接复用、超时、HTTPS 和逐项显示回归检查。
+            - 网络实现移入 src/net，与界面使用同一个 Cargo 包；共享密码库、测试与开发工具统一工作区、版本和构建锁文件。
+            - 修复全局模式下“绕过局域网”失效的问题，TUN 和本机代理入口均遵循该开关。
+            - 更新 Chrome155 TLS 指纹，支持 ML-DSA-44/65/87 证书验证；补齐 REALITY 认证版本与已泄露证书公钥拒绝名单。
+            - XHTTP 新增会话与序号的 Header、Cookie、Query 放置方式及自定义上行方法；Hysteria2 新增 Reno 和关闭 Brutal 丢包补偿选项；AnyTLS 支持禁用连接复用。
+            - 删除 VMess 旧认证、非零 alter-ID 和 CFB 实现，仅保留 AEAD；未知浏览器指纹明确报错。
+            - 修复出口 IP 重新检测或仅返回 IPv4 时的卡片高度变化，完善 Wayland 界面与资源释放检查。
+
+            协议能力边界与验证结果见 [协议检查记录](https://github.com/imengying/AeroBoxForLinux/blob/${{ github.ref_name }}/docs/protocol-review-2026-12-01.md)。
 
             Arch Linux 运行依赖：`sudo pacman -S --needed gtk4 libadwaita gtksourceview5 librsvg`
             安装包适用于 Intel / AMD 的 x86_64 电脑。下载并解压 tar.gz 后运行 `./install.sh`。

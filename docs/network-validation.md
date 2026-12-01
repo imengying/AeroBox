@@ -52,7 +52,7 @@ connection peer=127.0.0.1:12345 kind=UnexpectedEof: target=example.test:443 rout
 cargo xtask network
 ```
 
-检查器使用 `syn` 遍历 `vendor/shoes/src/lib.rs` 引用的生产模块，识别 Tokio 启动函数、导入别名、运行时句柄及宏中的直接启动表达式。网络任务应交给现有的 `NetworkTasks`，或由局部 `JoinSet`、中止守卫、明确在 `Drop` 中中止的字段持有。借用的 `JoinSet` 不自动视为安全归属。少量运行时适配边界在检查器内逐项列明，新增启动点需要重新审核。
+检查器使用 `syn` 遍历 `src/net/mod.rs` 引用的生产模块，识别 Tokio 启动函数、导入别名、运行时句柄及宏中的直接启动表达式。网络任务应交给现有的 `NetworkTasks`，或由局部 `JoinSet`、中止守卫、明确在 `Drop` 中中止的字段持有。借用的 `JoinSet` 不自动视为安全归属。少量运行时适配边界在检查器内逐项列明，新增启动点需要重新审核。
 
 这是一项语法检查，不是 Rust 类型分析或生命周期证明。跨函数传递的函数指针、复杂过程宏展开和隐藏在第三方接口中的任务仍需代码审核。现有任务取消与应用启停测试继续负责验证实际行为。
 

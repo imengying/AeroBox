@@ -17,13 +17,13 @@ use alloc::{vec, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ClientHelloLayout {
-    /// The initial Chrome 133 ClientHello structure pinned by AeroBox.
+    /// The initial Chrome 155 ClientHello structure pinned by AeroBox.
     /// Requires all listed cryptographic capabilities, TLS 1.2/1.3, Brotli,
     /// ALPS 17613 for h2 and independent hybrid/X25519 initial shares.
     /// ECH keeps this outer layout and uses a TLS 1.3 inner hello. This does
     /// not prescribe the browser's private inner-hello encoding. REALITY
     /// authenticates with the independent X25519 share. QUIC is rejected.
-    Chrome133,
+    Chrome155,
 }
 
 pub(super) const CIPHERS: &[u16] = &[
@@ -31,15 +31,15 @@ pub(super) const CIPHERS: &[u16] = &[
     0x009d, 0x002f, 0x0035,
 ];
 const SIGNATURES: &[u16] = &[
-    0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
+    0x0904, 0x0905, 0x0906, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
 ];
 const GROUPS: &[u16] = &[4588, 29, 23, 24];
 const EXTENSIONS: &[u16] = &[
-    0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43, 27, 17613, 65037,
+    0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43, 27, 17613, 0xca34, 65037,
 ];
 
 fn invalid() -> Error {
-    Error::General("Chrome133 ClientHello layout conflicts with configured TLS capabilities".into())
+    Error::General("Chrome155 ClientHello layout conflicts with configured TLS capabilities".into())
 }
 impl ClientHelloLayout {
     pub(super) fn permits_group(self, group: NamedGroup) -> bool {
@@ -53,7 +53,7 @@ impl ClientHelloLayout {
 
 #[derive(Clone, Debug)]
 pub(crate) struct WireEncoding {
-    pub(crate) grease: [u16; 5],
+    pub(crate) grease: [u16; 6],
     pub(crate) extensions: Vec<ExtensionType>,
 }
 
@@ -66,7 +66,7 @@ impl LayoutState {
         config: &ClientConfig,
         cx: &ClientContext<'_>,
     ) -> Result<Option<Self>, Error> {
-        let Some(ClientHelloLayout::Chrome133) = config.client_hello_layout else {
+        let Some(ClientHelloLayout::Chrome155) = config.client_hello_layout else {
             return Ok(None);
         };
         let signatures = config
@@ -110,9 +110,9 @@ impl LayoutState {
             return Err(invalid());
         }
         let rng = config.provider.secure_random;
-        let mut random = [0; 7];
+        let mut random = [0; 8];
         rng.fill(&mut random)?;
-        let mut grease = [0; 5];
+        let mut grease = [0; 6];
         for (value, byte) in grease.iter_mut().zip(&random) {
             let byte = u16::from((byte & 0xf0) | 0x0a);
             *value = byte | (byte << 8);
@@ -137,14 +137,14 @@ impl LayoutState {
                 .find_kx_group(NamedGroup::X25519, ProtocolVersion::TLSv1_3)
                 .ok_or_else(invalid)?;
             let encapsulated = group.start()?.pub_key().to_vec();
-            let mut payload = vec![0; 144 + usize::from(random[5] & 3) * 32];
+            let mut payload = vec![0; 144 + usize::from(random[6] & 3) * 32];
             rng.fill(&mut payload)?;
             Some(EncryptedClientHello::Outer(EncryptedClientHelloOuter {
                 cipher_suite: HpkeSymmetricCipherSuite {
                     kdf_id: HpkeKdf::from(1),
                     aead_id: HpkeAead::from(1),
                 },
-                config_id: random[6],
+                config_id: random[7],
                 enc: PayloadU16::new(encapsulated),
                 payload: PayloadU16::new(payload),
             }))
@@ -179,9 +179,12 @@ impl LayoutState {
                 .collect(),
         );
         hello.signature_schemes = Some(
-            SIGNATURES
-                .iter()
-                .map(|v| SignatureScheme::from(*v))
+            core::iter::once(SignatureScheme::from(self.encoding.grease[5]))
+                .chain(
+                    SIGNATURES
+                        .iter()
+                        .map(|v| SignatureScheme::from(*v)),
+                )
                 .collect(),
         );
         hello.renegotiation_info = Some(PayloadU8::new(vec![]));
@@ -240,3 +243,20 @@ fn choose(rng: &dyn SecureRandom, upper: usize) -> Result<usize, Error> {
         }
     }
 }
+
+// Chrome 155.0.8059.40 root-store IDs, pinned by uTLS a13c59ffe98b.
+// An offer for certificate selection; certificate verification still uses configured roots.
+pub(crate) const TRUST_ANCHORS: &[u8] = &[
+    0x0, 0xb8, 0x5, 0x82, 0xdf, 0x13, 0x2, 0x1, 0x5, 0x82, 0xdf, 0x13, 0x2, 0x6, 0x5, 0x82, 0xdf,
+    0x13, 0x2, 0xd, 0x5, 0x82, 0xdf, 0x13, 0x2, 0xe, 0x5, 0x82, 0xdf, 0x13, 0x2, 0xf, 0x5, 0x82,
+    0xdf, 0x13, 0x2, 0x12, 0x5, 0x82, 0xdf, 0x13, 0x2, 0x13, 0x5, 0x82, 0xdf, 0x13, 0x2, 0x14, 0x8,
+    0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x1, 0x7, 0x8, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x1,
+    0x8, 0x8, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x1, 0x9, 0x8, 0x83, 0x9a, 0x64, 0x8c, 0x9b,
+    0x2d, 0x1, 0xa, 0x8, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x1, 0xb, 0x8, 0x83, 0x9a, 0x64, 0x8c,
+    0x9b, 0x2d, 0x1, 0xc, 0x8, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x1, 0xd, 0x8, 0x83, 0x9a, 0x64,
+    0x8c, 0x9b, 0x2d, 0x1, 0x12, 0x8, 0x83, 0x9a, 0x64, 0x8c, 0x9b, 0x2d, 0x1, 0x13, 0x4, 0xd6,
+    0x79, 0x9, 0x1, 0x4, 0xd6, 0x79, 0x9, 0x4, 0x4, 0xd6, 0x79, 0x9, 0x5, 0x4, 0xd6, 0x79, 0x9,
+    0x6, 0x4, 0xd6, 0x79, 0x9, 0x7, 0x4, 0xd6, 0x79, 0x9, 0x8, 0x4, 0xd6, 0x79, 0x9, 0xa, 0x4,
+    0xd6, 0x79, 0x9, 0xb, 0x4, 0xd6, 0x79, 0x9, 0xc, 0x4, 0xd6, 0x79, 0x9, 0xd, 0x4, 0xd6, 0x79,
+    0x9, 0xf,
+];

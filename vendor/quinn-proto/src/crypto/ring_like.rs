@@ -1,5 +1,5 @@
 #[cfg(feature = "rustcrypto")]
-use aerobox_primitives::{aead, error, hkdf, hmac};
+use aerobox_crypto::primitives::{aead, error, hkdf, hmac};
 #[cfg(all(
     feature = "aws-lc-rs",
     not(feature = "ring"),

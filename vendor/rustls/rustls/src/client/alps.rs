@@ -10,7 +10,7 @@ use crate::msgs::handshake::{ClientExtensions, ProtocolName, ServerExtensions};
 pub enum ApplicationSettingsCodepoint {
     /// The original browser extension, 17513.
     Legacy,
-    /// The Chrome 133 extension, 17613.
+    /// The Chrome 155 extension, 17613.
     Chrome,
 }
 

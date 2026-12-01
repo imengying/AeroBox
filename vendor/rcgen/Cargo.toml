@@ -51,7 +51,7 @@ allowed_external_types = [
 ]
 
 [features]
-rustcrypto = ["crypto", "dep:aerobox-primitives", "dep:p256", "dep:p384", "dep:ed25519-dalek", "dep:rand_core", "dep:rsa", "dep:sha2"]
+rustcrypto = ["crypto", "dep:aerobox-crypto", "dep:p256", "dep:p384", "dep:ed25519-dalek", "dep:rand_core", "dep:rsa", "dep:sha2"]
 aws_lc_rs = [
     "crypto",
     "dep:aws-lc-rs",
@@ -153,8 +153,8 @@ level = "warn"
 priority = 0
 check-cfg = ["cfg(rcgen_docsrs)"]
 
-[dependencies.aerobox-primitives]
-path = "../support/aerobox-primitives"
+[dependencies.aerobox-crypto]
+path = "../../crates/crypto"
 optional = true
 [dependencies.p256]
 version = "0.13.2"

@@ -80,7 +80,9 @@ pub fn check(path: &Path) -> Result<()> {
     }
     ensure!(expected.is_empty(), "Missing archive files: {expected:?}");
     let manifest: toml::Value = toml::from_str(&fs::read_to_string(root().join("Cargo.toml"))?)?;
-    let version = manifest["package"]["version"].as_str().unwrap();
+    let version = manifest["workspace"]["package"]["version"]
+        .as_str()
+        .unwrap();
     let package = directory.path().join(NAME);
     let binary = package.join("AeroBox");
     ensure!(

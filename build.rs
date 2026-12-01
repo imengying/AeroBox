@@ -1,6 +1,23 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    println!(
+        "cargo:rustc-env=AEROBOX_VERSION={}",
+        env::var("CARGO_PKG_VERSION").unwrap()
+    );
+    println!(
+        "cargo:rustc-env=AEROBOX_TARGET={}",
+        env::var("TARGET").unwrap()
+    );
+    let compiler = Command::new(env::var_os("RUSTC").unwrap())
+        .arg("--version")
+        .output()
+        .expect("Rust compiler version");
+    assert!(compiler.status.success());
+    println!(
+        "cargo:rustc-env=AEROBOX_COMPILER={}",
+        String::from_utf8(compiler.stdout).unwrap().trim()
+    );
     println!("cargo:rerun-if-changed=resources/resources.gresource.xml");
     println!("cargo:rerun-if-changed=resources/icons");
     println!("cargo:rerun-if-changed=resources/styles");

@@ -59,7 +59,7 @@ name = "hickory_net"
 path = "src/lib.rs"
 
 [dependencies]
-aerobox-crypto = { path = "../../../support/aerobox-crypto", optional = true }
+aerobox-crypto = { path = "../../../../crates/crypto", optional = true }
 async-trait.workspace = true
 aws-lc-rs = { workspace = true, optional = true }
 bitflags = { workspace = true, optional = true }

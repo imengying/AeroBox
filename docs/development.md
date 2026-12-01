@@ -19,12 +19,12 @@ cargo clean
 
 应用的本机代理入口固定为 `127.0.0.1:2080`，设置中不保存监听端口或局域网开关。普通集成测试通过独立服务实例使用临时目录、回环地址和临时端口，验证实际流量、节点与模式切换、回滚、下载、测速和启停，不依赖外部内核，不启动特权 TUN。慢规则下载测试同时持续查询状态，验证在线更新不会被首页轮询打断；传输测试检查分享链接缺省路径、Host 和免认证 SOCKS 的实际请求。
 
-`cargo xtask test` 和 GitHub Actions 还运行 `scripts/test-protocols.sh --unit`，覆盖内置传输、DNS、TLS 与密码组件的回归测试。这个模式无需 Go、独立协议服务端或内核 kTLS 支持。组件测试以主项目的 `Cargo.lock` 为基础解析测试依赖，结束时清理临时锁文件。
+应用与 `src/net/` 共用根 Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承根目录 `[workspace.package]`，构建与测试共用根 `Cargo.lock`。`cargo xtask test` 和 GitHub Actions 执行工作区格式、Clippy 和全部默认测试；`cargo test --workspace --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
 
-`cargo xtask network` 检查网络任务的归属，并验证 Vision 分帧状态机和基准工具。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。
+`cargo xtask network` 检查网络任务的归属，并验证 Vision 分帧状态机和基准工具。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。`tools/xtask/fuzz` 保持 cargo-fuzz 所需的独立测试工作区和锁文件，引用根工作区的 xtask 状态机库；它不属于应用构建或发布产物。
 
 
-`Protocol interoperability` 是独立工作流，在 main 推送、pull request、每周及手动触发时运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.4、Xray 26.10.31，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行 `--unit` 测试。标签发布执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的两条工作流。kTLS 和特权 TUN 环境测试仍单独运行。
+`Protocol interoperability` 是独立工作流，在 main 推送、pull request、每周及手动触发时运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.6、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。标签发布执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的两条工作流。kTLS 和特权 TUN 环境测试仍单独运行。
 
 额外测试按需显式运行，测试服务端不属于应用运行依赖：
 
@@ -36,7 +36,7 @@ cargo test --test tun managed_tun_routes_traffic_and_restores_network_in_namespa
 # 与独立 sing-box / Xray 服务端验证协议及 WS/gRPC/HTTP/XHTTP/Vision/REALITY 互通
 AEROBOX_TEST_PEER=/path/to/sing-box AEROBOX_TEST_XRAY=/path/to/xray cargo test --test interop -- --ignored
 # Naive HTTP/2、HTTP/3 的独立 Go 回显服务端
-(cd vendor/shoes/tests/fixtures/naive-peer && go build -o /tmp/aerobox-naive-peer .)
+(cd tests/network/fixtures/naive-peer && go build -o /tmp/aerobox-naive-peer .)
 AEROBOX_NAIVE_PEER=/tmp/aerobox-naive-peer cargo test --test naive_interop -- --ignored
 # VMess、SS 插件、TUIC 0-RTT/UoT、Naive、ECH 与 TLS 分片：独立 Go 服务互通
 scripts/test-protocols.sh
@@ -52,6 +52,8 @@ scripts/test-protocols.sh --ktls
 
 设置 `AEROBOX_TEST_PEER` 运行协议脚本时，还验证应用的 DNS 查询经独立 sing-box REALITY 服务端到达本地 DoH 服务，覆盖 Chrome / Firefox 和有无 Vision；递归查询必须成功，原始非递归查询仍保留原标志。这些测试不访问公共 DNS 或真实订阅。
 
+应用传输互通矩阵需要同时提供 sing-box 和 Xray。Trojan / HTTPUpgrade 使用 Xray 验证：sing-box 1.14.6 的 Trojan 服务端把一次短读取判为认证失败，HTTP 升级的缓冲读取会触发该问题；测试仍完整检查 HTTP / SOCKS、上传、UDP 和节点 UDP 策略。
+
 TUN 测试需要 `timeout`、`unshare`、`ip`、`nft` 和 `/dev/net/tun`，使用独立 SOCKS 测试服务端，覆盖 IPv4/IPv6 数据报、UDP/TCP DNS 接管、切换网关、断网恢复与停止，以及强制结束进程后的恢复；所有路由更改均限制在测试命名空间内。
 
 kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / ChaCha20-Poly1305 内核算法。模块化内核可先执行 `sudo modprobe tls`；Ubuntu 托管 runner 可能未提供该模块，因此普通 CI 不运行这三项环境测试。`--ktls` 下的错误仍会使测试失败，不会静默跳过。
@@ -60,7 +62,7 @@ kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / Cha
 
 界面检查包含全屏与恢复窗口、缩放临界宽度、大字号侧栏和悬浮按钮避让。默认使用 1400×1000 逻辑桌面，`AEROBOX_TEST_WIDTH=1920` 可检查更宽的桌面；桌面缩放与应用的宽屏布局分别验证，普通窗口保持用户设置的字号。
 
-`src/runtime.rs` 组装原生运行配置，`engine.rs` 管理连接生命周期和事务回滚，`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 为 GTK 界面。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64，推送 `v*` 标签后发布安装包。
+`src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过合并通知唤醒 GTK；会话退出主动触发清理，旧会话的通知不能停止新会话。界面仍按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 为 GTK 界面。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64，推送 `v*` 标签后发布安装包。
 
 ## 文件布局
 
@@ -69,18 +71,30 @@ kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / Cha
 - `resources/icons/`、`resources/styles/`：图标与 Material 3 样式。桌面入口由 `platform.rs` 按实际安装路径生成。
 - `resources/rules/`：初始规则数据及来源说明。
 - `build.rs`：构建时将资源清单编译到 Cargo 输出目录，不在源码中保存生成的资源包。需要 `glib-compile-resources`（GLib 开发工具）。
-- `tests/`：应用的集成测试与测试服务端。
+- `tests/`：应用的集成测试；`network/` 保存协议回归、测试服务端、配置样例和测试辅助库。
+- `src/net/`：与应用一起编译的网络实现。来源、版权和依赖说明见 `docs/network-origin/`。
 - `tools/xtask/`：统一的 Rust 开发工具：打包、桌面检查、网络基准、任务检查与 Vision 模糊测试。
 - `examples/network-bench.rs`：基准测试使用的隔离应用进程，由 `cargo xtask bench` 驱动。
-- `vendor/`：第三方源码及对应许可，`support/` 保存共享密码组件；不保留上游 Docker 环境、交叉编译配置、独立发布和网站构建工具。
+- `crates/crypto/`：应用和第三方传输依赖共用的密码原语、TLS 提供者与 HPKE；不单独发布。
+- `vendor/`：第三方源码及对应许可；不保留上游 Docker 环境、交叉编译配置、独立发布和网站构建工具。
 - `scripts/`：安装、卸载和隔离 Wayland / 协议验证。
 - `docs/`：开发说明、协议支持、网络验证和第三方来源。
 - `target/`：编译产物、安装包和截图，不提交到 Git。
 
 AeroBox 作为一个应用构建、测试和发布；连接管理和界面共用同一份状态，没有独立内核的安装或升级流程。
 
+项目按全新应用维护当前的数据结构和内部接口，不提供历史版本的数据迁移、旧内核 API 或运行文件名回退。会话只接收 Rust 配置对象，网络变化由应用内部监听；订阅导入和诊断导出负责格式转换。规则缓存使用 `.aerobox-update.lock` / `.aerobox-update.tmp`，TUN 归属标记使用 `aerobox:`，开发测试环境变量使用 `AEROBOX_` 前缀。
+
 安装包使用明确的文件清单，只包含正式程序、安装与卸载脚本和图标。许可、使用与开发文档保留在仓库，源码、测试、截图、基准工具及已嵌入程序的规则数据不重复打包。`cargo xtask package` 在 CI 中检查归档内容，并在临时目录验证安装与卸载。
 
 界面参考 [Material 3 色彩角色](https://m3.material.io/styles/color/roles)，使用 GTK 原生控件及桌面字体渲染；配色、卡片、选中状态和间距统一在 `resources/styles/` 管理。
 
-Chrome133 的参考互通测试还覆盖 ALPS、Brotli、独立密钥共享、客户端证书认证、REALITY 认证失败和 TLS 1.2 重协商。`scripts/test-protocols.sh` 构建测试用 Go 服务端并运行生产连接路径。密码组件的完整独立测试可用 `cargo test --manifest-path vendor/support/aerobox-crypto/Cargo.toml` 运行；`tests/fixtures` 中的 CBC peer，以及上述脚本生成的 `AEROBOX_TLS_PROFILE_PEER` / `AEROBOX_TLS12_RENEGOTIATION_PEER`，用于显式运行对应 ignored 互通测试。TLS 重协商参考服务端的补丁只用于测试，由上游源码哈希和补丁后哈希校验。
+Chrome155 的参考互通测试还覆盖 ALPS、Brotli、独立密钥共享、客户端证书认证、REALITY 认证失败和 TLS 1.2 重协商。`scripts/test-protocols.sh` 构建测试用 Go 服务端并运行生产连接路径。密码组件的完整独立测试可用 `cargo test --locked -p aerobox-crypto` 运行；`crates/crypto/tests/fixtures` 中的 CBC peer，以及上述脚本生成的 `AEROBOX_TLS_PROFILE_PEER` / `AEROBOX_TLS12_RENEGOTIATION_PEER`，用于显式运行对应 ignored 互通测试。TLS 重协商参考服务端的补丁只用于测试，由上游源码哈希和补丁后哈希校验。
+
+协议进程契约测试仍可显式运行：
+
+```sh
+cargo test --locked --features network-fixtures --test network_process_contract
+```
+
+该选项构建 `aerobox-network-fixture` 测试驱动，用于验证重载、取消和信号处理；正式构建不启用它，也不安装或启动它。默认 `cargo run` 仍启动 AeroBox。网络实现没有独立发布流程。

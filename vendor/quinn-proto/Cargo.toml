@@ -59,7 +59,7 @@ log = ["tracing/log"]
 platform-verifier = ["dep:rustls-platform-verifier"]
 qlog = ["dep:qlog"]
 ring = ["dep:ring"]
-rustcrypto = ["dep:aerobox-primitives"]
+rustcrypto = ["dep:aerobox-crypto"]
 rustls-rustcrypto = ["dep:rustls", "dep:aerobox-crypto", "rustcrypto"]
 rustls = ["rustls-ring"]
 rustls-aws-lc-rs = [
@@ -88,11 +88,7 @@ features = ["derive"]
 optional = true
 
 [dependencies.aerobox-crypto]
-path = "../support/aerobox-crypto"
-optional = true
-
-[dependencies.aerobox-primitives]
-path = "../support/aerobox-primitives"
+path = "../../crates/crypto"
 optional = true
 
 [dependencies.aws-lc-rs]

@@ -15,7 +15,7 @@ fn clash_sample() -> Value {
     json!({"mixed-port":7890,"mode":"rule","dns":{"enable":true},"proxies":[
         {"name":"reality-default","type":"vless","server":"offline.invalid","port":443,
          "uuid":UUID,"encryption":"none","flow":"xtls-rprx-vision","network":"tcp",
-         "alterId":0,"cipher":"auto","udp":true,"tls":true,"client-fingerprint":"safari","servername":"offline.invalid",
+         "alterId":0,"cipher":"auto","udp":true,"tls":true,"client-fingerprint":"firefox","servername":"offline.invalid",
          "reality-opts":{"public-key":REALITY_KEY}},
         {"name":"websocket-firefox","type":"vless","server":"offline.invalid","port":443,
          "uuid":UUID,"network":"ws","udp":true,"tls":true,"client-fingerprint":"firefox",
@@ -64,14 +64,7 @@ fn clash_browser_profiles_only_apply_when_tls_is_enabled() {
             }
         }
         plain["tls"] = true.into();
-        for fingerprint in [
-            None,
-            Some(""),
-            Some("chrome"),
-            Some("firefox"),
-            Some("safari"),
-            Some("random"),
-        ] {
+        for fingerprint in [None, Some(""), Some("chrome"), Some("firefox")] {
             if let Some(fingerprint) = fingerprint {
                 plain["client-fingerprint"] = fingerprint.into();
             } else {
@@ -244,7 +237,7 @@ fn import_reports_are_persisted_and_replaced_after_successful_refresh() {
 
 #[test]
 fn share_links_keep_browser_profiles_and_anytls_udp_policy() {
-    for fingerprint in ["", "firefox", "chrome", "safari"] {
+    for fingerprint in ["", "firefox", "chrome"] {
         let link = format!(
             "vless://{UUID}@offline.invalid:443?security=tls&fp={fingerprint}&type=ws&path=%2Ffixture#vless"
         );
@@ -309,13 +302,7 @@ fn transport_alpn_defaults_override_browser_defaults_and_keep_explicit_values() 
         (json!({"type":"grpc","service_name":"test"}), json!(["h2"])),
         (json!({"type":"http","path":"/"}), json!(["h2"])),
     ] {
-        for fingerprint in [
-            None,
-            Some(""),
-            Some("chrome"),
-            Some("firefox"),
-            Some("safari"),
-        ] {
+        for fingerprint in [None, Some(""), Some("chrome"), Some("firefox")] {
             for alpn in [None, Some(json!([])), Some(json!(["custom-protocol"]))] {
                 let mut node = json!({
                     "type":"vless","tag":"alpn","server":"offline.invalid","server_port":443,
@@ -442,5 +429,14 @@ fn all_supported_protocols_remain_visible_after_reopening() {
                 .iter()
                 .any(|entry| entry.protocol == node["type"].as_str().unwrap())
         );
+    }
+}
+
+#[test]
+fn unknown_active_browser_profiles_are_never_silently_replaced() {
+    for fingerprint in ["safari", "random", "chrome133", "unsupported"] {
+        let link = format!("vless://{UUID}@offline.invalid:443?security=tls&fp={fingerprint}");
+        let error = format!("{:#}", subscription::parse(&link).unwrap_err());
+        assert!(error.contains("fingerprint"), "{error}");
     }
 }
