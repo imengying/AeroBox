@@ -51,10 +51,27 @@ pub fn build() -> Result<()> {
             ("GOMAXPROCS", "1"),
             ("GOMEMLIMIT", "256MiB"),
             ("GOTOOLCHAIN", "local"),
-            ("GOPROXY", "off"),
+            ("GOWORK", "off"),
         ]);
         command
     };
+    // A clean runner must not depend on other peers having populated Go's cache.
+    // Prepare the pinned graph before switching the patched build offline.
+    let directory = tempfile::tempdir()?;
+    let modfile = directory.path().join("go.mod");
+    let sumfile = modfile.with_extension("sum");
+    fs::copy(here.join("go.mod"), &modfile)?;
+    fs::copy(here.join("go.sum"), &sumfile)?;
+    println!("Preparing pinned dependencies for the TLS 1.2 reference server");
+    process::run(
+        go().args(["mod", "download"])
+            .arg(format!("-modfile={}", modfile.display())),
+    )?;
+    ensure!(
+        fs::read(&modfile)? == fs::read(here.join("go.mod"))?
+            && fs::read(&sumfile)? == fs::read(here.join("go.sum"))?,
+        "TLS reference dependencies changed; update the fixture's go.mod and go.sum explicitly"
+    );
     let cache = process::output(go().args(["env", "GOMODCACHE"]))?;
     let source = Path::new(cache.trim()).join(format!("{}@{}", meta.module, meta.version));
     for (name, hashes) in &meta.files {
@@ -65,7 +82,6 @@ pub fn build() -> Result<()> {
             );
         }
     }
-    let directory = tempfile::tempdir()?;
     let staged = directory.path().join("source");
     copy(&source, &staged)?;
     process::run(
@@ -80,18 +96,17 @@ pub fn build() -> Result<()> {
             "Patched reference differs: {name}"
         );
     }
-    let modfile = directory.path().join("go.mod");
-    fs::copy(here.join("go.mod"), &modfile)?;
-    fs::copy(here.join("go.sum"), modfile.with_extension("sum"))?;
     process::run(
-        go().args(["mod", "edit"])
+        go().env("GOPROXY", "off")
+            .args(["mod", "edit"])
             .arg(format!("-modfile={}", modfile.display()))
             .arg(format!("-replace={}={}", meta.module, staged.display())),
     )?;
     let output = target().join("protocol-peers/tls12-renegotiation-peer");
     fs::create_dir_all(output.parent().unwrap())?;
     process::run(
-        go().arg("build")
+        go().env("GOPROXY", "off")
+            .arg("build")
             .arg(format!("-modfile={}", modfile.display()))
             .args(["-mod=readonly", "-p=1", "-trimpath", "-o"])
             .arg(&output)

@@ -18,8 +18,15 @@ AEROBOX_TLS12_RENEGOTIATION_PEER="$PWD/target/protocol-peers/tls12-renegotiation
   cargo test --locked -p aerobox-crypto --test tls12_renegotiation -- --include-ignored --test-threads=1
 ```
 
-The builder patches and verifies a fresh temporary source copy, removed after
-compilation. Only the executable is written to the Cargo target directory.
+The builder first downloads the exact `go.mod` / `go.sum` dependency graph,
+using the configured Go proxy. It works with an empty module cache and does not
+depend on other reference peers having been built. With a populated cache,
+`GOPROXY=off cargo xtask tls12-peer` also works.
+
+It then patches and verifies a fresh temporary source copy and builds with
+`GOPROXY=off` and `-mod=readonly`. Source hashes and the fixture's locked
+dependency files must remain unchanged. Temporary sources are removed after
+compilation; only the executable is written to the Cargo target directory.
 Rust tests cover key changes, client authentication, invalid handshake rejection,
 ALPN continuity, EMS downgrade, repeated requests, opt-in policy, old-epoch
 application records, cached Chrome ClientHello bytes, and ticket resumption
