@@ -214,9 +214,17 @@ pub struct ProbeQuery {
     url: url::Url,
     pub(crate) timeout: Duration,
     expected: Vec<(u16, u16)>,
+    unified_delay: bool,
 }
 
 impl ProbeQuery {
+    /// Desktop latency tests measure a second HEAD on the established tunnel,
+    /// excluding proxy and destination TLS setup when keep-alive is supported.
+    pub(crate) fn with_unified_delay(mut self) -> Self {
+        self.unified_delay = true;
+        self
+    }
+
     pub(crate) fn validate_automatic_target(&self) -> io::Result<()> {
         let denied = match self.url.host() {
             Some(url::Host::Ipv4(ip)) => forbidden(ip.into()),
@@ -274,6 +282,7 @@ impl ProbeQuery {
             url,
             timeout: Duration::from_millis(timeout),
             expected,
+            unified_delay: false,
         })
     }
 }
@@ -324,7 +333,8 @@ pub async fn probe_outbound(
             ("timeout".into(), timeout_ms.to_string()),
         ]),
         false,
-    )?;
+    )?
+    .with_unified_delay();
     let network = crate::network_tasks::NetworkLifetime::default();
     let result = network
         .scope(tokio::time::timeout(query.timeout, async {
@@ -691,6 +701,7 @@ async fn run_automatic_round(
         url: url::Url::parse(&group.config.url).expect("validated url-test URL"),
         timeout: Duration::from_millis(group.config.timeout),
         expected: Vec::new(),
+        unified_delay: false,
     };
     let mut probes = futures::stream::iter(members)
         .map(|index| {
@@ -808,30 +819,63 @@ async fn request_with_transports(
             .map_err(io::Error::other)?;
     let path = &query.url[url::Position::BeforePath..url::Position::AfterQuery];
     let authority = &query.url[url::Position::BeforeHost..url::Position::AfterPort];
-    let request = hyper::Request::builder()
-        .method("HEAD")
-        .uri(if path.is_empty() { "/" } else { path })
-        .header("Host", authority)
-        .header("Connection", "close")
-        .body(Empty::<Bytes>::new())
-        .map_err(io::Error::other)?;
-    // Poll the transport inline so cancellation drops it before releasing admission.
-    let response = sender.send_request(request);
-    tokio::pin!(response);
-    let response = tokio::select! {
+    let request = |close| {
+        let mut request = hyper::Request::builder()
+            .method("HEAD")
+            .uri(if path.is_empty() { "/" } else { path })
+            .header("Host", authority);
+        if close {
+            request = request.header("Connection", "close");
+        }
+        request
+            .body(Empty::<Bytes>::new())
+            .map_err(io::Error::other)
+    };
+    let exchange = async {
+        let response = sender
+            .send_request(request(!query.unified_delay)?)
+            .await
+            .map_err(io::Error::other)?;
+        let first = (started.elapsed(), response.status().as_u16());
+        let closes = response
+            .headers()
+            .get_all(hyper::header::CONNECTION)
+            .iter()
+            .any(|value| {
+                value.to_str().is_ok_and(|value| {
+                    value
+                        .split(',')
+                        .any(|token| token.trim().eq_ignore_ascii_case("close"))
+                })
+            });
+        let reusable =
+            query.unified_delay && !closes && response.version() == hyper::Version::HTTP_11;
+        drop(response);
+        if reusable && sender.ready().await.is_ok() {
+            let round_trip = Instant::now();
+            if let Ok(response) = sender.send_request(request(true)?).await {
+                return Ok::<_, io::Error>((round_trip.elapsed(), response.status().as_u16()));
+            }
+        }
+        // A server may close after its first valid HEAD. Preserve that actual
+        // cold measurement rather than redialing or inventing a lower value.
+        Ok(first)
+    };
+    // Drive both requests inline: cancellation drops the same connection and
+    // the enclosing probe deadline still bounds setup plus both exchanges.
+    tokio::pin!(exchange);
+    let (elapsed, status) = tokio::select! {
         biased;
-        response = &mut response => response,
-        _ = connection => response.await,
-    }
-    .map_err(io::Error::other)?;
-    let status = response.status().as_u16();
+        result = &mut exchange => result,
+        _ = connection => exchange.await,
+    }?;
     let satisfied = query.expected.is_empty()
         || query
             .expected
             .iter()
             .any(|(start, end)| (*start..=*end).contains(&status));
     Ok((
-        started.elapsed().as_millis().clamp(1, u16::MAX as u128) as u16,
+        elapsed.as_millis().clamp(1, u16::MAX as u128) as u16,
         satisfied,
     ))
 }

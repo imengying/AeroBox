@@ -2207,13 +2207,14 @@ async fn trusted_https_probe_sends_head_and_checks_status_without_following_redi
             .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
         let cases = [
-            (204, "*", true),
-            (204, "200", false),
-            (204, "200-299", true),
-            (302, "300-399", true),
+            (204, "*", true, false),
+            (204, "*", true, true),
+            (204, "200", false, true),
+            (204, "200-299", true, true),
+            (302, "300-399", true, true),
         ];
         let server = async {
-            for (status, _, _) in cases {
+            for (status, _, _, unified) in cases {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut header = Vec::new();
                 while !header.ends_with(b"\r\n\r\n") {
@@ -2227,37 +2228,46 @@ async fn trusted_https_probe_sends_head_and_checks_status_without_following_redi
                     .unwrap();
                 let mut stream = acceptor.accept(stream).await.unwrap();
                 assert_eq!(stream.get_ref().1.server_name(), Some("probe.invalid"));
-                header.clear();
-                while !header.ends_with(b"\r\n\r\n") {
-                    header.push(stream.read_u8().await.unwrap());
-                    assert!(header.len() < 4096);
-                }
-                let mut headers = [httparse::EMPTY_HEADER; 16];
-                let mut request = httparse::Request::new(&mut headers);
-                assert!(request.parse(&header).unwrap().is_complete());
-                assert_eq!(request.method, Some("HEAD"));
-                assert_eq!(request.path, Some("/generate_204?x=1"));
-                assert_eq!(request.version, Some(1));
-                for (name, value) in [
-                    ("host", b"probe.invalid:8443".as_slice()),
-                    ("connection", b"close".as_slice()),
-                ] {
+                for attempt in 0..if unified { 2 } else { 1 } {
+                    header.clear();
+                    while !header.ends_with(b"\r\n\r\n") {
+                        header.push(stream.read_u8().await.unwrap());
+                        assert!(header.len() < 4096);
+                    }
+                    let mut headers = [httparse::EMPTY_HEADER; 16];
+                    let mut request = httparse::Request::new(&mut headers);
+                    assert!(request.parse(&header).unwrap().is_complete());
+                    assert_eq!(request.method, Some("HEAD"));
+                    assert_eq!(request.path, Some("/generate_204?x=1"));
+                    assert_eq!(request.version, Some(1));
+                    for (name, value) in [("host", b"probe.invalid:8443".as_slice())] {
+                        assert_eq!(
+                            request
+                                .headers
+                                .iter()
+                                .find(|header| header.name.eq_ignore_ascii_case(name))
+                                .unwrap()
+                                .value,
+                            value
+                        );
+                    }
+                    let close = !unified || attempt == 1;
+                    let connection_header = request
+                        .headers
+                        .iter()
+                        .find(|h| h.name.eq_ignore_ascii_case("connection"));
                     assert_eq!(
-                        request
-                            .headers
-                            .iter()
-                            .find(|header| header.name.eq_ignore_ascii_case(name))
-                            .unwrap()
-                            .value,
-                        value
+                        connection_header.map(|h| h.value),
+                        close.then_some(b"close".as_slice())
                     );
+                    let connection = if close { "close" } else { "keep-alive" };
+                    let response = format!(
+                        "HTTP/1.1 {status} Test\r\n\
+                            Location: https://redirect.invalid/\r\n\
+                            Connection: {connection}\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
                 }
-                let response = format!(
-                    "HTTP/1.1 {status} Test\r\n\
-                        Location: https://redirect.invalid/\r\n\
-                        Connection: close\r\nContent-Length: 0\r\n\r\n"
-                );
-                stream.write_all(response.as_bytes()).await.unwrap();
                 stream.shutdown().await.unwrap();
             }
         };
@@ -2274,8 +2284,8 @@ async fn trusted_https_probe_sends_head_and_checks_status_without_following_redi
         );
         let generation = generation(catalog, Arc::new(Answers(Vec::new())));
         let client = async {
-            for (_, expected, satisfied) in cases {
-                let query = ProbeQuery::parse(
+            for (_, expected, satisfied, unified) in cases {
+                let mut query = ProbeQuery::parse(
                     &HashMap::from([
                         (
                             "url".into(),
@@ -2287,6 +2297,7 @@ async fn trusted_https_probe_sends_head_and_checks_status_without_following_redi
                     false,
                 )
                 .unwrap();
+                query.unified_delay = unified;
                 let (delay, actual) =
                     request_with_tls_config(&generation, "http", &query, || tls.clone())
                         .await

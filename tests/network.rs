@@ -126,6 +126,100 @@ fn stopped_node_tests_run_concurrently_without_listeners_tun_or_proxy_changes() 
 }
 
 #[test]
+fn node_latency_reuses_the_tunnel_and_excludes_cold_handshakes() {
+    let _serial = runtime_lock();
+    let app = App::new();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    let proxy = Server::spawn(move |mut stream| {
+        count.fetch_add(1, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(200));
+        support::socks_handshake(&mut stream).unwrap();
+        let first = support::headers(&mut stream).unwrap();
+        assert!(first.starts_with("HEAD /probe HTTP/1.1\r\n"));
+        assert!(!first.to_ascii_lowercase().contains("connection: close"));
+        thread::sleep(Duration::from_millis(200));
+        stream
+            .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+            .unwrap();
+        let second = support::headers(&mut stream).unwrap();
+        assert!(second.starts_with("HEAD /probe HTTP/1.1\r\n"));
+        thread::sleep(Duration::from_millis(30));
+        stream
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let id = app.import("warm probes", vec![socks_node("probe", proxy.address)]);
+    let mut settings = app.service.snapshot().settings;
+    settings.test_url = "http://1.1.1.1/probe".into();
+    app.service.apply_settings(settings).unwrap();
+    for running in [false, true] {
+        if running {
+            app.service.start().unwrap();
+        }
+        let started = std::time::Instant::now();
+        let delay = app.service.test_subscription_node(&id, "probe").unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(430));
+        assert!((25..300).contains(&delay), "unexpected RTT: {delay} ms");
+    }
+    assert_eq!(
+        connections.load(Ordering::Relaxed),
+        2,
+        "probe redialed instead of reusing its tunnel"
+    );
+}
+
+#[test]
+fn node_latency_preserves_the_cold_sample_when_server_closes() {
+    let _serial = runtime_lock();
+    let app = App::new();
+    let proxy = Server::spawn(move |mut stream| {
+        support::socks_handshake(&mut stream).unwrap();
+        support::headers(&mut stream).unwrap();
+        thread::sleep(Duration::from_millis(120));
+        stream
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let id = app.import("closing probe", vec![socks_node("probe", proxy.address)]);
+    let mut settings = app.service.snapshot().settings;
+    settings.test_url = "http://1.1.1.1/probe".into();
+    app.service.apply_settings(settings).unwrap();
+    assert!(app.service.test_subscription_node(&id, "probe").unwrap() >= 120);
+}
+
+#[test]
+fn node_latency_keeps_one_deadline_for_both_requests() {
+    let _serial = runtime_lock();
+    let app = App::new();
+    let proxy = Server::spawn(move |mut stream| {
+        support::socks_handshake(&mut stream).unwrap();
+        support::headers(&mut stream).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+            .unwrap();
+        support::headers(&mut stream).unwrap();
+        // Wait for the probe deadline to close its transport.
+        let mut byte = [0];
+        use std::io::Read;
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let id = app.import("slow probe", vec![socks_node("probe", proxy.address)]);
+    let mut settings = app.service.snapshot().settings;
+    settings.test_url = "http://1.1.1.1/probe".into();
+    settings.test_timeout = 500;
+    app.service.apply_settings(settings).unwrap();
+    let started = std::time::Instant::now();
+    assert!(app.service.test_subscription_node(&id, "probe").is_err());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        app.service.subscription_nodes(&id).unwrap()[0]
+            .delay_ms
+            .is_none()
+    );
+}
+
+#[test]
 fn node_hostnames_use_the_configured_direct_resolver() {
     let _serial = runtime_lock();
     let app = App::new();

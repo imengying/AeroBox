@@ -414,6 +414,14 @@ impl NodesPanel {
     }
 
     fn measure(self: &Rc<Self>, ui: &Rc<Ui>) {
+        self.measure_with(ui, Service::test_subscription_node);
+    }
+
+    fn measure_with(
+        self: &Rc<Self>,
+        ui: &Rc<Ui>,
+        probe: impl Fn(&Service, &str, &str) -> Result<u64> + Send + Sync + 'static,
+    ) {
         if self.testing.get() || self.selecting.get() || !self.pending.borrow().is_empty() {
             return;
         }
@@ -433,39 +441,59 @@ impl NodesPanel {
             .extend(nodes.iter().map(|(_, tag)| tag.clone()));
         self.controls();
         let generation = ui.service.status().generation;
+        let (tx, rx) = mpsc::channel();
+        let rx = Rc::new(rx);
+        let updates = rx.clone();
+        let weak = Rc::downgrade(self);
+        let weak_ui = Rc::downgrade(ui);
+        glib::timeout_add_local(Duration::from_millis(40), move || {
+            let (Some(panel), Some(ui)) = (weak.upgrade(), weak_ui.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            panel.receive_delays(&ui, generation, &updates);
+            if panel.testing.get() {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
         let weak = Rc::downgrade(self);
         ui.button_task(
             &self.test,
             "测速中…",
             move |service| {
+                let queue = std::sync::Mutex::new(nodes.into_iter());
                 std::thread::scope(|scope| {
-                    let tasks: Vec<_> = nodes
-                        .chunks(nodes.len().div_ceil(4))
-                        .map(|chunk| {
-                            scope.spawn(move || {
-                                chunk
-                                    .iter()
-                                    .map(|(id, tag)| {
-                                        (tag.clone(), service.test_subscription_node(id, tag))
-                                    })
-                                    .collect::<Vec<_>>()
+                    // Each free worker takes the next node. Slow nodes cannot
+                    // strand the rest of a fixed chunk behind them.
+                    let tasks: Vec<_> = (0..4)
+                        .map(|_| {
+                            scope.spawn(|| {
+                                loop {
+                                    let Some((id, tag)) = queue.lock().unwrap().next() else {
+                                        break;
+                                    };
+                                    let result = probe(service, &id, &tag);
+                                    if tx.send((tag, result)).is_err() {
+                                        break;
+                                    }
+                                }
                             })
                         })
                         .collect();
-                    let mut results = vec![];
                     for task in tasks {
-                        results.extend(
-                            task.join()
-                                .map_err(|_| anyhow::anyhow!("测速任务意外结束"))?,
-                        );
+                        task.join()
+                            .map_err(|_| anyhow::anyhow!("测速任务意外结束"))?;
                     }
-                    Ok(results)
+                    Ok(())
                 })
             },
             move |ui, result| {
                 let Some(panel) = weak.upgrade() else {
                     return;
                 };
+                // Completion can reach the main loop before the progress timer.
+                panel.receive_delays(ui, generation, &rx);
                 panel.testing.set(false);
                 panel.pending.borrow_mut().clear();
                 panel.controls();
@@ -473,16 +501,30 @@ impl NodesPanel {
                     panel.reload_local(ui);
                     return;
                 }
-                match result {
-                    Ok(results) => {
-                        for (tag, result) in results {
-                            panel.show_delay(&tag, result);
-                        }
-                    }
-                    Err(error) => ui.error("测速失败", error),
+                if let Err(error) = result {
+                    ui.error("测速失败", error);
                 }
             },
         );
+    }
+
+    fn receive_delays(
+        &self,
+        ui: &Ui,
+        generation: Option<u64>,
+        rx: &mpsc::Receiver<(String, Result<u64>)>,
+    ) {
+        let mut changed = false;
+        for (tag, result) in rx.try_iter() {
+            if ui.service.status().generation == generation {
+                self.pending.borrow_mut().remove(&tag);
+                self.show_delay(&tag, result);
+                changed = true;
+            }
+        }
+        if changed {
+            self.controls();
+        }
     }
 }
 
@@ -939,6 +981,66 @@ pub(super) async fn smoke_selection_navigation(ui: &Rc<Ui>) -> Result<()> {
             && ui.subscription_revision.get() == ui.service.subscription_revision(),
         "当前节点页没有就地更新恢复选择"
     );
+    Ok(())
+}
+
+/// Hold one worker while the remaining nodes finish, including a failure.
+#[cfg(feature = "ui-smoke")]
+pub(super) async fn smoke_batch_progress(ui: &Rc<Ui>) -> Result<()> {
+    let panel = ui.node_panel.borrow().clone().context("节点页未打开")?;
+    let tags: Vec<_> = panel
+        .data
+        .borrow()
+        .iter()
+        .map(|n| n.node_tag.clone())
+        .collect();
+    anyhow::ensure!(tags.len() > 4, "逐项测速检查需要超过并发上限的节点");
+    let slow = tags[0].clone();
+    let failed = tags.last().unwrap().clone();
+    let (release, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    panel.measure_with(ui, move |_, _, tag| {
+        if tag == slow {
+            wait.lock().unwrap().recv_timeout(Duration::from_secs(5))?;
+            Ok(37)
+        } else if tag == failed {
+            anyhow::bail!("测速失败测试")
+        } else {
+            Ok(42)
+        }
+    });
+    let started = std::time::Instant::now();
+    while panel.pending.borrow().len() > 1 {
+        anyhow::ensure!(
+            started.elapsed() < Duration::from_secs(3),
+            "快节点被慢节点阻塞，或结果未逐项显示"
+        );
+        glib::timeout_future(Duration::from_millis(16)).await;
+    }
+    anyhow::ensure!(
+        panel.testing.get() && panel.pending.borrow().contains(&tags[0]),
+        "批量测速提前结束"
+    );
+    for card in panel.cards.borrow().iter().skip(1) {
+        anyhow::ensure!(
+            !card.test_spinner.is_spinning()
+                && matches!(card.delay.text().as_str(), "42 ms" | "失败"),
+            "已完成节点仍在等待整批刷新"
+        );
+    }
+    release.send(())?;
+    while ui.jobs.get() > 0 {
+        anyhow::ensure!(
+            started.elapsed() < Duration::from_secs(5),
+            "批量测速未完成清理"
+        );
+        glib::timeout_future(Duration::from_millis(16)).await;
+    }
+    anyhow::ensure!(
+        !panel.testing.get() && panel.test.is_sensitive() && panel.pending.borrow().is_empty(),
+        "批量测速完成后操作未恢复"
+    );
+    panel.reload_local(ui);
     Ok(())
 }
 

@@ -1671,7 +1671,8 @@ impl EmbeddedProcess {
                             ("timeout".into(), timeout_ms.to_string()),
                         ]),
                         false,
-                    )?;
+                    )?
+                    .with_unified_delay();
                     Ok::<_, io::Error>((control.runtime.clone(), generation, query))
                 })();
                 match inputs {

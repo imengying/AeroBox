@@ -363,6 +363,8 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                         "默认窗口尺寸未生效"
                     );
                     home::smoke_controls(&ui).await?;
+                    ui.navigate(Page::Nodes);
+                    nodes::smoke_batch_progress(&ui).await?;
                     ui.navigate(Page::Subscriptions);
                 }
                 1 => {

@@ -12,7 +12,6 @@ pub(super) struct ExitIpKey {
 }
 
 pub(super) struct Dashboard {
-    controls: gtk::Box,
     modes: Vec<(&'static str, gtk::ToggleButton)>,
     switches: Vec<(bool, gtk::Switch)>,
     syncing: Rc<Cell<bool>>,
@@ -320,7 +319,6 @@ impl Ui {
 
         let dashboard = Rc::new(Dashboard {
             modes: mode_buttons,
-            controls,
             switches: switch_controls,
             syncing,
             running: Cell::new(status.running),
@@ -544,6 +542,19 @@ pub(super) async fn smoke_controls(ui: &Rc<Ui>) -> Result<()> {
             .clone();
         let label = button.label();
         button.emit_clicked();
+        anyhow::ensure!(
+            descendants(&ui.body).iter().all(|widget| {
+                widget.downcast_ref::<gtk::Label>().is_none_or(|label| {
+                    !matches!(label.text().as_str(), "出站模式" | "系统代理" | "虚拟网卡")
+                        || label.is_sensitive()
+                })
+            }) && ui
+                .home_action
+                .borrow()
+                .as_ref()
+                .is_some_and(|b| b.is_sensitive()),
+            "切换模式使无关标题或启动按钮变灰"
+        );
         let started = Instant::now();
         while ui.jobs.get() > 0 {
             anyhow::ensure!(started.elapsed() < Duration::from_secs(5), "切换模式未完成");
@@ -722,6 +733,34 @@ pub(super) async fn smoke_ip_cache(ui: &Rc<Ui>) -> Result<()> {
             dashboard.exit_ipv6.text() == "2001:db8:abcd:1234:5678:9abc:def0:1234",
             "IPv6 出口未显示"
         );
+        let directory = ui.smoke_dir.borrow().clone().context("缺少截图目录")?;
+        super::smoke::screenshot(&ui.window, &directory.join("home-ip-before.png")).await?;
+        let height = dashboard.network.height();
+        let reading = network::NetworkInfo {
+            ipv4: Some("192.0.2.10".into()),
+            ipv6: Some(dashboard.exit_ipv6.text().into()),
+        };
+        dashboard.show_detecting();
+        for partial in [false, true] {
+            if partial {
+                dashboard.show_info(&network::NetworkInfo {
+                    ipv4: reading.ipv4.clone(),
+                    ..Default::default()
+                });
+            }
+            let name = if partial {
+                "home-ip-partial.png"
+            } else {
+                "home-ip-busy.png"
+            };
+            super::smoke::screenshot(&ui.window, &directory.join(name)).await?;
+            anyhow::ensure!(
+                dashboard.network.height() == height && dashboard.exit_ipv6.opacity() == 0.0,
+                "出口重新检测或只收到 IPv4 时卡片收缩或显示旧 IPv6"
+            );
+        }
+        dashboard.network.set_sensitive(true);
+        dashboard.show_info(&reading);
     }
     let info = network::NetworkInfo {
         ipv6: Some("2001:db8:abcd:1234:5678:9abc:def0:1234".into()),
@@ -799,8 +838,20 @@ pub(super) async fn smoke_ip_cache(ui: &Rc<Ui>) -> Result<()> {
 }
 
 impl Dashboard {
+    fn refresh_controls(&self, ui: &Ui) {
+        // Disable only the inputs. Making the card container insensitive also
+        // changes all its labels and icons for the duration of every task.
+        let sensitive = ui.jobs.get() == 0;
+        for (_, button) in &self.modes {
+            button.set_sensitive(sensitive);
+        }
+        for (_, switch) in &self.switches {
+            switch.set_sensitive(sensitive);
+        }
+    }
+
     pub(super) fn refresh(self: &Rc<Self>, ui: &Rc<Ui>) {
-        self.controls.set_sensitive(ui.jobs.get() == 0);
+        self.refresh_controls(ui);
         let state = ui.service.snapshot();
         let status = ui.service.status();
         if self.running.replace(status.running) != status.running
@@ -871,20 +922,18 @@ impl Dashboard {
         if ui.jobs.get() == 0 && *self.exit_key.borrow() != ui.detect_key() {
             self.refresh(ui);
         }
-        self.controls.set_sensitive(ui.jobs.get() == 0);
-        if let Some(button) = ui.home_action.borrow().as_ref() {
-            if ui.jobs.get() == 0 {
-                let state = ui.service.snapshot();
-                button.set_sensitive(
-                    status.running
-                        || state.subscriptions.iter().any(|sub| {
-                            sub.id == state.settings.active_subscription
-                                && model::has_selectable_node(&sub.nodes)
-                        }),
-                );
-            } else if !status.running {
-                button.set_sensitive(false);
-            }
+        self.refresh_controls(ui);
+        if let Some(button) = ui.home_action.borrow().as_ref()
+            && ui.jobs.get() == 0
+        {
+            let state = ui.service.snapshot();
+            button.set_sensitive(
+                status.running
+                    || state.subscriptions.iter().any(|sub| {
+                        sub.id == state.settings.active_subscription
+                            && model::has_selectable_node(&sub.nodes)
+                    }),
+            );
         }
         self.uptime.set_text(&duration(status.uptime));
         let memory_due = self
@@ -966,8 +1015,14 @@ impl Dashboard {
             .ipv6
             .as_deref()
             .filter(|_| self.exit_key.borrow().ipv6 && info.ipv4.is_some());
-        self.exit_ipv6.set_text(secondary.unwrap_or(""));
-        self.exit_ipv6.set_visible(secondary.is_some());
+        if secondary.is_some() || self.network.is_sensitive() {
+            self.exit_ipv6.set_text(secondary.unwrap_or(""));
+            self.exit_ipv6.set_visible(secondary.is_some());
+        }
+        // IPv4 can arrive before IPv6. Keep the old row's geometry (but not
+        // its stale address) until this probe completes or supplies IPv6.
+        self.exit_ipv6
+            .set_opacity(if secondary.is_some() { 1.0 } else { 0.0 });
         self.network.set_tooltip_text(Some("点击检测出口 IP"));
         self.network
             .update_property(&[gtk::accessible::Property::Label(&format!(
@@ -979,7 +1034,9 @@ impl Dashboard {
     fn show_detecting(&self) {
         self.network.set_sensitive(false);
         self.exit_ip.set_text("检测中…");
-        self.exit_ipv6.set_visible(false);
+        // Preserve the allocated IPv6 row while refreshing the route. Hiding
+        // it collapses the IP/traffic cards and shifts every row below them.
+        self.exit_ipv6.set_opacity(0.0);
         self.network.set_tooltip_text(None);
         self.network
             .update_property(&[gtk::accessible::Property::Label("正在检测出口 IP")]);
