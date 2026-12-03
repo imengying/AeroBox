@@ -238,11 +238,12 @@ impl RuntimeProvider for ProxyRuntimeProvider {
                 return Ok(DnsUdpSocket::Proxied { socket, writable });
             }
             let bind_interface = chain_group.select_bind_interface()?;
-            let socket = crate::net::socket_util::new_outbound_socket2_udp_socket(
+            let socket = crate::net::socket_util::new_outbound_socket2_udp_socket_async(
                 local_addr.is_ipv6(),
                 bind_interface,
                 Some(local_addr),
-            )?;
+            )
+            .await?;
             tokio::net::UdpSocket::from_std(socket.into()).map(DnsUdpSocket::Direct)
         })
     }

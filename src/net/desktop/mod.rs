@@ -49,6 +49,8 @@ pub(crate) struct NetworkSession {
     test_available: Option<bool>,
     #[cfg(target_os = "linux")]
     session: Option<linux::Session>,
+    #[cfg(target_os = "linux")]
+    monitor: Option<linux::NetworkMonitor>,
     #[cfg(test)]
     test_events: Option<(
         tokio::sync::mpsc::Receiver<Option<bool>>,
@@ -75,6 +77,7 @@ impl NetworkSession {
             if let Some(spec) = linux::Spec::from_configs(configs)? {
                 return Ok(Self {
                     session: Some(linux::Session::prepare(spec).await?),
+                    monitor: None,
                     #[cfg(test)]
                     test_events: None,
                     #[cfg(test)]
@@ -83,12 +86,19 @@ impl NetworkSession {
                     test_available: None,
                 });
             }
+            Ok(Self {
+                monitor: Some(linux::NetworkMonitor::new(0).await?),
+                ..Self::default()
+            })
         }
-        let _ = configs;
-        Ok(Self::default())
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = configs;
+            Ok(Self::default())
+        }
     }
 
-    #[cfg(any(test, feature = "network-fixtures"))]
+    #[cfg(test)]
     pub(crate) fn monitors_underlay(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
@@ -96,7 +106,7 @@ impl NetworkSession {
             if self.test_events.is_some() {
                 return true;
             }
-            self.session.is_some()
+            self.session.is_some() || self.monitor.is_some()
         }
         #[cfg(all(not(target_os = "linux"), test))]
         {
@@ -143,6 +153,10 @@ impl NetworkSession {
         if let Some(session) = &mut self.session {
             return session.changed().await;
         }
+        #[cfg(target_os = "linux")]
+        if let Some(monitor) = &mut self.monitor {
+            return monitor.changed().await;
+        }
         std::future::pending().await
     }
 
@@ -154,6 +168,10 @@ impl NetworkSession {
         #[cfg(target_os = "linux")]
         if let Some(session) = &self.session {
             return session.available();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(monitor) = &self.monitor {
+            return monitor.available();
         }
         true
     }
@@ -182,6 +200,10 @@ impl NetworkSession {
         #[cfg(target_os = "linux")]
         if let Some(session) = &mut self.session {
             return session.reconcile().await;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(monitor) = &mut self.monitor {
+            return monitor.reconcile().await;
         }
         Ok(false)
     }

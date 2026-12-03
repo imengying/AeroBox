@@ -168,6 +168,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
     let row_height = Cell::new(None);
     let normal_size = Cell::new((0, 0));
     let resources_before_reset = Rc::new(RefCell::new(None::<model::State>));
+    let geometry_before_reset = Cell::new(ui.service.window_geometry());
     let parent = path
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -350,7 +351,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                         && ui.typography.density_percent() == 100,
                     "退出全屏后没有恢复窗口尺寸和普通界面密度"
                 );
-                let saved = ui.service.snapshot().settings;
+                let saved = ui.service.window_geometry();
                 anyhow::ensure!(
                     (saved.width, saved.height) == normal_size.get(),
                     "全屏改写了保存的普通窗口尺寸"
@@ -358,7 +359,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
             }
             match current {
                 0 => {
-                    let settings = ui.service.snapshot().settings;
+                    let settings = ui.service.window_geometry();
                     anyhow::ensure!(
                         (settings.width, settings.height) == (1000, 680)
                             && (ui.window.width(), ui.window.height()) == (1000, 680),
@@ -403,7 +404,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                 6 => {
                     nodes::smoke_nodes(&ui, "备用订阅", 2, Some("备用 · 02"), None)?;
                     anyhow::ensure!(
-                        ui.service.snapshot().settings.routing_mode == "global",
+                        ui.service.settings().routing_mode == "global",
                         "选择节点改变了模式"
                     );
                     ui.navigate(Page::Subscriptions);
@@ -447,7 +448,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                     adjustment.set_value(adjustment.upper());
                 }
                 14 => {
-                    let settings = ui.service.snapshot().settings;
+                    let settings = ui.service.window_geometry();
                     anyhow::ensure!(
                         (settings.width, settings.height) == (700, 600)
                             && (ui.window.width(), ui.window.height()) == (700, 600),
@@ -463,7 +464,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                 }
                 15 => {
                     rule_controls(&ui)?;
-                    let settings = ui.service.snapshot().settings;
+                    let settings = ui.service.window_geometry();
                     anyhow::ensure!(
                         (settings.width, settings.height) == (1000, 680)
                             && (ui.window.width(), ui.window.height()) == (1000, 680),
@@ -624,7 +625,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                         ui.settings_panel.borrow().is_some()
                     );
                     anyhow::ensure!(
-                        ui.service.snapshot().settings.font_size == model::FONT_SIZE_MIN,
+                        ui.service.settings().font_size == model::FONT_SIZE_MIN,
                         "保存并离开未持久化"
                     );
                 }
@@ -659,6 +660,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                 40 => settings::smoke_data_action(&ui, 1).await?,
                 41 => {
                     resources_before_reset.replace(Some(ui.service.snapshot()));
+                    geometry_before_reset.set(ui.service.window_geometry());
                     settings::smoke_data_action(&ui, 2).await?;
                 }
                 42 => {
@@ -675,8 +677,7 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                                 == serde_json::to_value(&before.rulesets)?
                             && state.settings.active_subscription
                                 == before.settings.active_subscription
-                            && (state.settings.width, state.settings.height)
-                                == (before.settings.width, before.settings.height),
+                            && ui.service.window_geometry() == geometry_before_reset.get(),
                         "恢复默认改变了订阅、规则、当前选择或窗口尺寸"
                     );
                     anyhow::ensure!(
@@ -954,7 +955,7 @@ async fn smoke_form_dialogs(ui: &Rc<Ui>, path: &Path, size: (i32, i32)) -> Resul
 }
 
 async fn smoke_resize_boundaries(ui: &Rc<Ui>) -> Result<()> {
-    let saved_font_size = ui.service.snapshot().settings.font_size;
+    let saved_font_size = ui.service.settings().font_size;
     let desktop = gio::Settings::new("org.gnome.desktop.interface");
     let original_font = desktop.string("font-name");
     let original_scale = desktop.double("text-scaling-factor");
@@ -1013,7 +1014,7 @@ async fn smoke_resize_boundaries(ui: &Rc<Ui>) -> Result<()> {
         );
     }
     anyhow::ensure!(
-        ui.service.snapshot().settings.font_size == saved_font_size,
+        ui.service.settings().font_size == saved_font_size,
         "预览改写了保存的字号"
     );
     ui.apply_font_size(0);

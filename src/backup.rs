@@ -169,9 +169,6 @@ pub fn merge(
             .context("备份中的当前订阅不存在")?
             .clone();
     }
-    // Window geometry describes this desktop; a backup must not resize it.
-    settings.width = current.settings.width;
-    settings.height = current.settings.height;
     next.settings = settings;
     next.validate()?;
     Ok((next, binary_files))

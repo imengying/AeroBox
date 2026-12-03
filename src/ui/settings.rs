@@ -36,7 +36,7 @@ impl SettingsPanel {
         }
         let after = ui.pending_leave.take();
         let (current, login) = (self.read)();
-        let saved = ui.service.snapshot().settings;
+        let saved = ui.service.settings();
         let previous = self.baseline.borrow().0.clone();
         let next = model::Settings {
             active_subscription: saved.active_subscription,
@@ -67,9 +67,7 @@ impl SettingsPanel {
                         panel.is_dirty.set(false);
                         panel.save.set_visible(false);
                         panel.save.set_sensitive(false);
-                        panel
-                            .baseline
-                            .replace((ui.service.snapshot().settings, login));
+                        panel.baseline.replace((ui.service.settings(), login));
                         ui.notify("设置已保存");
                         if let Some(after) = after {
                             after();
@@ -91,7 +89,7 @@ impl SettingsPanel {
     fn update_dirty(&self) {
         let (current, login) = (self.read)();
         let baseline = self.baseline.borrow();
-        let dirty = !current.same_preferences(&baseline.0) || login != baseline.1;
+        let dirty = current != baseline.0 || login != baseline.1;
         self.is_dirty.set(dirty);
         if !self.saving.get() {
             self.save.set_visible(dirty);
@@ -286,7 +284,7 @@ impl Ui {
 
     pub(super) fn settings(self: &Rc<Self>, _heading: &gtk::Box) {
         self.body.add_css_class("settings-page");
-        let settings = self.service.snapshot().settings;
+        let settings = self.service.settings();
         let save = primary("保存", "object-select-symbolic");
         save.set_widget_name("settings-save");
         save.add_css_class("floating-save");
@@ -448,12 +446,10 @@ impl Ui {
                     if !ui.finish_settings_prompt(dialog) || response != "reset" {
                         return;
                     }
-                    let saved = ui.service.snapshot().settings;
+                    let saved = ui.service.settings();
                     let settings = model::Settings {
                         active_subscription: saved.active_subscription,
                         routing_mode: saved.routing_mode,
-                        width: saved.width,
-                        height: saved.height,
                         ..model::Settings::default()
                     };
                     let Some(panel) = ui.settings_panel.borrow().as_ref().cloned() else {
@@ -473,7 +469,7 @@ impl Ui {
                                 ui.refresh(Page::Settings);
                             }
                             Err(error) => {
-                                let saved = ui.service.snapshot().settings;
+                                let saved = ui.service.settings();
                                 ui.apply_font_size(saved.font_size);
                                 apply_theme(&saved.theme);
                                 ui.error("恢复默认失败", format!("{error:#}"));
@@ -597,7 +593,7 @@ impl Ui {
                                 ui.notify(&format!(
                                     "已恢复 {subscriptions} 个订阅、{rules} 个规则"
                                 ));
-                                let settings = ui.service.snapshot().settings;
+                                let settings = ui.service.settings();
                                 ui.apply_font_size(settings.font_size);
                                 apply_theme(&settings.theme);
                                 ui.refresh(Page::Settings);
@@ -685,7 +681,7 @@ impl Ui {
         });
         let baseline = RefCell::new({
             let mut current = read();
-            current.0 = self.service.snapshot().settings;
+            current.0 = self.service.settings();
             current
         });
         let panel = Rc::new(SettingsPanel {
@@ -841,7 +837,7 @@ pub(super) async fn smoke_data_action(ui: &Rc<Ui>, step: u32) -> Result<()> {
     match step {
         0 => {
             smoke_edit(ui)?;
-            let before = ui.service.snapshot().settings;
+            let before = ui.service.settings();
             ensure!(
                 before.font_size != model::FONT_SIZE_MAX,
                 "测试基线字体不应已是最大值"
@@ -856,7 +852,7 @@ pub(super) async fn smoke_data_action(ui: &Rc<Ui>, step: u32) -> Result<()> {
                 ui.settings_prompt.borrow().is_none(),
                 "保存后仍有未保存提示"
             );
-            let settings = ui.service.snapshot().settings;
+            let settings = ui.service.settings();
             ensure!(
                 settings.font_size == model::FONT_SIZE_MAX
                     && settings.direct_dns == "tcp://223.5.5.5:5353"
@@ -1040,7 +1036,7 @@ pub(super) async fn smoke_tun_settings(ui: &Rc<Ui>) -> Result<()> {
         .filter_map(|w| w.downcast_ref::<gtk::Entry>())
         .find(|entry| entry.placeholder_text().as_deref() == Some("TUN MTU"))
         .context("缺少 MTU")?;
-    let original = ui.service.snapshot().settings;
+    let original = ui.service.settings();
     for value in [
         if original.tun_mtu == 1400 { 1500 } else { 1400 },
         original.tun_mtu,
@@ -1053,7 +1049,7 @@ pub(super) async fn smoke_tun_settings(ui: &Rc<Ui>) -> Result<()> {
             ensure!(start.elapsed() < Duration::from_secs(5), "保存 MTU 超时");
             glib::timeout_future(Duration::from_millis(16)).await;
         }
-        let saved = ui.service.snapshot().settings;
+        let saved = ui.service.settings();
         ensure!(
             saved.tun_mtu == value && saved.tun_enabled == original.tun_enabled,
             "保存 MTU 改变了 TUN 开关"
@@ -1147,10 +1143,7 @@ pub(super) fn smoke_edit(ui: &Rc<Ui>) -> Result<()> {
         .cloned()
         .context("缺少设置页控制器")?;
     let (saved, _) = panel.baseline.borrow().clone();
-    ensure!(
-        saved.same_preferences(&ui.service.snapshot().settings),
-        "设置基线与持久化值不一致"
-    );
+    ensure!(saved == ui.service.settings(), "设置基线与持久化值不一致");
     let widgets = descendants(&ui.body);
     let mtu = widgets
         .iter()
@@ -1186,7 +1179,7 @@ pub(super) fn smoke_edit(ui: &Rc<Ui>) -> Result<()> {
         font_size_choice(model::FONT_SIZE_MIN)
     });
     ensure!(
-        ui.service.snapshot().settings.font_size == saved.font_size,
+        ui.service.settings().font_size == saved.font_size,
         "预览提前写入设置"
     );
     Ok(())
@@ -1194,7 +1187,7 @@ pub(super) fn smoke_edit(ui: &Rc<Ui>) -> Result<()> {
 
 #[cfg(feature = "ui-smoke")]
 pub(super) fn smoke_restored(ui: &Rc<Ui>) -> Result<()> {
-    let saved = ui.service.snapshot().settings;
+    let saved = ui.service.settings();
     anyhow::ensure!(
         ui.typography.preview() == saved.font_size,
         "界面字体与已保存的设置不一致"
@@ -1309,7 +1302,7 @@ pub(super) fn smoke_settings(ui: &Rc<Ui>, verify: bool) -> Result<()> {
     ensure!(saves.len() == 1, "设置必须只有一个保存按钮");
     let save = &saves[0];
     if verify {
-        let settings = ui.service.snapshot().settings;
+        let settings = ui.service.settings();
         ensure!(ui.jobs.get() == 0, "设置保存尚未完成");
         ensure!(
             !settings.ipv6

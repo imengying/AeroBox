@@ -52,6 +52,7 @@ async fn load_candidate(
         let expected_cache_dir =
             previous_servers.map(|previous| &previous.validated.rule_cache_dir);
         let cache_dir = crate::net::rule_set::cache_directory(&configs)?;
+        let persistent_cache = cache_dir.is_some();
         let mut dependencies = crate::net::rule_set::dependencies(&mut configs)?;
         let mut recovery_dependencies = config::pem_candidate_dependencies(&mut configs)?;
         dependencies.extend(config::pem_reload_dependencies(&mut configs)?);
@@ -90,6 +91,15 @@ async fn load_candidate(
         let (mut configs, _) = config::convert_cert_paths(configs).await?;
         let mut memory = crate::net::rule_set::MemorySources::new();
         #[cfg(unix)]
+        if !for_runtime
+            && !persistent_cache
+            && let Some(previous) = previous_servers
+        {
+            // Offline validation reuses immutable downloaded rules and never
+            // attempts bootstrap, transport setup or network fetches.
+            memory = previous.remote_rules.memory.clone();
+        }
+        #[cfg(unix)]
         if for_runtime {
             (configs, memory) = crate::net::rule_updater::bootstrap(
                 configs,
@@ -106,9 +116,12 @@ async fn load_candidate(
         } else {
             configs.clone()
         };
-        let mut validated =
-            config::compile_configs_with_memory(configs, for_runtime.then(|| memory.clone()))
-                .await?;
+        let mut validated = config::compile_configs_with_memory(
+            configs,
+            (for_runtime || (!persistent_cache && previous_servers.is_some()))
+                .then(|| memory.clone()),
+        )
+        .await?;
         validated.reload_files = dependencies;
         tokio::task::spawn_blocking(move || {
             if validated.catalog.is_some() {
@@ -175,7 +188,7 @@ async fn build_runtime_dns(
     .await
 }
 
-#[cfg(any(test, feature = "network-fixtures"))]
+#[cfg(test)]
 async fn prepare_tracking(
     paths: &[String],
     configs: Vec<Config>,
@@ -597,7 +610,7 @@ impl RunningServers {
                 resolver,
                 &mut prepared.tcp,
             );
-            match self.quic_retirements.track(startup).await {
+            match self.quic_retirements.track(Box::pin(startup)).await {
                 Ok(tasks) => self.listeners.extend(tasks),
                 Err(error) => {
                     self.stop().await;
@@ -788,6 +801,7 @@ impl ConfigWatches {
         }
     }
 
+    #[cfg(all(test, feature = "network-fixtures"))]
     async fn changed(&mut self, changes: &mut mpsc::Receiver<()>) {
         tokio::select! {
             _ = changes.recv() => {},
@@ -795,6 +809,7 @@ impl ConfigWatches {
         }
     }
 
+    #[cfg(all(test, feature = "network-fixtures"))]
     async fn debounce(&mut self, changes: &mut mpsc::Receiver<()>) {
         loop {
             tokio::select! {
@@ -873,450 +888,11 @@ impl ReloadSignal {
 }
 
 #[cfg(any(test, feature = "network-fixtures"))]
-pub async fn run(paths: Vec<String>, dry_run: bool, no_reload: bool) -> io::Result<()> {
-    if dry_run {
-        let configs = config::load_config_files(&paths).await?;
-        validate_configs(&paths, configs, &mut |_, _, _| {}).await?;
-        println!("Configuration valid");
-        return Ok(());
-    }
-    let mut shutdown = ShutdownSignals::new()?;
-    let mut reload = ReloadSignal::new()?;
-    let mut network = crate::net::desktop::NetworkSession::default();
-    let mut control = None;
-    let mut api = None;
-    let result = run_inner(
-        paths,
-        no_reload,
-        &mut control,
-        &mut api,
-        &mut network,
-        &mut shutdown,
-        &mut reload,
-    )
-    .await;
-    let cleanup = network.close().await;
-    if let Some(api) = &mut api {
-        api.shutdown().await;
-    }
-    drop(api);
-    if let Some(control) = &mut control {
-        control.shutdown().await;
-    }
-    drop(control);
-    match (result, cleanup) {
-        (result, Ok(())) => result,
-        (result, Err(error)) => Err(io::Error::other(format!(
-            "managed TUN cleanup failed: {error}; process: {result:?}"
-        ))),
-    }
-}
-
+#[path = "process/fixture.rs"]
+mod fixture;
 #[cfg(any(test, feature = "network-fixtures"))]
-async fn run_inner(
-    paths: Vec<String>,
-    no_reload: bool,
-    control: &mut Option<crate::net::control::runtime::ControlService>,
-    api: &mut Option<crate::net::clash_api::ApiService>,
-    network: &mut crate::net::desktop::NetworkSession,
-    shutdown: &mut ShutdownSignals,
-    reload: &mut ReloadSignal,
-) -> io::Result<()> {
-    let (change_tx, mut changes) = mpsc::channel(1);
-    let mut watches = ConfigWatches::new(&paths, change_tx, no_reload)?;
-    let configs = tokio::select! {
-        biased;
-        _ = shutdown.recv() => return Ok(()),
-        result = config::load_config_files(&paths) => result?,
-    };
-    let mut lifetime = crate::net::network_tasks::NetworkLifetime::default();
-    *network = lifetime
-        .scope(crate::net::desktop::NetworkSession::prepare(&configs))
-        .await?;
-    if !network.monitors_underlay() {
-        lifetime = crate::net::network_tasks::NetworkLifetime::untracked();
-    }
-    let mut discovered = |paths: &[PathBuf], recovery: &[PathBuf], root: Option<&Path>| {
-        watches.discovered(paths, recovery, root)
-    };
-    let topology = network.topology();
-    let mut prepared = tokio::select! {
-        biased;
-        _ = shutdown.recv() => return Ok(()),
-        result = lifetime.scope(prepare_tracking(&paths, configs, None, None, &mut discovered, control, &topology)) => result?,
-    };
-    network.prepare_network().await?;
-    #[cfg(target_os = "linux")]
-    {
-        prepared.managed = network.ingress();
-    }
-    prepared.tcp =
-        TcpListeners::prepare(&prepared.validated.configs, &TcpListeners::default(), &[])?;
-    watches.activated(&prepared.validated.reload_files);
-    let mut running = RunningServers::default();
-    if let (Some(control), Some(generation)) = (control.as_ref(), prepared.generation.as_ref()) {
-        control.runtime.begin_activation(generation).await?;
-        control.runtime.publish(generation.clone()).await?;
-        if !control.runtime.config.listeners.is_empty() {
-            *api = Some(crate::net::clash_api::ApiService::start(control.runtime.clone()).await?);
-        }
-    }
-    tokio::select! {
-        biased;
-        _ = shutdown.recv() => return running.shutdown_network(&[&prepared], network).await,
-        result = lifetime.scope(running.start(&mut prepared)) => if let Err(error) = result {
-            let _ = running.shutdown_network(&[&prepared], network).await;
-            return Err(error);
-        },
-    }
-    tokio::select! {
-        biased;
-        _ = shutdown.recv() => return running.shutdown_network(&[&prepared], network).await,
-        result = lifetime.scope(running.finish_activation(&prepared, control.as_ref())) => if let Err(error) = result {
-            let cleanup = running.shutdown_network(&[&prepared], network).await;
-            return Err(io::Error::other(format!(
-                "controller activation failed: {error}; shutdown: {cleanup:?}"
-            )));
-        },
-    }
-    if let Err(error) = network.activate().await {
-        let cleanup = running.shutdown_network(&[&prepared], network).await;
-        return Err(io::Error::other(format!(
-            "managed network activation failed: {error}; shutdown: {cleanup:?}"
-        )));
-    }
-    println!("Servers ready");
-    let mut reconnecting = false;
-    let mut pending_reload = false;
-    let mut force_network_reset = false;
-    let mut retry_at = tokio::time::Instant::now();
-    loop {
-        let can_retry = reconnecting && network.available();
-        enum Change {
-            Shutdown,
-            TunFailure(io::Error),
-            Reload { debounce: bool },
-            Reconnect,
-        }
-        let change = wait_with_reconciliation(
-            async {
-                tokio::select! {
-                    biased;
-                    _ = shutdown.recv() => Change::Shutdown,
-                    error = running.tun_failure() => Change::TunFailure(error),
-                    _ = std::future::ready(()), if force_network_reset => Change::Reconnect,
-                    _ = reload.recv() => Change::Reload { debounce: false },
-                    _ = lifetime.scope(remote_rule_change(&mut prepared)), if !reconnecting => Change::Reload { debounce: false },
-                    _ = watches.changed(&mut changes) => Change::Reload { debounce: true },
-                    _ = tokio::time::sleep_until(retry_at), if can_retry => Change::Reconnect,
-                }
-            },
-            network,
-        )
-        .await;
-        let debounce = match change {
-            Ok(Some(Change::Shutdown)) => {
-                return running.shutdown_network(&[&prepared], network).await;
-            }
-            Ok(Some(Change::TunFailure(error))) => {
-                let _ = running.shutdown_network(&[&prepared], network).await;
-                return Err(error);
-            }
-            Ok(Some(Change::Reload { debounce })) => {
-                if reconnecting {
-                    pending_reload = true;
-                    force_network_reset = network.available();
-                    continue;
-                }
-                debounce
-            }
-            Ok(None) | Ok(Some(Change::Reconnect)) => {
-                force_network_reset = false;
-                if !reconnecting {
-                    log::info!("Underlay changed; retiring network workers");
-                }
-                // Rejected repair preparation can leave work in the current lifetime.
-                if let Err(error) = running
-                    .pause_network(&mut prepared, control.as_ref(), &lifetime)
-                    .await
-                {
-                    let _ = running.shutdown_network(&[&prepared], network).await;
-                    return Err(error);
-                }
-                if !reconnecting && !network.available() {
-                    println!("Network unavailable; waiting for underlay");
-                }
-                reconnecting = true;
-                if !network.available() {
-                    continue;
-                }
-                lifetime = crate::net::network_tasks::NetworkLifetime::default();
-                let mut result = tokio::select! {
-                    biased;
-                    _ = shutdown.recv() => return running.shutdown_network(&[&prepared], network).await,
-                    result = lifetime.scope(async {
-                        if pending_reload {
-                            // Repair must not depend on the accepted DNS configuration recovering.
-                            running.configure_runtime(&prepared).await?;
-                            network.refresh_bootstrap()
-                        } else {
-                            running.refresh_network(&mut prepared, network).await?;
-                            running.start_retry(&mut prepared).await
-                        }
-                    }) => result,
-                };
-                // Ownership failures remain terminal, unlike transient worker startup errors.
-                match network.reconcile().await {
-                    Err(error) => {
-                        let _ = running.shutdown_network(&[&prepared], network).await;
-                        return Err(error);
-                    }
-                    Ok(changed) if changed || !network.available() => {
-                        result = Err(io::Error::new(
-                            io::ErrorKind::Interrupted,
-                            "underlay changed during recovery",
-                        ));
-                    }
-                    Ok(_) => {}
-                }
-                match result {
-                    Ok(()) if pending_reload => {
-                        pending_reload = false;
-                        false
-                    }
-                    Ok(()) => {
-                        tokio::select! {
-                            biased;
-                            _ = shutdown.recv() => return running.shutdown_network(&[&prepared], network).await,
-                            result = lifetime.scope(running.finish_activation(&prepared, control.as_ref())) => if let Err(error) = result {
-                                let _ = running.shutdown_network(&[&prepared], network).await;
-                                return Err(error);
-                            },
-                        }
-                        reconnecting = false;
-                        println!("Network reconnected");
-                        continue;
-                    }
-                    Err(error) => {
-                        log::warn!("Network recovery deferred: {error}");
-                        if let Err(error) = running
-                            .pause_network(&mut prepared, control.as_ref(), &lifetime)
-                            .await
-                        {
-                            let _ = running.shutdown_network(&[&prepared], network).await;
-                            return Err(error);
-                        }
-                        retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
-                        continue;
-                    }
-                }
-            }
-            Err(error) => {
-                let cleanup = running.shutdown_network(&[&prepared], network).await;
-                return Err(io::Error::other(format!(
-                    "managed network changed: {error}; shutdown: {cleanup:?}"
-                )));
-            }
-        };
-        if debounce {
-            let settled = tokio::select! {
-                biased;
-                _ = shutdown.recv() => return running.shutdown_network(&[&prepared], network).await,
-                error = running.tun_failure() => {
-                    let _ = running.shutdown_network(&[&prepared], network).await;
-                    return Err(error);
-                },
-                result = wait_with_reconciliation(async {
-                    tokio::select! {
-                        _ = reload.recv() => {},
-                        _ = watches.debounce(&mut changes) => {},
-                    }
-                }, network) => result,
-            };
-            match settled {
-                Ok(Some(())) => {}
-                Ok(None) => {
-                    pending_reload = true;
-                    force_network_reset = true;
-                    continue;
-                }
-                Err(error) => {
-                    let _ = running.shutdown_network(&[&prepared], network).await;
-                    return Err(error);
-                }
-            }
-        }
-        while changes.try_recv().is_ok() {}
-        while watches.recovery_changes.try_recv().is_ok() {}
-        // Refresh symlink targets even when the candidate's YAML is invalid.
-        if let Err(error) = watches.refresh() {
-            log::warn!("Could not refresh config watches: {error}");
-        }
-        let mut discovered = |paths: &[PathBuf], recovery: &[PathBuf], root: Option<&Path>| {
-            watches.discovered(paths, recovery, root)
-        };
-        let topology = network.topology();
-        let candidate = tokio::select! {
-            biased;
-            _ = shutdown.recv() => return running.shutdown_network(&[&prepared], network).await,
-            error = running.tun_failure() => {
-                let _ = running.shutdown_network(&[&prepared], network).await;
-                return Err(error);
-            },
-            result = wait_with_reconciliation(async {
-                let configs = config::load_config_files(&paths).await?;
-                lifetime.scope(prepare_tracking(&paths, configs, Some(&prepared.dns), Some(&prepared), &mut discovered, control, &topology)).await
-            }, network) => result,
-        };
-        let mut candidate = match candidate {
-            Ok(Some(Ok(candidate))) => candidate,
-            Ok(Some(Err(error))) => {
-                report_reload_rejection(&error, reconnecting);
-                continue;
-            }
-            Ok(None) => {
-                pending_reload = true;
-                force_network_reset = true;
-                continue;
-            }
-            Err(error) => {
-                let _ = running.shutdown_network(&[&prepared], network).await;
-                return Err(error);
-            }
-        };
-        candidate.tcp =
-            match TcpListeners::prepare(&candidate.validated.configs, &prepared.tcp, &[]) {
-                Ok(listeners) => listeners,
-                Err(error) => {
-                    report_reload_rejection(&error, reconnecting);
-                    continue;
-                }
-            };
-        if let (Some(control), Some(generation)) = (control.as_ref(), candidate.generation.as_ref())
-            && let Err(error) = control.runtime.begin_activation(generation).await
-        {
-            report_reload_rejection(&error, reconnecting);
-            continue;
-        }
-        let retirement = async {
-            running.stop().await;
-            prepared.tcp.retain_shared(&candidate.tcp);
-            prepared
-                .certificates
-                .retire_unused(&candidate.certificates)
-                .await;
-            if let Err(error) = prepared.dns.checkpoint().await {
-                log::warn!("Reload Fake DNS checkpoint failed; continuing reload: {error}");
-            }
-            running.quic_retirements.wait().await
-        };
-        tokio::select! {
-            biased;
-            _ = shutdown.recv() => return running.shutdown_network(&[&prepared, &candidate], network).await,
-            result = retirement => if let Err(error) = result {
-                let _ = running.shutdown_network(&[&prepared, &candidate], network).await;
-                return Err(error);
-            },
-        }
-        let mut result = tokio::select! {
-            biased;
-            _ = shutdown.recv() => return running.shutdown_network(&[&prepared, &candidate], network).await,
-            result = lifetime.scope(running.start_retry(&mut candidate)) => result,
-        };
-        if reconnecting {
-            // A repair candidate must not publish before ownership is checked again.
-            match network.reconcile().await {
-                Err(error) => {
-                    let _ = running
-                        .shutdown_network(&[&prepared, &candidate], network)
-                        .await;
-                    return Err(error);
-                }
-                Ok(changed) if changed || !network.available() => {
-                    pending_reload = true;
-                    result = Err(io::Error::new(
-                        io::ErrorKind::Interrupted,
-                        "underlay changed during reload recovery",
-                    ));
-                }
-                Ok(_) => {}
-            }
-        }
-        if result.is_ok() {
-            result = tokio::select! {
-                biased;
-                _ = shutdown.recv() => return running.shutdown_network(&[&prepared, &candidate], network).await,
-                result = lifetime.scope(running.commit_activation(&candidate, control.as_ref())) => result,
-            };
-        }
-        if let Err(error) = result {
-            let fallback = async {
-                running
-                    .discard_candidate(&mut prepared, &mut candidate)
-                    .await?;
-                if reconnecting {
-                    running
-                        .pause_network(&mut prepared, control.as_ref(), &lifetime)
-                        .await
-                } else {
-                    running.start_retry(&mut prepared).await?;
-                    running.commit_activation(&prepared, control.as_ref()).await
-                }
-            };
-            let fallback_result = tokio::select! {
-                biased;
-                _ = shutdown.recv() => return running.shutdown_network(&[&prepared, &candidate], network).await,
-                result = lifetime.scope(fallback) => result,
-            };
-            if let Err(fallback_error) = fallback_result {
-                let operation = if reconnecting {
-                    "recovery cleanup"
-                } else {
-                    "rollback"
-                };
-                let cleanup = running
-                    .shutdown_network(&[&prepared, &candidate], network)
-                    .await;
-                return Err(io::Error::other(format!(
-                    "Reload activation failed: {error}; {operation} failed: {fallback_error}; shutdown: {cleanup:?}"
-                )));
-            }
-            if reconnecting {
-                if pending_reload {
-                    eprintln!("Reload deferred until network recovery: {error}");
-                } else {
-                    eprintln!(
-                        "Reload rejected; recovery will retry previous configuration: {error}"
-                    );
-                }
-                retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
-            } else {
-                eprintln!("Reload rejected; previous servers restored: {error}");
-            }
-            continue;
-        }
-        watches.activated(&candidate.validated.reload_files);
-        let mut retired = std::mem::replace(&mut prepared, candidate);
-        retired.certificates.shutdown().await;
-        if reconnecting {
-            reconnecting = false;
-            println!("Network reconnected");
-        }
-        println!("Servers ready");
-    }
-}
+pub(crate) use fixture::run;
 
-#[cfg(any(test, feature = "network-fixtures"))]
-fn report_reload_rejection(error: &io::Error, reconnecting: bool) {
-    let status = if reconnecting {
-        "workers unavailable, recovery continues"
-    } else {
-        "current servers retained"
-    };
-    eprintln!("Reload rejected; {status}: {error}");
-}
-
-#[cfg(any(test, feature = "network-fixtures"))]
 async fn wait_with_reconciliation<T>(
     change: impl std::future::Future<Output = T>,
     network: &mut crate::net::desktop::NetworkSession,
@@ -1355,9 +931,102 @@ pub(crate) async fn check_session(configs: Vec<Config>) -> io::Result<()> {
         .map(|_| ())
 }
 
+#[derive(Default)]
+pub(crate) struct ConfigSource {
+    paths: Vec<String>,
+    #[cfg(any(test, feature = "network-fixtures"))]
+    watches: Option<std::sync::Arc<parking_lot::Mutex<ConfigWatches>>>,
+    #[cfg(any(test, feature = "network-fixtures"))]
+    events: Option<mpsc::UnboundedSender<ConfigEvent>>,
+}
+
+#[cfg(any(test, feature = "network-fixtures"))]
+enum ConfigEvent {
+    Activated,
+    Waiting,
+    Rejected(String),
+    Recovered,
+}
+
+impl ConfigSource {
+    async fn refreshed(&self, configs: &[Config]) -> io::Result<(Vec<Config>, bool)> {
+        if self.paths.is_empty() {
+            // Desktop configuration is owned by the application transaction.
+            Ok((configs.to_vec(), false))
+        } else {
+            // File drivers also observe edits when a remote rule refresh triggers
+            // a reload. Only the data source differs; activation stays in this actor.
+            Ok((config::load_config_files(&self.paths).await?, true))
+        }
+    }
+
+    fn discovered(&self, paths: &[PathBuf], recovery: &[PathBuf], root: Option<&Path>) {
+        #[cfg(any(test, feature = "network-fixtures"))]
+        if let Some(watches) = &self.watches {
+            // Install recovery watches before reading candidate dependencies.
+            watches.lock().discovered(paths, recovery, root);
+        }
+        let _ = (paths, recovery, root);
+    }
+
+    fn activated(&self, paths: &[PathBuf]) {
+        #[cfg(any(test, feature = "network-fixtures"))]
+        {
+            if let Some(watches) = &self.watches {
+                watches.lock().activated(paths);
+            }
+            if let Some(events) = &self.events {
+                let _ = events.send(ConfigEvent::Activated);
+            }
+        }
+        let _ = paths;
+    }
+
+    fn waiting(&self) {
+        #[cfg(any(test, feature = "network-fixtures"))]
+        if let Some(events) = &self.events {
+            let _ = events.send(ConfigEvent::Waiting);
+        }
+    }
+
+    fn rejected(&self, error: &io::Error, status: &str) {
+        log::warn!(target: "aerobox::network", "Reload rejected; {status}: {error}");
+        #[cfg(any(test, feature = "network-fixtures"))]
+        if let Some(events) = &self.events {
+            let _ = events.send(ConfigEvent::Rejected(format!(
+                "Reload rejected; {status}: {error}"
+            )));
+        }
+    }
+
+    fn recovered(&self) {
+        #[cfg(any(test, feature = "network-fixtures"))]
+        if let Some(events) = &self.events {
+            let _ = events.send(ConfigEvent::Recovered);
+        }
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_CONTROL: std::cell::RefCell<Option<crate::net::control::runtime::ControlService>>;
+}
+
+struct PendingReload {
+    configs: Vec<Config>,
+    dependencies: Vec<PathBuf>,
+    selection: Option<std::sync::Arc<crate::net::control::selection::SelectionView>>,
+    #[cfg(unix)]
+    descriptors:
+        std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>,
+}
+
 /// The network actor owns preparation, admission and retirement. Every spawned
 /// connection belongs to the active session lifetime.
 pub(crate) struct NetworkProcess {
+    source: ConfigSource,
+    pending_reload: Option<PendingReload>,
+    cancelled: tokio_util::sync::CancellationToken,
     configs: Vec<Config>,
     prepared: PreparedServers,
     running: RunningServers,
@@ -1376,6 +1045,7 @@ impl NetworkProcess {
         mut configs: Vec<Config>,
         cancelled: &tokio_util::sync::CancellationToken,
         network_state: tokio::sync::watch::Sender<crate::net::session::NetworkState>,
+        source: ConfigSource,
     ) -> io::Result<Self> {
         #[cfg(unix)]
         let descriptors = duplicate_tun_fds(&mut configs)?;
@@ -1392,12 +1062,18 @@ impl NetworkProcess {
             }
         };
         let mut control = None;
+        #[cfg(test)]
+        if let Ok(injected) = TEST_CONTROL.try_with(|control| control.borrow_mut().take()) {
+            control = injected;
+        }
         let setup = lifetime
-            .scope(async {
-                let mut discovered = |_: &[PathBuf], _: &[PathBuf], _: Option<&std::path::Path>| {};
+            .scope(Box::pin(async {
+                let mut discovered = |paths: &[PathBuf], recovery: &[PathBuf], root: Option<&Path>| {
+                    source.discovered(paths, recovery, root)
+                };
                 let topology = network.topology();
                 let preparation = prepare_tracking_mode(
-                    &[],
+                    &source.paths,
                     configs.clone(),
                     None,
                     None,
@@ -1424,7 +1100,7 @@ impl NetworkProcess {
                     &[],
                 )?;
                 Ok::<_, io::Error>(prepared)
-            })
+            }))
             .await;
         let prepared = match setup {
             Ok(prepared) => prepared,
@@ -1439,6 +1115,9 @@ impl NetworkProcess {
             }
         };
         let mut process = Self {
+            source,
+            pending_reload: None,
+            cancelled: cancelled.clone(),
             configs,
             prepared,
             running: RunningServers::default(),
@@ -1458,9 +1137,8 @@ impl NetworkProcess {
                 "startup cancelled",
             ));
         }
-        let activate = process
-            .lifetime
-            .scope(async {
+        let activate = {
+            let starting = process.lifetime.scope(Box::pin(async {
                 if let (Some(control), Some(generation)) =
                     (&process.control, &process.prepared.generation)
                 {
@@ -1478,9 +1156,18 @@ impl NetworkProcess {
                     .running
                     .finish_activation(&process.prepared, process.control.as_ref())
                     .await?;
-                process.network.activate().await
-            })
-            .await;
+                Ok::<_, io::Error>(())
+            }));
+            tokio::select! {
+                biased;
+                _ = cancelled.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, "startup cancelled")),
+                result = starting => result,
+            }
+        };
+        let activate = match activate {
+            Ok(()) => process.network.activate().await,
+            error => error,
+        };
         if let Err(error) = activate {
             let cleanup = process.shutdown().await;
             return Err(io::Error::new(
@@ -1490,13 +1177,16 @@ impl NetworkProcess {
         }
         if process.network.available() {
             process.set_network_state(crate::net::session::NetworkState::Running);
-        } else if let Err(error) = process.network_changed().await {
+        } else if let Err(error) = Box::pin(process.network_changed()).await {
             let cleanup = process.shutdown().await;
             return Err(io::Error::new(
                 error.kind(),
                 format!("network pause failed: {error}; cleanup: {cleanup:?}"),
             ));
         }
+        process
+            .source
+            .activated(&process.prepared.validated.reload_files);
         Ok(process)
     }
 
@@ -1520,19 +1210,87 @@ impl NetworkProcess {
         };
         #[cfg(not(unix))]
         let _ = duplicate;
-        let mut candidate = self
-            .lifetime
-            .scope(prepare_tracking_mode(
-                &[],
-                configs.clone(),
-                Some(&self.prepared.dns),
+        let mut pending = PendingReload {
+            configs,
+            dependencies: Vec::new(),
+            selection: None,
+            #[cfg(unix)]
+            descriptors,
+        };
+        if self.reconnecting {
+            // No bootstrap or listener activation is attempted while offline. A bad
+            // candidate cannot overwrite either the accepted or last queued config.
+            let source = &self.source;
+            let (mut validated, _, _) = load_candidate(
+                &source.paths,
+                pending.configs.clone(),
+                &mut |paths, recovery, root| source.discovered(paths, recovery, root),
+                false,
                 Some(&self.prepared),
-                &mut |_, _, _| {},
-                &mut self.control,
-                &self.network.topology(),
-                true,
-            ))
+                &mut None,
+                self.prepared.dns.forbidden_ranges(),
+            )
             .await?;
+            self.network.topology().validate(&validated.configs)?;
+            validated.validate_network_endpoints(self.prepared.dns.forbidden_ranges())?;
+            if self
+                .control
+                .as_ref()
+                .is_some_and(|control| control.runtime.config != validated.control)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "controller listeners, credentials, origins, and cache_file_path require a restart",
+                ));
+            }
+            pending.dependencies = validated.reload_files;
+            pending
+                .dependencies
+                .extend(validated.remote_rules.iter().map(|rule| rule.path.clone()));
+            pending.selection = validated.catalog.map(|catalog| catalog.selection);
+            self.pending_reload = Some(pending);
+            return Ok(());
+        }
+        Box::pin(self.apply_reload(pending)).await
+    }
+
+    async fn apply_reload(&mut self, pending: PendingReload) -> io::Result<()> {
+        let PendingReload {
+            configs,
+            #[cfg(unix)]
+            descriptors,
+            ..
+        } = pending;
+        let source = &self.source;
+        let topology = self.network.topology();
+        let mut discovered = |paths: &[PathBuf], recovery: &[PathBuf], root: Option<&Path>| {
+            source.discovered(paths, recovery, root)
+        };
+        let preparation = self.lifetime.scope(prepare_tracking_mode(
+            &source.paths,
+            configs.clone(),
+            Some(&self.prepared.dns),
+            Some(&self.prepared),
+            &mut discovered,
+            &mut self.control,
+            &topology,
+            true,
+        ));
+        let candidate = wait_with_reconciliation(preparation, &mut self.network).await;
+        let mut candidate = match candidate {
+            Ok(Some(result)) => result?,
+            Ok(None) => {
+                self.pause_for_recovery().await?;
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "underlay changed during reload preparation",
+                ));
+            }
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
+        };
         #[cfg(unix)]
         candidate.tun_fds.extend(descriptors);
         candidate.tcp =
@@ -1554,6 +1312,28 @@ impl NetworkProcess {
             .scope(async {
                 self.running.quic_retirements.wait().await?;
                 self.running.start_retry(&mut candidate).await?;
+                match self.network.reconcile().await {
+                    Ok(false) if self.network.available() => {}
+                    Ok(_) => {
+                        self.reconnecting = true;
+                        self.recovery_started
+                            .get_or_insert_with(std::time::Instant::now);
+                        self.network_state
+                            .send_replace(if self.network.available() {
+                                crate::net::session::NetworkState::Reconnecting
+                            } else {
+                                crate::net::session::NetworkState::WaitingForNetwork
+                            });
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "underlay changed during reload recovery",
+                        ));
+                    }
+                    Err(error) => {
+                        self.failed = true;
+                        return Err(error);
+                    }
+                }
                 self.running
                     .commit_activation(&candidate, self.control.as_ref())
                     .await
@@ -1566,10 +1346,20 @@ impl NetworkProcess {
                     self.running
                         .discard_candidate(&mut self.prepared, &mut candidate)
                         .await?;
-                    self.running.start_retry(&mut self.prepared).await?;
-                    self.running
-                        .commit_activation(&self.prepared, self.control.as_ref())
-                        .await
+                    if self.reconnecting {
+                        self.running
+                            .pause_network(
+                                &mut self.prepared,
+                                self.control.as_ref(),
+                                &self.lifetime,
+                            )
+                            .await
+                    } else {
+                        self.running.start_retry(&mut self.prepared).await?;
+                        self.running
+                            .commit_activation(&self.prepared, self.control.as_ref())
+                            .await
+                    }
                 })
                 .await;
             if let Err(fallback) = fallback {
@@ -1578,18 +1368,25 @@ impl NetworkProcess {
                     "reload failed: {error}; rollback failed: {fallback}"
                 )));
             }
+            if !self.reconnecting {
+                self.source.rejected(&error, "previous servers restored");
+            }
             return Err(error);
         }
+        self.source.activated(&candidate.validated.reload_files);
         let mut retired = std::mem::replace(&mut self.prepared, candidate);
         retired.certificates.shutdown().await;
         self.configs = configs;
         Ok(())
     }
 
-    async fn network_changed(&mut self) -> io::Result<()> {
+    async fn pause_for_recovery(&mut self) -> io::Result<()> {
         use crate::net::session::NetworkState;
         self.recovery_started
             .get_or_insert_with(std::time::Instant::now);
+        if !self.reconnecting && !self.network.available() {
+            self.source.waiting();
+        }
         self.set_network_state(if self.network.available() {
             NetworkState::Reconnecting
         } else {
@@ -1604,6 +1401,12 @@ impl NetworkProcess {
             return Err(error);
         }
         self.reconnecting = true;
+        Ok(())
+    }
+
+    async fn network_changed(&mut self) -> io::Result<()> {
+        use crate::net::session::NetworkState;
+        self.pause_for_recovery().await?;
         // Keep capture installed while the physical network is absent. Starting
         // listeners here would publish an active generation before connectivity
         // returns and repeatedly rebuild its DNS/transport pools while offline.
@@ -1612,24 +1415,67 @@ impl NetworkProcess {
             return Ok(());
         }
         self.lifetime = crate::net::network_tasks::NetworkLifetime::default();
-        let result = self
-            .lifetime
+        let lifetime = (*self.lifetime).clone();
+        let pending = self.pending_reload.take();
+        let repairing = pending.is_some();
+        // A successful offline reload has already been accepted by the caller.
+        // Keep that candidate until it activates or a later accepted reload replaces
+        // it; reporting Running with the previous configuration would be misleading.
+        let retry = pending.as_ref().map(|pending| PendingReload {
+            configs: pending.configs.clone(),
+            dependencies: pending.dependencies.clone(),
+            selection: pending.selection.clone(),
+            #[cfg(unix)]
+            descriptors: pending.descriptors.clone(),
+        });
+        let result = lifetime
             .scope(async {
-                self.running
-                    .refresh_network(&mut self.prepared, &self.network)
-                    .await?;
-                self.running.start_retry(&mut self.prepared).await?;
-                self.running
-                    .finish_activation(&self.prepared, self.control.as_ref())
-                    .await
+                if let Some(pending) = pending {
+                    // Repair must not require the previous DNS bootstrap to recover.
+                    self.running.configure_runtime(&self.prepared).await?;
+                    self.network.refresh_bootstrap()?;
+                    Box::pin(self.apply_reload(pending)).await
+                } else {
+                    self.running
+                        .refresh_network(&mut self.prepared, &self.network)
+                        .await?;
+                    self.running.start_retry(&mut self.prepared).await?;
+                    match self.network.reconcile().await {
+                        Ok(false) if self.network.available() => {}
+                        Ok(_) => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::Interrupted,
+                                "underlay changed during recovery",
+                            ));
+                        }
+                        Err(error) => {
+                            self.failed = true;
+                            return Err(error);
+                        }
+                    }
+                    self.running
+                        .finish_activation(&self.prepared, self.control.as_ref())
+                        .await
+                }
             })
             .await;
+        if result.is_err() {
+            self.pending_reload = retry;
+        }
         if result.is_ok() {
             self.reconnecting = false;
             self.set_network_state(NetworkState::Running);
+            self.source.recovered();
             let elapsed = self.recovery_started.take().unwrap().elapsed();
             log::info!(target: "aerobox::network", "Network recovery completed elapsed_ms={}", elapsed.as_millis());
         } else {
+            if repairing && let Err(error) = &result {
+                self.source
+                    .rejected(error, "accepted configuration remains pending for recovery");
+            }
+            if !self.network.available() {
+                self.set_network_state(NetworkState::WaitingForNetwork);
+            }
             if let Err(error) = self
                 .running
                 .pause_network(&mut self.prepared, self.control.as_ref(), &self.lifetime)
@@ -1665,12 +1511,34 @@ impl NetworkProcess {
         stopped.and(network)
     }
 
+    #[cfg(unix)]
+    fn rule_cache_state(&self) -> crate::net::session::RuleCacheState {
+        let mut paths = self.prepared.validated.reload_files.clone();
+        paths.extend(
+            self.prepared
+                .validated
+                .remote_rules
+                .iter()
+                .map(|rule| rule.path.clone()),
+        );
+        if let Some(pending) = &self.pending_reload {
+            paths.extend(pending.dependencies.iter().cloned());
+        }
+        paths.sort();
+        paths.dedup();
+        crate::net::session::RuleCacheState {
+            lease: self.prepared.cache_lease.clone(),
+            paths,
+        }
+    }
+
     /// Queries must not cancel an in-flight remote rule refresh. Commands that
     /// replace its configuration or physical network are returned to the actor.
     fn query(
         command: crate::net::session::Command,
         control: Option<&crate::net::control::runtime::ControlService>,
         lifetime: &crate::net::network_tasks::NetworkLifetime,
+        #[cfg(unix)] cache: &crate::net::session::RuleCacheState,
     ) -> Option<crate::net::session::Command> {
         use crate::net::session::Command;
         let flows = || {
@@ -1679,6 +1547,10 @@ impl NetworkProcess {
                 .ok_or_else(|| io::Error::other("session flow registry missing"))
         };
         match command {
+            #[cfg(unix)]
+            Command::RuleCacheState(reply) => {
+                let _ = reply.send(Ok(cache.clone()));
+            }
             Command::Stats(reply) => {
                 let _ = reply.send(flows().map(|flows| flows.stats()));
             }
@@ -1763,98 +1635,131 @@ impl NetworkProcess {
         }
         let mut shutdown_reply = None;
         let mut terminal = None;
-        // Stats/connection polling must not restart the recovery delay each
-        // time it wins select. Only completed recovery attempts move this date.
-        let mut retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
-        loop {
-            let event = {
-                // Keep the same download future across dashboard queries and
-                // irrelevant network notifications. Recreating it on every
-                // poll starves any download slower than the polling interval.
-                let refresh = self.lifetime.scope(remote_rule_change(&mut self.prepared));
-                tokio::pin!(refresh);
-                loop {
-                    let event = tokio::select! {
-                        biased;
-                        _ = &mut refresh, if !self.reconnecting => Event::Rules,
-                        command = commands.recv() => Event::Command(command),
-                        error = self.running.tun_failure(), if !self.reconnecting => Event::Failed(error),
-                        _ = self.network.changed() => Event::Network,
-                        _ = tokio::time::sleep_until(retry_at), if self.reconnecting && self.network.available() => Event::Retry,
-                    };
-                    match event {
-                        Event::Command(Some(command)) => {
-                            if let Some(command) =
-                                Self::query(command, self.control.as_ref(), &self.lifetime)
-                            {
-                                break Event::Command(Some(command));
+        let cancelled = self.cancelled.clone();
+        let serving = Box::pin(async {
+            // Stats/connection polling must not restart the recovery delay each
+            // time it wins select. Only completed recovery attempts move this date.
+            let mut retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                let event = {
+                    #[cfg(unix)]
+                    let cache = self.rule_cache_state();
+                    // Keep the same download future across dashboard queries and
+                    // irrelevant network notifications. Recreating it on every
+                    // poll starves any download slower than the polling interval.
+                    let refresh = self.lifetime.scope(remote_rule_change(&mut self.prepared));
+                    tokio::pin!(refresh);
+                    loop {
+                        let event = tokio::select! {
+                            biased;
+                            _ = &mut refresh, if !self.reconnecting => Event::Rules,
+                            command = commands.recv() => Event::Command(command),
+                            error = self.running.tun_failure(), if !self.reconnecting => Event::Failed(error),
+                            _ = self.network.changed() => Event::Network,
+                            _ = tokio::time::sleep_until(retry_at), if self.reconnecting && self.network.available() => Event::Retry,
+                        };
+                        match event {
+                            Event::Command(Some(command)) => {
+                                if let Some(command) = Self::query(
+                                    command,
+                                    self.control.as_ref(),
+                                    &self.lifetime,
+                                    #[cfg(unix)]
+                                    &cache,
+                                ) {
+                                    break Event::Command(Some(command));
+                                }
+                            }
+                            Event::Network => match self.network.reconcile().await {
+                                Ok(false) => {}
+                                Ok(true) => break Event::Network,
+                                Err(error) => break Event::Failed(error),
+                            },
+                            event => break event,
+                        }
+                    }
+                };
+                match event {
+                    Event::Command(None) => break,
+                    Event::Command(Some(Command::Shutdown(reply))) => {
+                        shutdown_reply = Some(reply);
+                        break;
+                    }
+                    Event::Failed(error) => {
+                        terminal = Some(error);
+                        break;
+                    }
+                    Event::Network => {
+                        if let Err(error) = self.network_changed().await {
+                            log::warn!(target: "aerobox::network", "Network recovery deferred: {error}");
+                        }
+                        retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
+                    }
+                    Event::Rules => {
+                        let result = async {
+                            let (configs, duplicate) = self.source.refreshed(&self.configs).await?;
+                            self.reload(configs, duplicate).await
+                        }
+                        .await;
+                        if let Err(error) = result {
+                            self.source.rejected(&error, "current servers retained");
+                        }
+                    }
+                    Event::Retry => {
+                        if let Err(error) = self.network_changed().await {
+                            log::warn!(target: "aerobox::network", "Network recovery deferred: {error}");
+                        }
+                        retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
+                    }
+                    Event::Command(Some(Command::Reload(configs, reply))) => {
+                        let result = self.reload(configs, true).await;
+                        if self.reconnecting && self.network.available() {
+                            retry_at = tokio::time::Instant::now();
+                        }
+                        let _ = reply.send(result);
+                    }
+                    Event::Command(Some(Command::Select(group, member, reply))) => {
+                        let result = async {
+                            let control = self
+                                .control
+                                .as_ref()
+                                .ok_or_else(|| io::Error::other("controller unavailable"))?;
+                            let generation = control.runtime.generation()?;
+                            if self.reconnecting {
+                                let selection = match &self.pending_reload {
+                                    Some(pending) => {
+                                        pending.selection.clone().ok_or_else(|| {
+                                            io::Error::new(
+                                                io::ErrorKind::NotFound,
+                                                "pending configuration has no selectors",
+                                            )
+                                        })?
+                                    }
+                                    None => generation.catalog.selection.clone(),
+                                };
+                                control
+                                    .runtime
+                                    .select_pending(selection, group, member)
+                                    .await
+                            } else {
+                                control.runtime.select(generation.id, group, member).await
                             }
                         }
-                        Event::Network => match self.network.reconcile().await {
-                            Ok(false) => {}
-                            Ok(true) => break Event::Network,
-                            Err(error) => break Event::Failed(error),
-                        },
-                        event => break event,
+                        .await;
+                        let _ = reply.send(result);
                     }
+                    Event::Command(Some(_)) => unreachable!("query commands handled while polling"),
                 }
-            };
-            match event {
-                Event::Command(None) => break,
-                Event::Command(Some(Command::Shutdown(reply))) => {
-                    shutdown_reply = Some(reply);
+                if self.failed {
+                    terminal = Some(io::Error::other("session configuration rollback failed"));
                     break;
                 }
-                Event::Failed(error) => {
-                    terminal = Some(error);
-                    break;
-                }
-                Event::Network => {
-                    if let Err(error) = self.network_changed().await {
-                        log::warn!("Network recovery deferred: {error}");
-                    }
-                    retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
-                }
-                Event::Rules => {
-                    if let Err(error) = self.reload(self.configs.clone(), false).await {
-                        log::warn!("Network remote rule reload rejected: {error}");
-                    }
-                }
-                Event::Retry => {
-                    if let Err(error) = self.network_changed().await {
-                        log::warn!("Network recovery deferred: {error}");
-                    }
-                    retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
-                }
-                Event::Command(Some(Command::Reload(configs, reply))) => {
-                    let result = if self.reconnecting {
-                        Err(io::Error::new(
-                            io::ErrorKind::WouldBlock,
-                            "physical network is reconnecting",
-                        ))
-                    } else {
-                        self.reload(configs, true).await
-                    };
-                    let _ = reply.send(result);
-                }
-                Event::Command(Some(Command::Select(group, member, reply))) => {
-                    let result = async {
-                        let control = self
-                            .control
-                            .as_ref()
-                            .ok_or_else(|| io::Error::other("controller unavailable"))?;
-                        let generation = control.runtime.generation()?;
-                        control.runtime.select(generation.id, group, member).await
-                    }
-                    .await;
-                    let _ = reply.send(result);
-                }
-                Event::Command(Some(_)) => unreachable!("query commands handled while polling"),
             }
-            if self.failed {
-                terminal = Some(io::Error::other("session configuration rollback failed"));
-                break;
-            }
+        });
+        tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => {},
+            _ = serving => {},
         }
         commands.close();
         let cleanup = self.shutdown().await;
@@ -1906,3 +1811,6 @@ mod retention_tests;
 
 #[cfg(all(test, feature = "network-fixtures"))]
 mod tests;
+
+#[cfg(test)]
+mod session_tests;

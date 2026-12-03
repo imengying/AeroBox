@@ -1813,7 +1813,8 @@ async fn check_descriptor_tun_reload(initially_enabled: bool) {
         .unwrap();
     let mut child = Process::from_child(child);
     child.wait_for("Servers ready").await;
-    // Proxy entries start first; a second TUN forces failure after descriptor adoption.
+    // Session validates and duplicates every caller-owned descriptor before
+    // changing the live generation. A bad candidate leaves current servers intact.
     std::fs::write(
         &path,
         format!("{config}- device_fd: -1\n  rules: allow-all-direct\n"),
@@ -1821,7 +1822,7 @@ async fn check_descriptor_tun_reload(initially_enabled: bool) {
     .unwrap();
     child.signal(libc::SIGHUP);
     child
-        .wait_for("Reload rejected; previous servers restored")
+        .wait_for("Reload rejected; current servers retained")
         .await;
     let error = std::io::Read::read(&mut peer, &mut [0])
         .expect_err("rejected reload closed the inherited TUN descriptor");
@@ -1836,9 +1837,16 @@ async fn check_descriptor_tun_reload(initially_enabled: bool) {
     std::fs::write(&path, forward(address, echo.local_addr())).unwrap();
     child.signal(libc::SIGHUP);
     child.wait_for("Servers ready").await;
-    assert_eq!(std::io::Read::read(&mut peer, &mut [0]).unwrap(), 0);
+    // Removing the TUN releases Session's duplicates; the driver's borrowed
+    // stdin remains its own descriptor until process exit.
+    let error = std::io::Read::read(&mut peer, &mut [0]).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
     child.signal(libc::SIGTERM);
     assert!(child.exit().await.success());
+    assert_eq!(std::io::Read::read(&mut peer, &mut [0]).unwrap(), 0);
 }
 
 #[cfg(unix)]

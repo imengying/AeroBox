@@ -15,7 +15,7 @@ fn clash_sample() -> Value {
     json!({"mixed-port":7890,"mode":"rule","dns":{"enable":true},"proxies":[
         {"name":"reality-default","type":"vless","server":"offline.invalid","port":443,
          "uuid":UUID,"encryption":"none","flow":"xtls-rprx-vision","network":"tcp",
-         "alterId":0,"cipher":"auto","udp":true,"tls":true,"client-fingerprint":"safari","servername":"offline.invalid",
+         "udp":true,"tls":true,"client-fingerprint":"safari","servername":"offline.invalid",
          "reality-opts":{"public-key":REALITY_KEY}},
         {"name":"websocket-firefox","type":"vless","server":"offline.invalid","port":443,
          "uuid":UUID,"network":"ws","udp":true,"tls":true,"client-fingerprint":"firefox",
@@ -177,7 +177,7 @@ fn vless_subscription_template_imports_every_node_with_default_firefox() {
             node
         })
         .collect();
-    let (server, _) = support::http(serde_yaml_ng::to_string(&sample).unwrap());
+    let (server, _) = support::http(serde_yaml::to_string(&sample).unwrap());
     let app = support::App::new();
     let sub = Subscription {
         source: format!("http://{}/subscription", server.address),
@@ -480,7 +480,7 @@ fn browser_profile_conversion_preserves_nodes_and_tls_authentication_across_form
             }
             for source in [
                 json!({"outbounds":[node]}).to_string(),
-                serde_yaml_ng::to_string(&json!({"proxies":[clash]})).unwrap(),
+                serde_yaml::to_string(&json!({"proxies":[clash]})).unwrap(),
                 link.to_string(),
             ] {
                 let (nodes, skipped) =

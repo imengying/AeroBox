@@ -5,61 +5,54 @@ use serde_json::{Value, json};
 const UUID: &str = "00000000-0000-4000-8000-000000000001";
 
 fn raw() -> Value {
-    json!({"type":"vmess", "tag":"legacy", "server":"offline.invalid", "server_port":443, "uuid":UUID, "security":"auto"})
+    json!({"type":"vmess", "tag":"fixture", "server":"offline.invalid", "server_port":443, "uuid":UUID, "security":"auto"})
 }
 fn clash() -> Value {
-    json!({"type":"vmess", "name":"legacy", "server":"offline.invalid", "port":443, "uuid":UUID, "cipher":"auto"})
+    json!({"type":"vmess", "name":"fixture", "server":"offline.invalid", "port":443, "uuid":UUID, "cipher":"auto"})
 }
-fn link(value: Option<Value>) -> String {
-    let mut body = json!({"v":"2", "ps":"legacy", "add":"offline.invalid", "port":"443", "id":UUID, "net":"tcp", "type":"none", "tls":"", "scy":"auto"});
-    if let Some(value) = value {
-        body["aid"] = value;
-    }
-    format!("vmess://{}", STANDARD.encode(body.to_string()))
+fn link_body() -> Value {
+    json!({"v":"2", "ps":"fixture", "add":"offline.invalid", "port":"443", "id":UUID, "net":"tcp", "type":"none", "tls":"", "scy":"auto"})
 }
 
 #[test]
-fn aead_imports_discard_the_inactive_alter_id_field() {
+fn vmess_imports_use_the_current_protocol_defaults() {
     for source in [
-        link(None),
-        link(Some(json!(0))),
-        link(Some(json!("0"))),
+        format!("vmess://{}", STANDARD.encode(link_body().to_string())),
         json!({"proxies":[clash()]}).to_string(),
         json!([raw()]).to_string(),
     ] {
         let node = subscription::parse(&source).unwrap().remove(0);
         let config = protocol::convert_outbound(node, "fixture").unwrap();
-        assert!(
-            config["client_chains"][0]["chain"][0]["protocol"]
-                .get("alter_id")
-                .is_none()
-        );
+        let protocol = &config["client_chains"][0]["chain"][0]["protocol"];
+        assert_eq!(protocol["type"], "vmess");
+        assert_eq!(protocol["cipher"], "any");
     }
 }
 
 #[test]
-fn removed_cfb_cipher_is_rejected_in_every_import_format() {
-    let mut native = raw();
-    native["security"] = "aes-128-cfb".into();
-    let mut clash = clash();
-    clash["cipher"] = "aes-128-cfb".into();
-    let body = json!({"v":"2","ps":"removed","add":"offline.invalid","port":443,"id":UUID,"net":"tcp","scy":"aes-128-cfb"});
-    for source in [
-        json!([native]).to_string(),
-        json!({"proxies":[clash]}).to_string(),
-        format!("vmess://{}", STANDARD.encode(body.to_string())),
-    ] {
-        assert!(format!("{:#}", subscription::parse(&source).unwrap_err()).contains("aes-128-cfb"));
+fn unsupported_ciphers_are_rejected_in_every_import_format() {
+    for cipher in ["aes-128-cfb", "unknown-cipher"] {
+        let mut native = raw();
+        native["security"] = cipher.into();
+        let mut clash = clash();
+        clash["cipher"] = cipher.into();
+        let mut body = link_body();
+        body["scy"] = cipher.into();
+        for source in [
+            json!([native]).to_string(),
+            json!({"proxies":[clash]}).to_string(),
+            format!("vmess://{}", STANDARD.encode(body.to_string())),
+        ] {
+            assert!(format!("{:#}", subscription::parse(&source).unwrap_err()).contains(cipher));
+        }
     }
 }
 
-fn uuid_imports(kind: &str, identity: &str, aid: u16) -> [String; 3] {
-    let mut native = json!({"type":kind,"tag":"uuid-fixture","server":"offline.invalid","server_port":443,"uuid":identity});
-    let mut clash = json!({"type":kind,"name":"uuid-fixture","server":"offline.invalid","port":443,"uuid":identity});
+fn uuid_imports(kind: &str, identity: &str) -> [String; 3] {
+    let native = json!({"type":kind,"tag":"uuid-fixture","server":"offline.invalid","server_port":443,"uuid":identity});
+    let clash = json!({"type":kind,"name":"uuid-fixture","server":"offline.invalid","port":443,"uuid":identity});
     let uri = if kind == "vmess" {
-        native["alter_id"] = aid.into();
-        clash["alterId"] = aid.into();
-        let body = json!({"v":"2","ps":"uuid-fixture","add":"offline.invalid","port":"443","id":identity,"aid":aid,"net":"tcp"});
+        let body = json!({"v":"2","ps":"uuid-fixture","add":"offline.invalid","port":"443","id":identity,"net":"tcp"});
         format!("vmess://{}", STANDARD.encode(body.to_string()))
     } else {
         format!("vless://{identity}@offline.invalid:443#uuid-fixture")
@@ -83,8 +76,8 @@ fn vmess_and_vless_import_uuid_and_named_identities() {
         "AeroBox-user",                         // Named identity mapped to UUID v5.
         "c0ffee00-9dad-31d1-80b4-00c04fd430zz", // Non-UUID strings use the same mapping.
     ] {
-        for (kind, aid) in [("vmess", 0), ("vless", 0)] {
-            for source in uuid_imports(kind, identity, aid) {
+        for kind in ["vmess", "vless"] {
+            for source in uuid_imports(kind, identity) {
                 let node = subscription::parse(&source).unwrap().remove(0);
                 assert_eq!(node["uuid"], identity);
                 let converted = protocol::convert_outbound(node, "fixture").unwrap();
@@ -98,57 +91,46 @@ fn vmess_and_vless_import_uuid_and_named_identities() {
 }
 
 #[test]
-fn malformed_alter_ids_cannot_silently_select_aead_authentication() {
+fn unsupported_fields_use_the_same_validation_regardless_of_value() {
     let good = json!({"type":"socks", "tag":"good", "server":"127.0.0.1", "server_port":1080});
-    for invalid in [
-        json!(1),
-        json!(64),
-        json!(65535),
-        json!("64"),
-        json!(-1),
-        json!(65536),
-        json!(1.5),
-        json!(true),
-        Value::Null,
-        json!(""),
-        json!(" "),
-        json!("-1"),
-        json!("1.0"),
-        json!("1e2"),
-        json!("65536"),
-        json!("wrong"),
-        json!([]),
-        json!({}),
+    for (native_field, clash_field, link_field) in [
+        ("unknown_option", "unknown_option", "unknown_option"),
+        ("alter_id", "alterId", "aid"),
     ] {
-        let mut clash = clash();
-        clash["alterId"] = invalid.clone();
-        let mut native = raw();
-        native["alter_id"] = invalid;
-        for (source, field) in [
-            (json!({"proxies":[clash]}).to_string(), "alterId"),
-            (link(Some(native["alter_id"].clone())), "aid"),
-            (json!([native.clone()]).to_string(), "alter_id"),
-        ] {
-            let error = format!("{:#}", subscription::parse(&source).unwrap_err());
-            assert!(error.contains(field), "{error}");
-            assert!(error.contains("AEAD"), "{error}");
+        for value in [Value::Null, json!(0), json!("0"), json!(64), json!(false)] {
+            let mut native = raw();
+            native[native_field] = value.clone();
+            let error = protocol::convert_outbound(native.clone(), "fixture").unwrap_err();
+            assert_eq!(error.path, format!("fixture.{native_field}"));
+            assert_eq!(error.message, "unrecognized or not yet implemented option");
+
+            let mut clash = clash();
+            clash[clash_field] = value.clone();
+            let mut body = link_body();
+            body[link_field] = value;
+            for (source, field) in [
+                (json!({"proxies":[clash]}).to_string(), clash_field),
+                (
+                    format!("vmess://{}", STANDARD.encode(body.to_string())),
+                    link_field,
+                ),
+            ] {
+                let error = format!("{:#}", subscription::parse(&source).unwrap_err());
+                assert!(error.contains(&format!("不支持参数: {field}")), "{error}");
+            }
+            let (accepted, skipped) =
+                subscription::parse_with_skips(&json!([native, good]).to_string()).unwrap();
+            assert_eq!(accepted, vec![good.clone()]);
+            assert_eq!(skipped.len(), 1);
+            assert!(skipped[0].contains(native_field));
+            assert!(skipped[0].contains("unrecognized or not yet implemented option"));
         }
-        let (accepted, skipped) =
-            subscription::parse_with_skips(&json!([native, good]).to_string()).unwrap();
-        assert_eq!(accepted, vec![good.clone()]);
-        assert_eq!(skipped.len(), 1);
-        assert!(skipped[0].contains("alter_id"));
     }
-    // The app's JSON format is typed; only external share formats accept text.
-    let mut raw_string = raw();
-    raw_string["alter_id"] = "64".into();
-    assert!(protocol::validate(&raw_string).is_err());
 }
 
 #[test]
 fn common_inactive_clash_fields_do_not_hide_live_settings() {
     let mut node = clash();
-    node["alterId"] = 0.into();
     node["tls"] = false.into();
     node["skip-cert-verify"] = false.into();
     node["sni"] = "".into();
@@ -159,7 +141,6 @@ fn common_inactive_clash_fields_do_not_hide_live_settings() {
     node["mptcp"] = false.into();
     let source = |node: Value| json!({"proxies":[node]}).to_string();
     let imported = subscription::parse(&source(node.clone())).unwrap();
-    assert!(imported[0].get("alter_id").is_none());
     assert!(imported[0].get("tls").is_none());
     for (field, value) in [
         ("skip-cert-verify", json!(true)),
@@ -192,21 +173,27 @@ fn common_inactive_clash_fields_do_not_hide_live_settings() {
 #[test]
 fn skipped_node_reports_keep_names_fields_and_actionable_reasons() {
     let mut invalid = clash();
-    invalid["alterId"] = "broken".into();
+    invalid["test_option"] = "broken".into();
     let mut plugin = json!({"type":"ss", "name":"plugin-node", "server":"offline.invalid", "port":443, "cipher":"aes-128-gcm", "password":"secret", "plugin":"unknown-plugin"});
     let body = json!({"proxies":[invalid, plugin]}).to_string();
     let error = format!("{:#}", subscription::parse_with_skips(&body).unwrap_err());
-    for expected in ["legacy", "alterId", "AEAD", "plugin-node", "plugin"] {
+    for expected in [
+        "fixture",
+        "test_option",
+        "不支持参数",
+        "plugin-node",
+        "plugin",
+    ] {
         assert!(error.contains(expected), "{error}");
     }
     let messages = vec![
         "节点「a」：Clash 节点 不支持参数: test_option".into(),
         "节点「b」：Clash 节点 不支持参数: test_option".into(),
-        "节点「c」.alter_id: VMess 仅支持 AEAD（alter_id 必须为 0），旧认证已移除".into(),
+        "节点「c」：Clash 节点 不支持参数: another_option".into(),
     ];
     let summary = subscription::skipped_summary(&messages);
     assert_eq!(summary.matches("test_option").count(), 1);
-    assert!(summary.contains("alter_id: VMess 仅支持 AEAD"));
+    assert!(summary.contains("不支持参数: another_option"));
     assert!(summary.contains("跳过 3 个节点"));
     assert!(
         subscription::skipped_summary(&["错误".repeat(1000)])
@@ -221,7 +208,7 @@ fn skipped_node_reports_keep_names_fields_and_actionable_reasons() {
     assert_eq!(kept.len(), 1);
     let summary = subscription::skipped_summary(&skipped);
     assert!(
-        summary.contains("alterId") && summary.contains("AEAD"),
+        summary.contains("test_option") && summary.contains("不支持参数"),
         "{summary}"
     );
 }

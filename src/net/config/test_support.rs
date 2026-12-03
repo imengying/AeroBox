@@ -200,7 +200,6 @@ impl Inline for ResolvedServerProxyConfig {
             ServerProxyConfig::Vless {
                 user_id,
                 decryption,
-                _invalid_encryption,
                 vision,
                 encryption_limits,
                 udp_enabled,
@@ -208,7 +207,6 @@ impl Inline for ResolvedServerProxyConfig {
             } => Self::Vless {
                 user_id,
                 decryption,
-                _invalid_encryption,
                 vision,
                 encryption_limits,
                 udp_enabled,

@@ -28,7 +28,7 @@ fn packet_encoding_survives_each_subscription_format() {
             let uri = if kind == "vless" {
                 format!("vless://{UUID}@example.com:443?packetEncoding={encoding}#fixture")
             } else {
-                let body = json!({"v":"2","ps":"fixture","add":"example.com","port":"443","id":UUID,"aid":"0","net":"tcp","packetEncoding":encoding});
+                let body = json!({"v":"2","ps":"fixture","add":"example.com","port":"443","id":UUID,"net":"tcp","packetEncoding":encoding});
                 format!("vmess://{}", STANDARD.encode(body.to_string()))
             };
             let sources = [
@@ -50,7 +50,7 @@ fn packet_encoding_survives_each_subscription_format() {
     ] {
         assert!(subscription::parse(&format!("vless://{UUID}@example.com:443?{query}")).is_err());
     }
-    let conflict = json!({"v":"2","add":"example.com","port":"443","id":UUID,"aid":"0","net":"tcp","packetEncoding":"xudp","packet_encoding":""});
+    let conflict = json!({"v":"2","add":"example.com","port":"443","id":UUID,"net":"tcp","packetEncoding":"xudp","packet_encoding":""});
     assert!(
         subscription::parse(&format!(
             "vmess://{}",

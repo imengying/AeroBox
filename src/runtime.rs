@@ -1,4 +1,12 @@
 //! The application's in-process proxy runtime. No executable or HTTP controller.
+mod cache;
+mod configuration;
+use crate::net::config::{RuleSourceGroup, dns::DnsRoutingConfig};
+use crate::net::rule_set::{Download, Format, RuleSource};
+use crate::net::rules::Expression;
+pub(crate) use cache::collect_rules;
+use configuration::*;
+
 use crate::{
     model::{self, NodeSelection, Settings, State},
     net::config::Config,
@@ -31,9 +39,60 @@ pub(crate) struct Prepared {
     pub nodes: HashMap<NodeSelection, Node>,
     pub selected_node: Option<NodeSelection>,
     pub settings: Settings,
+    rulesets: Vec<model::RuleSet>,
 }
 
 impl Prepared {
+    /// Reuse validated transports when only the active selector has changed.
+    /// Compare every runtime input, including inactive rules, before taking this
+    /// path so callers which edit the store directly cannot leave stale routes.
+    pub fn with_selection(&self, state: &State) -> Option<Self> {
+        if self.settings != state.settings || self.rulesets != state.rulesets {
+            return None;
+        }
+        let sub = state
+            .subscriptions
+            .iter()
+            .find(|sub| sub.id == state.settings.active_subscription)?;
+        let mut count = 0;
+        for source in model::selectable_nodes(&sub.nodes) {
+            let key = NodeSelection {
+                subscription_id: sub.id.clone(),
+                node_tag: source["tag"].as_str()?.into(),
+            };
+            if self.nodes.get(&key)?.source != *source {
+                return None;
+            }
+            count += 1;
+        }
+        if count != self.nodes.len() {
+            return None;
+        }
+        let selected = NodeSelection {
+            subscription_id: sub.id.clone(),
+            node_tag: sub.selected_node.clone()?,
+        };
+        let tag = &self.nodes.get(&selected)?.tag;
+        let mut next = self.clone();
+        next.selected_node = Some(selected);
+        for entry in &mut next.config {
+            if let Config::ClientConfigGroup(group) = entry
+                && group.client_group == "proxy"
+            {
+                group.default = Some(tag.clone());
+            }
+        }
+        Some(next)
+    }
+
+    pub fn requires_restart(&self, next: &Self) -> bool {
+        self.settings.dns_cache != next.settings.dns_cache
+            || self.settings.tun_enabled != next.settings.tun_enabled
+            || (next.settings.tun_enabled
+                && (self.settings.tun_mtu != next.settings.tun_mtu
+                    || self.settings.ipv6 != next.settings.ipv6
+                    || self.settings.dns_hijack != next.settings.dns_hijack))
+    }
     pub fn same_transports(&self, other: &Self) -> bool {
         self.identity == other.identity
     }
@@ -132,14 +191,8 @@ pub(crate) fn prepare(
             node_tag: name.into(),
         };
         let tag = format!("node-{i}");
-        let mut value = source.clone();
-        value["tag"] = tag.clone().into();
-        value["domain_resolver"] = json!({"server":"dns-direct", "ip_strategy":strategy(settings)});
-        entries.push(protocol::convert_outbound(
-            value,
-            &format!("节点「{name}」"),
-        )?);
-        members.push(json!({"chain":[tag]}));
+        entries.push(node(source, &tag, settings)?);
+        members.push(tag.clone());
         if sub.selected_node.as_deref() == Some(name) {
             selected_node = Some(key.clone());
         }
@@ -155,24 +208,43 @@ pub(crate) fn prepare(
         .as_ref()
         .and_then(|key| nodes.get(key))
         .context("当前订阅没有选中的可用节点")?;
-    entries.push(json!({"client_group":"proxy", "type":"selector", "default":selected.tag, "client_chains":members}));
+    entries.push(selector("proxy", members));
 
     let remote = dns_endpoint(&settings.remote_dns)?;
     entries.push(direct_dns(settings)?);
-    entries.push(json!({"dns_group":"dns-remote", "dns_servers":[{"url":remote,"client_chain":"proxy","bootstrap_url":"dns-direct","ip_strategy":strategy(settings)}]}));
+    entries.push(dns_group(
+        "dns-remote",
+        vec![upstream(
+            remote,
+            Some("proxy"),
+            Some("dns-direct"),
+            settings,
+        )],
+        None,
+    ));
 
     let mut rules = vec![];
     let mut dns_rules = vec![];
     if !settings.ipv6 {
-        rules.push(json!({"conditions":{"ip_cidr":["::/0"]},"no_resolve":true,"action":"block"}));
+        rules.push(route(Expression::IpCidr(vec!["::/0".into()]), None, true));
         // IPv4-only applies to intercepted DNS too: return NODATA for AAAA,
         // so applications do not first attempt an unreachable IPv6 address.
-        dns_rules.push(json!({"conditions":{"any_destination":true},"query_types":[28],"rcode":0}));
+        dns_rules.push(dns_rule(
+            Expression::AnyDestination(true),
+            None,
+            false,
+            vec![28],
+            Some(0),
+        ));
     }
     if settings.bypass_lan {
         // LAN bypass is an application setting in both routing modes. Keep
         // the IPv6 policy first, then bypass before user rules and the proxy.
-        rules.push(json!({"conditions":{"ip_cidr":PRIVATE_NETWORKS},"action":"allow","client_chain":"direct"}));
+        rules.push(route(
+            Expression::IpCidr(PRIVATE_NETWORKS.iter().map(|v| (*v).into()).collect()),
+            Some("direct"),
+            false,
+        ));
     }
     if settings.routing_mode == "rule" {
         let mut enabled: Vec<_> = state.rulesets.iter().filter(|r| r.enabled).collect();
@@ -189,51 +261,79 @@ pub(crate) fn prepare(
         });
         for rule in enabled {
             let path = rule_file(rule, dir)?;
-            let mut source =
-                json!({"path":path,"format":if rule.binary {"srs"} else {"singbox_json"}});
+            let mut source = RuleSource::from_path(path);
+            source.format = Some(if rule.binary {
+                Format::Srs
+            } else {
+                Format::SingboxJson
+            });
             if rule.is_remote() {
-                source["url"] = rule.source.clone().into();
-                source["update_interval"] = format!("{}m", rule.update_interval_minutes).into();
-                source["download"] = json!({"client_chain":"proxy","bootstrap_url":"dns-direct"});
+                source.url = Some(rule.source.clone());
+                source.update_interval = Some(format!("{}m", rule.update_interval_minutes));
+                source.download = Some(Box::new(Download {
+                    client_chain: chain("proxy"),
+                    bootstrap_url: "dns-direct".into(),
+                }));
             }
-            entries.push(json!({"rule_source_group":rule.id, "rules":[source]}));
-            let conditions = json!({"rule_source_group":rule.id});
-            let mut route = json!({"conditions":conditions,"action":if rule.action == "reject" {"block"} else {"allow"}});
-            if rule.action != "reject" {
-                route["client_chain"] = rule.action.clone().into();
-            }
-            rules.push(route);
-            dns_rules.push(if rule.action == "reject" { json!({"conditions":conditions,"domain_only":true,"rcode":3}) }
-                else { json!({"conditions":conditions,"domain_only":true,"server":if rule.action == "direct" {"dns-direct"} else {"dns-remote"}}) });
+            entries.push(Config::RuleSourceGroup(RuleSourceGroup {
+                rule_source_group: rule.id.clone(),
+                rules: vec![Expression::Source(source)],
+            }));
+            let conditions = Expression::RuleSourceGroup(rule.id.clone());
+            let reject = rule.action == "reject";
+            rules.push(route(
+                conditions.clone(),
+                (!reject).then_some(rule.action.as_str()),
+                false,
+            ));
+            dns_rules.push(dns_rule(
+                conditions,
+                (!reject).then_some(if rule.action == "direct" {
+                    "dns-direct"
+                } else {
+                    "dns-remote"
+                }),
+                true,
+                vec![],
+                reject.then_some(3),
+            ));
         }
     }
-    rules.push(
-        json!({"conditions":{"any_destination":true},"action":"allow","client_chain":"proxy"}),
-    );
-    entries.push(json!({"dns_group":"dns-policy","routing":{"final_server":"dns-remote","ip_strategy":strategy(settings),"rules":dns_rules}}));
-    entries.push(json!({"global_settings":{"max_connections":4096,"max_streams":8192,"quic_memory_bytes":134217728,"quic_socket_buffer":1048576,"reload_grace_secs":0,"default_dns":{"servers":"dns-policy"},"rule_cache_dir":dir.join("rules/cache")}}));
-    entries.push(json!({"name":"mixed-in","address":format!("127.0.0.1:{local_port}"),"protocol":{"type":"mixed","udp_enabled":true},"sniff":settings.sniff,"dns_hijack":settings.dns_hijack,"rules":rules}));
+    rules.push(route(
+        Expression::AnyDestination(true),
+        Some("proxy"),
+        false,
+    ));
+    entries.push(dns_group(
+        "dns-policy",
+        vec![],
+        Some(DnsRoutingConfig {
+            final_server: "dns-remote".into(),
+            ip_strategy: strategy(settings),
+            rules: dns_rules,
+        }),
+    ));
+    entries.push(global(dir));
+    entries.push(mixed(settings, local_port, rules.clone())?);
     if settings.tun_enabled {
-        let mut addresses = vec!["172.19.0.1/30"];
-        if settings.ipv6 {
-            addresses.push("fdfe:dcba:9876::1/126");
-        }
-        entries.push(json!({"name":"tun-in","device_name":"aerobox0","addresses":addresses,"auto_route":true,"route_address":if settings.ipv6 {vec!["0.0.0.0/0","::/0"]} else {vec!["0.0.0.0/0"]},"auto_dns":false,"bootstrap_dns":["223.5.5.5:53","1.1.1.1:53"],"mtu":settings.tun_mtu,"tcp_enabled":true,"udp_enabled":true,"icmp_enabled":true,"sniff":settings.sniff,"dns_hijack":settings.dns_hijack,"rules":rules}));
+        entries.push(tun(settings, rules));
     }
-    let mut value = Value::Array(entries);
-    let config = parse(&value)?;
-    for entry in value.as_array_mut().unwrap() {
-        if entry["client_group"] == "proxy" {
-            entry["default"] = Value::Null;
+    let identity = Sha256::digest(serde_json::to_vec(&entries)?).into();
+    for entry in &mut entries {
+        if let Config::ClientConfigGroup(group) = entry
+            && group.client_group == "proxy"
+        {
+            group.default = Some(selected.tag.clone());
         }
     }
-    let identity = Sha256::digest(serde_json::to_vec(&value)?).into();
+    let config = entries;
     Ok(Prepared {
         config,
         identity,
         nodes,
         selected_node,
         settings: settings.clone(),
+        rulesets: state.rulesets.clone(),
     })
 }
 
@@ -241,37 +341,31 @@ pub(crate) fn prepare_probe(
     source: &Value,
     settings: &Settings,
 ) -> Result<Vec<crate::net::config::Config>> {
-    let mut node = source.clone();
-    node["tag"] = "probe-node".into();
-    node["domain_resolver"] = json!({"server":"dns-direct", "ip_strategy":strategy(settings)});
-    parse(&json!([
-        protocol::convert_outbound(node, "测速节点")?,
-        {"client_group":"probe", "type":"selector", "client_chains":[{"chain":["probe-node"]}]},
+    Ok(vec![
+        node(source, "probe-node", settings)?,
+        selector("probe", ["probe-node".into()]),
         direct_dns(settings)?,
-    ]))
+    ])
 }
 
-fn direct_dns(settings: &Settings) -> Result<Value> {
-    let mut server =
-        json!({"url":dns_endpoint(&settings.direct_dns)?, "ip_strategy":strategy(settings)});
-    // Bootstrap always uses the physical network, never the tested node.
-    if crate::config::parse_dns_server(&settings.direct_dns)?
+fn direct_dns(settings: &Settings) -> Result<Config> {
+    let bootstrap = crate::config::parse_dns_server(&settings.direct_dns)?
         .server
         .parse::<std::net::IpAddr>()
         .is_err()
-    {
-        server["bootstrap_url"] = "system".into();
-    }
-    Ok(json!({"dns_group":"dns-direct", "dns_servers":[server]}))
+        .then_some("system");
+    Ok(dns_group(
+        "dns-direct",
+        vec![upstream(
+            dns_endpoint(&settings.direct_dns)?,
+            None,
+            bootstrap,
+            settings,
+        )],
+        None,
+    ))
 }
 
-fn strategy(settings: &Settings) -> &'static str {
-    if settings.ipv6 {
-        "ipv4_then_ipv6"
-    } else {
-        "ipv4_only"
-    }
-}
 fn dns_endpoint(address: &str) -> Result<String> {
     let spec = crate::config::parse_dns_server(address)?;
     let host = if spec.server.contains(':') {
@@ -288,6 +382,24 @@ fn dns_endpoint(address: &str) -> Result<String> {
 }
 
 fn rule_file(rule: &model::RuleSet, dir: &Path) -> Result<std::path::PathBuf> {
+    let bytes = rule_data(rule, dir)?;
+    let path = if rule.is_remote() {
+        remote_rule_path(rule, dir)
+    } else {
+        local_rule_path(rule, dir, &bytes)
+    };
+    if !bytes.is_empty() && !path.exists() {
+        model::atomic_write(&path, &bytes, 0o600)?;
+    }
+    ensure!(
+        !bytes.is_empty() || rule.is_remote(),
+        "规则集「{}」没有数据",
+        rule.name
+    );
+    Ok(path)
+}
+
+fn rule_data(rule: &model::RuleSet, dir: &Path) -> Result<Vec<u8>> {
     let cache = dir.join("rules").join(format!(
         "{}.{}",
         rule.id,
@@ -314,29 +426,20 @@ fn rule_file(rule: &model::RuleSet, dir: &Path) -> Result<std::path::PathBuf> {
     } else {
         vec![]
     };
+    Ok(bytes)
+}
+
+fn local_rule_path(rule: &model::RuleSet, dir: &Path, bytes: &[u8]) -> std::path::PathBuf {
     // Immutable files let a failed edit restore precisely the previous rules.
-    let digest = Sha256::digest(&bytes)
+    let digest = Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let path = if rule.is_remote() {
-        remote_rule_path(rule, dir)
-    } else {
-        dir.join("rules/runtime").join(format!(
-            "{}-{digest}.{}",
-            rule.id,
-            if rule.binary { "srs" } else { "json" }
-        ))
-    };
-    if !bytes.is_empty() && !path.exists() {
-        model::atomic_write(&path, &bytes, 0o600)?;
-    }
-    ensure!(
-        !bytes.is_empty() || rule.is_remote(),
-        "规则集「{}」没有数据",
-        rule.name
-    );
-    Ok(path)
+    dir.join("rules/runtime").join(format!(
+        "{}-{digest}.{}",
+        rule.id,
+        if rule.binary { "srs" } else { "json" }
+    ))
 }
 
 pub(crate) fn remote_rule_path(rule: &model::RuleSet, dir: &Path) -> std::path::PathBuf {

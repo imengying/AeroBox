@@ -1,3 +1,4 @@
+mod desktop;
 pub use crate::net::session::ConnectionSnapshot;
 use crate::{
     model::{self, NodeSelection, RuleSet, Settings, State, Store, atomic_write, now, pretty},
@@ -6,6 +7,7 @@ use crate::{
     subscription,
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use desktop::{DashboardSample, HomeState, WindowGeometry};
 use reqwest::blocking::Client;
 use serde_json::Value;
 use std::{
@@ -52,6 +54,7 @@ pub struct Service {
     changes: tokio::sync::watch::Sender<u64>,
     store: Mutex<Store>,
     local_port: NonZeroU16,
+    desktop: desktop::DesktopState,
     running: Mutex<Running>,
     operation: Mutex<()>,
     logs: Arc<crate::logs::Logs>,
@@ -86,11 +89,13 @@ impl Service {
                 env!("AEROBOX_TARGET")
             ),
         );
+        let desktop = desktop::DesktopState::new(&store.dir, logs.clone());
         Arc::new_cyclic(|this| Self {
             this: this.clone(),
             changes: tokio::sync::watch::channel(0).0,
             store: Mutex::new(store),
             local_port,
+            desktop,
             running: Mutex::new(Running::default()),
             operation: Mutex::new(()),
             logs,
@@ -198,7 +203,9 @@ impl Service {
         }
         let state = self.snapshot();
         let prepared = self.prepare_current(&state)?;
-        self.start_config_locked(prepared, state.settings.system_proxy)
+        self.start_config_locked(prepared, state.settings.system_proxy)?;
+        self.collect_rules();
+        Ok(())
     }
     fn start_config_locked(&self, prepared: Prepared, proxy: bool) -> Result<()> {
         ensure!(
@@ -284,7 +291,9 @@ impl Service {
             cancelled.cancel();
         }
         let _op = self.operation.lock().unwrap();
-        self.stop_locked()
+        self.stop_locked()?;
+        self.collect_rules();
+        Ok(())
     }
     fn stop_locked(&self) -> Result<()> {
         let restore = self.restore_proxy();
@@ -323,10 +332,13 @@ impl Service {
         if saved.is_some() && platform::verify_proxy(self.local_port)? {
             return Ok(());
         }
-        let snapshot = platform::enable_proxy(self.local_port)?;
-        if saved.is_none() {
-            *saved = Some(snapshot);
+        if let Some(snapshot) = saved.as_ref() {
+            snapshot.restore()?;
         }
+        *saved = None;
+        self.proxy_active.store(false, Ordering::SeqCst);
+        let snapshot = platform::enable_proxy(self.local_port)?;
+        *saved = Some(snapshot);
         self.proxy_active.store(true, Ordering::SeqCst);
         self.changed();
         Ok(())
@@ -355,7 +367,7 @@ impl Service {
             .prepared
             .as_ref()
             .map(|p| p.settings.routing_mode.clone())
-            .unwrap_or_else(|| self.snapshot().settings.routing_mode)
+            .unwrap_or_else(|| self.settings().routing_mode)
     }
     pub fn set_routing_mode(&self, mode: &str) -> Result<()> {
         ensure!(matches!(mode, "rule" | "global"), "无效的出站模式");
@@ -608,7 +620,7 @@ impl Service {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
         ensure!(
-            before.settings.same_preferences(&previous),
+            before.settings == previous,
             "其他操作已更改设置，请重新打开设置页后再保存"
         );
         let mut candidate = before.clone();
@@ -620,7 +632,7 @@ impl Service {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
         ensure!(
-            before.settings.same_preferences(&previous),
+            before.settings == previous,
             "其他操作已更改设置，请重新打开设置页后再保存"
         );
         let mut candidate = before.clone();
@@ -629,8 +641,6 @@ impl Service {
             // not preference defaults. Resources themselves remain untouched.
             active_subscription: before.settings.active_subscription.clone(),
             routing_mode: before.settings.routing_mode.clone(),
-            width: before.settings.width,
-            height: before.settings.height,
             ..Settings::default()
         };
         self.commit_state(&before, candidate)
@@ -985,17 +995,15 @@ impl Service {
         Ok(())
     }
 
-    /// Save an applied change together with the most recent window dimensions.
-    fn persist_if_current(&self, before: &State, mut candidate: State) -> Result<()> {
+    /// Save an applied change only if its source state still matches.
+    fn persist_if_current(&self, before: &State, candidate: State) -> Result<()> {
         self.update(|state| {
             ensure!(
-                state.settings.same_preferences(&before.settings)
+                state.settings == before.settings
                     && state.subscriptions == before.subscriptions
                     && state.rulesets == before.rulesets,
                 "数据在操作期间已改变，请重试"
             );
-            candidate.settings.width = state.settings.width;
-            candidate.settings.height = state.settings.height;
             *state = candidate;
             Ok(())
         })
@@ -1006,6 +1014,7 @@ impl Service {
     fn commit_state(&self, before: &State, mut candidate: State) -> Result<()> {
         candidate.normalize_selection();
         candidate.validate()?;
+        let rules_changed = before.rulesets != candidate.rulesets;
         let old = self
             .status()
             .running
@@ -1018,7 +1027,15 @@ impl Service {
             candidate.settings.system_proxy
         };
         let next = if old.is_some() && !candidate.settings.active_subscription.is_empty() {
-            Some(self.prepare_current(&candidate)?)
+            Some(
+                match old
+                    .as_ref()
+                    .and_then(|previous| previous.with_selection(&candidate))
+                {
+                    Some(selected) => selected,
+                    None => self.prepare_current(&candidate)?,
+                },
+            )
         } else {
             None
         };
@@ -1038,9 +1055,17 @@ impl Service {
                         if !self.desired_running.load(Ordering::SeqCst) {
                             cancelled.cancel();
                         }
-                        runtime::executor().block_on(self.fetch_missing_rules(next, &cancelled))?;
+                        if !previous.same_transports(next) {
+                            runtime::executor()
+                                .block_on(self.fetch_missing_rules(next, &cancelled))?;
+                        }
                         ensure!(self.desired_running.load(Ordering::SeqCst), "操作已取消");
-                        runtime::executor().block_on(Session::check(next.config.clone()))?;
+                        // Reload validates and compiles once inside the session.
+                        // A topology restart needs preflight before stopping the
+                        // old listeners; a selector update needs neither.
+                        if previous.requires_restart(next) {
+                            runtime::executor().block_on(Session::check(next.config.clone()))?;
+                        }
                         changed = true;
                         self.replace_running(next.clone())?;
                     } else {
@@ -1083,18 +1108,42 @@ impl Service {
             self.desired_running.store(false, Ordering::SeqCst);
         }
         self.subscription_revision.fetch_add(1, Ordering::SeqCst);
+        if rules_changed {
+            self.collect_rules();
+        }
         self.changed();
         Ok(())
     }
+
+    /// Called with the application operation lock, after rollback is no longer
+    /// needed. A live session contributes its active and pending dependencies.
+    fn collect_rules(&self) {
+        let result = (|| -> Result<()> {
+            let dir = self.dir();
+            if !dir.join("rules").exists() {
+                return Ok(());
+            }
+            let session = self.running.lock().unwrap().session.clone();
+            let (lease, paths) = if let Some(session) = session {
+                let state = runtime::executor().block_on(session.rule_cache_state())?;
+                (state.lease.context("网络运行未持有规则缓存")?, state.paths)
+            } else {
+                let cache = dir.join("rules/cache");
+                crate::net::rule_updater::create_cache_directory(&cache)?;
+                (
+                    Arc::new(crate::net::rule_updater::cache_lease(&cache)?),
+                    vec![],
+                )
+            };
+            runtime::collect_rules(&self.snapshot(), &dir, &lease, paths)
+        })();
+        if let Err(error) = result {
+            self.log_error(format!("暂未清理闲置规则文件：{error:#}"));
+        }
+    }
     fn replace_running(&self, next: Prepared) -> Result<()> {
         let previous = self.running_config()?;
-        let topology_changed = previous.settings.dns_cache != next.settings.dns_cache
-            || previous.settings.tun_enabled != next.settings.tun_enabled
-            || (next.settings.tun_enabled
-                && (previous.settings.tun_mtu != next.settings.tun_mtu
-                    || previous.settings.ipv6 != next.settings.ipv6
-                    || previous.settings.dns_hijack != next.settings.dns_hijack));
-        if topology_changed {
+        if previous.requires_restart(&next) {
             let proxy = self.status().proxy;
             self.stop_locked()?;
             return self.start_config_locked(next, proxy);

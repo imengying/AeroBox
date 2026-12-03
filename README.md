@@ -34,7 +34,7 @@ cd AeroBoxForLinux-linux-amd64
 
 ### 系统代理与虚拟网卡
 
-系统代理直接使用 GNOME GSettings；停止时恢复本次修改前的桌面设置。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
+系统代理直接使用 GNOME GSettings；停止时恢复本次修改前的桌面设置，异常退出后在下次启动时恢复。如果期间手动修改了桌面代理，会保留手动修改。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
 
 TUN 使用固定的内部 Rust 网络栈，需要 `/dev/net/tun`、`nftables` 命令及网络管理权限。Arch Linux 可安装 `nftables libcap polkit`。从首页启用虚拟网卡时，如缺少权限会弹出桌面授权框；授权后 AeroBox 自动重启，并恢复之前的连接状态。取消授权会保留原有状态。启动时，同一程序的权限辅助进程保留 `CAP_NET_ADMIN` / `CAP_NET_RAW`，负责 TUN、路由、防火墙和套接字标记；界面及协议处理进程撤销这些权限，以正常访问桌面 Portal。应用仍只安装一个二进制；更新替换程序后，再次启用时会按需授权。
 
@@ -58,7 +58,7 @@ TUN 的路由与防回环由引擎统一管理，停止时清理。默认网络�
 
 ## 数据与备份
 
-数据位于 `$XDG_CONFIG_HOME/AeroBoxForLinux/`，未设置时使用 `~/.config/AeroBoxForLinux/`。`state.json` 保存设置、订阅和规则信息，规则缓存也位于此目录。订阅及备份包含连接凭据，请妥善保管。
+数据位于 `$XDG_CONFIG_HOME/AeroBoxForLinux/`，未设置时使用 `~/.config/AeroBoxForLinux/`。`state.json` 保存设置、订阅和规则信息，`window.json` 单独保存本机窗口大小，不进入备份。规则缓存也位于此目录，成功应用规则更改后回收不再使用的文件。系统代理恢复记录位于 `$XDG_STATE_HOME/AeroBoxForLinux/`（默认 `~/.local/state/AeroBoxForLinux/`），由同一桌面用户的实例共享。订阅及备份包含连接凭据，请妥善保管。
 
 配置与备份直接保存设置、订阅和规则；读取时校验字段、节点选择及规则内容。无效数据会报错并保留原文件。
 

@@ -45,7 +45,7 @@ impl Ui {
         // the page; the card list simply ends above the button when scrolled
         // to the bottom.
         self.body.set_margin_bottom(84);
-        let state = self.service.snapshot();
+        let state = self.service.home_state();
         let status = self.service.status();
         let syncing = Rc::new(Cell::new(false));
 
@@ -68,14 +68,7 @@ impl Ui {
         if status.running {
             toggle.add_css_class("home-running");
         }
-        toggle.set_sensitive(
-            status.running
-                || (self.jobs.get() == 0
-                    && state.subscriptions.iter().any(|sub| {
-                        sub.id == state.settings.active_subscription
-                            && model::has_selectable_node(&sub.nodes)
-                    })),
-        );
+        toggle.set_sensitive(status.running || (self.jobs.get() == 0 && state.can_start));
         let weak = Rc::downgrade(self);
         toggle.connect_clicked(move |button| {
             let Some(ui) = weak.upgrade() else {
@@ -96,7 +89,7 @@ impl Ui {
                     if running {
                         s.stop()?;
                     } else {
-                        if s.snapshot().settings.tun_enabled && s.set_tun_enabled(true)?.is_some() {
+                        if s.settings().tun_enabled && s.set_tun_enabled(true)?.is_some() {
                             return Ok(Some(true));
                         }
                         s.start()?;
@@ -401,13 +394,9 @@ impl Ui {
         }
     }
     fn detect_key(&self) -> ExitIpKey {
-        let state = self.service.snapshot();
+        let state = self.service.home_state();
         let status = self.service.status();
-        let node = state
-            .subscriptions
-            .iter()
-            .find(|sub| sub.id == state.settings.active_subscription)
-            .and_then(|sub| sub.selected_node.clone());
+        let node = state.selected_node;
         ExitIpKey {
             generation: status.generation,
             subscription: state.settings.active_subscription,
@@ -581,7 +570,7 @@ pub(super) async fn smoke_controls(ui: &Rc<Ui>) -> Result<()> {
             glib::timeout_future(Duration::from_millis(16)).await;
         }
         anyhow::ensure!(
-            ui.service.snapshot().settings.routing_mode == mode
+            ui.service.settings().routing_mode == mode
                 && button.is_active()
                 && button.label() == label
                 && ui
@@ -612,7 +601,7 @@ pub(super) async fn smoke_controls(ui: &Rc<Ui>) -> Result<()> {
                 );
                 glib::timeout_future(Duration::from_millis(16)).await;
             }
-            let settings = ui.service.snapshot().settings;
+            let settings = ui.service.settings();
             let saved = if *system {
                 settings.system_proxy
             } else {
@@ -725,7 +714,7 @@ pub(super) async fn smoke_running_action(ui: &Rc<Ui>, path: &Path) -> Result<()>
 #[cfg(feature = "ui-smoke")]
 pub(super) async fn smoke_ip_cache(ui: &Rc<Ui>) -> Result<()> {
     let before = ui.detect_count.get();
-    let ipv6 = ui.service.snapshot().settings.ipv6;
+    let ipv6 = ui.service.settings().ipv6;
     ui.service.update(|state| {
         state.settings.auto_detect_ip = true;
         Ok(())
@@ -886,7 +875,7 @@ impl Dashboard {
             self.network.set_sensitive(true);
             self.exit_ip.set_text("—");
             self.exit_ipv6.set_visible(false);
-            if ui.service.snapshot().settings.auto_detect_ip {
+            if ui.service.settings().auto_detect_ip {
                 self.detect(ui, ui.detect_key());
             }
         }
@@ -906,7 +895,7 @@ impl Dashboard {
 
     pub(super) fn refresh(self: &Rc<Self>, ui: &Rc<Ui>) {
         self.refresh_controls(ui);
-        let state = ui.service.snapshot();
+        let state = ui.service.home_state();
         let status = ui.service.status();
         self.refresh_network_state(ui, status.network_state);
         if self.running.replace(status.running) != status.running
@@ -982,14 +971,7 @@ impl Dashboard {
         if let Some(button) = ui.home_action.borrow().as_ref()
             && ui.jobs.get() == 0
         {
-            let state = ui.service.snapshot();
-            button.set_sensitive(
-                status.running
-                    || state.subscriptions.iter().any(|sub| {
-                        sub.id == state.settings.active_subscription
-                            && model::has_selectable_node(&sub.nodes)
-                    }),
-            );
+            button.set_sensitive(status.running || ui.service.home_state().can_start);
         }
         self.uptime.set_text(&duration(status.uptime));
         let memory_due = self
@@ -1002,64 +984,55 @@ impl Dashboard {
         if memory_due {
             self.memory_at.set(Some(Instant::now()));
         }
-        let running = status.running;
-        let saved_mode = ui.service.snapshot().settings.routing_mode;
-        let (tx, rx) = mpsc::channel();
+        let saved_mode = ui.service.settings().routing_mode;
         let service = ui.service.clone();
-        std::thread::spawn(move || {
-            let memory = memory_due.then(|| service.memory_usage());
-            let traffic = running.then(|| service.traffic());
-            let mode = service.runtime_mode();
-            let _ = tx.send((Instant::now(), memory, traffic, mode));
-        });
         let weak = Rc::downgrade(self);
         let weak_ui = Rc::downgrade(ui);
-        glib::timeout_add_local(Duration::from_millis(50), move || {
+        glib::spawn_future_local(async move {
+            let sample = service.dashboard_sample(memory_due).await;
             let (Some(dashboard), Some(ui)) = (weak.upgrade(), weak_ui.upgrade()) else {
-                return glib::ControlFlow::Break;
+                return;
             };
-            match rx.try_recv() {
-                Ok((at, memory, traffic, mode)) => {
-                    dashboard.pending.set(false);
-                    if ui.service.status().generation == status.generation {
-                        if ui.jobs.get() == 0
-                            && ui.service.snapshot().settings.routing_mode == saved_mode
-                        {
-                            dashboard.syncing.set(true);
-                            for (value, button) in &dashboard.modes {
-                                if *value == mode {
-                                    button.set_active(true);
-                                }
-                            }
-                            dashboard.syncing.set(false);
-                        }
-                        if let Some(memory) = memory {
-                            dashboard.memory.set_text(
-                                &memory.total_bytes.map(bytes).unwrap_or_else(|| "—".into()),
-                            );
-                            dashboard.memory.set_tooltip_text(Some(&format!(
-                                "AeroBox 整体内存（{}）",
-                                memory.basis.label()
-                            )));
-                        }
-                        if let Some(result) = traffic {
-                            match result {
-                                Ok(counters) => dashboard.update(at, counters),
-                                Err(e) => dashboard.unavailable(&format!("{e:#}")),
-                            }
-                        }
-                    }
-                    glib::ControlFlow::Break
+            dashboard.pending.set(false);
+            let sample = match sample {
+                Ok(sample) => sample,
+                Err(error) => {
+                    dashboard.unavailable(&format!("{error:#}"));
+                    return;
                 }
-                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    dashboard.pending.set(false);
-                    dashboard.unavailable("统计读取失败");
-                    glib::ControlFlow::Break
+            };
+            if sample.generation != status.generation
+                || ui.service.status().generation != status.generation
+            {
+                return;
+            }
+            if ui.jobs.get() == 0 && ui.service.settings().routing_mode == saved_mode {
+                dashboard.syncing.set(true);
+                for (value, button) in &dashboard.modes {
+                    if *value == sample.mode {
+                        button.set_active(true);
+                    }
+                }
+                dashboard.syncing.set(false);
+            }
+            if let Some(memory) = sample.memory {
+                dashboard
+                    .memory
+                    .set_text(&memory.total_bytes.map(bytes).unwrap_or_else(|| "—".into()));
+                dashboard.memory.set_tooltip_text(Some(&format!(
+                    "AeroBox 整体内存（{}）",
+                    memory.basis.label()
+                )));
+            }
+            if let Some(result) = sample.traffic {
+                match result {
+                    Ok(counters) => dashboard.update(sample.at, counters),
+                    Err(error) => dashboard.unavailable(&format!("{error:#}")),
                 }
             }
         });
     }
+
     fn show_info(&self, info: &aerobox_for_linux::network::NetworkInfo) {
         let ip = info
             .ipv4

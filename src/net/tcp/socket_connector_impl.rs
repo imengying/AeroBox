@@ -30,7 +30,9 @@ use crate::net::resolver::{Resolver, resolve_addresses, resolve_location};
 #[cfg(test)]
 use crate::net::rustls_config_util::try_create_client_config;
 use crate::net::rustls_config_util::try_create_client_config_with_options;
-use crate::net::socket_util::{new_tcp_socket_with_options, new_udp_socket, set_tcp_keepalive};
+use crate::net::socket_util::{
+    new_tcp_socket_with_options_async, new_udp_socket, set_tcp_keepalive,
+};
 use crate::net::thread_util::get_num_threads;
 
 use super::socket_connector::SocketConnector;
@@ -703,12 +705,13 @@ impl SocketConnector for SocketConnectorImpl {
 
                     let single = target_addrs.len() == 1;
                     connect_tcp_candidates(target_addrs, |address| {
-                        let socket = new_tcp_socket_with_options(
-                            self.bind_interface.clone(),
-                            address.is_ipv6(),
-                            &self.dial_options,
-                        )?;
                         Ok(async move {
+                            let socket = new_tcp_socket_with_options_async(
+                                self.bind_interface.clone(),
+                                address.is_ipv6(),
+                                &self.dial_options,
+                            )
+                            .await?;
                             let stream = socket.connect(address).await?;
                             let (idle, interval) = settings.keepalive_durations(120, 30);
                             set_tcp_keepalive(&stream, idle, interval)?;
@@ -757,7 +760,11 @@ impl SocketConnector for SocketConnectorImpl {
 
         self.with_timeout(async {
             let remote_addr = resolve_location(&mut target, resolver).await?;
-            let client_socket = new_udp_socket(remote_addr.is_ipv6(), self.bind_interface.clone())?;
+            let client_socket = crate::net::socket_util::new_udp_socket_async(
+                remote_addr.is_ipv6(),
+                self.bind_interface.clone(),
+            )
+            .await?;
 
             self.dial_options.apply_udp(
                 socket2::SockRef::from(&client_socket),
@@ -787,7 +794,11 @@ impl SocketConnector for SocketConnectorImpl {
     ) -> std::io::Result<Box<dyn crate::net::async_stream::AsyncMessageStream>> {
         self.with_timeout(async {
             let address = resolve_location(&mut target, resolver).await?;
-            let socket = new_udp_socket(address.is_ipv6(), self.bind_interface.clone())?;
+            let socket = crate::net::socket_util::new_udp_socket_async(
+                address.is_ipv6(),
+                self.bind_interface.clone(),
+            )
+            .await?;
             self.dial_options
                 .apply_udp(socket2::SockRef::from(&socket), address.is_ipv6())?;
             socket.connect(address).await?;

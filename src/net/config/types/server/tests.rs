@@ -124,7 +124,6 @@ fn create_test_server_config_vless() -> ServerConfig {
         protocol: ServerProxyConfig::Vless {
             user_id: "550e8400-e29b-41d4-a716-446655440000".to_string(),
             decryption: Default::default(),
-            _invalid_encryption: (),
             vision: false,
             encryption_limits: None,
             udp_enabled: true,

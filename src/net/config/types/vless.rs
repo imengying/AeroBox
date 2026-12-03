@@ -3,22 +3,6 @@ use std::{fmt, io};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-pub(super) fn reject_client_decryption<'de, D: serde::Deserializer<'de>>(
-    _: D,
-) -> Result<(), D::Error> {
-    Err(serde::de::Error::custom(
-        "VLESS client uses encryption, not decryption",
-    ))
-}
-
-pub(super) fn reject_server_encryption<'de, D: serde::Deserializer<'de>>(
-    _: D,
-) -> Result<(), D::Error> {
-    Err(serde::de::Error::custom(
-        "VLESS server uses decryption, not encryption",
-    ))
-}
-
 /// Exportable configuration credential, never included in diagnostic output.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(transparent)]
@@ -99,13 +83,13 @@ mod tests {
             let error = serde_yaml::from_str::<crate::net::config::ClientProxyConfig>(&config)
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("VLESS client uses encryption, not decryption"));
+            assert!(error.contains("unknown field `decryption`"), "{error}");
             assert!(!error.contains("private-key-must-not-appear"));
             let config = config.replace("decryption:", "encryption:");
             let error = serde_yaml::from_str::<crate::net::config::ServerProxyConfig>(&config)
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("VLESS server uses decryption, not encryption"));
+            assert!(error.contains("unknown field `encryption`"), "{error}");
             assert!(!error.contains("private-key-must-not-appear"));
         }
     }

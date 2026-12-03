@@ -1,7 +1,7 @@
 //! AeroBox networking: protocol transports, DNS, routing and session lifecycle.
 //! Derived from MIT-licensed shoes; see docs/network-origin for attribution.
 
-mod address;
+pub(crate) mod address;
 mod anytls;
 mod async_stream;
 mod atomic;
@@ -31,7 +31,7 @@ mod naiveproxy;
 mod native_udp;
 mod network_tasks;
 mod ntp;
-mod option_util;
+pub(crate) mod option_util;
 mod packet_encoding;
 mod port_forward_handler;
 mod prepend_stream;
@@ -46,7 +46,7 @@ pub mod resources;
 mod routing;
 pub mod rule_set;
 #[cfg(unix)]
-mod rule_updater;
+pub(crate) mod rule_updater;
 pub mod rules;
 mod rustls_config_util;
 pub mod session;

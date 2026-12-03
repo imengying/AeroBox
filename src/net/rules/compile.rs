@@ -334,11 +334,6 @@ impl Compiler {
             if mask.address_mask.netmask == 0 {
                 *any = true;
             } else if let Address::Hostname(name) = mask.address_mask.address {
-                if name.starts_with('.') || name.contains('*') {
-                    return Err(invalid(format!(
-                        "legacy wildcard mask {name:?} is unsupported; use subdomains or domain_pattern"
-                    )));
-                }
                 names.push(name);
             } else {
                 ips.add_legacy(&mask.address_mask)?;
@@ -579,11 +574,12 @@ mod tests {
             Outcome::Unknown { may_resolve: true }
         );
         assert_eq!(p.evaluate(None, None, 22), Outcome::Miss);
-        assert!(
-            compiler
-                .legacy(vec![NetLocationMask::from("*.x").unwrap()])
-                .is_err()
-        );
+        for name in ["*.x", ".x"] {
+            let error = compiler
+                .legacy(vec![NetLocationMask::from(name).unwrap()])
+                .unwrap_err();
+            assert!(error.to_string().contains("invalid hostname label"));
+        }
     }
 
     #[test]

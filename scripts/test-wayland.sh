@@ -41,6 +41,7 @@ export XDG_RUNTIME_DIR="$test_dir/runtime"
 export XDG_CONFIG_HOME="$test_dir/config"
 export XDG_DATA_HOME="$test_dir/data"
 export XDG_CACHE_HOME="$test_dir/cache"
+export XDG_STATE_HOME="$test_dir/state"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 if [ "${AEROBOX_TEST_PORTAL:-0}" = 1 ]; then
   mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal"

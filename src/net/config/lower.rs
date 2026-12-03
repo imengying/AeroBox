@@ -100,7 +100,6 @@ fn client_protocol(
         ClientProxyConfig::Vless {
             user_id,
             encryption,
-            _invalid_decryption,
             vision,
             udp_enabled,
             packet_encoding,
@@ -108,7 +107,6 @@ fn client_protocol(
         } => ResolvedClientProxyConfig::Vless {
             user_id,
             encryption,
-            _invalid_decryption,
             vision,
             udp_enabled,
             packet_encoding,

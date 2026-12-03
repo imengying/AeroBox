@@ -786,6 +786,55 @@ fn failed_persistence_restores_runtime_selection_modes_and_settings() {
 }
 
 #[test]
+fn rule_versions_are_reclaimed_only_after_a_successful_transaction() {
+    let _serial = runtime_lock();
+    let app = App::new();
+    let (node, _) = support::socks_http(b"proxy".to_vec());
+    let (origin, _) = support::http(b"direct".to_vec());
+    let id = app.import(
+        "rules",
+        vec![socks_node("A", node.address), socks_node("B", node.address)],
+    );
+    app.service.set_routing_mode("rule").unwrap();
+    let mut rule = RuleSet {
+        name: "transactional rule".into(),
+        content: json!({"version":3,"rules":[{"ip_cidr":["127.0.0.1/32"]}]}),
+        ..Default::default()
+    };
+    app.service.save_ruleset(rule.clone()).unwrap();
+    app.service.start().unwrap();
+    let url = format!("http://{}/rules", origin.address);
+    let runtime = app.dir.path().join("rules/runtime");
+    let original = fs::read_dir(&runtime)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let blocked = BlockStateWrite::new(app.dir.path());
+    rule.content = json!({"version":3,"rules":[{"ip_cidr":["192.0.2.0/24"]}]});
+    assert!(app.service.save_ruleset(rule.clone()).is_err());
+    assert!(original.exists());
+    assert_eq!(request(&app.service, &url).unwrap(), "direct");
+    drop(blocked);
+    app.service.save_ruleset(rule).unwrap();
+    assert!(!original.exists());
+    assert_eq!(fs::read_dir(&runtime).unwrap().count(), 1);
+    assert_eq!(request(&app.service, &url).unwrap(), "proxy");
+    // Selection reuses the active rules. It does not reread or recompile an
+    // unchanged rule file simply because the chosen proxy member changed.
+    let current = fs::read_dir(&runtime)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::remove_file(current).unwrap();
+    app.service.select_subscription_node(&id, "B").unwrap();
+    assert_eq!(request(&app.service, &url).unwrap(), "proxy");
+}
+
+#[test]
 fn stopping_a_speed_test_discards_its_result_and_restart_can_measure_again() {
     let _serial = runtime_lock();
     let app = App::new();

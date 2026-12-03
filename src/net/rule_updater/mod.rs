@@ -39,6 +39,7 @@ impl Default for Limits {
 }
 
 pub(crate) use bootstrap::prepare as bootstrap;
+pub(crate) use install::remove_unused;
 pub(crate) use install::{CacheLease, cache_file, cache_lease, create_cache_directory};
 
 struct Downloaded {

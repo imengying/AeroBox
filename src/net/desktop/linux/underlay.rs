@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use futures::TryStreamExt;
+use futures::{StreamExt, TryStreamExt};
 use parking_lot::Mutex;
 use rtnetlink::packet_route::{
     RouteNetlinkMessage,
@@ -10,9 +10,108 @@ use rtnetlink::packet_route::{
     link::{LinkAttribute, LinkFlags},
     route::{RouteAddress, RouteAttribute, RouteFlags, RouteMessage, RouteVia},
 };
-use rtnetlink::{Handle, RouteMessageBuilder};
+use rtnetlink::{Handle, MulticastGroup, RouteMessageBuilder};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::task::AbortOnDropHandle;
 
 use super::routes;
+
+/// Read-only route/link observation shared by managed TUN and ordinary proxy sessions.
+/// The socket and multicast membership never require a privileged network mutation.
+pub(crate) struct NetworkMonitor {
+    pub(super) handle: Handle,
+    _connection: AbortOnDropHandle<()>,
+    _events: AbortOnDropHandle<()>,
+    changes: tokio::sync::mpsc::Receiver<()>,
+    state: Arc<Monitor>,
+    owned_index: u32,
+    mark: u32,
+    observed_route: bool,
+    reconcile_after: tokio::time::Instant,
+    poll_at: tokio::time::Instant,
+}
+
+impl NetworkMonitor {
+    pub(crate) async fn new(mark: u32) -> io::Result<Self> {
+        let (connection, handle, mut events) = rtnetlink::new_multicast_connection(&[
+            MulticastGroup::Link,
+            MulticastGroup::Ipv4Ifaddr,
+            MulticastGroup::Ipv6Ifaddr,
+            MulticastGroup::Ipv4Route,
+            MulticastGroup::Ipv6Route,
+            MulticastGroup::Ipv4Rule,
+            MulticastGroup::Ipv6Rule,
+        ])
+        .map_err(io::Error::other)?;
+        let connection = AbortOnDropHandle::new(tokio::spawn(connection));
+        let (changed, changes) = tokio::sync::mpsc::channel(1);
+        let state = Arc::new(Monitor::default());
+        let monitor = state.clone();
+        let events = AbortOnDropHandle::new(tokio::spawn(async move {
+            while let Some((message, _)) = events.next().await {
+                if let rtnetlink::packet_core::NetlinkPayload::InnerMessage(message) =
+                    message.payload
+                {
+                    monitor.event(&message);
+                }
+                let _ = changed.try_send(());
+            }
+        }));
+        let mut monitor = Self {
+            handle,
+            _connection: connection,
+            _events: events,
+            changes,
+            state,
+            owned_index: 0,
+            mark,
+            observed_route: false,
+            reconcile_after: tokio::time::Instant::now(),
+            poll_at: tokio::time::Instant::now() + Duration::from_secs(10),
+        };
+        monitor.initialize(0).await?;
+        Ok(monitor)
+    }
+
+    pub(super) async fn initialize(&mut self, owned_index: u32) -> io::Result<()> {
+        self.owned_index = owned_index;
+        let snapshot = snapshot(&self.handle, owned_index, self.mark).await?;
+        self.observed_route |= snapshot.available();
+        self.state.initialize(snapshot);
+        Ok(())
+    }
+
+    pub(crate) async fn changed(&mut self) {
+        tokio::time::sleep_until(self.reconcile_after).await;
+        tokio::select! {
+            _ = self.changes.recv() => {
+                self.poll_at = tokio::time::Instant::now() + Duration::from_millis(250);
+                tokio::time::sleep_until(self.poll_at).await;
+            },
+            _ = tokio::time::sleep_until(self.poll_at) => {},
+        }
+    }
+
+    pub(super) fn physical_route_available(&self) -> bool {
+        self.state.available()
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        // A namespace or LAN-only host may intentionally have no default route.
+        // Keep local proxy listeners usable until an observed physical route is lost.
+        !self.observed_route || self.physical_route_available()
+    }
+
+    pub(crate) async fn reconcile(&mut self) -> io::Result<bool> {
+        while self.changes.try_recv().is_ok() {}
+        let snapshot = snapshot(&self.handle, self.owned_index, self.mark).await?;
+        self.observed_route |= snapshot.available();
+        self.reconcile_after = tokio::time::Instant::now() + Duration::from_secs(1);
+        self.poll_at = tokio::time::Instant::now() + Duration::from_secs(10);
+        Ok(self.state.update(snapshot))
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Path {

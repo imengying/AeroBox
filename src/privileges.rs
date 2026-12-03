@@ -1,6 +1,7 @@
 //! Network privileges belong to a private child of the same executable. The
 //! desktop and protocol runtime remain in the ordinary user's process.
 mod channel;
+mod client;
 
 use futures::StreamExt;
 use rtnetlink::{
@@ -17,12 +18,12 @@ use std::{
         unix::{net::UnixStream, process::CommandExt},
     },
     process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
 const NETWORK: u32 = (1 << 12) | (1 << 13);
-static CLIENT: OnceLock<Mutex<Option<Client>>> = OnceLock::new();
+static CLIENT: OnceLock<Mutex<Option<Arc<Client>>>> = OnceLock::new();
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,21 +47,24 @@ struct Response {
 }
 
 struct Client {
-    socket: UnixStream,
-    child: Child,
+    management: client::Lane,
+    sockets: client::Lane,
+    child: Mutex<Child>,
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+        self.management.close();
+        self.sockets.close();
         // A broken helper must not leave an unreaped process behind. Normal
         // app shutdown has already completed all network cleanup at this point.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child.get_mut().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
-fn client() -> &'static Mutex<Option<Client>> {
+fn client() -> &'static Mutex<Option<Arc<Client>>> {
     CLIENT.get_or_init(|| Mutex::new(None))
 }
 
@@ -113,7 +117,12 @@ fn set_capabilities(caps: [Caps; 2]) -> io::Result<()> {
 }
 
 pub fn available() -> io::Result<bool> {
-    Ok(client().lock().unwrap().is_some() || capabilities()?[0].effective & NETWORK == NETWORK)
+    Ok(client()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|client| client.management.available() && client.sockets.available())
+        || capabilities()?[0].effective & NETWORK == NETWORK)
 }
 
 /// Called before GTK or any worker thread is created. Keeping permitted caps
@@ -133,15 +142,16 @@ fn initialize(executable: &std::path::Path) -> io::Result<()> {
             "desktop privileges must be isolated before creating threads",
         ));
     }
-    if capabilities()?[0].effective & NETWORK == NETWORK {
+    let pending = if capabilities()?[0].effective & NETWORK == NETWORK {
         let (parent, child_socket) = UnixStream::pair()?;
-        parent.set_read_timeout(Some(Duration::from_secs(20)))?;
-        parent.set_write_timeout(Some(Duration::from_secs(20)))?;
+        let (fast, child_fast) = UnixStream::pair()?;
         let descriptor = child_socket.as_raw_fd();
+        let fast_descriptor = child_fast.as_raw_fd();
         let mut command = Command::new(executable);
         command
             .arg("--network-privileges-fd")
             .arg(descriptor.to_string())
+            .arg(fast_descriptor.to_string())
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -151,59 +161,84 @@ fn initialize(executable: &std::path::Path) -> io::Result<()> {
                 if libc::fcntl(descriptor, libc::F_SETFD, 0) < 0 {
                     return Err(io::Error::last_os_error());
                 }
+                if libc::fcntl(fast_descriptor, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 Ok(())
             });
         }
-        let child = command.spawn()?;
-        drop(child_socket);
-        *client().lock().unwrap() = Some(Client {
-            socket: parent,
-            child,
+        let child = std::mem::DropGuard::new(Some(command.spawn()?), |child| {
+            if let Some(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         });
-        request(Request::Ping, None)?;
-    }
+        drop(child_socket);
+        drop(child_fast);
+        Some((parent, fast, child))
+    } else {
+        None
+    };
     set_capabilities([Caps::default(); 2])?;
     // exec of a file with capabilities resets dumpability. Restore the normal
     // user process setting only after all GUI capabilities have been removed.
     if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) } < 0 {
         return Err(io::Error::last_os_error());
     }
+    // All dispatcher threads inherit the already-cleared GUI capabilities.
+    if let Some((parent, fast, mut child)) = pending {
+        let management = client::Lane::new(parent, "network-management")?;
+        let sockets = client::Lane::new(fast, "network-sockets")?;
+        management.call(Request::Ping, None)?;
+        sockets.call(Request::Ping, None)?;
+        *client().lock().unwrap() = Some(Arc::new(Client {
+            management,
+            sockets,
+            child: Mutex::new(child.take().unwrap()),
+        }));
+    }
     Ok(())
 }
 
 pub fn shutdown() {
-    client().lock().unwrap().take();
+    let client = client().lock().unwrap().take();
+    if let Some(client) = client {
+        client.management.close();
+        client.sockets.close();
+    }
 }
 
 fn request(
     operation: Request,
     fd: Option<BorrowedFd<'_>>,
 ) -> io::Result<(Vec<u8>, Option<OwnedFd>)> {
-    let mut client = client().lock().unwrap();
-    let helper = client.as_mut().ok_or_else(|| {
+    let helper = get_client()?;
+    lane(&helper, &operation).call(operation, fd)
+}
+
+async fn request_async(
+    operation: Request,
+    fd: Option<BorrowedFd<'_>>,
+) -> io::Result<(Vec<u8>, Option<OwnedFd>)> {
+    let helper = get_client()?;
+    lane(&helper, &operation).call_async(operation, fd).await
+}
+
+fn get_client() -> io::Result<Arc<Client>> {
+    client().lock().unwrap().clone().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotConnected,
             "network permission helper unavailable",
         )
-    })?;
-    let exchange = (|| {
-        channel::send(&mut helper.socket, &operation, fd)?;
-        channel::receive::<Response>(&mut helper.socket)
-    })();
-    let (response, fd) = match exchange {
-        Ok(response) => response,
-        Err(error) => {
-            client.take();
-            return Err(error);
-        }
-    };
-    if let Some((code, message)) = response.error {
-        return Err(match code {
-            Some(code) => io::Error::new(io::Error::from_raw_os_error(code).kind(), message),
-            None => io::Error::other(message),
-        });
+    })
+}
+
+fn lane<'a>(client: &'a Client, operation: &Request) -> &'a client::Lane {
+    if matches!(operation, Request::Mark(_) | Request::DnsAdmission { .. }) {
+        &client.sockets
+    } else {
+        &client.management
     }
-    Ok((response.data, fd))
 }
 
 pub(crate) fn delegated() -> bool {
@@ -221,6 +256,15 @@ pub(crate) fn memory() -> Option<(Option<u64>, Option<u64>)> {
 pub(crate) fn mark(socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
     if delegated() {
         request(Request::Mark(value), Some(socket.as_fd()))?;
+        Ok(())
+    } else {
+        socket.set_mark(value)
+    }
+}
+
+pub(crate) async fn mark_async(socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
+    if delegated() {
+        request_async(Request::Mark(value), Some(socket.as_fd())).await?;
         Ok(())
     } else {
         socket.set_mark(value)
@@ -287,9 +331,7 @@ pub(crate) async fn route(
     if delegated() {
         let mut bytes = vec![0; packet.buffer_len()];
         packet.serialize(&mut bytes);
-        tokio::task::spawn_blocking(move || request(Request::Route(bytes), None))
-            .await
-            .map_err(io::Error::other)??;
+        request_async(Request::Route(bytes), None).await?;
         Ok(())
     } else {
         execute_route(handle.clone(), packet).await
@@ -337,23 +379,18 @@ async fn execute_route(
 }
 
 pub(crate) async fn nft(lease: BorrowedFd<'_>, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {
-    let lease = lease.try_clone_to_owned()?;
     let operation = Request::Nft {
         args: args.iter().map(|arg| (*arg).into()).collect(),
         input: input.into(),
     };
-    tokio::task::spawn_blocking(move || {
-        request(operation, Some(lease.as_fd())).map(|(data, _)| data)
-    })
-    .await
-    .map_err(io::Error::other)?
+    request_async(operation, Some(lease))
+        .await
+        .map(|(data, _)| data)
 }
 
 pub(crate) async fn clear_dns(mark: u32, mask: u32) -> io::Result<()> {
     if delegated() {
-        tokio::task::spawn_blocking(move || request(Request::ClearDns { mark, mask }, None))
-            .await
-            .map_err(io::Error::other)??;
+        request_async(Request::ClearDns { mark, mask }, None).await?;
         Ok(())
     } else {
         crate::net::desktop::linux::conntrack::clear_dns(mark, mask).await
@@ -402,14 +439,14 @@ fn apply_sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
 
 /// Internal entry point, reached before GTK initialization. The only channel
 /// is an inherited socketpair: no port, socket pathname or public controller.
-pub fn serve(descriptor: i32) -> io::Result<()> {
+fn inherited_socket(descriptor: i32) -> io::Result<UnixStream> {
     if descriptor < 3 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid helper descriptor",
         ));
     }
-    let mut socket = unsafe { UnixStream::from_raw_fd(descriptor) };
+    let socket = unsafe { UnixStream::from_raw_fd(descriptor) };
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
     let mut length = std::mem::size_of_val(&credentials) as libc::socklen_t;
     if unsafe {
@@ -431,6 +468,19 @@ pub fn serve(descriptor: i32) -> io::Result<()> {
             "permission helper requires its parent's private socket",
         ));
     }
+    if unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    socket.set_write_timeout(Some(Duration::from_secs(20)))?;
+    Ok(socket)
+}
+
+pub fn serve(descriptor: i32, sockets: i32) -> io::Result<()> {
+    if descriptor == sockets {
+        return Err(io::Error::other("duplicate helper descriptors"));
+    }
+    let socket = inherited_socket(descriptor)?;
+    let fast = inherited_socket(sockets)?;
     if capabilities()?[0].permitted & NETWORK != NETWORK {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -445,10 +495,24 @@ pub fn serve(descriptor: i32) -> io::Result<()> {
         },
         Caps::default(),
     ])?;
-    if unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    socket.set_write_timeout(Some(Duration::from_secs(20)))?;
+    let stop_management = socket.try_clone()?;
+    let stop_sockets = fast.try_clone()?;
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let result = serve_lane(fast, true);
+            let _ = stop_management.shutdown(std::net::Shutdown::Both);
+            result
+        });
+        let result = serve_lane(socket, false);
+        let _ = stop_sockets.shutdown(std::net::Shutdown::Both);
+        let fast_result = worker
+            .join()
+            .map_err(|_| io::Error::other("socket permission worker panicked"))?;
+        result.and(fast_result)
+    })
+}
+
+fn serve_lane(mut socket: UnixStream, fast: bool) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -458,7 +522,15 @@ pub fn serve(descriptor: i32) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(error) => return Err(error),
         };
-        let result = runtime.block_on(dispatch(operation, fd));
+        let socket_operation = matches!(operation, Request::Mark(_) | Request::DnsAdmission { .. });
+        let result = if !matches!(operation, Request::Ping) && socket_operation != fast {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "operation on wrong permission channel",
+            ))
+        } else {
+            runtime.block_on(dispatch(operation, fd))
+        };
         let (response, fd) = match result {
             Ok((data, fd)) => (Response { data, error: None }, fd),
             Err(error) => (

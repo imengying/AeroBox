@@ -68,39 +68,6 @@ impl LogWriter for StderrWriter {
     }
 }
 
-/// Writes to a file that may be set after logger init (FFI use case).
-// Used by iOS/Android FFI targets (ffi/ios.rs, ffi/android.rs).
-#[allow(dead_code)]
-pub struct DynamicFileLogWriter {
-    file: &'static std::sync::OnceLock<parking_lot::Mutex<Option<Arc<FileLogWriter>>>>,
-}
-
-// Used by iOS/Android FFI targets (ffi/ios.rs, ffi/android.rs).
-#[allow(dead_code)]
-impl DynamicFileLogWriter {
-    pub fn new(
-        file: &'static std::sync::OnceLock<parking_lot::Mutex<Option<Arc<FileLogWriter>>>>,
-    ) -> Self {
-        Self { file }
-    }
-}
-
-impl LogWriter for DynamicFileLogWriter {
-    fn write_log(&self, record: &Record, formatted: &str) {
-        let file = self.file.get().and_then(|slot| slot.lock().clone());
-        if let Some(file) = file {
-            file.write_log(record, formatted);
-        }
-    }
-
-    fn flush(&self) {
-        let file = self.file.get().and_then(|slot| slot.lock().clone());
-        if let Some(file) = file {
-            file.flush();
-        }
-    }
-}
-
 thread_local! {
     static FMT_BUF: Cell<String> = Cell::new(String::with_capacity(256));
 }
@@ -287,29 +254,6 @@ mod tests {
         let path = directory.path().join("log");
         let writer = FileLogWriter::new(path.to_str().unwrap()).unwrap();
         check_file_records(&writer, &path);
-    }
-
-    #[test]
-    fn dynamic_file_writer_escapes_records_after_installation() {
-        static FILE: std::sync::OnceLock<parking_lot::Mutex<Option<Arc<FileLogWriter>>>> =
-            std::sync::OnceLock::new();
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("log");
-        let writer = DynamicFileLogWriter::new(&FILE);
-        let record = Record::builder().args(format_args!("unused")).build();
-        writer.write_log(&record, "before initialization");
-        writer.flush();
-        let file = FILE.get_or_init(|| parking_lot::Mutex::new(None));
-        writer.write_log(&record, "before installation");
-        writer.flush();
-        *file.lock() = Some(Arc::new(
-            FileLogWriter::new(path.to_str().unwrap()).unwrap(),
-        ));
-        check_file_records(&writer, &path);
-        *file.lock() = None;
-        writer.write_log(&record, "after removal");
-        writer.flush();
-        assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 2);
     }
 
     #[test]

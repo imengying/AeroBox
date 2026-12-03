@@ -90,9 +90,7 @@ fn backup_round_trip_retains_credentials_rules_and_dns() {
     assert_eq!(imported.settings.remote_dns, original.settings.remote_dns);
     assert_eq!(original_files.get(&original.rulesets[0].id), Some(&bytes));
 
-    let mut current = state();
-    current.settings.width = 1320;
-    current.settings.height = 860;
+    let current = state();
     let (merged, mapped_files) =
         backup::merge(&current, imported.clone(), original_files.clone()).unwrap();
     assert_eq!(merged.subscriptions.len(), 2);
@@ -107,7 +105,12 @@ fn backup_round_trip_retains_credentials_rules_and_dns() {
         merged.settings.active_subscription,
         merged.subscriptions[1].id
     );
-    assert_eq!((merged.settings.width, merged.settings.height), (1320, 860));
+    assert!(
+        serde_json::to_value(&merged.settings)
+            .unwrap()
+            .get("width")
+            .is_none()
+    );
     assert_eq!(mapped_files.len(), 1);
     let (merged_twice, _) = backup::merge(&merged, imported, original_files).unwrap();
     assert_eq!(merged_twice.subscriptions.len(), 3);
@@ -473,15 +476,7 @@ fn restore_commit_failure_removes_new_rule_files_and_preserves_existing_files() 
 #[test]
 fn resizing_with_settings_open_preserves_edits_and_the_latest_window_size() {
     let (dir, service) = service();
-    let resize = |width, height| {
-        service
-            .update(|state| {
-                state.settings.width = width;
-                state.settings.height = height;
-                Ok(())
-            })
-            .unwrap();
-    };
+    let resize = |width, height| service.save_window_geometry(width, height);
     let baseline = service.snapshot().settings;
     let mut edited = baseline.clone();
     edited.direct_dns = "tls://dns.example.com".into();
@@ -489,13 +484,29 @@ fn resizing_with_settings_open_preserves_edits_and_the_latest_window_size() {
     service.apply_settings_form(baseline, edited).unwrap();
     let saved = service.snapshot().settings;
     assert_eq!(saved.direct_dns, "tls://dns.example.com");
-    assert_eq!((saved.width, saved.height), (1280, 800));
+    assert_eq!(
+        (
+            service.window_geometry().width,
+            service.window_geometry().height
+        ),
+        (1280, 800)
+    );
 
     resize(1120, 700);
     service.reset_settings(saved).unwrap();
-    let reopened = Store::open(Some(dir.path().into())).unwrap().state.settings;
-    assert_eq!(reopened.direct_dns, Settings::default().direct_dns);
-    assert_eq!((reopened.width, reopened.height), (1120, 700));
+    service.flush_window_geometry().unwrap();
+    let reopened = support::service(Store::open(Some(dir.path().into())).unwrap());
+    assert_eq!(
+        reopened.settings().direct_dns,
+        Settings::default().direct_dns
+    );
+    assert_eq!(
+        (
+            reopened.window_geometry().width,
+            reopened.window_geometry().height
+        ),
+        (1120, 700)
+    );
 }
 
 #[test]
@@ -554,11 +565,10 @@ fn reset_settings_preserves_resources_selection_and_window() {
         .update(|state| {
             state.settings.active_subscription = id.clone();
             state.settings.routing_mode = "global".into();
-            state.settings.width = 1440;
-            state.settings.height = 920;
             Ok(())
         })
         .unwrap();
+    service.save_window_geometry(1440, 920);
     let before = service.snapshot();
     let mut form = before.settings.clone();
     form.direct_dns = "tcp://223.5.5.5".into();
@@ -577,7 +587,13 @@ fn reset_settings_preserves_resources_selection_and_window() {
     assert_eq!(json_eq(&after.rulesets), json_eq(&before.rulesets));
     assert_eq!(after.settings.active_subscription, id);
     assert_eq!(after.settings.routing_mode, "global");
-    assert_eq!((after.settings.width, after.settings.height), (1440, 920));
+    assert_eq!(
+        (
+            service.window_geometry().width,
+            service.window_geometry().height
+        ),
+        (1440, 920)
+    );
     assert_eq!(after.settings.font_size, Settings::default().font_size);
     assert_eq!(after.settings.direct_dns, Settings::default().direct_dns);
 }

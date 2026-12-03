@@ -13,7 +13,7 @@
 | 协议 / 共用能力 | 当前覆盖 | 检查结论与待补内容 |
 | --- | --- | --- |
 | Shadowsocks | AEAD、SS2022、应用内 obfs / v2ray-plugin、TCP / UDP | [SIP022](https://shadowsocks.org/doc/sip022.html)仍是现有 SS2022 的规范依据；本次未发现必须升级的协议版本。 |
-| VMess | AEAD、TCP / UDP 与多种传输 | [V2Fly](https://www.v2fly.org/developer/protocols/vmess.html)仍将 AEAD 作为推荐认证，MD5 认证已弃用；已删除 MD5 / alter-ID 认证和 CFB 载荷实现，非零 alterId 明确拒绝，AEAD 无需迁移协议版本。 |
+| VMess | AEAD、TCP / UDP 与多种传输 | [V2Fly](https://www.v2fly.org/developer/protocols/vmess.html)仍将 AEAD 作为推荐认证，MD5 认证已弃用；已删除 MD5 / alter-ID 认证和 CFB 载荷实现，导入只接受当前协议支持的参数。 |
 | VLESS / REALITY / Vision | 原生后量子加密、Vision、REALITY | 修正认证版本门槛。新 Xray 的 XDRIVE 是另一个传输功能，当前未支持；并非现有 VLESS 节点必需升级。 |
 | Trojan | TLS、TCP、UDP | [官方协议](https://trojan-gfw.github.io/trojan/protocol)的基本认证与 UDP 帧格式未发现需要变更之处；同时受益于公共 TLS 修复。 |
 | AnyTLS | 会话复用、空闲控制、UoT v2、metadata | [anytls-go 0.0.13](https://github.com/anytls/anytls-go/releases/tag/v0.0.13)增加禁用会话复用选项并改进关闭行为；现已接通 JSON、Clash 和分享链接的禁用复用开关，并保留关闭承载连接的底层回归测试。`min-idle-session: 0` 不等于禁用复用。 |

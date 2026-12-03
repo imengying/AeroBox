@@ -805,7 +805,7 @@ impl Audit<'_> {
             self.owner_type.as_deref(),
             signature.ident.to_string().as_str(),
         ) {
-            ("crate::net::session", Some("Session"), "start_cancellable") => {
+            ("crate::net::session", Some("Session"), "start_with_source") => {
                 Some("Session owns the command channel; Process::run stops when all senders close")
             }
             ("crate::net::wireguard", Some("PreparedEndpoint"), "start") => Some(

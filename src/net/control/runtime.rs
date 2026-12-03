@@ -54,6 +54,7 @@ enum Command {
     Publish(Arc<Generation>, Reply),
     Resume(Reply),
     Select(SelectionCommand),
+    SelectPending(Arc<SelectionView>, SelectionCommand),
 }
 
 pub struct ControlService {
@@ -178,6 +179,32 @@ impl ControlRuntime {
         })
         .await
     }
+    pub(crate) async fn select_pending(
+        &self,
+        view: Arc<SelectionView>,
+        group: String,
+        member: String,
+    ) -> io::Result<()> {
+        let permit = self
+            .selections
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| unavailable())?;
+        self.request(|reply| {
+            Command::SelectPending(
+                view,
+                SelectionCommand {
+                    generation: 0,
+                    group,
+                    member,
+                    reply,
+                    _permit: permit,
+                },
+            )
+        })
+        .await
+    }
+
     pub async fn begin_activation(&self, generation: &Arc<Generation>) -> io::Result<()> {
         self.request(|reply| Command::Begin(generation.catalog.selection.clone(), reply))
             .await
@@ -309,6 +336,34 @@ async fn run_owner(
                     }
                 }
                 let _ = reply.send(Ok(()));
+            }
+            Command::SelectPending(
+                view,
+                SelectionCommand {
+                    group,
+                    member,
+                    reply,
+                    _permit,
+                    ..
+                },
+            ) => {
+                if !paused {
+                    let _ = reply.send(Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "offline selection requires paused admission",
+                    )));
+                    continue;
+                }
+                let result = tokio::task::spawn_blocking(move || {
+                    let result = owner.select_for(&view, &group, &member);
+                    (owner, result)
+                })
+                .await;
+                let Ok((next_owner, result)) = result else {
+                    break;
+                };
+                owner = next_owner;
+                let _ = reply.send(result);
             }
             Command::Select(selection) if paused => {
                 pending.push_back(selection);

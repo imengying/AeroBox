@@ -14,16 +14,18 @@ mod underlay;
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
 
 use aerobox_crypto::primitives::rand::{SecureRandom, SystemRandom};
-use futures::StreamExt;
-use rtnetlink::{Handle, LinkUnspec, MulticastGroup};
+use rtnetlink::{Handle, LinkUnspec};
+#[cfg(any(test, feature = "network-fixtures"))]
 use tokio_util::task::AbortOnDropHandle;
 
 pub(crate) use ingress::Ingress;
 use journal::{Journal, Record};
 pub(crate) use spec::Spec;
+pub(crate) use underlay::NetworkMonitor;
 
 pub(crate) struct Session {
     journal: Journal,
@@ -38,42 +40,15 @@ pub(crate) struct Session {
     active: bool,
     started: bool,
     _policy: crate::net::socket_policy::SocketPolicy,
-    _connection: AbortOnDropHandle<()>,
-    _events: AbortOnDropHandle<()>,
-    changes: tokio::sync::mpsc::Receiver<()>,
-    underlay: Arc<underlay::Monitor>,
-    reconcile_after: tokio::time::Instant,
-    poll_at: tokio::time::Instant,
+    underlay: NetworkMonitor,
 }
 
 impl Session {
     pub(crate) async fn prepare(spec: Spec) -> io::Result<Self> {
         let journal = Journal::lock()?;
         let nft = command::executable("nft")?;
-        let (connection, handle, mut events) = rtnetlink::new_multicast_connection(&[
-            MulticastGroup::Link,
-            MulticastGroup::Ipv4Ifaddr,
-            MulticastGroup::Ipv6Ifaddr,
-            MulticastGroup::Ipv4Route,
-            MulticastGroup::Ipv6Route,
-            MulticastGroup::Ipv4Rule,
-            MulticastGroup::Ipv6Rule,
-        ])
-        .map_err(io::Error::other)?;
-        let connection = AbortOnDropHandle::new(tokio::spawn(connection));
-        let (changed, changes) = tokio::sync::mpsc::channel(1);
-        let underlay = Arc::new(underlay::Monitor::default());
-        let monitor = underlay.clone();
-        let events = AbortOnDropHandle::new(tokio::spawn(async move {
-            while let Some((message, _)) = events.next().await {
-                if let rtnetlink::packet_core::NetlinkPayload::InnerMessage(message) =
-                    message.payload
-                {
-                    monitor.event(&message);
-                }
-                let _ = changed.try_send(());
-            }
-        }));
+        let underlay = NetworkMonitor::new(spec.linux.bypass_mark).await?;
+        let handle = underlay.handle.clone();
         if let Some(record) = journal.load()? {
             recover(&handle, &nft, &journal, &record).await?;
         }
@@ -130,12 +105,7 @@ impl Session {
             active: false,
             started: false,
             _policy: policy,
-            _connection: connection,
-            _events: events,
-            changes,
             underlay,
-            reconcile_after: tokio::time::Instant::now(),
-            poll_at: tokio::time::Instant::now() + Duration::from_secs(10),
         })
     }
 
@@ -240,30 +210,18 @@ impl Session {
             }
         }
         self.active = true;
-        self.underlay.initialize(
-            underlay::snapshot(
-                &self.handle,
-                self.record.ifindex.unwrap(),
-                self.record.spec.linux.bypass_mark,
-            )
-            .await?,
-        );
+        self.underlay
+            .initialize(self.record.ifindex.unwrap())
+            .await?;
         Ok(())
     }
 
     pub(crate) async fn changed(&mut self) {
-        tokio::time::sleep_until(self.reconcile_after).await;
-        tokio::select! {
-            _ = self.changes.recv() => {
-                self.poll_at = tokio::time::Instant::now() + Duration::from_millis(250);
-                tokio::time::sleep_until(self.poll_at).await;
-            },
-            _ = tokio::time::sleep_until(self.poll_at) => {},
-        }
+        self.underlay.changed().await;
     }
 
     pub(crate) fn available(&self) -> bool {
-        self.underlay.available()
+        self.underlay.physical_route_available()
     }
 
     pub(crate) fn refresh_bootstrap(&self) -> io::Result<()> {
@@ -274,7 +232,6 @@ impl Session {
         if !self.active {
             return Ok(false);
         }
-        while self.changes.try_recv().is_ok() {}
         let index = self.record.ifindex.unwrap();
         for endpoint in &self.record.spec.bootstrap_dns {
             crate::net::socket_policy::check_dns_endpoint(endpoint.ip())?;
@@ -296,11 +253,7 @@ impl Session {
             .await?;
             self.on_link = networks;
         }
-        self.reconcile_after = tokio::time::Instant::now() + Duration::from_secs(1);
-        self.poll_at = tokio::time::Instant::now() + Duration::from_secs(10);
-        Ok(self.underlay.update(
-            underlay::snapshot(&self.handle, index, self.record.spec.linux.bypass_mark).await?,
-        ))
+        self.underlay.reconcile().await
     }
 
     pub(crate) async fn deactivate(&mut self) -> io::Result<()> {

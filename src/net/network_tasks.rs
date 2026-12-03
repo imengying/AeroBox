@@ -30,7 +30,7 @@ pub(crate) struct NetworkTasks {
 pub(crate) struct NetworkLifetime(NetworkTasks);
 
 impl NetworkLifetime {
-    #[cfg(any(test, feature = "network-fixtures"))]
+    #[cfg(test)]
     pub fn untracked() -> Self {
         Self(NetworkTasks {
             untracked: true,

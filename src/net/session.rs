@@ -28,9 +28,19 @@ pub enum NetworkState {
     Stopped,
 }
 
+/// An immutable lease/path snapshot for application-owned cache collection.
+#[cfg(unix)]
+#[derive(Clone)]
+pub(crate) struct RuleCacheState {
+    pub(crate) lease: Option<Arc<crate::net::rule_updater::CacheLease>>,
+    pub(crate) paths: Vec<std::path::PathBuf>,
+}
+
 type Reply<T> = oneshot::Sender<io::Result<T>>;
 pub(crate) enum Command {
     Reload(Vec<Config>, Reply<()>),
+    #[cfg(unix)]
+    RuleCacheState(Reply<RuleCacheState>),
     Stats(Reply<Stats>),
     Connections(Reply<ConnectionsSnapshot>),
     Close(String, Reply<()>),
@@ -49,6 +59,7 @@ pub(crate) enum Command {
 /// session; callers must shut it down before starting a replacement.
 pub struct Session {
     commands: mpsc::Sender<Command>,
+    cancelled: CancellationToken,
     task: Mutex<Option<JoinHandle<io::Result<()>>>>,
     running: watch::Receiver<bool>,
     network_state: watch::Receiver<NetworkState>,
@@ -60,18 +71,38 @@ impl Session {
     }
 
     pub async fn start(configs: Vec<Config>) -> io::Result<Self> {
-        Self::start_cancellable(configs, CancellationToken::new()).await
+        Box::pin(Self::start_cancellable(configs, CancellationToken::new())).await
     }
 
     pub async fn start_cancellable(
         configs: Vec<Config>,
         cancelled: CancellationToken,
     ) -> io::Result<Self> {
+        Box::pin(Self::start_with_source(
+            configs,
+            cancelled,
+            Default::default(),
+        ))
+        .await
+    }
+
+    pub(crate) async fn start_with_source(
+        configs: Vec<Config>,
+        cancelled: CancellationToken,
+        source: crate::net::process::ConfigSource,
+    ) -> io::Result<Self> {
         let context = SessionLease::acquire()?;
         let (network, network_state) = watch::channel(NetworkState::Reconnecting);
-        let process =
-            crate::net::process::NetworkProcess::start(configs, &cancelled, network.clone())
-                .await?;
+        // Runtime setup contains protocol compilers and recovery state machines.
+        // Keep those futures out of every caller's stack frame, including callers
+        // that construct another proxy chain after startup on the same thread.
+        let process = Box::pin(crate::net::process::NetworkProcess::start(
+            configs,
+            &cancelled,
+            network.clone(),
+            source,
+        ))
+        .await?;
         let (commands, receiver) = mpsc::channel(32);
         let (state, running) = watch::channel(true);
         let task = tokio::spawn(async move {
@@ -83,10 +114,11 @@ impl Session {
                 }
             }
             let _running = RunningFlag(state, network);
-            process.run(receiver, context).await
+            Box::pin(process.run(receiver, context)).await
         });
         Ok(Self {
             commands,
+            cancelled,
             task: Mutex::new(Some(task)),
             running,
             network_state,
@@ -127,9 +159,18 @@ impl Session {
         received.await.map_err(|_| stopped())?
     }
 
+    /// Accepts a validated configuration. While offline, it replaces the pending
+    /// configuration and activates on recovery; NetworkState reports readiness.
+    /// Activation failures retain the accepted candidate for retry. Rejected
+    /// candidates preserve the active and pending configurations.
     pub async fn reload(&self, configs: Vec<Config>) -> io::Result<()> {
         self.request(|reply| Command::Reload(configs, reply)).await
     }
+    #[cfg(unix)]
+    pub(crate) async fn rule_cache_state(&self) -> io::Result<RuleCacheState> {
+        self.request(Command::RuleCacheState).await
+    }
+
     pub async fn stats(&self) -> io::Result<Stats> {
         self.request(Command::Stats).await
     }
@@ -161,7 +202,9 @@ impl Session {
         let Some(worker) = task.take() else {
             return Ok(());
         };
-        // The worker also shuts down when all command senders are dropped.
+        // Interrupt DNS/bootstrap work as well as the command loop. Cleanup stays
+        // owned by the worker and completes before the lease is released.
+        self.cancelled.cancel();
         let _ = self.request(Command::Shutdown).await;
         worker.await.map_err(io::Error::other)?
     }
@@ -286,10 +329,8 @@ mod tests {
             session.is_running(),
             "an offline session must still accept commands"
         );
-        assert_eq!(
-            session.reload(vec![]).await.unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
+        session.reload(vec![]).await.unwrap();
+        assert_eq!(session.network_state(), NetworkState::WaitingForNetwork);
         changes.send(Some(true)).await.unwrap();
         reconciled.recv().await.unwrap();
         tokio::time::timeout(

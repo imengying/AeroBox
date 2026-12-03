@@ -54,8 +54,6 @@ pub struct Settings {
     pub log_level: String,
     pub test_url: String,
     pub test_timeout: u32,
-    pub width: i32,
-    pub height: i32,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -78,23 +76,11 @@ impl Default for Settings {
             log_level: "error".into(),
             test_url: "https://www.gstatic.com/generate_204".into(),
             test_timeout: 5000,
-            width: 1000,
-            height: 680,
         }
     }
 }
 
 impl Settings {
-    /// Resizing the window saves its dimensions independently of settings edits.
-    pub fn same_preferences(&self, other: &Self) -> bool {
-        let comparable = Self {
-            width: other.width,
-            height: other.height,
-            ..self.clone()
-        };
-        comparable == *other
-    }
-
     pub fn validate(&self) -> Result<()> {
         ensure!(
             matches!(self.theme.as_str(), "system" | "light" | "dark"),

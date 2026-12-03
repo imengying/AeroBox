@@ -41,7 +41,7 @@ adw = { package = "libadwaita", version = "0.9.2", features = ["v1_5"] }
 sourceview = { package = "sourceview5", version = "0.11.3", features = ["v5_6"] }
 serde = { version = "1.0.229", features = ["derive", "std"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-serde_yaml_ng = "0.10.0"
+serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "socks"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 base64 = "0.23.1"
@@ -103,7 +103,6 @@ rustc-hash = "*"
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
-serde_yaml = "*"
 shake = "*"
 smoltcp = { version = "*", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
 socket2 = { version = "*", features = ["all"] }

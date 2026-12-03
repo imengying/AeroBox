@@ -170,19 +170,6 @@ pub struct ControlConfig {
     pub cache_file_path: Option<PathBuf>,
 }
 
-impl ControlConfig {
-    #[cfg(test)]
-    pub fn reject_ffi(&self) -> std::io::Result<()> {
-        if !self.listeners.is_empty() || self.cache_file_path.is_some() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Clash controller and cache configuration are not supported by the FFI lifecycle",
-            ));
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,8 +208,6 @@ mod tests {
         assert!(validated.configs.is_empty());
         assert_eq!(validated.control.listeners.len(), 2);
         assert_eq!(validated.control.cache_file_path, Some("./cache.db".into()));
-        assert!(validated.control.reject_ffi().is_err());
-        assert!(ControlConfig::default().reject_ffi().is_ok());
         assert!(!format!("{:?}", validated.control).contains("first"));
         let yaml = serde_yaml::to_string(&validated.control.listeners[0]).unwrap();
         assert_eq!(

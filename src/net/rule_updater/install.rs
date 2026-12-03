@@ -22,6 +22,56 @@ pub(crate) fn cache_file(path: &Path, lease: Option<&CacheLease>) -> io::Result<
     Ok(file)
 }
 
+/// Remove an application-generated file only after the caller has excluded all
+/// active and rollback dependencies. Use the updater's directory and per-file
+/// ownership checks; a pending install, symlink or replaced lease is never removed.
+pub(crate) fn remove_unused(path: &Path, lease: Option<&CacheLease>) -> io::Result<()> {
+    let (directory, name) = cache_path(path, lease)?;
+    let mut lock_name = name.clone();
+    lock_name.push(CACHE_LOCK_SUFFIX);
+    let lock_name = c_name(&lock_name)?;
+    let lock = match open_at(&directory, &lock_name, libc::O_RDWR) {
+        Ok(file) => {
+            check_file(&file.metadata()?, true)?;
+            if file.try_lock().is_err() {
+                return Ok(());
+            }
+            Some(file)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut stage = name.clone();
+    stage.push(CACHE_STAGE_SUFFIX);
+    let names = [c_name(&stage)?, c_name(&name)?, lock_name];
+    // Verify every file before removing any; in particular leave user-created
+    // links or unexpected sidecars intact.
+    let mut present = Vec::new();
+    for name in &names {
+        match open_at(&directory, name, libc::O_RDONLY) {
+            Ok(file) => {
+                let metadata = file.metadata()?;
+                check_file(&metadata, true)?;
+                present.push((name, metadata));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(lease) = lease {
+        lease.check()?;
+    }
+    for (name, expected) in present {
+        let current = open_at(&directory, name, libc::O_RDONLY)?.metadata()?;
+        if stamp(&current) != stamp(&expected) {
+            return Err(invalid("unused rule changed during cleanup"));
+        }
+        unlink_at(&directory, name)?;
+    }
+    drop(lock);
+    Ok(())
+}
+
 pub(crate) fn create_cache_directory(directory: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new()
         .recursive(true)

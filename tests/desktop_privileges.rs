@@ -91,11 +91,19 @@ fn worker() {
         "test requires a fresh network namespace"
     );
     let tools = tempfile::tempdir().unwrap();
+    let system_nft = ["/usr/sbin/nft", "/usr/bin/nft", "/sbin/nft", "/bin/nft"]
+        .iter()
+        .find_map(|path| std::fs::canonicalize(path).ok())
+        .expect("system nft");
     let nft = tools.path().join("nft");
-    std::fs::copy("/usr/bin/nft", &nft).unwrap();
+    std::fs::copy(&system_nft, &nft).unwrap();
     for args in [
         vec!["--make-rprivate", "/"],
-        vec!["--bind", nft.to_str().unwrap(), "/usr/bin/nft"],
+        vec![
+            "--bind",
+            nft.to_str().unwrap(),
+            system_nft.to_str().unwrap(),
+        ],
     ] {
         assert!(Command::new("mount").args(args).status().unwrap().success());
     }

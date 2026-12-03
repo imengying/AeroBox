@@ -21,7 +21,10 @@ fn scoped_dns_capture_preserves_replies_and_lan() -> io::Result<()> {
         run("mount", &["-t", "tmpfs", "-o", "size=16m", "tmpfs", "/run"])?;
         // Host root is unmapped here. Give the trusted system nft executable
         // namespace-local ownership through a private, temporary bind mount.
-        let nft = std::fs::canonicalize("/usr/bin/nft")?;
+        let nft = ["/usr/sbin/nft", "/usr/bin/nft", "/sbin/nft", "/bin/nft"]
+            .iter()
+            .find_map(|path| std::fs::canonicalize(path).ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "system nft"))?;
         std::fs::copy(&nft, "/run/nft")?;
         run("mount", &["--bind", "/run/nft", nft.to_str().unwrap()])?;
         run("ip", &["link", "set", "lo", "up"])?;

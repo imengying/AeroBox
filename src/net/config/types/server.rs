@@ -709,13 +709,6 @@ pub enum ServerProxyConfig {
             skip_serializing_if = "super::vless::VlessEncryptionSetting::is_disabled"
         )]
         decryption: super::vless::VlessEncryptionSetting,
-        #[serde(
-            default,
-            rename = "encryption",
-            skip_serializing,
-            deserialize_with = "super::vless::reject_server_encryption"
-        )]
-        _invalid_encryption: (),
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         vision: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -914,8 +907,6 @@ pub enum ResolvedServerProxyConfig {
         user_id: String,
         #[serde(skip_serializing_if = "super::vless::VlessEncryptionSetting::is_disabled")]
         decryption: super::vless::VlessEncryptionSetting,
-        #[serde(rename = "encryption", skip_serializing)]
-        _invalid_encryption: (),
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         vision: bool,
         #[serde(skip_serializing_if = "Option::is_none")]

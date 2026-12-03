@@ -26,8 +26,9 @@ fn run() -> Result<gtk::glib::ExitCode> {
         match arg.as_str() {
             "--network-privileges-fd" => {
                 let descriptor = args.next().context("缺少内部权限通道")?.parse()?;
+                let sockets = args.next().context("缺少内部套接字权限通道")?.parse()?;
                 anyhow::ensure!(args.next().is_none(), "内部权限进程不接受其他参数");
-                aerobox_for_linux::privileges::serve(descriptor)?;
+                aerobox_for_linux::privileges::serve(descriptor, sockets)?;
                 return Ok(gtk::glib::ExitCode::SUCCESS);
             }
             "--resume-connection" => resume = true,
@@ -102,6 +103,9 @@ fn run() -> Result<gtk::glib::ExitCode> {
         #[cfg(feature = "ui-smoke")]
         smoke,
     );
+    if let Err(error) = service.flush_window_geometry() {
+        eprintln!("保存窗口状态: {error:#}");
+    }
     if let Err(e) = service.shutdown() {
         if relaunch.is_some() {
             return Err(e.context("重启前停止连接失败"));

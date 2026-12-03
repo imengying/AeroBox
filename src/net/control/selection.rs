@@ -102,10 +102,22 @@ impl SelectionOwner {
     }
 
     pub fn select(&mut self, group: &str, member: &str) -> io::Result<()> {
-        let definition =
-            self.active.definitions.get(group).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "selector does not exist")
-            })?;
+        self.select_for(&self.active.clone(), group, member)
+    }
+
+    /// Records a choice against an accepted offline candidate without publishing
+    /// that candidate or reopening connection admission.
+    pub(crate) fn select_for(
+        &mut self,
+        view: &SelectionView,
+        group: &str,
+        member: &str,
+    ) -> io::Result<()> {
+        self.check_capacity(&view.definitions)?;
+        let definition = view
+            .definitions
+            .get(group)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "selector does not exist"))?;
         if !definition.members.iter().any(|name| name == member) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -123,6 +135,7 @@ impl SelectionOwner {
         }
         self.explicit = explicit;
         self.active.publish_choices(choices);
+        view.publish_choices(Arc::new(effective(&view.definitions, &self.explicit)));
         Ok(())
     }
 

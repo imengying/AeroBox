@@ -43,34 +43,6 @@ pub struct ValidatedConfigs {
     pub(crate) rule_cache_dir: Option<std::path::PathBuf>,
 }
 
-impl ValidatedConfigs {
-    #[cfg(test)]
-    pub(crate) fn validate_ffi_support(&self) -> std::io::Result<()> {
-        if self
-            .configs
-            .iter()
-            .any(|config| matches!(config, ResolvedConfig::TunServer(tun) if tun.auto_route))
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "managed TUN requires the CLI process lifecycle; FFI hosts must manage their own network",
-            ));
-        }
-        self.control.reject_ffi()?;
-        if self
-            .catalog
-            .as_ref()
-            .is_some_and(|catalog| !catalog.selection.automatic.0.is_empty())
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "url-test groups require the process runtime and are not supported by FFI",
-            ));
-        }
-        Ok(())
-    }
-}
-
 /// Validates configs and returns startable server configs with expanded DNS groups.
 ///
 /// This function:
@@ -2794,7 +2766,6 @@ fn resolve_server_proxy_config(
         ServerProxyConfig::Vless {
             user_id,
             decryption,
-            _invalid_encryption,
             vision,
             encryption_limits,
             udp_enabled,
@@ -2802,7 +2773,6 @@ fn resolve_server_proxy_config(
         } => ResolvedServerProxyConfig::Vless {
             user_id,
             decryption,
-            _invalid_encryption,
             vision,
             encryption_limits,
             udp_enabled,

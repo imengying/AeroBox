@@ -24,11 +24,52 @@ pub fn new_udp_socket(
     into_tokio_udp_socket(socket)
 }
 
+pub async fn new_udp_socket_async(
+    is_ipv6: bool,
+    bind_interface: Option<String>,
+) -> std::io::Result<tokio::net::UdpSocket> {
+    let socket = new_outbound_socket2_udp_socket_async(
+        is_ipv6,
+        bind_interface,
+        Some(get_unspecified_socket_addr(is_ipv6)),
+    )
+    .await?;
+    into_tokio_udp_socket(socket)
+}
+
+pub async fn new_outbound_socket2_udp_socket_async(
+    is_ipv6: bool,
+    bind_interface: Option<String>,
+    bind_address: Option<SocketAddr>,
+) -> std::io::Result<Socket> {
+    let socket = udp_socket(
+        is_ipv6,
+        bind_interface.clone(),
+        bind_address,
+        false,
+        None,
+        false,
+    )?;
+    crate::net::socket_policy::apply_async(
+        socket2::SockRef::from(&socket),
+        bind_interface.as_deref(),
+    )
+    .await?;
+    Ok(socket)
+}
+
 pub fn new_hostname_udp_socket(
     bind_interface: Option<String>,
 ) -> std::io::Result<tokio::net::UdpSocket> {
     let socket = prefer_ipv6_socket(|ipv6| {
-        new_socket2_udp_socket(ipv6, None, Some(get_unspecified_socket_addr(ipv6)), false)
+        udp_socket(
+            ipv6,
+            None,
+            Some(get_unspecified_socket_addr(ipv6)),
+            false,
+            None,
+            false,
+        )
     })?;
     crate::net::socket_policy::apply(socket2::SockRef::from(&socket), bind_interface.as_deref())?;
     bind_udp_interface(&socket, bind_interface.as_deref())?;
@@ -113,9 +154,32 @@ pub fn new_socket2_udp_socket_with_buffer_size(
     reuse_port: bool,
     buffer_size: Option<usize>,
 ) -> std::io::Result<socket2::Socket> {
+    udp_socket(
+        is_ipv6,
+        bind_interface,
+        bind_address,
+        reuse_port,
+        buffer_size,
+        true,
+    )
+}
+
+fn udp_socket(
+    is_ipv6: bool,
+    bind_interface: Option<String>,
+    bind_address: Option<SocketAddr>,
+    reuse_port: bool,
+    buffer_size: Option<usize>,
+    apply_policy: bool,
+) -> std::io::Result<Socket> {
     let domain = if is_ipv6 { Domain::IPV6 } else { Domain::IPV4 };
     let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
-    crate::net::socket_policy::apply(socket2::SockRef::from(&socket), bind_interface.as_deref())?;
+    if apply_policy {
+        crate::net::socket_policy::apply(
+            socket2::SockRef::from(&socket),
+            bind_interface.as_deref(),
+        )?;
+    }
 
     if is_ipv6 {
         socket.set_only_v6(false)?;
@@ -202,12 +266,32 @@ pub(crate) fn new_tcp_socket_with_options(
     is_ipv6: bool,
     options: &crate::net::dial_options::DialOptions,
 ) -> std::io::Result<tokio::net::TcpSocket> {
+    let socket = tcp_socket(bind_interface.clone(), is_ipv6, options)?;
+    crate::net::socket_policy::apply(socket2::SockRef::from(&socket), bind_interface.as_deref())?;
+    Ok(socket)
+}
+
+pub(crate) async fn new_tcp_socket_with_options_async(
+    bind_interface: Option<String>,
+    is_ipv6: bool,
+    options: &crate::net::dial_options::DialOptions,
+) -> std::io::Result<tokio::net::TcpSocket> {
+    let socket = tcp_socket(bind_interface.clone(), is_ipv6, options)?;
+    crate::net::socket_policy::apply_async(
+        socket2::SockRef::from(&socket),
+        bind_interface.as_deref(),
+    )
+    .await?;
+    Ok(socket)
+}
+
+fn tcp_socket(
+    bind_interface: Option<String>,
+    is_ipv6: bool,
+    options: &crate::net::dial_options::DialOptions,
+) -> std::io::Result<tokio::net::TcpSocket> {
     let socket: std::net::TcpStream = options.tcp_socket(is_ipv6)?.into();
     let tcp_socket = tokio::net::TcpSocket::from_std_stream(socket);
-    crate::net::socket_policy::apply(
-        socket2::SockRef::from(&tcp_socket),
-        bind_interface.as_deref(),
-    )?;
     #[cfg(any(target_os = "android", target_os = "ios"))]
     crate::net::tun::protect_socket(tcp_socket.as_raw_fd())?;
 

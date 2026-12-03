@@ -2,7 +2,7 @@
 
 支持 Shadowsocks（含 SS2022）、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、Naive、SOCKS 和 HTTP。受支持的传输和安全参数按实际实现转换；未知字段和未实现参数会明确报告位置，避免导入后静默丢失设置。不提供 ShadowTLS、Snell。最近的上游检查、修复和待补功能见 [2026-12-01 协议检查](protocol-review-2026-12-01.md)。
 
-Clash 订阅为未使用 TLS 的节点附带 `client-fingerprint` 时，该字段不参与连接，也不会导致节点被跳过。VLESS 中附带的 VMess 模板字段 `alterId`、`cipher` 不参与 VLESS 连接；`encryption`、`flow` 等实际协议参数会保留并校验。
+节点只接受对应协议已支持的字段；未识别字段统一报告为不支持参数，即使值为零或空值也不会被忽略。Clash 订阅为未使用 TLS 的节点附带 `client-fingerprint` 时，该字段不参与连接，也不会导致节点被跳过。
 
 Shadowsocks 支持应用内实现的 `obfs-local`（HTTP / TLS 混淆）和 `v2ray-plugin`（WebSocket、TLS、Xray mux 帧、QUIC）。Clash 的 `plugin-opts` 和 SIP003 分享链接参数会转换到同一实现；插件证书文件在启动时读取。原生 SS UDP 直接使用服务器的 UDP 端口，TCP 插件不会改变 UDP 的线协议。WebSocket mux 当前每个连接使用一个逻辑流，不跨连接共享会话；QUIC 则复用会话中的双向流。
 
@@ -22,7 +22,7 @@ VMess / VLESS 的用户标识支持 UUID 和字符串。VLESS 支持 `encryption
 
 协议名称相同不代表所有参数组合都已完成互通验证。节点导入、运行配置校验和本地协议测试覆盖各自的边界；具体服务端仍须用实际连接验证。
 
-VMess 仅支持 AEAD 认证，已删除 alter-ID / MD5 旧认证和 `aes-128-cfb` 的加解密、旧响应头及相关状态机。载荷支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`none` / `zero`，保留 TCP、UDP、TLS 及现有传输组合。Clash `alterId`、分享链接 `aid` 与 JSON `alter_id` 缺省或为零时导入 AEAD，非零和格式错误明确拒绝，运行时不再保存该字段。`global_padding` 与 `authenticated_length` 按所选载荷方案应用。
+VMess 使用 AEAD 认证，载荷支持 `auto`、`aes-128-gcm`、`chacha20-poly1305`、`none` / `zero`，支持 TCP、UDP、TLS 及现有传输组合。`global_padding` 与 `authenticated_length` 按所选载荷方案应用。
 
 VLESS 的 `xtls-rprx-vision` 使用 TLS、REALITY 或 VLESS 原生加密，不与 WebSocket、gRPC 等额外传输或多路复用叠加；Vision UDP 使用 XUDP。节点声明 `network: "tcp"` 时禁止转发 UDP，`network: "udp"` 时禁止转发 TCP；选择器不会为被禁止的请求改用其他节点。限制作用于业务流量，UDP 所需的 TCP 承载（如 UoT）仍可使用。
 

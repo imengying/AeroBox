@@ -283,7 +283,7 @@ impl Ui {
             let (Some(ui), Some(id)) = (weak.upgrade(), ids.get(row.index() as usize)) else {
                 return;
             };
-            if ui.service.snapshot().settings.active_subscription == *id {
+            if ui.service.settings().active_subscription == *id {
                 return;
             }
             busy.set(true);
@@ -740,8 +740,7 @@ pub(super) async fn smoke_selection(
         );
         ensure!(
             row.has_css_class("subscription-selected")
-                && ui.service.snapshot().settings.active_subscription
-                    == state.subscriptions[index].id,
+                && ui.service.settings().active_subscription == state.subscriptions[index].id,
             "切换订阅后没有就地更新选中项"
         );
     }
@@ -938,7 +937,7 @@ pub(super) fn smoke_import(ui: &Rc<Ui>, step: u32) -> Result<()> {
     }
     save.emit_clicked();
     ensure!(
-        ui.service.snapshot().settings.active_subscription == before.settings.active_subscription,
+        ui.service.settings().active_subscription == before.settings.active_subscription,
         "点击导入后立即改变了当前订阅"
     );
     ensure!(!save.is_sensitive(), "导入期间按钮没有禁用");
@@ -967,7 +966,7 @@ pub(super) async fn smoke_dialog_release(ui: &Rc<Ui>) -> Result<()> {
     );
     // The card no longer exposes a pencil. Reach the node data the way a user
     // does: the card's subscription settings action, then its explicit button.
-    let active = ui.service.snapshot().settings.active_subscription;
+    let active = ui.service.settings().active_subscription;
     let open_settings = descendants(&ui.body)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
@@ -1011,7 +1010,7 @@ pub(super) async fn smoke_dialog_release(ui: &Rc<Ui>) -> Result<()> {
         "节点编辑仍显示快捷工具栏"
     );
     anyhow::ensure!(
-        ui.service.snapshot().settings.active_subscription == active,
+        ui.service.settings().active_subscription == active,
         "编辑节点改变了订阅选择"
     );
     editor.close();

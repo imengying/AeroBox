@@ -513,41 +513,6 @@ fn review_nested_carrier_validation_visits_each_client_once() {
 }
 
 #[test]
-fn ffi_group_support_preserves_selectors_and_controller_error_precedence() {
-    use serde_json::json;
-
-    let validate = |config| {
-        create_server_configs(serde_json::from_value(config).unwrap())
-            .unwrap()
-            .validate_ffi_support()
-    };
-    validate(json!([{
-        "client_group": "manual", "type": "selector", "client_chains": ["direct"]
-    }]))
-    .unwrap();
-    let automatic = json!({
-        "client_group": "auto", "type": "url-test",
-        "url": "http://192.0.2.2/", "client_chains": ["direct"]
-    });
-    let error = validate(json!([automatic.clone()])).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-    assert_eq!(
-        error.to_string(),
-        "url-test groups require the process runtime and are not supported by FFI"
-    );
-    let error = validate(json!([
-        automatic,
-        {"clash_api_address": "127.0.0.1:0", "secret": "test"}
-    ]))
-    .unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
-    assert_eq!(
-        error.to_string(),
-        "Clash controller and cache configuration are not supported by the FFI lifecycle"
-    );
-}
-
-#[test]
 fn native_vless_configuration_rejects_ambiguous_vision_and_secrets() {
     use serde_json::json;
 

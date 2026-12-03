@@ -117,17 +117,6 @@ fn number(v: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// A nonzero alterId denotes the removed MD5 authentication, never AEAD.
-fn require_vmess_aead(value: Option<&Value>, field: &str) -> Result<()> {
-    let valid = match value {
-        None => true,
-        Some(Value::String(text)) => !text.is_empty() && text.bytes().all(|b| b == b'0'),
-        Some(value) => value.as_u64() == Some(0),
-    };
-    ensure!(valid, "{field} 必须为 0；仅支持 VMess AEAD，旧认证已移除");
-    Ok(())
-}
-
 fn node_error(node: &Value, error: anyhow::Error) -> String {
     let message = redact_node_error(node, &format!("{error:#}"));
     if let Some(name) = node
@@ -231,7 +220,7 @@ pub fn parse_with_skips(body: &str) -> Result<(Vec<Value>, Vec<String>)> {
 fn parse_inner(body: &str, tolerant: bool) -> Result<(Vec<Value>, Vec<String>)> {
     let body = body.trim_start_matches('\u{feff}').trim();
     let mut skipped = vec![];
-    if let Ok(value) = serde_yaml_ng::from_str::<Value>(body)
+    if let Ok(value) = serde_yaml::from_str::<Value>(body)
         && let Some(items) = value
             .as_array()
             .or_else(|| value["outbounds"].as_array())
@@ -456,7 +445,6 @@ pub fn uri(input: &str) -> Result<Value> {
             "add",
             "port",
             "id",
-            "aid",
             "scy",
             "net",
             "type",
@@ -501,7 +489,6 @@ pub fn uri(input: &str) -> Result<Value> {
                 .is_none_or(|v| matches!(v, "" | "none" | "tls")),
             "不支持的 VMess TLS 设置"
         );
-        require_vmess_aead(v.get("aid"), "VMess aid")?;
         let mut node = json!({"type":"vmess","tag":v["ps"].as_str().unwrap_or("VMess"),"server":v["add"],"server_port":number(&v["port"]),"uuid":v["id"],"security":v["scy"].as_str().filter(|value| !value.is_empty()).unwrap_or("auto")});
         for field in ["global_padding", "authenticated_length"] {
             if let Some(value) = v.get(field) {
@@ -942,16 +929,11 @@ fn clash(v: &Value) -> Result<Value> {
     ];
     fields.extend(DIAL_FIELDS);
     fields.extend(DIAL_ALIASES.iter().map(|(alias, _)| *alias));
-    if matches!(typ, "shadowsocks" | "vmess" | "vless") {
+    if matches!(typ, "shadowsocks" | "vmess") {
         fields.push("cipher");
     }
     if typ == "shadowsocks" {
         fields.extend(["plugin", "plugin-opts", "plugin_opts"]);
-    }
-    // Subscription generators also attach VMess fields to VLESS entries.
-    // VLESS ignores them; its encryption and flow have their own fields.
-    if matches!(typ, "vmess" | "vless") {
-        fields.push("alterId");
     }
     if typ == "vless" {
         fields.push("encryption");
@@ -1117,9 +1099,6 @@ fn clash(v: &Value) -> Result<Value> {
         && let Some(disabled) = v.get("disable-loss-compensation")
     {
         n["disable_loss_compensation"] = disabled.clone();
-    }
-    if typ == "vmess" {
-        require_vmess_aead(v.get("alterId"), "Clash alterId")?;
     }
     if typ == "vless"
         && let Some(encryption) = v.get("encryption")
@@ -1757,7 +1736,7 @@ mod import_boundary_tests {
             );
             assert!(uri(&link).is_err(), "accepted parameters: {query}");
         }
-        let mut vmess = json!({"v":"2","ps":"VMess","add":"example.com","port":"443","id":"00000000-0000-4000-8000-000000000001","aid":"0","net":"tcp","type":"none","host":"","path":"","tls":"","scy":"aes-128-gcm"});
+        let mut vmess = json!({"v":"2","ps":"VMess","add":"example.com","port":"443","id":"00000000-0000-4000-8000-000000000001","net":"tcp","type":"none","host":"","path":"","tls":"","scy":"aes-128-gcm"});
         let link = |v: &Value| format!("vmess://{}", STANDARD.encode(v.to_string()));
         assert_eq!(parse(&link(&vmess)).unwrap()[0]["security"], "aes-128-gcm");
         vmess["unsupported_tls_option"] = json!(true);
@@ -1769,6 +1748,8 @@ mod import_boundary_tests {
         let base = json!({"type":"vless","name":"strict","server":"example.com","port":443,"uuid":"00000000-0000-4000-8000-000000000001"});
         for (field, value) in [
             ("unknown_option", json!(true)),
+            ("cipher", json!("auto")),
+            ("alterId", json!(0)),
             ("detour", json!("discarded-node")),
             ("client-fingerprint", json!(true)),
             ("network", json!("kcp")),

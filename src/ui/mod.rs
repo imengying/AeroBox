@@ -147,18 +147,26 @@ pub fn run(
             glib::spawn_future_local(smoke_sequence(ui.clone(), path, activate_failed.clone()));
             return;
         }
-        if resume {
-            ui.task_result(
-                |s| s.start(),
-                |ui, result| {
-                    ui.refresh(Page::Home);
-                    if let Err(error) = result {
-                        ui.error("恢复连接失败", format!("{error:#}"));
-                    }
-                },
-            );
-        }
-        ui.start_subscription_updates();
+        // Activation runs only in the primary application instance. Complete
+        // abandoned-proxy recovery before resume can capture a fresh baseline.
+        ui.task_result(
+            move |service| {
+                if platform::recover_proxy().context("恢复上次系统代理状态失败")? {
+                    service.log("已处理上次会话的系统代理恢复记录");
+                }
+                if resume {
+                    service.start().context("恢复连接失败")?;
+                }
+                Ok(())
+            },
+            |ui, result| {
+                ui.refresh(Page::Home);
+                if let Err(error) = result {
+                    ui.error("初始化桌面连接失败", format!("{error:#}"));
+                }
+                ui.start_subscription_updates();
+            },
+        );
     });
     let result = app.run_with_args::<&str>(&[]);
     #[cfg(feature = "ui-smoke")]
@@ -223,7 +231,8 @@ impl Ui {
         const MIN_WIDTH: i32 = 480;
         const MIN_HEIGHT: i32 = 400;
         desktop::follow_settings();
-        let settings = service.snapshot().settings;
+        let settings = service.settings();
+        let geometry = service.window_geometry();
         apply_theme(&settings.theme);
         let typography = typography::Typography::new(settings.font_size);
         let window = adw::ApplicationWindow::builder()
@@ -231,8 +240,8 @@ impl Ui {
             .title("AeroBox")
             .width_request(MIN_WIDTH)
             .height_request(MIN_HEIGHT)
-            .default_width(settings.width.max(MIN_WIDTH))
-            .default_height(settings.height.max(MIN_HEIGHT))
+            .default_width(geometry.width.max(MIN_WIDTH))
+            .default_height(geometry.height.max(MIN_HEIGHT))
             .build();
         window.add_css_class("aerobox-window");
         window.set_icon_name(Some(platform::APP_ID));
@@ -343,7 +352,7 @@ impl Ui {
             toast,
             active_toast: RefCell::new(None),
             body,
-            window_size: RefCell::new((settings.width, settings.height)),
+            window_size: RefCell::new((geometry.width, geometry.height)),
             window_size_generation: Cell::new(0),
             scroll,
             content_clamp: clamp,
@@ -664,11 +673,7 @@ impl Ui {
                 return;
             }
             ui.window_size.replace((width, height));
-            let _ = ui.service.update(|state| {
-                state.settings.width = width;
-                state.settings.height = height;
-                Ok(())
-            });
+            ui.service.save_window_geometry(width, height);
         });
     }
 
@@ -682,11 +687,7 @@ impl Ui {
             self.window_size.replace((width, height));
         }
         let (width, height) = *self.window_size.borrow();
-        let _ = self.service.update(|state| {
-            state.settings.width = width;
-            state.settings.height = height;
-            Ok(())
-        });
+        self.service.save_window_geometry(width, height);
     }
 
     fn show(self: &Rc<Self>, page: Page) {
@@ -699,7 +700,7 @@ impl Ui {
         if let Some(panel) = self.settings_panel.borrow().as_ref() {
             // Reset or restore may have committed settings newer than this
             // form's baseline. Revert previews to the persisted appearance.
-            let settings = self.service.snapshot().settings;
+            let settings = self.service.settings();
             panel.discard_preview();
             self.apply_font_size(settings.font_size);
             apply_theme(&settings.theme);

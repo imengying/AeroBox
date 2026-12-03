@@ -74,14 +74,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             p
         }
         "vmess" => {
-            if let Some(value) = f.take("alter_id")
-                && value.as_u64() != Some(0)
-            {
-                return Err(error(
-                    format!("{path}.alter_id"),
-                    "VMess 仅支持 AEAD（alter_id 必须为 0），旧认证已移除",
-                ));
-            }
             let global_padding = f.boolean("global_padding", false)?;
             let authenticated_length = f.boolean("authenticated_length", false)?;
             let packet_encoding = packet_encoding(&mut f, false)?;

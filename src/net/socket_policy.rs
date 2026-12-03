@@ -100,6 +100,23 @@ pub(crate) fn bootstrap_endpoints() -> Option<Vec<std::net::SocketAddr>> {
 }
 
 pub(crate) fn apply(socket: socket2::SockRef<'_>, interface: Option<&str>) -> io::Result<()> {
+    if let Some(mark) = socket_mark(&socket, interface)? {
+        crate::privileges::mark(socket, mark)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn apply_async(
+    socket: socket2::SockRef<'_>,
+    interface: Option<&str>,
+) -> io::Result<()> {
+    if let Some(mark) = socket_mark(&socket, interface)? {
+        crate::privileges::mark_async(socket, mark).await?;
+    }
+    Ok(())
+}
+
+fn socket_mark(socket: &socket2::SockRef<'_>, interface: Option<&str>) -> io::Result<Option<u32>> {
     #[cfg(target_os = "linux")]
     if let Some(policy) = POLICY.read().as_ref() {
         if interface == Some(policy.interface.as_str()) {
@@ -108,12 +125,13 @@ pub(crate) fn apply(socket: socket2::SockRef<'_>, interface: Option<&str>) -> io
                 "managed egress cannot bind to the TUN interface",
             ));
         }
-        let mark = (socket.mark()? & !policy.mark_mask) | policy.bypass_mark;
-        crate::privileges::mark(socket, mark)?;
+        return Ok(Some(
+            (socket.mark()? & !policy.mark_mask) | policy.bypass_mark,
+        ));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (socket, interface);
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) fn check_native_hostname() -> io::Result<()> {
