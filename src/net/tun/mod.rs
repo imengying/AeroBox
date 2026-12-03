@@ -486,7 +486,7 @@ async fn run_tun_from_config_inner(
 
     if let Some(ref name) = config.device_name {
         tun_server_config = tun_server_config.tun_name(name.clone());
-        println!("Starting TUN server on device {}", name);
+        log::info!(target: "aerobox::network", "Starting TUN listener device={name} retained={}", retained.is_some());
     }
     if let Some(fd) = config.device_fd {
         tun_server_config = tun_server_config.raw_fd(fd);
@@ -494,7 +494,7 @@ async fn run_tun_from_config_inner(
         {
             tun_server_config = tun_server_config.packet_information(true);
         }
-        println!("Starting TUN server from device FD {}", fd);
+        log::info!(target: "aerobox::network", "Starting TUN listener from device descriptor {fd}");
     }
     if let Some(addr) = config.address {
         tun_server_config = tun_server_config.address(addr);

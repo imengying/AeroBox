@@ -24,11 +24,18 @@ fn run() -> Result<gtk::glib::ExitCode> {
     let mut resume = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--network-privileges-fd" => {
+                let descriptor = args.next().context("缺少内部权限通道")?.parse()?;
+                anyhow::ensure!(args.next().is_none(), "内部权限进程不接受其他参数");
+                aerobox_for_linux::privileges::serve(descriptor)?;
+                return Ok(gtk::glib::ExitCode::SUCCESS);
+            }
             "--resume-connection" => resume = true,
             "--version" => {
                 println!(
-                    "AeroBox {} · Rust / GTK4 / Wayland",
-                    option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+                    "AeroBox {} ({}) · Rust / GTK4 / Wayland",
+                    option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+                    env!("AEROBOX_REVISION")
                 );
                 return Ok(gtk::glib::ExitCode::SUCCESS);
             }
@@ -56,6 +63,8 @@ fn run() -> Result<gtk::glib::ExitCode> {
     {
         bail!("请在 GNOME Wayland 会话内启动")
     }
+    aerobox_for_linux::privileges::initialize_desktop().context("初始化网络权限隔离失败")?;
+    let _privileges = std::mem::DropGuard::new((), |()| aerobox_for_linux::privileges::shutdown());
     // Set before any GTK/network worker threads exist. Never fall back to X11.
     unsafe { std::env::set_var("GDK_BACKEND", "wayland") };
     #[cfg(feature = "ui-smoke")]
@@ -100,6 +109,7 @@ fn run() -> Result<gtk::glib::ExitCode> {
         eprintln!("停止连接: {e:#}")
     }
     if let Some(resume) = relaunch {
+        aerobox_for_linux::privileges::shutdown();
         use std::os::unix::process::CommandExt;
         let mut command = std::process::Command::new(std::env::current_exe()?);
         command.arg("--data-dir").arg(service.dir());

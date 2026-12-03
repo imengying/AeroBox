@@ -1,4 +1,6 @@
-mod command;
+pub(crate) mod command;
+pub(crate) mod conntrack;
+mod dns_ingress;
 mod ingress;
 mod journal;
 mod nft;
@@ -31,6 +33,7 @@ pub(crate) struct Session {
     resolved: Option<resolved::Resolved>,
     ingress: Option<Arc<Ingress>>,
     redirect_ports: [Option<u16>; 2],
+    dns_port: Option<u16>,
     on_link: Vec<ipnetwork::IpNetwork>,
     active: bool,
     started: bool,
@@ -122,6 +125,7 @@ impl Session {
             resolved,
             ingress: None,
             redirect_ports: [None, None],
+            dns_port: None,
             on_link: Vec::new(),
             active: false,
             started: false,
@@ -145,15 +149,13 @@ impl Session {
             .ok_or_else(|| io::Error::other("new TUN not found"))?
             .header
             .index;
-        routes::request(
-            self.handle
-                .link()
-                .set(
-                    LinkUnspec::new_with_index(index)
-                        .alias(self.record.alias())
-                        .build(),
-                )
-                .execute(),
+        crate::privileges::route(
+            &self.handle,
+            rtnetlink::packet_route::RouteNetlinkMessage::SetLink(
+                LinkUnspec::new_with_index(index)
+                    .alias(self.record.alias())
+                    .build(),
+            ),
         )
         .await?;
         self.record.ifindex = Some(index);
@@ -161,6 +163,7 @@ impl Session {
         let ingress = Ingress::new(&self.record.spec, device, &self.handle).await?;
         let ingress = self.ingress.insert(Arc::new(ingress));
         self.redirect_ports = ingress.ports()?;
+        self.dns_port = ingress.dns_port()?;
         self.on_link = routes::on_link(&self.handle, index).await?;
         let bytes = command::encode_nft(self.firewall_policy(false))?;
         command::run(
@@ -187,14 +190,23 @@ impl Session {
     }
 
     fn firewall_policy(&self, active: bool) -> serde_json::Value {
-        nft::install(
+        let mut policy = nft::install(
             &self.record.spec,
             &self.record.table(),
             &self.record.token,
             &self.on_link,
             self.redirect_ports,
             active,
-        )
+        );
+        nft::link_local_dns(
+            &mut policy,
+            &self.record.table(),
+            &self.record.token,
+            &self.record.spec,
+            self.dns_port,
+            active,
+        );
+        policy
     }
 
     pub(crate) async fn activate(&mut self) -> io::Result<()> {
@@ -302,6 +314,7 @@ impl Session {
                 &self.nft,
                 &self.record,
                 self.redirect_ports,
+                self.dns_port,
             )
             .await
         {
@@ -330,6 +343,16 @@ impl Session {
         }
         remove_routing(&self.handle, &self.record, &mut errors).await;
         self.ingress = None;
+        if self.record.firewall_pending
+            && self.record.spec.dns_hijack
+            && let Err(error) = crate::privileges::clear_dns(
+                self.record.spec.linux.capture_mark,
+                self.record.spec.linux.mark_mask,
+            )
+            .await
+        {
+            errors.push(format!("DNS connection cleanup failed: {error}"));
+        }
         if self.record.firewall_pending {
             match remove_detached_firewall(
                 &self.handle,
@@ -406,6 +429,7 @@ async fn quiesce_firewall(
     executable: &str,
     record: &Record,
     redirect_ports: [Option<u16>; 2],
+    dns_port: Option<u16>,
 ) -> io::Result<()> {
     let mut policy = nft::install(
         &record.spec,
@@ -413,6 +437,14 @@ async fn quiesce_firewall(
         &record.token,
         &[],
         redirect_ports,
+        false,
+    );
+    nft::link_local_dns(
+        &mut policy,
+        &record.table(),
+        &record.token,
+        &record.spec,
+        dns_port,
         false,
     );
     if firewall_exists(lease, executable, record).await? {
@@ -451,7 +483,13 @@ async fn remove_link(handle: &Handle, record: &Record) -> io::Result<()> {
             "refusing to remove a replacement TUN interface",
         ));
     }
-    routes::request(handle.link().del(link.header.index).execute()).await
+    crate::privileges::route(
+        handle,
+        rtnetlink::packet_route::RouteNetlinkMessage::DelLink(
+            LinkUnspec::new_with_index(link.header.index).build(),
+        ),
+    )
+    .await
 }
 
 async fn remove_routing(handle: &Handle, record: &Record, errors: &mut Vec<String>) {
@@ -469,7 +507,7 @@ async fn remove_routing(handle: &Handle, record: &Record, errors: &mut Vec<Strin
 async fn recover(handle: &Handle, nft: &str, journal: &Journal, record: &Record) -> io::Result<()> {
     let mut errors = Vec::new();
     if record.firewall_pending
-        && let Err(error) = quiesce_firewall(journal.lease(), nft, record, [None, None]).await
+        && let Err(error) = quiesce_firewall(journal.lease(), nft, record, [None, None], None).await
     {
         errors.push(error.to_string());
     }
@@ -484,6 +522,16 @@ async fn recover(handle: &Handle, nft: &str, journal: &Journal, record: &Record)
         }
     }
     remove_routing(handle, record, &mut errors).await;
+    if record.firewall_pending
+        && record.spec.dns_hijack
+        && let Err(error) = crate::privileges::clear_dns(
+            record.spec.linux.capture_mark,
+            record.spec.linux.mark_mask,
+        )
+        .await
+    {
+        errors.push(format!("DNS recovery cleanup failed: {error}"));
+    }
     if record.firewall_pending
         && let Err(error) = remove_detached_firewall(handle, journal.lease(), nft, record).await
     {

@@ -87,6 +87,13 @@ impl DnsContext {
         Box::new(super::stream::TcpDnsStream::new(self.clone()))
     }
 
+    pub(crate) async fn serve_tcp(
+        self: &Arc<Self>,
+        stream: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+    ) -> io::Result<()> {
+        super::stream::serve_tcp(stream, self.clone()).await
+    }
+
     pub fn udp_stream(self: &Arc<Self>) -> Box<dyn AsyncMessageStream> {
         Box::new(super::stream::UdpDnsStream::new(self.clone()))
     }

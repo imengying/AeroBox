@@ -551,10 +551,12 @@ impl Ui {
                 let weak = Rc::downgrade(ui);
                 let finish = finish.clone();
                 dialog.save(Some(&ui.window), None::<&gio::Cancellable>, move |result| {
-                    let (Ok(file), Some(ui)) = (result, weak.upgrade()) else {
+                    let Some(ui) = weak.upgrade() else {
                         return;
                     };
-                    let Some(path) = file.path() else {
+                    let Some(path) =
+                        file_dialog_path(result, &ui.window, &ui.service, "导出备份失败")
+                    else {
                         return;
                     };
                     if let Some(panel) = ui.settings_panel.borrow().as_ref() {
@@ -634,10 +636,12 @@ impl Ui {
                     let weak = Rc::downgrade(&ui);
                     let restore_file = restore_file.clone();
                     chooser.open(Some(&ui.window), None::<&gio::Cancellable>, move |result| {
-                        let (Ok(file), Some(ui)) = (result, weak.upgrade()) else {
+                        let Some(ui) = weak.upgrade() else {
                             return;
                         };
-                        let Some(path) = file.path() else {
+                        let Some(path) =
+                            file_dialog_path(result, &ui.window, &ui.service, "打开备份失败")
+                        else {
                             return;
                         };
                         restore_file(&ui, path, login);

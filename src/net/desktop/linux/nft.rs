@@ -418,6 +418,100 @@ pub(super) fn replace(table: &str, mut policy: Value) -> Value {
     policy
 }
 
+pub(super) fn link_local_dns(
+    policy: &mut Value,
+    table: &str,
+    owner: &str,
+    spec: &Spec,
+    port: Option<u16>,
+    active: bool,
+) {
+    let Some(port) = port else { return };
+    let commands = policy["nftables"].as_array_mut().unwrap();
+    let mut rule = |chain: &str, label: &str, expr: Vec<Value>| {
+        commands.push(json!({"add": {"rule": {
+            "family":"inet", "table":table, "chain":chain,
+            "expr":expr, "comment":format!("{owner}:{label}")
+        }}}));
+    };
+    for protocol in ["tcp", "udp"] {
+        // Scope IDs and SO_BINDTODEVICE constrain policy rerouting. DNAT to
+        // the originating local address keeps that scope and lets conntrack
+        // restore the DNS server's source address on replies.
+        if active {
+            rule(
+                "redirect",
+                "link-local-dns",
+                vec![
+                    matches(meta("l4proto"), "==", json!(protocol)),
+                    matches(
+                        masked(meta("mark"), spec.linux.mark_mask),
+                        "!=",
+                        json!(spec.linux.bypass_mark),
+                    ),
+                    matches(masked(meta("mark"), !spec.linux.mark_mask), "==", json!(0)),
+                    matches(ct("direction"), "==", json!("original")),
+                    matches(
+                        json!({"fib":{"result":"type","flags":["saddr"]}}),
+                        "==",
+                        json!("local"),
+                    ),
+                    matches(
+                        payload("ip6", "daddr"),
+                        "==",
+                        json!({"prefix":{"addr":"fe80::","len":10}}),
+                    ),
+                    matches(payload(protocol, "dport"), "==", json!(53)),
+                    mark(ct("mark"), spec.linux.mark_mask, spec.linux.capture_mark),
+                    json!({"counter":null}),
+                    json!({"dnat":{"family":"ip6","addr":payload("ip6", "saddr"),"port":port}}),
+                ],
+            );
+        }
+        if !active {
+            rule(
+                "guard",
+                "dns-inactive",
+                vec![
+                    matches(meta("nfproto"), "==", json!("ipv6")),
+                    matches(payload(protocol, "dport"), "==", json!(port)),
+                    json!({"drop":null}),
+                ],
+            );
+            continue;
+        }
+        // Only local OUTPUT DNAT installs both the translation and our mark.
+        // A reverse FIB lookup here cannot identify local link-local sources:
+        // INPUT sees their original interface scope through the local route.
+        for (label, condition) in [
+            (
+                "dns-not-dnat",
+                matches(masked(ct("status"), 32), "==", json!(0)),
+            ),
+            (
+                "dns-not-captured",
+                matches(
+                    masked(ct("mark"), spec.linux.mark_mask),
+                    "!=",
+                    json!(spec.linux.capture_mark),
+                ),
+            ),
+        ] {
+            rule(
+                "guard",
+                label,
+                vec![
+                    matches(meta("nfproto"), "==", json!("ipv6")),
+                    matches(payload(protocol, "dport"), "==", json!(port)),
+                    condition,
+                    json!({"counter":null}),
+                    json!({"drop":null}),
+                ],
+            );
+        }
+    }
+}
+
 pub(super) fn update_onlink(table: &str, networks: &[IpNetwork]) -> Value {
     let mut commands = Vec::new();
     for (ipv6, name) in [(false, "onlink4"), (true, "onlink6")] {

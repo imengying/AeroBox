@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use futures::TryStreamExt;
 use ipnetwork::IpNetwork;
 use rtnetlink::packet_route::{
-    AddressFamily,
+    AddressFamily, RouteNetlinkMessage,
     address::{AddressAttribute, AddressFlags, AddressHeaderFlags},
     link::{LinkAttribute, LinkFlags, LinkMessage},
     route::{
@@ -458,31 +458,17 @@ pub(super) async fn configure(
     alias: &str,
 ) -> io::Result<()> {
     if spec.addresses.iter().any(IpNetwork::is_ipv6) {
-        let path = format!("/proc/sys/net/ipv6/conf/{}/disable_ipv6", spec.name);
-        let context = |error: io::Error| {
-            io::Error::new(
-                error.kind(),
-                format!(
-                    "failed to enable IPv6 on managed TUN {}: {error}",
-                    spec.name
-                ),
-            )
-        };
-        if std::fs::read_to_string(&path).map_err(context)?.trim() != "0" {
-            std::fs::write(&path, "0").map_err(context)?;
-        }
+        crate::privileges::sysctl(&spec.name, true)?;
     }
-    request(
-        handle
-            .link()
-            .set(
-                LinkUnspec::new_with_index(index)
-                    .alias(alias)
-                    .mtu(u32::from(spec.mtu))
-                    .up()
-                    .build(),
-            )
-            .execute(),
+    crate::privileges::route(
+        handle,
+        RouteNetlinkMessage::SetLink(
+            LinkUnspec::new_with_index(index)
+                .alias(alias)
+                .mtu(u32::from(spec.mtu))
+                .up()
+                .build(),
+        ),
     )
     .await?;
     for network in &spec.addresses {
@@ -496,26 +482,23 @@ pub(super) async fn configure(
                 .attributes
                 .push(AddressAttribute::Flags(AddressFlags::Nodad));
         }
-        request(add.execute()).await?;
+        crate::privileges::route(
+            handle,
+            RouteNetlinkMessage::NewAddress(add.message_mut().clone()),
+        )
+        .await?;
     }
     if spec.addresses.iter().any(IpNetwork::is_ipv4) {
-        std::fs::write(
-            format!("/proc/sys/net/ipv4/conf/{}/rp_filter", spec.name),
-            "2",
-        )?;
+        crate::privileges::sysctl(&spec.name, false)?;
     }
     for ipv6 in families(spec) {
-        request(
-            handle
-                .route()
-                .add(default_route(spec, index, ipv6))
-                .execute(),
+        crate::privileges::route(
+            handle,
+            RouteNetlinkMessage::NewRoute(default_route(spec, index, ipv6)),
         )
         .await?;
         for rule in configured_rules(spec, ipv6) {
-            let mut add = handle.rule().add();
-            *add.message_mut() = rule;
-            request(add.execute()).await?;
+            crate::privileges::route(handle, RouteNetlinkMessage::NewRule(rule)).await?;
         }
     }
     Ok(())
@@ -529,7 +512,7 @@ pub(super) async fn remove_rules(handle: &Handle, spec: &Spec) -> io::Result<()>
                 .iter()
                 .any(|expected| same_rule(&actual, expected))
             {
-                request(handle.rule().del(actual).execute()).await?;
+                crate::privileges::route(handle, RouteNetlinkMessage::DelRule(actual)).await?;
             } else if references_reservation(&actual, spec) {
                 return Err(io::Error::other(
                     "managed TUN policy rule is changed or conflicting; refusing to remove it",

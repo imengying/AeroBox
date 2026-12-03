@@ -21,6 +21,7 @@ use super::spec::Spec;
 pub(crate) struct Ingress {
     device: Arc<crate::net::tun::RetainedDevice>,
     listeners: Vec<Arc<TcpListener>>,
+    dns: Option<super::dns_ingress::DnsIngress>,
 }
 
 impl Ingress {
@@ -71,6 +72,23 @@ impl Ingress {
         Ok(Self {
             device: Arc::new(device),
             listeners,
+            dns: if spec.dns_hijack {
+                match super::dns_ingress::DnsIngress::new() {
+                    Ok(dns) => Some(dns),
+                    Err(error)
+                        if !spec.addresses.iter().any(|address| address.is_ipv6())
+                            && matches!(
+                                error.raw_os_error(),
+                                Some(libc::EAFNOSUPPORT | libc::EPROTONOSUPPORT)
+                            ) =>
+                    {
+                        None
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                None
+            },
         })
     }
 
@@ -81,6 +99,13 @@ impl Ingress {
             ports[usize::from(address.is_ipv6())] = Some(address.port());
         }
         Ok(ports)
+    }
+
+    pub(super) fn dns_port(&self) -> io::Result<Option<u16>> {
+        self.dns
+            .as_ref()
+            .map(super::dns_ingress::DnsIngress::port)
+            .transpose()
     }
 
     pub(super) async fn check_redirects(&self, handle: &Handle) -> io::Result<()> {
@@ -122,7 +147,10 @@ impl Ingress {
         .await?;
         // Registers the TUN task for caller cleanup before fallible REDIRECT setup.
         tasks.push(task);
-        tasks.extend(self.start_redirects(config, resolver, admission)?);
+        tasks.extend(self.start_redirects(config, resolver.clone(), admission)?);
+        if let Some(dns) = &self.dns {
+            tasks.extend(dns.start(resolver)?);
+        }
         Ok(())
     }
 

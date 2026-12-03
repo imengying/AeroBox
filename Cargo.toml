@@ -236,6 +236,12 @@ path = "tests/network/privileged.rs"
 required-features = ["privileged-tests"]
 
 [[test]]
+name = "desktop_privileges"
+path = "tests/desktop_privileges.rs"
+harness = false
+required-features = ["network-fixtures"]
+
+[[test]]
 name = "network_stress"
 path = "tests/network/stress.rs"
 required-features = ["stress-tests"]

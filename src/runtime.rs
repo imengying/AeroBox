@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs,
     path::Path,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -57,39 +57,40 @@ pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
     })
 }
 
-type LogBuffer = Mutex<VecDeque<String>>;
-static LOGS: Mutex<Option<Weak<LogBuffer>>> = Mutex::new(None);
+static LOGS: Mutex<Option<Weak<crate::logs::Logs>>> = Mutex::new(None);
+static LOG_LEVEL: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(log::LevelFilter::Error as usize);
 struct Logger;
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::max_level()
+        metadata.target() == "aerobox::network"
+            || metadata.level() as usize <= LOG_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn log(&self, record: &log::Record<'_>) {
         if !self.enabled(record.metadata()) {
             return;
         }
-        if let Some(logs) = LOGS.lock().unwrap().as_ref().and_then(Weak::upgrade) {
-            let mut logs = logs.lock().unwrap();
-            if logs.len() >= 2000 {
-                logs.pop_front();
-            }
-            logs.push_back(format!("{} {}", record.level(), record.args()));
+        let logs = LOGS.lock().unwrap().as_ref().and_then(Weak::upgrade);
+        if let Some(logs) = logs {
+            logs.push(record.level(), &record.args().to_string());
         }
     }
     fn flush(&self) {}
 }
-pub(crate) fn configure(settings: &Settings, logs: &Arc<LogBuffer>) {
+pub(crate) fn configure(settings: &Settings, logs: &Arc<crate::logs::Logs>) {
     static LOGGER: OnceLock<()> = OnceLock::new();
     LOGGER.get_or_init(|| {
         let _ = log::set_logger(&Logger);
     });
     *LOGS.lock().unwrap() = Some(Arc::downgrade(logs));
-    log::set_max_level(
-        settings
-            .log_level
-            .parse()
-            .unwrap_or(log::LevelFilter::Error),
-    );
+    let level = settings
+        .log_level
+        .parse()
+        .unwrap_or(log::LevelFilter::Error);
+    LOG_LEVEL.store(level as usize, std::sync::atomic::Ordering::Relaxed);
+    // Recovery lifecycle records must remain available even when packet and
+    // connection diagnostics are set to Error.
+    log::set_max_level(level.max(log::LevelFilter::Info));
     crate::net::session::set_dns_cache(settings.dns_cache);
 }
 

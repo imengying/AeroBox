@@ -1366,6 +1366,8 @@ pub(crate) struct NetworkProcess {
     control: Option<crate::net::control::runtime::ControlService>,
     api: Option<crate::net::clash_api::ApiService>,
     reconnecting: bool,
+    network_state: tokio::sync::watch::Sender<crate::net::session::NetworkState>,
+    recovery_started: Option<std::time::Instant>,
     failed: bool,
 }
 
@@ -1373,6 +1375,7 @@ impl NetworkProcess {
     pub(crate) async fn start(
         mut configs: Vec<Config>,
         cancelled: &tokio_util::sync::CancellationToken,
+        network_state: tokio::sync::watch::Sender<crate::net::session::NetworkState>,
     ) -> io::Result<Self> {
         #[cfg(unix)]
         let descriptors = duplicate_tun_fds(&mut configs)?;
@@ -1444,6 +1447,8 @@ impl NetworkProcess {
             control,
             api: None,
             reconnecting: false,
+            network_state,
+            recovery_started: None,
             failed: false,
         };
         if cancelled.is_cancelled() {
@@ -1483,7 +1488,27 @@ impl NetworkProcess {
                 format!("network startup failed: {error}; cleanup: {cleanup:?}"),
             ));
         }
+        if process.network.available() {
+            process.set_network_state(crate::net::session::NetworkState::Running);
+        } else if let Err(error) = process.network_changed().await {
+            let cleanup = process.shutdown().await;
+            return Err(io::Error::new(
+                error.kind(),
+                format!("network pause failed: {error}; cleanup: {cleanup:?}"),
+            ));
+        }
         Ok(process)
+    }
+
+    fn set_network_state(&self, state: crate::net::session::NetworkState) {
+        self.network_state.send_if_modified(|current| {
+            if *current == state {
+                false
+            } else {
+                *current = state;
+                true
+            }
+        });
     }
 
     async fn reload(&mut self, mut configs: Vec<Config>, duplicate: bool) -> io::Result<()> {
@@ -1562,6 +1587,14 @@ impl NetworkProcess {
     }
 
     async fn network_changed(&mut self) -> io::Result<()> {
+        use crate::net::session::NetworkState;
+        self.recovery_started
+            .get_or_insert_with(std::time::Instant::now);
+        self.set_network_state(if self.network.available() {
+            NetworkState::Reconnecting
+        } else {
+            NetworkState::WaitingForNetwork
+        });
         if let Err(error) = self
             .running
             .pause_network(&mut self.prepared, self.control.as_ref(), &self.lifetime)
@@ -1575,6 +1608,7 @@ impl NetworkProcess {
         // listeners here would publish an active generation before connectivity
         // returns and repeatedly rebuild its DNS/transport pools while offline.
         if !self.network.available() {
+            log::info!(target: "aerobox::network", "Network recovery waiting for a physical route");
             return Ok(());
         }
         self.lifetime = crate::net::network_tasks::NetworkLifetime::default();
@@ -1592,6 +1626,9 @@ impl NetworkProcess {
             .await;
         if result.is_ok() {
             self.reconnecting = false;
+            self.set_network_state(NetworkState::Running);
+            let elapsed = self.recovery_started.take().unwrap().elapsed();
+            log::info!(target: "aerobox::network", "Network recovery completed elapsed_ms={}", elapsed.as_millis());
         } else {
             if let Err(error) = self
                 .running
@@ -1606,6 +1643,7 @@ impl NetworkProcess {
     }
 
     async fn shutdown(&mut self) -> io::Result<()> {
+        self.set_network_state(crate::net::session::NetworkState::Stopped);
         self.lifetime.cancel();
         if let Some(control) = &self.control {
             control.runtime.flows.cancel_all();

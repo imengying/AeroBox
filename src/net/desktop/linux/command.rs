@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const DEADLINE: Duration = Duration::from_secs(10);
 const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(super) fn executable(name: &str) -> io::Result<String> {
+pub(crate) fn executable(name: &str) -> io::Result<String> {
     use std::os::unix::fs::MetadataExt;
     for directory in ["/usr/sbin", "/usr/bin", "/sbin", "/bin"] {
         let path = Path::new(directory).join(name);
@@ -31,12 +31,19 @@ pub(super) fn executable(name: &str) -> io::Result<String> {
 }
 
 // Mutating callers await completion without selecting against cancellation.
-pub(super) async fn run(
+pub(crate) async fn run(
     lease: BorrowedFd<'_>,
     executable: &str,
     args: &[&str],
     input: &[u8],
 ) -> io::Result<Vec<u8>> {
+    if crate::privileges::delegated()
+        && Path::new(executable)
+            .file_name()
+            .is_some_and(|name| name == "nft")
+    {
+        return crate::privileges::nft(lease, args, input).await;
+    }
     let mut command = tokio::process::Command::new(executable);
     command
         .args(args)

@@ -169,7 +169,10 @@ impl TcpDnsStream {
     }
 }
 
-async fn serve_tcp(peer: &mut DuplexStream, context: Arc<DnsContext>) -> io::Result<()> {
+pub(super) async fn serve_tcp(
+    peer: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    context: Arc<DnsContext>,
+) -> io::Result<()> {
     loop {
         let length = tokio::time::timeout(IDLE_TIMEOUT, peer.read_u16()).await?? as usize;
         if length == 0 {

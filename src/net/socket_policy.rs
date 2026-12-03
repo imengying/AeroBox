@@ -109,7 +109,7 @@ pub(crate) fn apply(socket: socket2::SockRef<'_>, interface: Option<&str>) -> io
             ));
         }
         let mark = (socket.mark()? & !policy.mark_mask) | policy.bypass_mark;
-        socket.set_mark(mark)?;
+        crate::privileges::mark(socket, mark)?;
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (socket, interface);

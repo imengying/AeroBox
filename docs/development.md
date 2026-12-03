@@ -56,11 +56,15 @@ scripts/test-protocols.sh --ktls
 
 TUN 测试需要 `timeout`、`unshare`、`ip`、`nft` 和 `/dev/net/tun`，使用独立 SOCKS 测试服务端，覆盖 IPv4/IPv6 数据报、UDP/TCP DNS 接管、切换网关、断网恢复与停止，以及强制结束进程后的恢复；所有路由更改均限制在测试命名空间内。
 
+桌面权限隔离可用 `cargo test --locked --features network-fixtures --test desktop_privileges -- --run` 验证。该测试在私有用户、网络、挂载命名空间中调用正式 `AeroBox --network-privileges-fd` 内部入口；主线程在创建任何工作线程前撤销全部 capabilities，再验证进程身份可读、TUN 的 IPv4/IPv6 TCP/UDP/DNS 和连续启停清理。不带 `--run` 时只编译，不操作网络。权限进程没有公开监听端口或路径，仅接受父进程继承的 Unix socketpair，描述符通过 SCM_RIGHTS 传递。协议、DNS、状态管理仍在应用进程内；辅助进程只承担网络权限操作。
+
 kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / ChaCha20-Poly1305 内核算法。模块化内核可先执行 `sudo modprobe tls`；Ubuntu 托管 runner 可能未提供该模块，因此普通 CI 不运行这三项环境测试。`--ktls` 下的错误仍会使测试失败，不会静默跳过。
 
 界面测试需要 Weston、Sway 和 `dbus-run-session`，使用隔离的 XDG 目录和 D-Bus 会话。`cargo xtask wayland` 构建启用 `ui-smoke` 的开发程序，测试数据、截图逻辑及 `--smoke-test` 入口仅在该选项下编译。正式构建不启用此选项。`AEROBOX_TEST_SCALE=1.25 cargo xtask wayland` 验证 1.25 倍缩放，并运行安装器检查桌面启动器与窗口标识、重复启动和启动恢复窗口；`AEROBOX_TEST_SCALE=2 cargo xtask wayland` 验证 2 倍缩放。截图与日志位于 `target/wayland/`。可通过 `CARGO_TARGET_DIR` 将生成文件放到仓库外。
 
 界面检查包含全屏与恢复窗口、缩放临界宽度、大字号侧栏和悬浮按钮避让。默认使用 1400×1000 逻辑桌面，`AEROBOX_TEST_WIDTH=1920` 可检查更宽的桌面；桌面缩放与应用的宽屏布局分别验证，普通窗口保持用户设置的字号。
+
+本机中文桌面回归先执行 `cargo build --bin AeroBox --features ui-smoke --locked`，再运行 `scripts/test-wayland-desktop.sh`。额外依赖 `gjs`、`ibus`、`ibus-libpinyin` 和 HarmonyOS Sans SC 字体。脚本使用私有 Wayland、D-Bus、IBus 和 XDG 目录，验证 10 pt 中文字体、125% 文字缩放、GTK IBus/libpinyin 的预编辑与“你好”提交、完整页面流程和关闭弹窗后的控件释放；也检查静止页面不会持续请求动画帧。设置 `AEROBOX_TEST_PORTAL=1` 可额外通过安装的 `xdg-desktop-portal-gtk` 验证 GUI 自身读取 Portal 设置。此路径验证 GTK IBus 模块，不代替 GNOME 合成器的 text-input-v3 键盘端到端测试。
 
 `src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过合并通知唤醒 GTK；会话退出主动触发清理，旧会话的通知不能停止新会话。界面仍按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 为 GTK 界面。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64，推送 `v*` 标签后发布安装包。
 

@@ -19,6 +19,7 @@ export XDG_RUNTIME_DIR="$test_dir/runtime"
 export XDG_CONFIG_HOME="$test_dir/config"
 export XDG_DATA_HOME="$test_dir/data"
 export XDG_CACHE_HOME="$test_dir/cache"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 cp "$binary" "$test_dir/AeroBox"
 chmod 755 "$test_dir/AeroBox"
 cargo xtask desktop-prepare "$test_dir"
@@ -42,12 +43,16 @@ export GDK_BACKEND=wayland GSK_RENDERER=cairo G_DEBUG=fatal-criticals GTK_A11Y=n
 export AEROBOX_TEST_SCALE=1.25
 export XDG_CURRENT_DESKTOP=GNOME
 gsettings set org.gnome.desktop.wm.preferences button-layout ':close'
-gsettings set org.gnome.desktop.interface font-name 'Sans 11'
-gsettings set org.gnome.desktop.interface text-scaling-factor 1.0
+gsettings set org.gnome.desktop.interface font-name "${AEROBOX_TEST_FONT:-Sans 11}"
+gsettings set org.gnome.desktop.interface text-scaling-factor "${AEROBOX_TEST_TEXT_SCALE:-1.0}"
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK
 sway --unsupported-gpu --config "$test_dir/sway.config" > "$test_dir/screenshots/sway.log" 2>&1 &
 compositor_pid=$!
 cleanup_session() {
+  if [ -n "${ibus_pid:-}" ]; then
+    kill "$ibus_pid" 2>/dev/null || true
+    wait "$ibus_pid" 2>/dev/null || true
+  fi
   kill "$compositor_pid" 2>/dev/null || true
   wait "$compositor_pid" 2>/dev/null || true
 }
@@ -66,6 +71,12 @@ while [ -z "${WAYLAND_DISPLAY:-}" ] || [ -z "${SWAYSOCK:-}" ]; do
   sleep 0.1
 done
 swaymsg -t get_outputs -r > "$test_dir/screenshots/outputs.json"
+if [ "${GTK_IM_MODULE:-simple}" = ibus ]; then
+  export IBUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/ibus-test.sock"
+  ibus-daemon --panel=disable --emoji-extension=disable --cache=none --address="$IBUS_ADDRESS" > "$test_dir/screenshots/ibus.log" 2>&1 &
+  ibus_pid=$!
+  gjs "$AEROBOX_TEST_SCRIPTS/test-wayland-ibus.js"
+fi
 "$test_dir/AeroBox" --data-dir "$test_dir/data" --smoke-test "$test_dir/screenshots/home.png"
 test -s "$test_dir/screenshots/home.png"
 "$test_dir/xtask" desktop "$test_dir" > "$test_dir/screenshots/desktop-launch.log" 2>&1 || { cat "$test_dir/screenshots/desktop-launch.log"; exit 1; }

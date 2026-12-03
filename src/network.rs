@@ -16,7 +16,7 @@ pub struct NetworkInfo {
 
 #[derive(Clone, Debug, Default)]
 pub struct MemoryUsage {
-    /// Application and integrated networking share one process.
+    /// Integrated application plus its optional network permission helper.
     pub total_bytes: Option<u64>,
     pub basis: MemoryBasis,
 }
@@ -227,7 +227,17 @@ fn parse_ip(body: &str, ipv6: bool) -> Result<String> {
 mod exit_tests;
 
 pub(crate) fn memory_usage() -> MemoryUsage {
-    process_memory().usage()
+    let mut own = process_memory();
+    if let Some((pss, rss)) = crate::privileges::memory() {
+        own.pss = own.pss.zip(pss).and_then(|(a, b)| a.checked_add(b));
+        own.rss = own.rss.zip(rss).and_then(|(a, b)| a.checked_add(b));
+    }
+    own.usage()
+}
+
+pub(crate) fn process_memory_values() -> (Option<u64>, Option<u64>) {
+    let memory = process_memory();
+    (memory.pss, memory.rss)
 }
 
 #[derive(Clone, Copy, Default)]

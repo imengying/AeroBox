@@ -1,4 +1,5 @@
 use super::*;
+use aerobox_for_linux::net::session::NetworkState;
 use aerobox_for_linux::traffic::{Counters, RateMeter};
 use std::time::Instant;
 
@@ -16,6 +17,7 @@ pub(super) struct Dashboard {
     switches: Vec<(bool, gtk::Switch)>,
     syncing: Rc<Cell<bool>>,
     running: Cell<bool>,
+    network_state: Cell<NetworkState>,
     exit_key: RefCell<ExitIpKey>,
     download: gtk::Label,
     upload: gtk::Label,
@@ -112,12 +114,12 @@ impl Ui {
             );
             ui.refresh(Page::Home);
         });
-        self.floating.add_overlay(&toggle);
-        reserve_floating_action(&self.body, &toggle);
+        self.floating
+            .add_overlay(&layout::floating_action(&self.body, &toggle));
         self.home_action.replace(Some(toggle));
 
         let top = flow(1, 2);
-        follow_width(&top, 290, 16, 2, false);
+        let top_layout = layout::responsive_grid(&top, 290, 16, 2, false);
         top.set_vexpand(false);
         top.add_css_class("home-top");
         let network = gtk::Button::new();
@@ -177,11 +179,11 @@ impl Ui {
         speeds.append(&up);
         speeds.append(&down);
         top.insert(&speeds, -1);
-        self.body.append(&top);
+        self.body.append(&top_layout);
 
         let controls = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let control_grid = flow(1, 2);
-        follow_width(&control_grid, 290, 16, 2, false);
+        let controls_layout = layout::responsive_grid(&control_grid, 290, 16, 2, false);
         let mode_row = card(gtk::Orientation::Vertical, 12);
         mode_row.add_css_class("home-mode");
         let mode_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -309,13 +311,13 @@ impl Ui {
             switch_controls.push((system, switch));
         }
         control_grid.insert(&switches, -1);
-        controls.append(&control_grid);
+        controls.append(&controls_layout);
         self.body.append(&controls);
 
         let stats = flow(1, 3);
         // Three equal cards only while they stay readable; narrow windows drop
         // to two or one instead of squeezing the labels.
-        follow_width(&stats, 200, 16, 3, false);
+        let stats_layout = layout::responsive_grid(&stats, 200, 16, 3, false);
         stats.add_css_class("home-stats");
         let (connection_box, connections) = stat("network-workgroup-symbolic", "连接数", "—");
         let (uptime_box, uptime) = stat(
@@ -327,13 +329,14 @@ impl Ui {
         stats.insert(&connection_box, -1);
         stats.insert(&uptime_box, -1);
         stats.insert(&memory_box, -1);
-        self.body.append(&stats);
+        self.body.append(&stats_layout);
 
         let dashboard = Rc::new(Dashboard {
             modes: mode_buttons,
             switches: switch_controls,
             syncing,
             running: Cell::new(status.running),
+            network_state: Cell::new(NetworkState::Stopped),
             exit_key: RefCell::new(self.detect_key()),
             download,
             upload,
@@ -361,7 +364,12 @@ impl Ui {
         dashboard.tick(self);
         self.dashboard.replace(Some(dashboard.clone()));
         let key = self.detect_key();
-        if self.detecting.borrow().as_ref() == Some(&key) {
+        if matches!(
+            status.network_state,
+            NetworkState::WaitingForNetwork | NetworkState::Reconnecting
+        ) {
+            dashboard.refresh_network_state(self, status.network_state);
+        } else if self.detecting.borrow().as_ref() == Some(&key) {
             dashboard.show_detecting();
             if let Some((_, info)) = self
                 .last_detected
@@ -857,6 +865,33 @@ pub(super) async fn smoke_ip_cache(ui: &Rc<Ui>) -> Result<()> {
 }
 
 impl Dashboard {
+    pub(super) fn refresh_network_state(&self, ui: &Rc<Ui>, state: NetworkState) {
+        let previous = self.network_state.replace(state);
+        if previous == state {
+            return;
+        }
+        if let Some(message) = network_wait_message(state) {
+            ui.detect_count.set(ui.detect_count.get() + 1);
+            ui.detecting.take();
+            ui.last_detected.take();
+            self.unavailable(message);
+            self.exit_ip.set_text(message);
+            self.exit_ipv6.set_opacity(0.0);
+            self.network.set_sensitive(false);
+            self.network
+                .set_tooltip_text(Some("网络可用后会自动恢复连接，仍可点击停止断开"));
+            self.network
+                .update_property(&[gtk::accessible::Property::Label(message)]);
+        } else if network_wait_message(previous).is_some() {
+            self.network.set_sensitive(true);
+            self.exit_ip.set_text("—");
+            self.exit_ipv6.set_visible(false);
+            if ui.service.snapshot().settings.auto_detect_ip {
+                self.detect(ui, ui.detect_key());
+            }
+        }
+    }
+
     fn refresh_controls(&self, ui: &Ui) {
         // Disable only the inputs. Making the card container insensitive also
         // changes all its labels and icons for the duration of every task.
@@ -873,6 +908,7 @@ impl Dashboard {
         self.refresh_controls(ui);
         let state = ui.service.snapshot();
         let status = ui.service.status();
+        self.refresh_network_state(ui, status.network_state);
         if self.running.replace(status.running) != status.running
             && let Some(button) = ui.home_action.borrow().as_ref()
         {
@@ -922,7 +958,7 @@ impl Dashboard {
         if before.generation != key.generation {
             self.unavailable("");
         }
-        if before != key {
+        if before != key && network_wait_message(status.network_state).is_none() {
             if state.settings.auto_detect_ip {
                 self.detect(ui, key);
             } else {
@@ -938,6 +974,7 @@ impl Dashboard {
 
     pub(super) fn tick(self: &Rc<Self>, ui: &Rc<Ui>) {
         let status = ui.service.status();
+        self.refresh_network_state(ui, status.network_state);
         if ui.jobs.get() == 0 && *self.exit_key.borrow() != ui.detect_key() {
             self.refresh(ui);
         }
@@ -1062,6 +1099,9 @@ impl Dashboard {
     }
 
     fn detect(&self, ui: &Rc<Ui>, key: ExitIpKey) {
+        if network_wait_message(ui.service.status().network_state).is_some() {
+            return;
+        }
         self.show_detecting();
         if ui.detecting.borrow().as_ref() == Some(&key) {
             return;
@@ -1168,6 +1208,14 @@ impl Dashboard {
         self.upload_total.set_text("累计 —");
         self.connections
             .set_tooltip_text((!error.is_empty()).then_some(error));
+    }
+}
+
+fn network_wait_message(state: NetworkState) -> Option<&'static str> {
+    match state {
+        NetworkState::WaitingForNetwork => Some("等待网络…"),
+        NetworkState::Reconnecting => Some("恢复连接中…"),
+        NetworkState::Running | NetworkState::Stopped => None,
     }
 }
 fn flow(min: u32, max: u32) -> gtk::FlowBox {

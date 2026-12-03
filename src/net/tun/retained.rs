@@ -7,7 +7,7 @@ use std::os::unix::fs::OpenOptionsExt;
 
 pub(crate) struct RetainedDevice {
     fd: OwnedFd,
-    pub(super) offload: bool,
+    pub(crate) offload: bool,
 }
 
 impl RetainedDevice {
@@ -18,6 +18,10 @@ impl RetainedDevice {
                 io::ErrorKind::InvalidInput,
                 "invalid TUN device name",
             ));
+        }
+        if crate::privileges::delegated() {
+            let (fd, offload) = crate::privileges::tun(name, requested_offload)?;
+            return Ok(Self { fd, offload });
         }
         let create = |offload: bool| -> io::Result<Self> {
             let file = std::fs::OpenOptions::new()
@@ -55,7 +59,7 @@ impl RetainedDevice {
         }
     }
 
-    pub(super) fn duplicate(&self) -> io::Result<OwnedFd> {
+    pub(crate) fn duplicate(&self) -> io::Result<OwnedFd> {
         self.fd.try_clone()
     }
 }

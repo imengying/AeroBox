@@ -2,6 +2,7 @@ use super::*;
 mod reconnect;
 use serde_json::json;
 
+mod dns_linklocal;
 mod fallback;
 
 const KERNEL_TEST_ARGS: [&str; 5] = [
@@ -2431,10 +2432,8 @@ async fn process_recovery(port: u16, redirect: bool) -> io::Result<()> {
         )?;
         signal(&child, libc::SIGHUP);
         line(&mut stderr, "Reload rejected; previous servers restored").await?;
-        // Both the failed candidate and rollback must start the retained TUN.
-        for _ in 0..2 {
-            line(&mut stdout, "Starting TUN server on device aerobox0").await?;
-        }
+        // The rollback acknowledgement and a successful request below verify
+        // readiness without depending on verbose listener startup logging.
         assert!(child.try_wait()?.is_none());
         assert_eq!(identity()?, original_identity);
         captured(port, b"process").await?;

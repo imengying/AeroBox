@@ -189,11 +189,13 @@ pub fn subscription(
     source.with_suffix(&choose);
     let source_for_file = source.entry.downgrade();
     let weak = editor.window.downgrade();
+    let file_service = service.clone();
     choose.connect_clicked(move |_| {
         if let (Some(parent), Some(source)) = (weak.upgrade(), source_for_file.upgrade()) {
+            let service = file_service.clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(file) = gtk::FileDialog::new().open_future(Some(&parent)).await
-                    && let Some(path) = file.path()
+                let result = gtk::FileDialog::new().open_future(Some(&parent)).await;
+                if let Some(path) = file_dialog_path(result, &parent, &service, "选择订阅文件失败")
                 {
                     source.set_text(&path.to_string_lossy());
                 }

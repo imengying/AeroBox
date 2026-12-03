@@ -18,6 +18,16 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 pub use tokio_util::sync::CancellationToken;
 
+/// Connectivity of the live session, independent of the actor's lifetime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub enum NetworkState {
+    Running,
+    WaitingForNetwork,
+    Reconnecting,
+    #[default]
+    Stopped,
+}
+
 type Reply<T> = oneshot::Sender<io::Result<T>>;
 pub(crate) enum Command {
     Reload(Vec<Config>, Reply<()>),
@@ -41,6 +51,7 @@ pub struct Session {
     commands: mpsc::Sender<Command>,
     task: Mutex<Option<JoinHandle<io::Result<()>>>>,
     running: watch::Receiver<bool>,
+    network_state: watch::Receiver<NetworkState>,
 }
 
 impl Session {
@@ -57,28 +68,41 @@ impl Session {
         cancelled: CancellationToken,
     ) -> io::Result<Self> {
         let context = SessionLease::acquire()?;
-        let process = crate::net::process::NetworkProcess::start(configs, &cancelled).await?;
+        let (network, network_state) = watch::channel(NetworkState::Reconnecting);
+        let process =
+            crate::net::process::NetworkProcess::start(configs, &cancelled, network.clone())
+                .await?;
         let (commands, receiver) = mpsc::channel(32);
         let (state, running) = watch::channel(true);
         let task = tokio::spawn(async move {
-            struct RunningFlag(watch::Sender<bool>);
+            struct RunningFlag(watch::Sender<bool>, watch::Sender<NetworkState>);
             impl Drop for RunningFlag {
                 fn drop(&mut self) {
                     self.0.send_replace(false);
+                    self.1.send_replace(NetworkState::Stopped);
                 }
             }
-            let _running = RunningFlag(state);
+            let _running = RunningFlag(state, network);
             process.run(receiver, context).await
         });
         Ok(Self {
             commands,
             task: Mutex::new(Some(task)),
             running,
+            network_state,
         })
     }
 
     pub fn is_running(&self) -> bool {
         *self.running.borrow()
+    }
+
+    pub fn network_state(&self) -> NetworkState {
+        *self.network_state.borrow()
+    }
+
+    pub fn subscribe_network_state(&self) -> watch::Receiver<NetworkState> {
+        self.network_state.clone()
     }
 
     /// Completes on normal shutdown, runtime failure, cancellation or panic.
@@ -204,11 +228,16 @@ mod tests {
     async fn shutdown_notifies_existing_and_late_subscribers_and_releases_the_session() {
         let session = Session::start(vec![]).await.unwrap();
         let stopped = session.stopped();
+        let mut network = session.subscribe_network_state();
         assert!(session.is_running());
+        assert_eq!(session.network_state(), NetworkState::Running);
         let second = Session::start(vec![]).await;
         assert!(matches!(second, Err(error) if error.kind() == io::ErrorKind::AlreadyExists));
         session.shutdown().await.unwrap();
         assert!(!session.is_running());
+        network.changed().await.unwrap();
+        assert_eq!(*network.borrow_and_update(), NetworkState::Stopped);
+        assert_eq!(session.network_state(), NetworkState::Stopped);
         tokio::time::timeout(std::time::Duration::from_secs(1), stopped)
             .await
             .expect("existing subscriber missed shutdown");
@@ -218,5 +247,60 @@ mod tests {
         let replacement = Session::start(vec![]).await.unwrap();
         assert!(replacement.is_running());
         replacement.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn physical_network_state_changes_without_ending_the_session() {
+        const CHILD: &str = "AEROBOX_SESSION_NETWORK_STATE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            aerobox_test_support::isolated::run_isolated(
+                "net::session::tests::physical_network_state_changes_without_ending_the_session",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+        use crate::net::desktop::{NetworkSession, TEST_NETWORK};
+        use std::time::Duration;
+        let (changes, events) = mpsc::channel(4);
+        let (ack, mut reconciled) = mpsc::channel(4);
+        let network = NetworkSession::with_test_events(events, ack);
+        let session = TEST_NETWORK
+            .scope(
+                std::cell::RefCell::new(Some(network)),
+                Session::start(vec![]),
+            )
+            .await
+            .unwrap();
+        let mut state = session.subscribe_network_state();
+        changes.send(Some(false)).await.unwrap();
+        reconciled.recv().await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            state.wait_for(|s| *s == NetworkState::WaitingForNetwork),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            session.is_running(),
+            "an offline session must still accept commands"
+        );
+        assert_eq!(
+            session.reload(vec![]).await.unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        changes.send(Some(true)).await.unwrap();
+        reconciled.recv().await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            state.wait_for(|s| *s == NetworkState::Running),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(session.is_running());
+        session.shutdown().await.unwrap();
+        assert_eq!(session.network_state(), NetworkState::Stopped);
     }
 }

@@ -5,6 +5,7 @@ use smoke::{seed_smoke, smoke_sequence};
 mod desktop;
 mod editors;
 mod home;
+mod layout;
 mod nodes;
 mod settings;
 mod startup;
@@ -486,6 +487,11 @@ impl Ui {
 
     fn sync_service_state(self: &Rc<Self>) {
         let status = self.service.status();
+        if self.page.get() == Page::Home
+            && let Some(dashboard) = self.dashboard.borrow().clone()
+        {
+            dashboard.refresh_network_state(self, status.network_state);
+        }
         if self.last_generation.get() != status.generation
             && (self.jobs.get() == 0 || self.page.get() == Page::Home)
         {
@@ -518,6 +524,7 @@ impl Ui {
         self.toast.add_toast(toast);
     }
     fn error(&self, title: &str, error: impl std::fmt::Display) {
+        self.service.log_error(format!("{title}: {error}"));
         let dialog = alert_dialog(title, &error.to_string());
         dialog.add_response("close", "知道了");
         dialog.set_default_response(Some("close"));
@@ -708,15 +715,18 @@ impl Ui {
         self.body.set_margin_bottom(18);
         self.scroll.vadjustment().set_value(0.0);
         if let Some(button) = self.home_action.borrow_mut().take() {
-            self.floating.remove_overlay(&button);
+            self.floating
+                .remove_overlay(&button.parent().expect("floating action layout"));
         }
         if let Some(button) = self.nodes_action.borrow_mut().take() {
-            self.floating.remove_overlay(&button);
+            self.floating
+                .remove_overlay(&button.parent().expect("floating action layout"));
         }
         if let Some(button) = self.settings_action.borrow_mut().take() {
             self.floating.remove_overlay(&button);
         }
         self.log_buffer.replace(None);
+        desktop::release_input_contexts(&self.body);
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child)
         }
@@ -1231,8 +1241,9 @@ impl Ui {
             Some(&self.window),
             None::<&gio::Cancellable>,
             move |result| {
-                if let (Ok(file), Some(ui)) = (result, weak.upgrade())
-                    && let Some(path) = file.path()
+                if let Some(ui) = weak.upgrade()
+                    && let Some(path) =
+                        file_dialog_path(result, &ui.window, &ui.service, "保存文件失败")
                 {
                     ui.task(
                         "保存文件",
@@ -1242,6 +1253,66 @@ impl Ui {
                 }
             },
         );
+    }
+}
+
+fn selected_file_path(result: Result<gio::File, glib::Error>) -> Result<Option<PathBuf>> {
+    match result {
+        Ok(file) => file
+            .path()
+            .map(Some)
+            .context("请选择本地文件；此位置无法直接读取或写入"),
+        Err(error)
+            if error.matches(gtk::DialogError::Cancelled)
+                || error.matches(gtk::DialogError::Dismissed)
+                || error.matches(gio::IOErrorEnum::Cancelled) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error).context("系统文件选择器未能完成操作"),
+    }
+}
+
+fn file_dialog_path(
+    result: Result<gio::File, glib::Error>,
+    parent: &impl IsA<gtk::Widget>,
+    service: &Service,
+    title: &str,
+) -> Option<PathBuf> {
+    match selected_file_path(result) {
+        Ok(path) => path,
+        Err(error) => {
+            service.log_error(format!("{title}: {error:#}"));
+            let dialog = alert_dialog(title, &format!("{error:#}"));
+            dialog.add_response("close", "知道了");
+            dialog.set_default_response(Some("close"));
+            dialog.set_close_response("close");
+            dialog.present(Some(parent));
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod file_dialog_tests {
+    use super::*;
+
+    #[test]
+    fn file_dialog_cancel_is_silent_but_permission_failure_is_reported() {
+        for code in [gtk::DialogError::Cancelled, gtk::DialogError::Dismissed] {
+            assert!(
+                selected_file_path(Err(glib::Error::new(code, "cancelled")))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let error = selected_file_path(Err(glib::Error::new(
+            gio::IOErrorEnum::PermissionDenied,
+            "Portal operation not allowed",
+        )))
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("Portal operation not allowed"));
+        assert!(selected_file_path(Ok(gio::File::for_uri("sftp://example.invalid/file"))).is_err());
     }
 }
 
@@ -1366,6 +1437,7 @@ fn dialog_header(
         window.set_application(Some(&app));
     }
     follow_theme(&window);
+    desktop::manage_input_contexts(&window);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("editor-root");
     let header = adw::HeaderBar::new();
@@ -1458,19 +1530,6 @@ fn floating_button(icon: &str, title: &str) -> gtk::Button {
     button.add_css_class("secondary-action");
     update_action(&button, icon, title);
     button
-}
-
-fn reserve_floating_action(body: &gtk::Box, button: &gtk::Button) {
-    let body = body.downgrade();
-    button.add_tick_callback(move |button, _| {
-        let Some(body) = body.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        // GTK includes margins; remeasure after font or viewport changes.
-        let (_, height, _, _) = button.measure(gtk::Orientation::Vertical, -1);
-        body.set_margin_bottom(height + 8);
-        glib::ControlFlow::Continue
-    });
 }
 
 fn follow_theme(window: &impl IsA<gtk::Window>) {
@@ -1581,61 +1640,12 @@ fn switch_row(title: &str, subtitle: &str, active: bool) -> adw::SwitchRow {
         .active(active)
         .build()
 }
-// The column target matches the compact card widths; the FlowBox keeps its
-// rows evenly sized without turning the remaining cards into row fillers.
-// Watching the width from a frame-clock tick is the signal this GTK4
-// version reliably offers.
-// Sidebar width follows the font so the brand and nav labels keep their
+/// Sidebar width follows the font so the brand and nav labels keep their
 /// margins instead of clipping against a fixed track.
 fn sidebar_width(font_size: f64) -> f64 {
     // Keep this width in user-font units. Viewport density is applied once by
     // `update_viewport_scale`, rather than being multiplied in twice.
     128.0 * (font_size / 11.0).clamp(0.92, 1.5)
-}
-fn follow_width(
-    grid: &gtk::FlowBox,
-    min_card_width: i32,
-    spacing: i32,
-    max_columns: u32,
-    responsive: bool,
-) {
-    let last_layout = Cell::new((0, 0));
-    grid.add_tick_callback(move |grid, _| {
-        // A newly opened page has not allocated its grid yet. Use the
-        // existing content width so its first frame has the right columns.
-        let width = match grid.width() {
-            0 => grid.parent().map_or(0, |parent| parent.width()),
-            width => width,
-        };
-        let font_size = grid
-            .pango_context()
-            .font_description()
-            .map(|font| font.size())
-            .unwrap_or(11 * gtk::pango::SCALE);
-        if last_layout.replace((width, font_size)) != (width, font_size) {
-            let scale = if responsive {
-                let points = font_size as f32 / gtk::pango::SCALE as f32;
-                (points / 11.0).sqrt().clamp(0.85, 1.4)
-            } else {
-                1.0
-            };
-            let card = (min_card_width as f32 * scale).round() as i32;
-            let gap = (spacing as f32 * scale).round() as i32;
-            if width > 0 && card > 0 {
-                let columns = ((width + gap) / (card + gap)).clamp(1, max_columns as i32);
-                if grid.max_children_per_line() != columns as u32 {
-                    grid.set_max_children_per_line(columns as u32);
-                }
-                // Let GTK reduce the column count when the children's measured
-                // minima no longer fit. Pinning min=max here makes a two-column
-                // grid wider than the window before this callback can run again.
-                if grid.min_children_per_line() != 1 {
-                    grid.set_min_children_per_line(1);
-                }
-            }
-        }
-        glib::ControlFlow::Continue
-    });
 }
 /// Label above a plain entry. `AdwEntryRow` reflows its label into the corner as
 /// soon as there is text, which reads as a cramped, shifting layout; a fixed

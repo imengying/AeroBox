@@ -54,9 +54,9 @@ impl Ui {
         test.set_margin_bottom(24);
         test.set_widget_name("nodes-test");
         test.set_tooltip_text(Some("测试此订阅的节点延迟"));
-        self.floating.add_overlay(&test);
+        self.floating
+            .add_overlay(&layout::floating_action(&self.body, &test));
         self.nodes_action.replace(Some(test.clone()));
-        reserve_floating_action(&self.body, &test);
         let grid = gtk::FlowBox::new();
         grid.add_css_class("nodes-grid");
         grid.set_hexpand(true);
@@ -69,9 +69,9 @@ impl Ui {
         grid.set_column_spacing(8);
         grid.set_row_spacing(8);
         grid.set_valign(gtk::Align::Start);
-        follow_width(&grid, 148, 8, 8, true);
+        let grid_layout = layout::responsive_grid(&grid, 148, 8, 8, true);
         grid.update_property(&[gtk::accessible::Property::Label("订阅节点")]);
-        self.body.append(&grid);
+        self.body.append(&grid_layout);
         let empty = empty("network-wireless-symbolic", "暂无节点", "");
         self.body.append(&empty);
         let panel = Rc::new(NodesPanel {

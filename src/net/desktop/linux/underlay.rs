@@ -58,7 +58,7 @@ impl Snapshot {
 #[derive(Default)]
 struct State {
     snapshot: Snapshot,
-    disrupted: bool,
+    disrupted: [u8; 2],
 }
 
 #[derive(Default)]
@@ -68,15 +68,56 @@ impl Monitor {
     pub fn initialize(&self, snapshot: Snapshot) {
         *self.0.lock() = State {
             snapshot,
-            disrupted: false,
+            disrupted: [0; 2],
         };
     }
 
     pub fn update(&self, snapshot: Snapshot) -> bool {
         let mut state = self.0.lock();
-        let changed = snapshot.changed_from(&state.snapshot) || state.disrupted;
+        let changed = snapshot.changed_from(&state.snapshot)
+            || state.disrupted.iter().any(|reason| *reason != 0);
+        if changed {
+            for (family, (new, old)) in snapshot.0.iter().zip(&state.snapshot.0).enumerate() {
+                let mut reasons = Vec::new();
+                match (new, old) {
+                    (Some(new), Some(old)) => {
+                        if new.index != old.index || new.name != old.name {
+                            reasons.push("interface-changed");
+                        }
+                        if new.gateway != old.gateway {
+                            reasons.push("gateway-changed");
+                        }
+                        if new.preferred_source != old.preferred_source {
+                            reasons.push("preferred-source-changed");
+                        }
+                        if old
+                            .source
+                            .is_some_and(|source| !new.addresses.contains(&source))
+                        {
+                            reasons.push("source-removed");
+                        }
+                    }
+                    (Some(_), None) => reasons.push("route-available"),
+                    (None, Some(_)) => reasons.push("route-unavailable"),
+                    (None, None) => {}
+                }
+                for (bit, reason) in [
+                    (1, "link-interrupted"),
+                    (2, "source-interrupted"),
+                    (4, "route-interrupted"),
+                ] {
+                    if state.disrupted[family] & bit != 0 {
+                        reasons.push(reason);
+                    }
+                }
+                if !reasons.is_empty() {
+                    log::info!(target: "aerobox::network", "Physical network changed family=IPv{} reason={} available={}",
+                        if family == 0 { 4 } else { 6 }, reasons.join(","), new.is_some());
+                }
+            }
+        }
         state.snapshot = snapshot;
-        state.disrupted = false;
+        state.disrupted = [0; 2];
         changed
     }
 
@@ -87,29 +128,36 @@ impl Monitor {
     // Retains losses even when a down/up burst finishes before the next dump.
     pub fn event(&self, message: &RouteNetlinkMessage) {
         let mut state = self.0.lock();
-        let lost = state.snapshot.0.iter().flatten().any(|path| match message {
-            RouteNetlinkMessage::DelLink(link) => link.header.index == path.index,
+        for family in 0..2 {
+            let Some(path) = &state.snapshot.0[family] else {
+                continue;
+            };
+            let (lost, reason) = match message {
+            RouteNetlinkMessage::DelLink(link) => (link.header.index == path.index, 1),
             RouteNetlinkMessage::NewLink(link) => {
-                link.header.index == path.index
+                (link.header.index == path.index
                     && !link
                         .header
                         .flags
-                        .contains(LinkFlags::Up | LinkFlags::LowerUp)
+                        .contains(LinkFlags::Up | LinkFlags::LowerUp), 1)
             }
             RouteNetlinkMessage::DelAddress(address) => {
-                address.header.index == path.index && address.attributes.iter().any(|attribute| {
+                (address.header.index == path.index && address.attributes.iter().any(|attribute| {
                     matches!(attribute, AddressAttribute::Local(ip) | AddressAttribute::Address(ip)
                             if Some(*ip) == path.source)
-                })
+                }), 2)
             }
             RouteNetlinkMessage::DelRoute(route) => {
-                routes::native_default(route)
+                (routes::native_default(route)
                     && matches_path(route, path.index, path.gateway, path.nexthop)
-                    && metric(route) == path.metric
+                    && metric(route) == path.metric, 4)
             }
-            _ => false,
-        });
-        state.disrupted |= lost;
+            _ => (false, 0),
+            };
+            if lost {
+                state.disrupted[family] |= reason;
+            }
+        }
     }
 }
 

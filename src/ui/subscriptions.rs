@@ -92,7 +92,7 @@ impl Ui {
         list.set_column_spacing(16);
         list.set_row_spacing(12);
         list.set_valign(gtk::Align::Start);
-        follow_width(&list, 300, 16, 3, true);
+        let list_layout = layout::responsive_grid(&list, 300, 16, 3, true);
         let ids: Vec<_> = state
             .subscriptions
             .iter()
@@ -338,7 +338,7 @@ impl Ui {
                 },
             );
         });
-        self.body.append(&list);
+        self.body.append(&list_layout);
     }
 
     pub(super) fn import_subscription(self: &Rc<Self>) {

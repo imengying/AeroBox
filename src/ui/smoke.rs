@@ -254,6 +254,8 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                 screenshot(&window, &parent.join(name)).await?;
             }
             if current == 0 {
+                smoke_desktop_privileges()?;
+                smoke_idle_layout(&ui).await?;
                 smoke_decoration_layout(&ui).await?;
                 let scale = std::env::var("AEROBOX_TEST_SCALE")
                     .ok()
@@ -796,6 +798,60 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
     }
 }
 
+fn smoke_desktop_privileges() -> Result<()> {
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    for field in ["CapPrm:", "CapEff:", "CapAmb:"] {
+        let value = status
+            .lines()
+            .find_map(|line| line.strip_prefix(field))
+            .context("缺少 GUI 权限状态")?;
+        anyhow::ensure!(
+            u64::from_str_radix(value.trim(), 16)? == 0,
+            "GUI 仍保留网络权限: {field}"
+        );
+    }
+    if std::env::var_os("AEROBOX_TEST_PORTAL").is_some_and(|value| value == "1") {
+        let connection = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)?;
+        connection
+            .call_sync(
+                Some("org.freedesktop.portal.Desktop"),
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings",
+                "ReadAll",
+                Some(&(["org.freedesktop.appearance"].as_slice(),).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                5000,
+                None::<&gio::Cancellable>,
+            )
+            .context("GUI 无法读取私有桌面 portal 设置")?;
+        println!("Wayland portal: Settings.ReadAll succeeded from the GUI process");
+    }
+    Ok(())
+}
+
+async fn smoke_idle_layout(ui: &Ui) -> Result<()> {
+    // Subscribe without requesting frames. Static layout must not keep the
+    // display refresh clock awake; the dashboard's ordinary timer may repaint.
+    glib::timeout_future(Duration::from_millis(100)).await;
+    let clock = ui.window.frame_clock().context("没有帧时钟")?;
+    let updates = Rc::new(Cell::new(0));
+    let observed = updates.clone();
+    let handler = clock.connect_update(move |_| observed.set(observed.get() + 1));
+    glib::timeout_future(Duration::from_millis(500)).await;
+    clock.disconnect(handler);
+    anyhow::ensure!(
+        updates.get() <= 4,
+        "静止布局持续请求动画帧: 500ms 内 {} 次",
+        updates.get()
+    );
+    println!(
+        "Wayland idle layout: {} frames in 500ms; GUI capabilities cleared",
+        updates.get()
+    );
+    Ok(())
+}
+
 async fn smoke_form_dialogs(ui: &Rc<Ui>, path: &Path, size: (i32, i32)) -> Result<()> {
     let app = ui.window.application().context("缺少应用")?;
     for (file, title) in [
@@ -899,6 +955,13 @@ async fn smoke_form_dialogs(ui: &Rc<Ui>, path: &Path, size: (i32, i32)) -> Resul
 
 async fn smoke_resize_boundaries(ui: &Rc<Ui>) -> Result<()> {
     let saved_font_size = ui.service.snapshot().settings.font_size;
+    let desktop = gio::Settings::new("org.gnome.desktop.interface");
+    let original_font = desktop.string("font-name");
+    let original_scale = desktop.double("text-scaling-factor");
+    desktop.set_string("font-name", "Sans 11")?;
+    desktop.set_double("text-scaling-factor", 1.0)?;
+    ui.apply_font_size(11);
+    glib::timeout_future(Duration::from_millis(80)).await;
     // The sidebar grows at the wide breakpoint. Repeated frames must keep the
     // new density, rather than using the narrower content to switch it back.
     for (width, density) in [(1224, 100), (1232, 112), (1224, 100), (1000, 100)] {
@@ -953,14 +1016,12 @@ async fn smoke_resize_boundaries(ui: &Rc<Ui>) -> Result<()> {
         ui.service.snapshot().settings.font_size == saved_font_size,
         "预览改写了保存的字号"
     );
-    let desktop = gio::Settings::new("org.gnome.desktop.interface");
-    let original_font = desktop.string("font-name");
-    let original_scale = desktop.double("text-scaling-factor");
     ui.apply_font_size(0);
     for (name, scale, expected_px) in [
         ("Sans 15", 1.0, 20.0),
         ("Sans 15", 1.25, 25.0),
         ("Sans 20px", 1.25, 20.0),
+        ("HarmonyOS Sans SC 10", 1.25, 50.0 / 3.0),
     ] {
         desktop.set_string("font-name", name)?;
         desktop.set_double("text-scaling-factor", scale)?;
@@ -996,7 +1057,10 @@ async fn smoke_resize_boundaries(ui: &Rc<Ui>) -> Result<()> {
         .pango_context()
         .font_description()
         .context("缺少系统字体")?;
-    anyhow::ensure!(font.family().as_deref() == Some("Sans"), "系统字体族未生效");
+    anyhow::ensure!(
+        font.family().as_deref() == Some("HarmonyOS Sans SC"),
+        "系统字体族未生效"
+    );
     desktop.set_string("font-name", &original_font)?;
     desktop.set_double("text-scaling-factor", original_scale)?;
     ui.apply_font_size(saved_font_size);

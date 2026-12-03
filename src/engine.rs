@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use reqwest::blocking::Client;
 use serde_json::Value;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs,
     io::Read,
     mem::DropGuard,
@@ -26,6 +26,7 @@ use std::{
 #[derive(Clone, Debug, Default)]
 pub struct NetworkStatus {
     pub running: bool,
+    pub network_state: crate::net::session::NetworkState,
     pub generation: Option<u64>,
     pub uptime: u64,
     pub proxy: bool,
@@ -53,7 +54,7 @@ pub struct Service {
     local_port: NonZeroU16,
     running: Mutex<Running>,
     operation: Mutex<()>,
-    logs: Arc<Mutex<VecDeque<String>>>,
+    logs: Arc<crate::logs::Logs>,
     proxy: Mutex<Option<platform::ProxySnapshot>>,
     proxy_active: AtomicBool,
     closing: AtomicBool,
@@ -75,6 +76,16 @@ impl Service {
     /// Isolated service instances and benchmarks can select a private local
     /// endpoint. This is not a persisted preference or an application option.
     pub fn with_local_port(store: Store, local_port: NonZeroU16) -> Arc<Self> {
+        let logs = Arc::new(crate::logs::Logs::new(&store.dir));
+        logs.push(
+            log::Level::Info,
+            &format!(
+                "AeroBox {} revision={} target={} 启动",
+                env!("AEROBOX_VERSION"),
+                env!("AEROBOX_REVISION"),
+                env!("AEROBOX_TARGET")
+            ),
+        );
         Arc::new_cyclic(|this| Self {
             this: this.clone(),
             changes: tokio::sync::watch::channel(0).0,
@@ -82,7 +93,7 @@ impl Service {
             local_port,
             running: Mutex::new(Running::default()),
             operation: Mutex::new(()),
-            logs: Arc::new(Mutex::new(VecDeque::new())),
+            logs,
             proxy: Mutex::new(None),
             proxy_active: AtomicBool::new(false),
             closing: AtomicBool::new(false),
@@ -121,23 +132,16 @@ impl Service {
             .send_modify(|revision| *revision = revision.wrapping_add(1));
     }
     pub fn log(&self, line: impl Into<String>) {
-        let mut logs = self.logs.lock().unwrap();
-        if logs.len() >= 2000 {
-            logs.pop_front();
-        }
-        logs.push_back(line.into());
+        self.logs.push(log::Level::Info, &line.into());
+    }
+    pub fn log_error(&self, line: impl Into<String>) {
+        self.logs.push(log::Level::Error, &line.into());
     }
     pub fn logs(&self) -> String {
-        self.logs
-            .lock()
-            .unwrap()
-            .iter()
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
+        self.logs.text()
     }
     pub fn clear_logs(&self) {
-        self.logs.lock().unwrap().clear();
+        self.logs.clear();
     }
     pub fn status(&self) -> NetworkStatus {
         let run = self.running.lock().unwrap();
@@ -147,6 +151,10 @@ impl Service {
             .is_some_and(|session| session.is_running());
         NetworkStatus {
             running,
+            network_state: run
+                .session
+                .as_ref()
+                .map_or_default(|session| session.network_state()),
             generation: run.generation.filter(|_| running),
             uptime: run
                 .started
@@ -219,6 +227,7 @@ impl Service {
         }
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
         let stopped = session.stopped();
+        let mut network_changes = session.subscribe_network_state();
         *self.running.lock().unwrap() = Running {
             session: Some(session),
             prepared: Some(prepared),
@@ -231,6 +240,23 @@ impl Service {
             return Err(error.context(format!("设置系统代理失败；清理结果：{cleanup:?}")));
         }
         let service = self.this.clone();
+        let observer = service.clone();
+        runtime::executor().spawn(async move {
+            while network_changes.changed().await.is_ok() {
+                let state = *network_changes.borrow_and_update();
+                let Some(service) = observer.upgrade() else {
+                    break;
+                };
+                if service.running.lock().unwrap().generation != Some(generation) {
+                    break;
+                }
+                service.log(format!("网络状态：{state:?}"));
+                service.changed();
+                if state == crate::net::session::NetworkState::Stopped {
+                    break;
+                }
+            }
+        });
         runtime::executor().spawn(async move {
             stopped.await;
             let _ = tokio::task::spawn_blocking(move || {
@@ -244,7 +270,7 @@ impl Service {
                 }
                 service.log("网络运行已结束");
                 if let Err(error) = service.stop_locked() {
-                    service.log(format!("清理连接失败：{error:#}"));
+                    service.log_error(format!("清理连接失败：{error:#}"));
                 }
             })
             .await;
@@ -716,13 +742,7 @@ impl Service {
         Ok(())
     }
     pub fn tun_available(&self) -> Result<bool> {
-        let status = fs::read_to_string("/proc/self/status")?;
-        let effective = status
-            .lines()
-            .find_map(|line| line.strip_prefix("CapEff:\t"))
-            .context("无法读取进程权限")?;
-        let caps = u64::from_str_radix(effective.trim(), 16)?;
-        Ok(caps & (1 << 12) != 0 && caps & (1 << 13) != 0)
+        Ok(crate::privileges::available()?)
     }
     pub fn authorize_tun(&self) -> Result<()> {
         use std::os::unix::fs::MetadataExt;
@@ -1226,7 +1246,7 @@ impl Service {
                 .find(|sub| sub.id == id)
                 .map(|sub| sub.name)
                 .unwrap_or_else(|| id.to_owned());
-            self.log(format!("订阅「{name}」更新失败：{error:#}"));
+            self.log_error(format!("订阅「{name}」更新失败：{error:#}"));
         }
         result
     }

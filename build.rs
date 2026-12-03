@@ -1,6 +1,19 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    let revision = Command::new("git")
+        .args(["describe", "--always", "--dirty"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_else(|| "source-archive".into());
+    println!("cargo:rustc-env=AEROBOX_REVISION={revision}");
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    println!("cargo:rerun-if-changed=.git/refs/heads");
+    println!("cargo:rerun-if-changed=.git/index");
+    println!("cargo:rerun-if-changed=src");
     println!(
         "cargo:rustc-env=AEROBOX_VERSION={}",
         env::var("CARGO_PKG_VERSION").unwrap()
