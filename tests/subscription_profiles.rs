@@ -15,7 +15,7 @@ fn clash_sample() -> Value {
     json!({"mixed-port":7890,"mode":"rule","dns":{"enable":true},"proxies":[
         {"name":"reality-default","type":"vless","server":"offline.invalid","port":443,
          "uuid":UUID,"encryption":"none","flow":"xtls-rprx-vision","network":"tcp",
-         "alterId":0,"cipher":"auto","udp":true,"tls":true,"client-fingerprint":"firefox","servername":"offline.invalid",
+         "alterId":0,"cipher":"auto","udp":true,"tls":true,"client-fingerprint":"safari","servername":"offline.invalid",
          "reality-opts":{"public-key":REALITY_KEY}},
         {"name":"websocket-firefox","type":"vless","server":"offline.invalid","port":443,
          "uuid":UUID,"network":"ws","udp":true,"tls":true,"client-fingerprint":"firefox",
@@ -64,7 +64,14 @@ fn clash_browser_profiles_only_apply_when_tls_is_enabled() {
             }
         }
         plain["tls"] = true.into();
-        for fingerprint in [None, Some(""), Some("chrome"), Some("firefox")] {
+        for fingerprint in [
+            None,
+            Some(""),
+            Some("chrome"),
+            Some("firefox"),
+            Some("safari"),
+            Some("random"),
+        ] {
             if let Some(fingerprint) = fingerprint {
                 plain["client-fingerprint"] = fingerprint.into();
             } else {
@@ -237,7 +244,7 @@ fn import_reports_are_persisted_and_replaced_after_successful_refresh() {
 
 #[test]
 fn share_links_keep_browser_profiles_and_anytls_udp_policy() {
-    for fingerprint in ["", "firefox", "chrome"] {
+    for fingerprint in ["", "firefox", "chrome", "safari", "random", "unrecognized"] {
         let link = format!(
             "vless://{UUID}@offline.invalid:443?security=tls&fp={fingerprint}&type=ws&path=%2Ffixture#vless"
         );
@@ -274,20 +281,19 @@ fn share_links_keep_browser_profiles_and_anytls_udp_policy() {
 
 #[test]
 fn disabling_a_browser_profile_keeps_tls_enabled() {
-    let nodes = subscription::parse(
-        &json!({"outbounds":[{
+    for fingerprint in ["chrome", "safari", "unrecognized"] {
+        let source = json!({"outbounds":[{
             "type":"vless","tag":"disabled-profile","server":"offline.invalid","server_port":443,
             "uuid":UUID,"tls":{"enabled":true,"server_name":"offline.invalid",
-                "utls":{"enabled":false,"fingerprint":"chrome"}}
-        }]})
-        .to_string(),
-    )
-    .unwrap();
-    let converted = protocol::convert_outbound(nodes[0].clone(), "fixture").unwrap();
-    let tls = &converted["client_chains"][0]["chain"][0]["protocol"];
-    assert_eq!(tls["type"], "tls");
-    assert_eq!(tls["verify"], true);
-    assert!(tls["options"]["client_fingerprint"].is_null());
+                "utls":{"enabled":false,"fingerprint":fingerprint}}
+        }]});
+        let nodes = subscription::parse(&source.to_string()).unwrap();
+        let converted = protocol::convert_outbound(nodes[0].clone(), "fixture").unwrap();
+        let tls = &converted["client_chains"][0]["chain"][0]["protocol"];
+        assert_eq!(tls["type"], "tls");
+        assert_eq!(tls["verify"], true);
+        assert!(tls["options"]["client_fingerprint"].is_null());
+    }
 }
 
 #[test]
@@ -302,7 +308,13 @@ fn transport_alpn_defaults_override_browser_defaults_and_keep_explicit_values() 
         (json!({"type":"grpc","service_name":"test"}), json!(["h2"])),
         (json!({"type":"http","path":"/"}), json!(["h2"])),
     ] {
-        for fingerprint in [None, Some(""), Some("chrome"), Some("firefox")] {
+        for fingerprint in [
+            None,
+            Some(""),
+            Some("chrome"),
+            Some("firefox"),
+            Some("safari"),
+        ] {
             for alpn in [None, Some(json!([])), Some(json!(["custom-protocol"]))] {
                 let mut node = json!({
                     "type":"vless","tag":"alpn","server":"offline.invalid","server_port":443,
@@ -407,9 +419,8 @@ fn all_supported_protocols_remain_visible_after_reopening() {
             }
             _ => {}
         }
-        if matches!(kind, "trojan" | "anytls" | "hysteria2" | "tuic" | "naive") {
-            node["tls"] = json!({"enabled":true,"server_name":"offline.invalid"});
-        }
+        node["tls"] = json!({"enabled":true,"server_name":"offline.invalid",
+            "utls":{"enabled":true,"fingerprint":"unrecognized"}});
         nodes.push(node);
     }
     let (server, _) = support::http(json!({"outbounds":nodes}).to_string());
@@ -433,10 +444,66 @@ fn all_supported_protocols_remain_visible_after_reopening() {
 }
 
 #[test]
-fn unknown_active_browser_profiles_are_never_silently_replaced() {
-    for fingerprint in ["safari", "random", "chrome133", "unsupported"] {
-        let link = format!("vless://{UUID}@offline.invalid:443?security=tls&fp={fingerprint}");
-        let error = format!("{:#}", subscription::parse(&link).unwrap_err());
-        assert!(error.contains("fingerprint"), "{error}");
+fn browser_profile_conversion_preserves_nodes_and_tls_authentication_across_formats() {
+    for (fingerprint, expected) in [
+        ("chrome", "chrome"),
+        (" ChRoMe ", "chrome"),
+        ("firefox", "firefox"),
+        (" FireFox ", "firefox"),
+        ("", "firefox"),
+        ("safari", "firefox"),
+        ("ios", "firefox"),
+        ("edge", "firefox"),
+        ("random", "firefox"),
+        ("randomized", "firefox"),
+        ("unrecognized", "firefox"),
+    ] {
+        for reality in [false, true] {
+            let mut node = json!({"type":"vless","tag":"fixture","server":"offline.invalid","server_port":443,"uuid":UUID,
+                "tls":{"enabled":true,"server_name":"front.example","utls":{"enabled":true,"fingerprint":fingerprint}}});
+            let mut clash = json!({"type":"vless","name":"fixture","server":"offline.invalid","port":443,
+                "uuid":UUID,"tls":true,"servername":"front.example","client-fingerprint":fingerprint});
+            let mut link =
+                url::Url::parse(&format!("vless://{UUID}@offline.invalid:443#fixture")).unwrap();
+            link.query_pairs_mut().extend_pairs([
+                ("security", if reality { "reality" } else { "tls" }),
+                ("sni", "front.example"),
+                ("fp", fingerprint),
+            ]);
+            if reality {
+                node["tls"]["reality"] =
+                    json!({"enabled":true,"public_key":REALITY_KEY,"short_id":"0123456789abcdef"});
+                clash["reality-opts"] =
+                    json!({"public-key":REALITY_KEY,"short-id":"0123456789abcdef"});
+                link.query_pairs_mut()
+                    .extend_pairs([("pbk", REALITY_KEY), ("sid", "0123456789abcdef")]);
+            }
+            for source in [
+                json!({"outbounds":[node]}).to_string(),
+                serde_yaml_ng::to_string(&json!({"proxies":[clash]})).unwrap(),
+                link.to_string(),
+            ] {
+                let (nodes, skipped) =
+                    subscription::parse_with_skips(&source).unwrap_or_else(|error| {
+                        panic!("{fingerprint:?}, reality={reality}: {error:#}")
+                    });
+                assert!(skipped.is_empty(), "{skipped:?}");
+                assert_eq!(nodes.len(), 1);
+                let converted = protocol::convert_outbound(nodes[0].clone(), "fixture").unwrap();
+                let tls = &converted["client_chains"][0]["chain"][0]["protocol"];
+                assert_eq!(tls["sni_hostname"], "front.example");
+                assert_eq!(tls["alpn_protocols"], json!(["h2", "http/1.1"]));
+                if reality {
+                    assert_eq!(tls["type"], "reality");
+                    assert_eq!(tls["client_fingerprint"], expected);
+                    assert_eq!(tls["public_key"], REALITY_KEY);
+                    assert_eq!(tls["short_id"], "0123456789abcdef");
+                } else {
+                    assert_eq!(tls["type"], "tls");
+                    assert_eq!(tls["options"]["client_fingerprint"], expected);
+                    assert_eq!(tls["verify"], true);
+                }
+            }
+        }
     }
 }

@@ -219,21 +219,15 @@ pub(super) fn configure(
         let mut u = Fields::new(utls, &format!("{}.utls", f.path))?;
         let requested = u.string("fingerprint")?;
         if u.boolean("enabled", true)? {
-            let fingerprint = match requested
+            // Application import policy: explicitly requested Chrome uses the
+            // current Chrome template; every other name uses current Firefox.
+            let fingerprint = if requested
                 .as_deref()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-                .as_str()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("chrome"))
             {
-                "chrome" => "chrome",
-                "" | "firefox" => "firefox",
-                _ => {
-                    return Err(error(
-                        format!("{}.fingerprint", u.path),
-                        "仅支持 chrome 或 firefox，无法替代未实现的浏览器指纹",
-                    ));
-                }
+                "chrome"
+            } else {
+                "firefox"
             };
             if out["type"] == "reality" {
                 out["client_fingerprint"] = fingerprint.into();

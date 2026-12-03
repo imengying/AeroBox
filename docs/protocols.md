@@ -12,7 +12,7 @@ Shadowsocks 支持应用内实现的 `obfs-local`（HTTP / TLS 混淆）和 `v2r
 
 未启用 ECH 时带 GREASE ECH；启用后使用真实加密 ClientHello。REALITY 的 Chrome / Firefox 握手同时提供 X25519MLKEM768 和独立 X25519 共享，以独立 X25519 密钥派生认证信息，TLS 交换由目标服务器协商；其特殊证书验签规则仅限 REALITY。客户端认证版本标识为 1.8.2，与当前 sing-box / Mihomo 一致。
 
-TLS 默认使用 Firefox 指纹；明确指定 `chrome` 时使用 Chrome，未实现的名称（如 `safari`、`random`）会明确拒绝，不再替换为 Firefox。JSON 可通过 `tls.utls.enabled: false` 关闭浏览器指纹。普通 TCP 浏览器握手默认 ALPN 为 `h2`、`http/1.1`；WebSocket / HTTP Upgrade 默认 `http/1.1`，gRPC / HTTP2 / Naive 默认 `h2`（Naive QUIC 使用 `h3`）。HTTP 代理与 XHTTP 按所选 HTTP 版本设置 ALPN；显式列表必须包含所选版本，开始传输前校验协商结果。REALITY 支持显式 ALPN 和已实现的 TLS 1.3 密码套件。
+TLS 指纹在导入时统一转换：名称去除首尾空白且忽略大小写后，`chrome` 使用当前 Chrome 模板；`firefox`、空值和其他名称（如 `safari`、`ios`、`edge`、`random`）统一使用当前 Firefox 实现。Clash、分享链接和 JSON 均遵循此规则，覆盖普通 TLS 与 REALITY。转换后只启用 Chrome / Firefox，不实现来源名称对应的浏览器模板，也不改变证书校验、SNI 或 REALITY 认证。JSON 可通过 `tls.utls.enabled: false` 关闭浏览器指纹。普通 TCP 浏览器握手默认 ALPN 为 `h2`、`http/1.1`；WebSocket / HTTP Upgrade 默认 `http/1.1`，gRPC / HTTP2 / Naive 默认 `h2`（Naive QUIC 使用 `h3`）。HTTP 代理与 XHTTP 按所选 HTTP 版本设置 ALPN；显式列表必须包含所选版本，开始传输前校验协商结果。REALITY 支持显式 ALPN 和已实现的 TLS 1.3 密码套件。
 
 TLS 接收 `P256`、`P384`、`P521`、`X25519` 和 `X25519MLKEM768` 曲线名称，证书与客户端密钥可用 PEM 文本、按行数组或文件路径，非空内联值优先。`certificate_sha256` 校验完整叶证书，`certificate_public_key_sha256` 校验叶证书公钥，均使用 Base64 SHA-256；任一固定哈希匹配即可认证自签名证书，仍验证握手签名，不能与自定义信任证书同用。Clash `fingerprint` 为证书 SHA-256 十六进制值，命中 CA 时还会验证证书链和服务名；`certificate` / `private-key` 为客户端证书和私钥，与浏览器指纹无关。字段语义参考 [sing-box TLS](https://sing-box.sagernet.org/configuration/shared/tls/) 和 [Mihomo TLS](https://wiki.metacubex.one/config/proxies/tls/)。
 

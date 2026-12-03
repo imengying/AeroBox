@@ -88,7 +88,8 @@ jobs:
             - 修复全局模式下“绕过局域网”失效的问题，TUN 和本机代理入口均遵循该开关。
             - 更新 Chrome155 TLS 指纹，支持 ML-DSA-44/65/87 证书验证；补齐 REALITY 认证版本与已泄露证书公钥拒绝名单。
             - XHTTP 新增会话与序号的 Header、Cookie、Query 放置方式及自定义上行方法；Hysteria2 新增 Reno 和关闭 Brutal 丢包补偿选项；AnyTLS 支持禁用连接复用。
-            - 删除 VMess 旧认证、非零 alter-ID 和 CFB 实现，仅保留 AEAD；未知浏览器指纹明确报错。
+            - 删除 VMess 旧认证、非零 alter-ID 和 CFB 实现，仅保留 AEAD。
+            - 订阅指纹统一转换为当前 Chrome / Firefox：指定 chrome 使用 Chrome，其余名称使用 Firefox。
             - 修复出口 IP 重新检测或仅返回 IPv4 时的卡片高度变化，完善 Wayland 界面与资源释放检查。
 
             协议能力边界与验证结果见 [协议检查记录](https://github.com/imengying/AeroBoxForLinux/blob/${{ github.ref_name }}/docs/protocol-review-2026-12-01.md)。

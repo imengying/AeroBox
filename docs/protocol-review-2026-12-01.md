@@ -22,7 +22,7 @@
 | Naive | HTTP/2、HTTP/3、填充、窗口参数 | [154.0.8037.49-5](https://github.com/klzgrad/naiveproxy/releases/tag/v154.0.8037.49-5)的证书修复已应用于本项目代理 TLS。Rust HTTP 实现仍不等同于 Chromium 的完整网络行为。 |
 | SOCKS | SOCKS5、TCP / UDP、可选 UoT | [RFC 1928](https://www.rfc-editor.org/rfc/rfc1928.html)对应当前支持；SOCKS4/4a 未接入应用导入层。 |
 | HTTP 代理 | HTTP/1.1 / HTTP/2 CONNECT、复用、回退 | [CONNECT](https://www.rfc-editor.org/rfc/rfc9110.html#name-connect)路径无版本迁移需求；HTTP/3 代理仍未实现，不能与 Naive HTTP/3 混为一谈。 |
-| 浏览器 TLS 指纹 | Chrome155、基于能力的 Firefox120 风格布局 | Chrome155 已更新并与固定 uTLS 样本逐字段比对，ML-DSA-44/65/87 证书链和握手与 Go 互通。Firefox148 仍未完整实现。 [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9)已默认 Chrome155+；[sing-box 更新](https://github.com/SagerNet/sing-box/commit/3e34bc17)已切换新 uTLS / Firefox148 / Safari26.3。已删除未知浏览器名静默转 Firefox 的回退；Firefox 布局仍明确标为受实际能力限制。 |
+| 浏览器 TLS 指纹 | Chrome155、基于能力的 Firefox120 风格布局 | Chrome155 已更新并与固定 uTLS 样本逐字段比对，ML-DSA-44/65/87 证书链和握手与 Go 互通。Firefox148 仍未完整实现。 [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9)已默认 Chrome155+；[sing-box 更新](https://github.com/SagerNet/sing-box/commit/3e34bc17)已切换新 uTLS / Firefox148 / Safari26.3。2026-12-03 修正指纹导入规则：明确指定 chrome 使用当前 Chrome，其余名称统一转换为当前 Firefox；不恢复旧浏览器模板。Firefox 布局仍明确标为受实际能力限制。 |
 | XHTTP | h1 / h2 / h3、四种模式、基本填充与分包参数 | [上游说明](https://github.com/XTLS/Xray-core/discussions/4113)中的会话 / 序号头部、Cookie、查询参数放置与自定义上行方法已接入；downloadSettings、XMUX、载荷放置和填充策略尚未接入。 |
 
 本轮优先完成 Chrome155、XHTTP 元数据放置、Hysteria 2 的 Reno / Brutal 开关及 AnyTLS 禁用复用，同时删除 VMess 旧实现。Firefox148、XHTTP 独立下载与 XMUX、HY2 BBR profile / Realm / Mimic 仍是独立待补功能。未知参数继续明确报错，避免导入成功但实际未生效。
