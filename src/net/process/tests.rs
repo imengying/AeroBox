@@ -46,12 +46,28 @@ async fn wait_for_socks(address: std::net::SocketAddr) -> tokio::net::TcpStream 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     loop {
-        if let Ok(mut stream) = tokio::net::TcpStream::connect(address).await {
-            stream.write_all(&[5, 1, 0]).await.unwrap();
+        let greeting = async {
+            let mut stream = tokio::net::TcpStream::connect(address).await?;
+            stream.write_all(&[5, 1, 0]).await?;
             let mut reply = [0; 2];
-            stream.read_exact(&mut reply).await.unwrap();
+            stream.read_exact(&mut reply).await?;
             assert_eq!(reply, [5, 0]);
-            return stream;
+            Ok::<_, io::Error>(stream)
+        }
+        .await;
+        match greeting {
+            Ok(stream) => return stream,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionRefused
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => panic!("SOCKS readiness failed: {error}"),
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -59,12 +75,13 @@ async fn wait_for_socks(address: std::net::SocketAddr) -> tokio::net::TcpStream 
 
 #[cfg(unix)]
 async fn connect_socks_name(
-    address: std::net::SocketAddr,
+    mut stream: tokio::net::TcpStream,
     hostname: &str,
     port: u16,
 ) -> io::Result<tokio::net::TcpStream> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = wait_for_socks(address).await;
+    // Readiness retries finish before this request starts. Cancellation of a
+    // live DNS request must return an error, never retry on a new connection.
     let mut request = vec![5, 1, 0, 3, u8::try_from(hostname.len()).unwrap()];
     request.extend_from_slice(hostname.as_bytes());
     request.extend_from_slice(&port.to_be_bytes());
@@ -323,8 +340,9 @@ async fn reconnect_respects_dns_deadlines_and_remains_shutdown_cancellable() {
                     let bootstrap = request.queries[0].name().to_ascii() == "upstream.test.";
                     let bytes = loopback_dns_reply(request);
                     let socket = dns.clone();
-                    let delay = Duration::from_secs(if bootstrap { response_delay.load(Ordering::Relaxed) } else { 0 });
-                    if bootstrap { requested.send(()).unwrap(); }
+                    let delay_secs = if bootstrap { response_delay.load(Ordering::Relaxed) } else { 0 };
+                    let delay = Duration::from_secs(delay_secs);
+                    if bootstrap { requested.send(delay_secs).unwrap(); }
                     responses.spawn(async move {
                         tokio::time::sleep(delay).await;
                         socket.send_to(&bytes, peer).await.unwrap();
@@ -360,7 +378,7 @@ async fn reconnect_respects_dns_deadlines_and_remains_shutdown_cancellable() {
             tokio::pin!(process);
             let mut pending_client = None;
             let fixture = async {
-                let mut live = connect_socks_name(address, "target.test", target_port).await.unwrap();
+                let mut live = connect_socks_name(wait_for_socks(address).await, "target.test", target_port).await.unwrap();
                 while requests.try_recv().is_ok() {}
                 events.send(Some(false)).await.unwrap();
                 assert_eq!(live.read(&mut [0]).await.unwrap(), 0);
@@ -379,11 +397,13 @@ async fn reconnect_respects_dns_deadlines_and_remains_shutdown_cancellable() {
                 let mut live = if repair_reload {
                     tokio::time::timeout(Duration::from_secs(3), wait_for_socks(added)).await.unwrap()
                 } else {
-                    let (stream, _) = tokio::join!(
-                        tokio::time::timeout(Duration::from_secs(15),
-                            connect_socks_name(address, "target.test", target_port)),
+                    let (stream, request_delay) = tokio::join!(
+                        tokio::time::timeout(Duration::from_secs(15), async {
+                            connect_socks_name(wait_for_socks(address).await, "target.test", target_port).await
+                        }),
                         requests.recv(),
                     );
+                    assert_eq!(request_delay, Some(11), "recovery did not issue the delayed bootstrap query");
                     stream.expect("recovery cancelled a valid slow DNS bootstrap").unwrap()
                 };
                 if repair_reload {
@@ -394,8 +414,12 @@ async fn reconnect_respects_dns_deadlines_and_remains_shutdown_cancellable() {
                     assert_eq!(live.read(&mut [0]).await.unwrap(), 0);
                     delay.store(60, Ordering::Relaxed);
                     events.send(Some(true)).await.unwrap();
-                    pending_client = Some(tokio::spawn(connect_socks_name(address, "target.test", target_port)));
-                    requests.recv().await.unwrap();
+                    let ready = wait_for_socks(address).await;
+                    while requests.try_recv().is_ok() {}
+                    pending_client = Some(tokio::spawn(connect_socks_name(ready, "target.test", target_port)));
+                    // Earlier bootstrap retries can leave notifications queued.
+                    // Shutdown must interrupt the new 60-second DNS query.
+                    while requests.recv().await.unwrap() != 60 {}
                 }
                 signal(libc::SIGTERM);
             };
@@ -740,7 +764,7 @@ async fn repair_reload_restores_runtime_and_checks_underlay_before_publication()
                 }
                 let (_, peer) = ntp.recv_from(&mut packet).await.unwrap();
                 ntp_reply(&ntp, packet, peer, 0).await;
-                let _live = wait_for_socks(address).await;
+                let ready = wait_for_socks(address).await;
                 assert_ne!(
                     generation.id,
                     runtime.generation().unwrap().id,
@@ -770,7 +794,7 @@ async fn repair_reload_restores_runtime_and_checks_underlay_before_publication()
                     }
                 };
                 let (live, ()) = tokio::join!(
-                    connect_socks_name(address, "target.test", target_port),
+                    connect_socks_name(ready, "target.test", target_port),
                     queries,
                 );
                 let mut live = live.unwrap();

@@ -1,6 +1,8 @@
 //! Exercises the real app's helper. A custom harness drops the *main thread's*
 //! capabilities before any other threads exist, exactly like desktop startup.
 mod support;
+#[path = "support/tun_benchmark.rs"]
+mod tun_benchmark;
 #[path = "support/tun_peer.rs"]
 #[allow(dead_code)]
 mod tun_peer;
@@ -26,7 +28,16 @@ fn ip(args: &[&str]) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--bench-peer") {
+        tun_benchmark::peer_main();
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--bench-client") {
+        tun_benchmark::client_main();
+        return;
+    }
     if std::env::args().any(|arg| arg == "--peer") {
+        assert_private_namespace();
         let peer = tun_peer::Peer::new();
         let bootstrap = tun_peer::BootstrapDns::new();
         println!("{} {}", peer.address(), bootstrap.address());
@@ -39,11 +50,15 @@ fn main() {
         worker();
         return;
     }
-    if !std::env::args().any(|arg| arg == "--run") {
-        println!("desktop_privileges: skipped; pass --run for isolated Linux namespace checks");
+    let benchmark = tun_benchmark::Options::from_args();
+    if benchmark.is_none() && !std::env::args().any(|arg| arg == "--run") {
+        println!(
+            "desktop_privileges: skipped; pass --run for isolated checks or --bench-tun [--bytes=N] for a bounded TUN baseline"
+        );
         return;
     }
-    let output = Command::new("timeout")
+    let mut command = Command::new("timeout");
+    command
         .args([
             "--kill-after=5s",
             "120s",
@@ -59,9 +74,13 @@ fn main() {
         .env(
             "AEROBOX_PRIVILEGES_PARENT_NETNS",
             std::fs::read_link("/proc/self/ns/net").unwrap(),
-        )
-        .output()
-        .unwrap();
+        );
+    if let Some(benchmark) = benchmark {
+        command
+            .arg("--bench-tun")
+            .arg(format!("--bytes={}", benchmark.bytes));
+    }
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{}\n{}",
@@ -71,7 +90,7 @@ fn main() {
     print!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
-fn worker() {
+fn assert_private_namespace() {
     let parent =
         std::env::var_os("AEROBOX_PRIVILEGES_PARENT_NETNS").expect("namespace test launcher");
     assert_ne!(
@@ -79,6 +98,11 @@ fn worker() {
         parent,
         "refusing to modify host networking"
     );
+}
+
+fn worker() {
+    assert_private_namespace();
+    let benchmark = tun_benchmark::Options::from_args();
     let links = Command::new("ip").args(["-j", "link"]).output().unwrap();
     assert!(links.status.success());
     assert_eq!(
@@ -155,20 +179,31 @@ fn worker() {
     let directory = tempfile::tempdir().unwrap();
     // Synthetic servers run in another process so no privileged fixture
     // thread remains in the application when it drops its capabilities.
-    let mut peer = Command::new(std::env::current_exe().unwrap())
-        .arg("--peer")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut peer = tun_benchmark::OwnedChild::spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .arg(if benchmark.is_some() {
+                "--bench-peer"
+            } else {
+                "--peer"
+            })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped()),
+    );
     let mut endpoints = String::new();
-    std::io::BufReader::new(peer.stdout.take().unwrap())
+    std::io::BufReader::new(peer.0.stdout.take().unwrap())
         .read_line(&mut endpoints)
         .unwrap();
     let endpoints: Vec<_> = endpoints.split_whitespace().collect();
     assert_eq!(endpoints.len(), 2);
     privileges::initialize_test_desktop(std::path::Path::new(env!("CARGO_BIN_EXE_AeroBox")))
         .unwrap();
+    struct Helper;
+    impl Drop for Helper {
+        fn drop(&mut self) {
+            privileges::shutdown();
+        }
+    }
+    let helper = Helper;
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     for name in ["CapEff:", "CapPrm:", "CapInh:", "CapAmb:"] {
         assert_eq!(
@@ -219,64 +254,69 @@ fn worker() {
         })
         .unwrap();
     let service = support::service(store);
-    for round in 0..2 {
+    let mut measurements = None;
+    for round in 0..if benchmark.is_some() { 1 } else { 2 } {
         service
             .start()
             .unwrap_or_else(|error| panic!("{error:#}\n{}", service.logs()));
-        for ipv6 in [false, true] {
-            let url = if ipv6 {
-                "http://[2001:db8:2::10]/payload"
-            } else {
-                "http://203.0.113.10/payload"
-            };
-            let response = reqwest::blocking::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(4))
-                .build()
-                .unwrap()
-                .get(url)
-                .send()
-                .unwrap()
-                .text()
-                .unwrap();
-            assert_eq!(response, "through-tun");
-            let socket = UdpSocket::bind(if ipv6 { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let target = if ipv6 {
-                "[2001:db8:2::10]:19123"
-            } else {
-                "203.0.113.10:19123"
-            };
-            socket.send_to(b"test", target).unwrap();
-            let mut buffer = [0; 4096];
-            let n = socket.recv(&mut buffer).unwrap();
-            assert_eq!(&buffer[..n], b"test");
-            let dns = if ipv6 {
-                let scope = unsafe { libc::if_nametoindex(c"underlay0".as_ptr()) };
-                assert_ne!(scope, 0);
-                vec![
-                    "[2001:db8:1::fe]:53".into(),
-                    format!("[fe80::1%{scope}]:53"),
-                ]
-            } else {
-                vec!["198.51.100.254:53".into()]
-            };
-            let query = tun_peer::dns_query(ipv6);
-            for dns in dns {
-                let dns: std::net::SocketAddr = dns.parse().unwrap();
-                socket.send_to(&query, dns).unwrap();
-                let (n, peer) = socket.recv_from(&mut buffer).unwrap();
-                assert!(n > query.len());
-                assert_eq!(peer, dns);
-                let mut tcp = TcpStream::connect_timeout(&dns, Duration::from_secs(3)).unwrap();
-                tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-                tcp.write_all(&(query.len() as u16).to_be_bytes()).unwrap();
-                tcp.write_all(&query).unwrap();
-                let mut len = [0; 2];
-                tcp.read_exact(&mut len).unwrap();
-                assert!(usize::from(u16::from_be_bytes(len)) > query.len());
+        if let Some(options) = benchmark {
+            measurements = Some(tun_benchmark::run(options));
+        } else {
+            for ipv6 in [false, true] {
+                let url = if ipv6 {
+                    "http://[2001:db8:2::10]/payload"
+                } else {
+                    "http://203.0.113.10/payload"
+                };
+                let response = reqwest::blocking::Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(4))
+                    .build()
+                    .unwrap()
+                    .get(url)
+                    .send()
+                    .unwrap()
+                    .text()
+                    .unwrap();
+                assert_eq!(response, "through-tun");
+                let socket = UdpSocket::bind(if ipv6 { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let target = if ipv6 {
+                    "[2001:db8:2::10]:19123"
+                } else {
+                    "203.0.113.10:19123"
+                };
+                socket.send_to(b"test", target).unwrap();
+                let mut buffer = [0; 4096];
+                let n = socket.recv(&mut buffer).unwrap();
+                assert_eq!(&buffer[..n], b"test");
+                let dns = if ipv6 {
+                    let scope = unsafe { libc::if_nametoindex(c"underlay0".as_ptr()) };
+                    assert_ne!(scope, 0);
+                    vec![
+                        "[2001:db8:1::fe]:53".into(),
+                        format!("[fe80::1%{scope}]:53"),
+                    ]
+                } else {
+                    vec!["198.51.100.254:53".into()]
+                };
+                let query = tun_peer::dns_query(ipv6);
+                for dns in dns {
+                    let dns: std::net::SocketAddr = dns.parse().unwrap();
+                    socket.send_to(&query, dns).unwrap();
+                    let (n, peer) = socket.recv_from(&mut buffer).unwrap();
+                    assert!(n > query.len());
+                    assert_eq!(peer, dns);
+                    let mut tcp = TcpStream::connect_timeout(&dns, Duration::from_secs(3)).unwrap();
+                    tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                    tcp.write_all(&(query.len() as u16).to_be_bytes()).unwrap();
+                    tcp.write_all(&query).unwrap();
+                    let mut len = [0; 2];
+                    tcp.read_exact(&mut len).unwrap();
+                    assert!(usize::from(u16::from_be_bytes(len)) > query.len());
+                }
             }
         }
         service.stop().unwrap();
@@ -297,12 +337,18 @@ fn worker() {
                     .extension()
                     .is_some_and(|extension| extension == "json"))
         );
-        println!(
-            "unprivileged GUI + helper round {round}: IPv4/IPv6 TCP/UDP/DNS and cleanup passed"
-        );
+        if benchmark.is_none() {
+            println!(
+                "unprivileged GUI + helper round {round}: IPv4/IPv6 TCP/UDP/DNS and cleanup passed"
+            );
+        }
     }
     drop(service);
-    privileges::shutdown();
-    drop(peer.stdin.take());
-    assert!(peer.wait().unwrap().success());
+    drop(helper);
+    drop(peer.0.stdin.take());
+    assert!(peer.0.wait().unwrap().success());
+    if let Some(mut measurements) = measurements {
+        measurements["cleanup_passed"] = true.into();
+        println!("{measurements}");
+    }
 }

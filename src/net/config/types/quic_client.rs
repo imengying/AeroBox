@@ -88,15 +88,8 @@ impl Hysteria2ClientConfig {
         }
         http::HeaderValue::from_str(&self.password.0)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid HY2 auth header"))?;
-        if self
-            .obfs
-            .as_ref()
-            .is_some_and(|obfs| obfs.password().0.len() < 4)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Salamander password must contain at least 4 bytes",
-            ));
+        if let Some(obfs) = &self.obfs {
+            obfs.validate()?;
         }
         if let Some(hopping) = &self.hopping {
             hopping.parse_ports()?;
@@ -109,14 +102,63 @@ impl Hysteria2ClientConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Obfuscation {
-    Salamander { password: Secret },
+    Salamander {
+        password: Secret,
+    },
+    Gecko {
+        password: Secret,
+        #[serde(default)]
+        min_packet_size: u16,
+        #[serde(default)]
+        max_packet_size: u16,
+    },
 }
 
 impl Obfuscation {
     pub fn password(&self) -> &Secret {
         match self {
-            Self::Salamander { password } => password,
+            Self::Salamander { password } | Self::Gecko { password, .. } => password,
         }
+    }
+
+    pub(crate) fn gecko_packet_sizes(&self) -> Option<(u16, u16)> {
+        match self {
+            Self::Gecko {
+                min_packet_size,
+                max_packet_size,
+                ..
+            } => Some((
+                if *min_packet_size == 0 {
+                    512
+                } else {
+                    *min_packet_size
+                },
+                if *max_packet_size == 0 {
+                    1200
+                } else {
+                    *max_packet_size
+                },
+            )),
+            Self::Salamander { .. } => None,
+        }
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        if self.password().0.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "HY2 obfuscation password must contain at least 4 bytes",
+            ));
+        }
+        if let Some((min, max)) = self.gecko_packet_sizes()
+            && (min > max || max > 2048)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Gecko packet sizes must satisfy 1 <= min_packet_size <= max_packet_size <= 2048 (zero uses the default)",
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -78,7 +78,7 @@ cargo test --locked --lib vless::vless_message_stream::tests::
 | `network_vless_encryption_interop` | `optional-peer-tests` | Pinned Xray, Mihomo, and sing-box; see the [fixture guide](fixtures/vless_encryption/README.md). |
 | `network_external_network` | `external-network-tests` | Internet access and sing-box for DNS, external REALITY, and proxy cases. |
 | `network_privileged` | `privileged-tests` | Select a case explicitly. Kernel TUN needs Linux, `/dev/net/tun`, `ip`, IPv6 loopback, and passwordless sudo. Kernel WireGuard also needs `wg` and namespace tools. Native Naive cases have separate binary, libcronet, and CA prerequisites. |
-| `network_stress` | `stress-tests` | Sustained traffic and benchmarks; some cases are ignored and require explicit selection. |
+| `network_stress` | `stress-tests` | Sustained traffic and benchmarks. All 35 two-GiB throughput cases are ignored by default; select one explicitly with `--ignored --exact --nocapture` and prepare its peer or TUN prerequisites. |
 
 Examples:
 

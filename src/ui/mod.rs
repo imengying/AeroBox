@@ -557,7 +557,6 @@ impl Ui {
         work: impl FnOnce(&Service) -> Result<T> + Send + 'static,
         done: impl FnOnce(&Rc<Self>, Result<T>) + 'static,
     ) {
-        self.jobs.set(self.jobs.get() + 1);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let service = self.service.clone();
         std::thread::spawn(move || {
@@ -565,11 +564,24 @@ impl Ui {
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")));
             let _ = tx.send(result);
         });
+        self.task_future(
+            async move {
+                rx.await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")))
+            },
+            done,
+        );
+    }
+
+    fn task_future<T: 'static>(
+        self: &Rc<Self>,
+        work: impl std::future::Future<Output = Result<T>> + 'static,
+        done: impl FnOnce(&Rc<Self>, Result<T>) + 'static,
+    ) {
+        self.jobs.set(self.jobs.get() + 1);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let result = rx
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")));
+            let result = work.await;
             let Some(ui) = weak.upgrade() else { return };
             ui.jobs.set(ui.jobs.get().saturating_sub(1));
             done(&ui, result);
@@ -709,7 +721,9 @@ impl Ui {
         self.settings_panel.replace(None);
         self.page.set(page);
         self.dashboard.replace(None);
-        self.node_panel.replace(None);
+        if let Some(panel) = self.node_panel.take() {
+            panel.cancel_measurements();
+        }
         self.body.remove_css_class("settings-page");
         self.body.remove_css_class("home-page");
         self.body.set_spacing(12);

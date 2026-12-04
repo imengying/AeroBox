@@ -27,6 +27,7 @@ fn vmess_padding_authenticated_lengths_and_ciphers_survive_import() {
                     native.to_string(),
                 ] {
                     let protocol = imported_protocol(&source);
+                    assert_eq!(protocol["type"], "vmess");
                     assert_eq!(protocol["global_padding"], padding);
                     assert_eq!(protocol["authenticated_length"], auth);
                     assert_eq!(
@@ -88,6 +89,70 @@ fn hysteria2_congestion_options_are_validated_in_all_import_formats() {
                 assert!(subscription::parse(&json!([invalid]).to_string()).is_err());
             }
         }
+    }
+}
+
+#[test]
+fn hysteria2_gecko_sizes_survive_current_native_clash_and_share_link_imports() {
+    fn sources(min: u16, max: u16) -> [String; 3] {
+        [
+            json!([{"type":"hysteria2","tag":"fixture","server":"offline.invalid",
+                "server_port":443,"password":"test","tls":{"enabled":true},
+                "obfs":{"type":"gecko","password":"obfs-test","min_packet_size":min,"max_packet_size":max}}]).to_string(),
+            json!({"proxies":[{"type":"hysteria2","name":"fixture","server":"offline.invalid",
+                "port":443,"password":"test","obfs":"gecko","obfs-password":"obfs-test",
+                "obfs-min-packet-size":min,"obfs-max-packet-size":max}]}).to_string(),
+            format!("hy2://test@offline.invalid:443?obfs=gecko&obfs-password=obfs-test&minPacketSize={min}&maxPacketSize={max}"),
+        ]
+    }
+    for (min, max) in [(0, 0), (512, 1200), (64, 128), (2048, 2048)] {
+        for source in sources(min, max) {
+            let obfs = imported_protocol(&source)["obfs"].clone();
+            assert_eq!(
+                obfs,
+                json!({"type":"gecko","password":"obfs-test","min_packet_size":min,"max_packet_size":max})
+            );
+        }
+    }
+    for source in [
+        "hy2://test@offline.invalid:443?obfs=gecko&obfs-password=obfs-test".to_owned(),
+        json!({"proxies":[{"type":"hysteria2","name":"fixture","server":"offline.invalid",
+            "port":443,"password":"test","obfs":"gecko","obfs-password":"obfs-test"}]})
+        .to_string(),
+    ] {
+        let obfs = imported_protocol(&source)["obfs"].clone();
+        assert_eq!(obfs, json!({"type":"gecko","password":"obfs-test"}));
+    }
+    for (min, max) in [(1201, 1200), (1, 2049), (2048, 0)] {
+        for source in sources(min, max) {
+            assert!(
+                subscription::parse(&source).is_err(),
+                "accepted {min}..{max}"
+            );
+        }
+    }
+    // Every input format goes through the same current obfuscation schema.
+    let base = json!({"type":"hysteria2","tag":"fixture","server":"offline.invalid",
+        "server_port":443,"password":"test","tls":{"enabled":true}});
+    for invalid in [
+        json!({"type":"unknown","password":"obfs-test"}),
+        json!({"type":"gecko","password":"bad"}),
+        json!({"type":"gecko","password":"obfs-test","min_packet_size":-1}),
+        json!({"type":"gecko","password":"obfs-test","max_packet_size":"1200"}),
+        json!({"type":"gecko","password":"obfs-test","unknown":true}),
+        json!({"type":"salamander","password":"obfs-test","min_packet_size":512}),
+    ] {
+        let mut node = base.clone();
+        node["obfs"] = invalid;
+        assert!(subscription::parse(&json!([node]).to_string()).is_err());
+    }
+    for obfs in [None, Some("salamander")] {
+        let mut node = json!({"type":"hysteria2","name":"fixture","server":"offline.invalid",
+            "port":443,"password":"test","obfs-password":"obfs-test","obfs-min-packet-size":512});
+        if let Some(obfs) = obfs {
+            node["obfs"] = obfs.into();
+        }
+        assert!(subscription::parse(&json!({"proxies":[node]}).to_string()).is_err());
     }
 }
 

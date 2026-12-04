@@ -94,19 +94,6 @@ fn invalid_nodes() -> Vec<(Value, &'static str)> {
 }
 
 #[test]
-fn malformed_parameters_are_rejected_before_runtime_creation() {
-    for (invalid, expected) in invalid_nodes() {
-        let error = protocol::validate(&invalid).unwrap_err();
-        let error = format!("{error:#}");
-        assert!(error.contains(invalid["tag"].as_str().unwrap()), "{error}");
-        assert!(
-            error.to_lowercase().contains(expected),
-            "expected {expected}: {error}"
-        );
-    }
-}
-
-#[test]
 fn offline_validation_keeps_all_protocols_and_defers_certificate_files() {
     for kind in [
         "shadowsocks",
@@ -206,19 +193,20 @@ fn offline_validation_keeps_all_protocols_and_defers_certificate_files() {
 #[test]
 fn subscription_refresh_keeps_good_nodes_and_reports_bad_parameters() {
     let good = node("socks");
-    let invalid: Vec<_> = invalid_nodes()
-        .into_iter()
-        .map(|(value, _)| value)
-        .collect();
-    let mut all = invalid.clone();
+    let invalid = invalid_nodes();
+    let mut all: Vec<_> = invalid.iter().map(|(value, _)| value.clone()).collect();
     all.insert(2, good.clone());
     let source = json!({"outbounds":all}).to_string();
     assert!(subscription::parse(&source).is_err());
     let (accepted, skipped) = subscription::parse_with_skips(&source).unwrap();
     assert_eq!(accepted, vec![good]);
     assert_eq!(skipped.len(), invalid.len());
-    for (node, reason) in invalid.iter().zip(&skipped) {
+    for ((node, expected), reason) in invalid.iter().zip(&skipped) {
         assert!(reason.contains(node["tag"].as_str().unwrap()), "{reason}");
+        assert!(
+            reason.to_lowercase().contains(*expected),
+            "expected {expected}: {reason}"
+        );
     }
     for source in [
         "vless://@offline.invalid:443#bad-vless\nsocks5://offline.invalid:1080#good".to_owned(),

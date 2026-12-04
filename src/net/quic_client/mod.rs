@@ -2,6 +2,7 @@ mod brutal;
 mod early_stream;
 #[cfg(test)]
 mod early_tests;
+pub(crate) mod gecko;
 pub(crate) mod hop;
 mod hysteria2;
 #[cfg(all(test, feature = "optional-peer-tests"))]

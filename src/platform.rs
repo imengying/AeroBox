@@ -2,7 +2,7 @@
 //! keys changed by AeroBox.
 
 use anyhow::{Context, Result, ensure};
-use std::{env, fs, path::Path};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
 
 use crate::model::{atomic_write, config_home};
 
@@ -46,20 +46,85 @@ fn desktop_entry(exe: &Path, autostart: bool) -> Result<String> {
     Ok(text)
 }
 
-pub fn set_autostart(enabled: bool) -> Result<()> {
+/// Called while the service's operation lock protects the corresponding state
+/// transaction. A failed commit restores the actual file, including its mode.
+pub(crate) fn with_autostart<T>(enabled: bool, commit: impl FnOnce() -> Result<T>) -> Result<T> {
     let path = config_home()?
         .join("autostart")
         .join(format!("{APP_ID}.desktop"));
-    if !enabled {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        return Ok(());
+    let applied = if enabled {
+        let exe = env::current_exe()?.canonicalize()?;
+        Some(AutostartFile {
+            bytes: desktop_entry(&exe, true)?.into_bytes(),
+            mode: 0o600,
+        })
+    } else {
+        None
+    };
+    autostart_transaction(&path, applied, commit)
+}
+
+#[derive(Eq, PartialEq)]
+struct AutostartFile {
+    bytes: Vec<u8>,
+    mode: u32,
+}
+
+impl AutostartFile {
+    fn read(path: &Path) -> Result<Option<Self>> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(metadata.is_file(), "登录启动项不是普通文件");
+        Ok(Some(Self {
+            bytes: fs::read(path)?,
+            mode: metadata.permissions().mode() & 0o777,
+        }))
     }
-    let exe = env::current_exe()?.canonicalize()?;
-    atomic_write(&path, desktop_entry(&exe, true)?.as_bytes(), 0o600)
+
+    fn write(path: &Path, value: Option<&Self>) -> Result<()> {
+        if let Some(value) = value {
+            atomic_write(path, &value.bytes, value.mode)
+        } else {
+            match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        }
+    }
+}
+
+fn autostart_transaction<T>(
+    path: &Path,
+    applied: Option<AutostartFile>,
+    commit: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let previous = AutostartFile::read(path).context("无法读取登录启动项")?;
+    if previous == applied {
+        return commit();
+    }
+    AutostartFile::write(path, applied.as_ref()).context("无法更改登录启动项")?;
+    match commit() {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let restored = (|| -> Result<()> {
+                ensure!(
+                    AutostartFile::read(path)? == applied,
+                    "登录启动项已被外部修改，保留外部更改"
+                );
+                AutostartFile::write(path, previous.as_ref())
+            })();
+            match restored {
+                Ok(()) => Err(error.context("应用更改未保存，登录启动项已恢复")),
+                Err(restore) => {
+                    Err(error.context(format!("应用更改未保存；恢复登录启动项失败：{restore:#}")))
+                }
+            }
+        }
+    }
 }
 
 pub fn autostart_enabled() -> bool {
@@ -92,6 +157,42 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn autostart_rollback_preserves_external_changes_and_reports_failed_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("autostart.desktop");
+        for directory in [false, true] {
+            fs::write(&path, b"original entry").unwrap();
+            let error = autostart_transaction(
+                &path,
+                Some(AutostartFile {
+                    bytes: b"application entry".to_vec(),
+                    mode: 0o600,
+                }),
+                || -> Result<()> {
+                    if directory {
+                        fs::remove_file(&path)?;
+                        fs::create_dir(&path)?;
+                    } else {
+                        fs::write(&path, b"external entry")?;
+                    }
+                    anyhow::bail!("state write refused")
+                },
+            )
+            .unwrap_err();
+            let message = format!("{error:#}");
+            assert!(message.contains("state write refused"), "{message}");
+            assert!(message.contains("恢复登录启动项失败"), "{message}");
+            if directory {
+                assert!(path.is_dir());
+                fs::remove_dir(&path).unwrap();
+            } else {
+                assert!(message.contains("保留外部更改"), "{message}");
+                assert_eq!(fs::read(&path).unwrap(), b"external entry");
+            }
+        }
+    }
 
     #[test]
     fn desktop_entry_keeps_paths_quoted_and_escapes_field_codes() {

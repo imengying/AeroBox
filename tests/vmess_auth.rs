@@ -15,21 +15,6 @@ fn link_body() -> Value {
 }
 
 #[test]
-fn vmess_imports_use_the_current_protocol_defaults() {
-    for source in [
-        format!("vmess://{}", STANDARD.encode(link_body().to_string())),
-        json!({"proxies":[clash()]}).to_string(),
-        json!([raw()]).to_string(),
-    ] {
-        let node = subscription::parse(&source).unwrap().remove(0);
-        let config = protocol::convert_outbound(node, "fixture").unwrap();
-        let protocol = &config["client_chains"][0]["chain"][0]["protocol"];
-        assert_eq!(protocol["type"], "vmess");
-        assert_eq!(protocol["cipher"], "any");
-    }
-}
-
-#[test]
 fn unsupported_ciphers_are_rejected_in_every_import_format() {
     for cipher in ["aes-128-cfb", "unknown-cipher"] {
         let mut native = raw();

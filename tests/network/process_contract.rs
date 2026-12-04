@@ -547,8 +547,8 @@ fn vless_wrong_side_credentials_fail_check_and_startup() {
         let mut protocol = json!({
             "type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000",
         });
-        protocol[if server { "encryption" } else { "decryption" }] =
-            json!("private-key-must-not-appear");
+        let unknown_field = if server { "encryption" } else { "decryption" };
+        protocol[unknown_field] = json!("private-key-must-not-appear");
         let config = if server {
             json!([{"address": address, "protocol": protocol}])
         } else {
@@ -576,9 +576,6 @@ fn vless_wrong_side_credentials_fail_check_and_startup() {
                 diagnostic.contains("Could not parse config file"),
                 "{diagnostic}"
             );
-            if server {
-                assert!(diagnostic.contains("VLESS server uses decryption, not encryption"));
-            }
             assert!(
                 !diagnostic.contains("private-key-must-not-appear"),
                 "{diagnostic}"

@@ -224,6 +224,60 @@ fn feed_server(server: &mut ServerConnection, wire: &[u8]) {
 }
 
 #[test]
+fn chrome_alps_tracks_the_actual_alpn_offer_and_handshake() {
+    let captures: serde_json::Value = serde_json::from_str(include_str!(
+        "../crates/crypto/tests/fixtures/utls-reference/captures.json"
+    ))
+    .unwrap();
+    for (case, alpn) in [
+        ("alpn_h2_h1", vec![b"h2".to_vec(), b"http/1.1".to_vec()]),
+        ("alpn_h2", vec![b"h2".to_vec()]),
+        ("alpn_h1", vec![b"http/1.1".to_vec()]),
+        ("alpn_custom", vec![b"audit-custom".to_vec()]),
+    ] {
+        let mut config = chrome_template();
+        config.alpn_protocols = alpn.clone();
+        let crypto = config.crypto_provider().as_ref().clone();
+        let (_, mut server_config) = configs(&crypto, &crypto, rustls::ALL_VERSIONS);
+        server_config.alpn_protocols = alpn.clone();
+        let (mut client, mut server) = pair(config, server_config);
+        let mut wire = Vec::new();
+        client.write_tls(&mut wire).unwrap();
+        let hello = WireHello::read(&wire);
+        let settings = hello.extensions.iter().find(|(id, _)| *id == 17613);
+        let reference = captures
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sample| sample["profile"] == "Chrome-155" && sample["case"] == case)
+            .unwrap();
+        assert_eq!(
+            settings.is_some(),
+            reference["wire"]["extensions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|extension| extension["id"] == 17613)
+        );
+        if alpn.iter().any(|name| name == b"h2") {
+            assert_eq!(settings.unwrap().1, b"\x00\x03\x02h2");
+        } else {
+            assert!(settings.is_none(), "ALPS advertises an unoffered protocol");
+        }
+        feed_server(&mut server, &wire);
+        do_handshake(&mut client, &mut server);
+        assert_eq!(client.alpn_protocol(), Some(alpn[0].as_slice()));
+        client.writer().write_all(b"matched ALPN").unwrap();
+        wire.clear();
+        client.write_tls(&mut wire).unwrap();
+        feed_server(&mut server, &wire);
+        let mut received = [0; 12];
+        server.reader().read_exact(&mut received).unwrap();
+        assert_eq!(&received, b"matched ALPN");
+    }
+}
+
+#[test]
 fn profile_wire_contains_real_capabilities_and_browser_layout() {
     for profile in PROFILES {
         let crypto = profile_provider(profile);

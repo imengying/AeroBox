@@ -6,7 +6,7 @@
 
 Shadowsocks 支持应用内实现的 `obfs-local`（HTTP / TLS 混淆）和 `v2ray-plugin`（WebSocket、TLS、Xray mux 帧、QUIC）。Clash 的 `plugin-opts` 和 SIP003 分享链接参数会转换到同一实现；插件证书文件在启动时读取。原生 SS UDP 直接使用服务器的 UDP 端口，TCP 插件不会改变 UDP 的线协议。WebSocket mux 当前每个连接使用一个逻辑流，不跨连接共享会话；QUIC 则复用会话中的双向流。
 
-`client-fingerprint: chrome` / `firefox`、分享链接 `fp` 和 JSON `tls.utls` 使用应用内的 Rust TLS 实现，覆盖普通 TLS 与 REALITY。Chrome 按 Xray 26.11.9 固定使用的 [uTLS Chrome155 模板](https://github.com/refraction-networking/utls/blob/a13c59ffe98b/u_parrots.go)构造握手：15 种真实密码套件（包括 TLS 1.2 CBC / RSA）、GREASE、扩展顺序随机化、Brotli 证书解压及 h2 ALPS 17613。新增 ML-DSA-44/65/87 的真实证书链与握手签名验证、独立签名 GREASE，以及 Chrome155 的信任锚标识扩展。该扩展仅影响服务端证书选择，不改变配置的信任根。X25519MLKEM768 与 X25519 分别生成独立密钥。ALPS 17513/17613 的参数交换、重试、恢复和早期数据由 TLS 层实现，但应用 Chrome 配置按固定模板关闭会话恢复及 0-RTT。
+`client-fingerprint: chrome` / `firefox`、分享链接 `fp` 和 JSON `tls.utls` 使用应用内的 Rust TLS 实现，覆盖普通 TLS 与 REALITY。Chrome 按 Xray 26.11.9 固定使用的 [uTLS Chrome155 模板](https://github.com/refraction-networking/utls/blob/a13c59ffe98b/u_parrots.go)构造握手：15 种真实密码套件（包括 TLS 1.2 CBC / RSA）、GREASE、扩展顺序随机化、Brotli 证书解压及 h2 ALPS 17613。ALPS 只包含实际 ALPN 中的协议；HTTP/1.1 或自定义 ALPN 不携带 h2 ALPS。新增 ML-DSA-44/65/87 的真实证书链与握手签名验证、独立签名 GREASE，以及 Chrome155 的信任锚标识扩展。该扩展仅影响服务端证书选择，不改变配置的信任根。X25519MLKEM768 与 X25519 分别生成独立密钥。ALPS 17513/17613 的参数交换、重试、恢复和早期数据由 TLS 层实现，但应用 Chrome 配置按固定模板关闭会话恢复及 0-RTT。
 
 普通 Chrome TLS 1.2 允许一次服务端发起的安全重协商，校验此前 Finished、证书、ALPN 和 EMS，重新认证后再继续发送应用数据。Chrome 的显式版本、密码套件、曲线设置必须与模板相符；Vision / ECH / REALITY 内部仍强制 TLS 1.3。Chrome155 是 TCP TLS 模板，不能用于 QUIC。Firefox 仍是基于实际能力的 Firefox120 风格布局，提供第二份独立 P-256 共享，不宣称完整浏览器模拟。两者都不包含浏览器的 HTTP 行为。
 
@@ -30,7 +30,9 @@ XHTTP 支持 JSON、Clash `network: xhttp` / `xhttp-opts` 和分享链接导入�
 
 VMess / VLESS 支持普通 UDP、XUDP 与 `packetaddr` 编码；VLESS 默认 XUDP，VMess 默认普通 UDP，`packet_encoding` 可设为 `"xudp"`、`"packetaddr"` 或空字符串。`packetaddr` 在发送前按节点 DNS 策略解析目标域名并编码 IP 地址。XUDP 支持跨传输分片发送最长 65535 字节的数据报；空数据报在线协议中没有 UDP 载荷语义，需使用 `packetaddr` 或支持空包的原生 UDP 编码。导入时检查用户标识、密钥、TLS 参数和内联证书，订阅更新保留有效节点并报告无效项；证书文件在启动时读取检查。
 
-Hysteria2 支持 Salamander 混淆、Brutal 带宽参数和端口跳跃。Clash 的 `ports`、`hop-interval`（整数秒或 `15-30` 范围）、`up` / `down`（支持 bps / Kbps / Mbps / Gbps / Tbps 单位）以及分享链接 `mport` 会保留；JSON 使用 `server_ports`、`hop_interval`、`hop_interval_max`、`up_mbps` / `down_mbps`。带宽保留小数，缺省为自动控制。
+Hysteria2 支持 Salamander / Gecko 混淆、Brutal 带宽参数和端口跳跃。Gecko 对长头 QUIC 数据报分片、填充并逐片使用 Salamander；JSON 使用 `obfs.type: gecko` 和 `obfs` 内的 `min_packet_size` / `max_packet_size`，Clash 使用 `obfs-min-packet-size` / `obfs-max-packet-size`，分享链接使用 `minPacketSize` / `maxPacketSize`，均转换到同一实现。填充目标缺省为 512–1200 字节，零表示默认值，范围须满足 `1 <= min <= max <= 2048`；已有载荷超过目标时不再填充。Clash 的 `ports`、`hop-interval`（整数秒或 `15-30` 范围）、`up` / `down`（支持 bps / Kbps / Mbps / Gbps / Tbps 单位）以及分享链接 `mport` 会保留；JSON 使用 `server_ports`、`hop_interval`、`hop_interval_max`、`up_mbps` / `down_mbps`。带宽保留小数，缺省为自动控制。
+
+实测 sing-box 1.14.7 的 Gecko 入站会因 1452 字节接收缓冲截断较大的填充包，2048 字节填充可能导致握手超时。与该版本连接时可使用默认范围或不超过 1400 字节的自定义范围。本应用支持完整接收 2048 字节填充，不静默修改用户配置。
 
 Hysteria2 / TUIC 支持 [QUIC 字段](https://sing-box.sagernet.org/configuration/shared/quic/)：`initial_packet_size`、`disable_path_mtu_discovery`、`idle_timeout`、`keep_alive_period`、`stream_receive_window`、`connection_receive_window`、`max_concurrent_streams`。时长精确到毫秒，零或空时长使用默认值；单流窗口为 16 KiB–64 MiB，连接窗口为 16 KiB–128 MiB，并计入连接内存预算。初始包为 1200–1452 字节，Salamander 上限扣除 8 字节混淆头；并发参数按 sing-quic 的语义控制对端发起的双向流，上限 1024。`server_ports` 接收单个范围字符串或数组，空数组继续使用 `server_port`。
 

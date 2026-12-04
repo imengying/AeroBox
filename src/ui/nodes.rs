@@ -1,6 +1,8 @@
 use super::*;
 use aerobox_for_linux::engine::SubscriptionNode;
-use std::collections::HashSet;
+use aerobox_for_linux::net::session::CancellationToken;
+use futures::{Stream, StreamExt};
+use std::collections::{HashMap, HashSet};
 
 pub(super) struct NodesPanel {
     subscription_id: String,
@@ -13,6 +15,10 @@ pub(super) struct NodesPanel {
     testing: Cell<bool>,
     pending: RefCell<HashSet<String>>,
     revision: Cell<u64>,
+    probes: RefCell<HashMap<u64, CancellationToken>>,
+    next_probe: Cell<u64>,
+    test_content: gtk::Widget,
+    test_spinner: RefCell<Option<gtk::Spinner>>,
 }
 
 struct NodeCard {
@@ -85,6 +91,10 @@ impl Ui {
             testing: Cell::new(false),
             pending: RefCell::new(HashSet::new()),
             revision: Cell::new(0),
+            probes: RefCell::new(HashMap::new()),
+            next_probe: Cell::new(0),
+            test_content: test.child().expect("node test button content"),
+            test_spinner: RefCell::new(None),
         });
         let weak = Rc::downgrade(self);
         let weak_panel = Rc::downgrade(&panel);
@@ -110,6 +120,7 @@ impl Ui {
 
 impl NodesPanel {
     pub(super) fn refresh(self: &Rc<Self>, ui: &Rc<Ui>) {
+        self.cancel_measurements();
         self.reload_local(ui);
         self.read_runtime(ui);
     }
@@ -130,6 +141,7 @@ impl NodesPanel {
             .map(|n| (&n.node_tag, &n.protocol))
             .ne(nodes.iter().map(|n| (&n.node_tag, &n.protocol)));
         if changed {
+            self.cancel_measurements();
             self.cards.borrow_mut().clear();
             while let Some(child) = self.grid.first_child() {
                 self.grid.remove(&child);
@@ -318,6 +330,7 @@ impl NodesPanel {
         if node.selected {
             return;
         }
+        self.cancel_measurements();
         self.selecting.set(true);
         self.revision.set(self.revision.get() + 1);
         self.controls();
@@ -364,27 +377,7 @@ impl NodesPanel {
         else {
             return;
         };
-        self.pending.borrow_mut().insert(tag.into());
-        self.revision.set(self.revision.get() + 1);
-        self.controls();
-        let generation = ui.service.status().generation;
-        let tag = tag.to_owned();
-        let weak = Rc::downgrade(self);
-        ui.task_result(
-            move |service| service.test_subscription_node(&node.subscription_id, &node.node_tag),
-            move |ui, result| {
-                let Some(panel) = weak.upgrade() else {
-                    return;
-                };
-                panel.pending.borrow_mut().remove(&tag);
-                panel.controls();
-                if ui.service.status().generation != generation {
-                    panel.reload_local(ui);
-                    return;
-                }
-                panel.show_delay(&tag, result);
-            },
-        );
+        self.measure_nodes(ui, vec![node], false);
     }
 
     fn show_delay(&self, tag: &str, result: Result<u64>) {
@@ -414,116 +407,126 @@ impl NodesPanel {
     }
 
     fn measure(self: &Rc<Self>, ui: &Rc<Ui>) {
-        self.measure_with(ui, Service::test_subscription_node);
-    }
-
-    fn measure_with(
-        self: &Rc<Self>,
-        ui: &Rc<Ui>,
-        probe: impl Fn(&Service, &str, &str) -> Result<u64> + Send + Sync + 'static,
-    ) {
         if self.testing.get() || self.selecting.get() || !self.pending.borrow().is_empty() {
             return;
         }
-        let nodes: Vec<_> = self
-            .data
-            .borrow()
-            .iter()
-            .map(|n| (n.subscription_id.clone(), n.node_tag.clone()))
-            .collect();
-        if nodes.is_empty() {
-            return;
+        let nodes = self.data.borrow().clone();
+        if !nodes.is_empty() {
+            self.measure_nodes(ui, nodes, true);
         }
-        self.testing.set(true);
-        self.revision.set(self.revision.get() + 1);
-        self.pending
-            .borrow_mut()
-            .extend(nodes.iter().map(|(_, tag)| tag.clone()));
-        self.controls();
-        let generation = ui.service.status().generation;
-        let (tx, rx) = mpsc::channel();
-        let rx = Rc::new(rx);
-        let updates = rx.clone();
-        let weak = Rc::downgrade(self);
-        let weak_ui = Rc::downgrade(ui);
-        glib::timeout_add_local(Duration::from_millis(40), move || {
-            let (Some(panel), Some(ui)) = (weak.upgrade(), weak_ui.upgrade()) else {
-                return glib::ControlFlow::Break;
-            };
-            panel.receive_delays(&ui, generation, &updates);
-            if panel.testing.get() {
-                glib::ControlFlow::Continue
-            } else {
-                glib::ControlFlow::Break
-            }
-        });
-        let weak = Rc::downgrade(self);
-        ui.button_task(
-            &self.test,
-            "测速中…",
-            move |service| {
-                let queue = std::sync::Mutex::new(nodes.into_iter());
-                std::thread::scope(|scope| {
-                    // Each free worker takes the next node. Slow nodes cannot
-                    // strand the rest of a fixed chunk behind them.
-                    let tasks: Vec<_> = (0..4)
-                        .map(|_| {
-                            scope.spawn(|| {
-                                loop {
-                                    let Some((id, tag)) = queue.lock().unwrap().next() else {
-                                        break;
-                                    };
-                                    let result = probe(service, &id, &tag);
-                                    if tx.send((tag, result)).is_err() {
-                                        break;
-                                    }
-                                }
-                            })
-                        })
-                        .collect();
-                    for task in tasks {
-                        task.join()
-                            .map_err(|_| anyhow::anyhow!("测速任务意外结束"))?;
-                    }
-                    Ok(())
+    }
+
+    fn measure_nodes(self: &Rc<Self>, ui: &Rc<Ui>, nodes: Vec<SubscriptionNode>, bulk: bool) {
+        let tags = nodes.iter().map(|node| node.node_tag.clone()).collect();
+        let batch = ui.service.test_subscription_nodes(
+            nodes
+                .into_iter()
+                .map(|node| model::NodeSelection {
+                    subscription_id: node.subscription_id,
+                    node_tag: node.node_tag,
                 })
-            },
-            move |ui, result| {
-                let Some(panel) = weak.upgrade() else {
-                    return;
-                };
-                // Completion can reach the main loop before the progress timer.
-                panel.receive_delays(ui, generation, &rx);
-                panel.testing.set(false);
-                panel.pending.borrow_mut().clear();
-                panel.controls();
-                if ui.service.status().generation != generation {
-                    panel.reload_local(ui);
-                    return;
+                .collect(),
+        );
+        let cancelled = batch.cancellation();
+        let results = futures::stream::unfold(batch, |mut batch| async {
+            batch
+                .next()
+                .await
+                .map(|result| ((result.node.node_tag, result.delay), batch))
+        });
+        self.receive_measurements(ui, tags, bulk, cancelled, results);
+    }
+
+    fn receive_measurements(
+        self: &Rc<Self>,
+        ui: &Rc<Ui>,
+        tags: Vec<String>,
+        bulk: bool,
+        cancelled: CancellationToken,
+        results: impl Stream<Item = (String, Result<u64>)> + 'static,
+    ) {
+        let id = self.next_probe.get();
+        self.next_probe.set(id.wrapping_add(1));
+        self.probes.borrow_mut().insert(id, cancelled.clone());
+        self.revision.set(self.revision.get().wrapping_add(1));
+        self.pending.borrow_mut().extend(tags.iter().cloned());
+        if bulk {
+            self.testing.set(true);
+            let (content, spinner) = busy_content(None);
+            self.test.set_child(Some(&content));
+            self.test_spinner.replace(Some(spinner));
+        }
+        self.controls();
+        let weak = Rc::downgrade(self);
+        let completed_panel = weak.clone();
+        let weak_ui = Rc::downgrade(ui);
+        let generation = ui.service.status().generation;
+        let revision = ui.service.subscription_revision();
+        ui.task_future(
+            async move {
+                futures::pin_mut!(results);
+                loop {
+                    let result = tokio::select! {
+                        biased;
+                        _ = cancelled.cancelled() => break,
+                        result = results.next() => result,
+                    };
+                    let Some((tag, delay)) = result else { break };
+                    let (Some(panel), Some(ui)) = (weak.upgrade(), weak_ui.upgrade()) else {
+                        cancelled.cancel();
+                        break;
+                    };
+                    if !panel.probes.borrow().contains_key(&id)
+                        || ui.service.status().generation != generation
+                        || ui.service.subscription_revision() != revision
+                    {
+                        cancelled.cancel();
+                        break;
+                    }
+                    panel.pending.borrow_mut().remove(&tag);
+                    panel.show_delay(&tag, delay);
+                    panel.controls();
                 }
-                if let Err(error) = result {
-                    ui.error("测速失败", error);
+                Ok(())
+            },
+            move |_, _| {
+                if let Some(panel) = completed_panel.upgrade()
+                    && panel.probes.borrow_mut().remove(&id).is_some()
+                {
+                    for tag in tags {
+                        panel.pending.borrow_mut().remove(&tag);
+                    }
+                    if bulk {
+                        panel.finish_batch_button();
+                    }
+                    panel.controls();
                 }
             },
         );
     }
 
-    fn receive_delays(
-        &self,
-        ui: &Ui,
-        generation: Option<u64>,
-        rx: &mpsc::Receiver<(String, Result<u64>)>,
-    ) {
-        let mut changed = false;
-        for (tag, result) in rx.try_iter() {
-            if ui.service.status().generation == generation {
-                self.pending.borrow_mut().remove(&tag);
-                self.show_delay(&tag, result);
-                changed = true;
-            }
+    fn finish_batch_button(&self) {
+        self.testing.set(false);
+        if let Some(spinner) = self.test_spinner.borrow_mut().take() {
+            spinner.stop();
+            self.test.set_child(Some(&self.test_content));
         }
-        if changed {
-            self.controls();
+    }
+
+    pub(super) fn cancel_measurements(&self) {
+        for (_, cancelled) in self.probes.borrow_mut().drain() {
+            cancelled.cancel();
+        }
+        self.pending.borrow_mut().clear();
+        self.finish_batch_button();
+        self.controls();
+    }
+}
+
+impl Drop for NodesPanel {
+    fn drop(&mut self) {
+        for cancelled in self.probes.get_mut().values() {
+            cancelled.cancel();
         }
     }
 }
@@ -997,18 +1000,27 @@ pub(super) async fn smoke_batch_progress(ui: &Rc<Ui>) -> Result<()> {
     anyhow::ensure!(tags.len() > 4, "逐项测速检查需要超过并发上限的节点");
     let slow = tags[0].clone();
     let failed = tags.last().unwrap().clone();
-    let (release, wait) = mpsc::channel();
-    let wait = std::sync::Mutex::new(wait);
-    panel.measure_with(ui, move |_, _, tag| {
-        if tag == slow {
-            wait.lock().unwrap().recv_timeout(Duration::from_secs(5))?;
-            Ok(37)
-        } else if tag == failed {
-            anyhow::bail!("测速失败测试")
-        } else {
-            Ok(42)
-        }
-    });
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = release.clone();
+    let results = futures::stream::iter(tags.clone())
+        .map(move |tag| {
+            let wait = wait.clone();
+            let slow = slow.clone();
+            let failed = failed.clone();
+            async move {
+                let delay = if tag == slow {
+                    wait.notified().await;
+                    Ok(37)
+                } else if tag == failed {
+                    Err(anyhow::anyhow!("测速失败测试"))
+                } else {
+                    Ok(42)
+                };
+                (tag, delay)
+            }
+        })
+        .buffer_unordered(4);
+    panel.receive_measurements(ui, tags.clone(), true, CancellationToken::new(), results);
     let started = std::time::Instant::now();
     while panel.pending.borrow().len() > 1 {
         anyhow::ensure!(
@@ -1028,7 +1040,7 @@ pub(super) async fn smoke_batch_progress(ui: &Rc<Ui>) -> Result<()> {
             "已完成节点仍在等待整批刷新"
         );
     }
-    release.send(())?;
+    release.notify_one();
     while ui.jobs.get() > 0 {
         anyhow::ensure!(
             started.elapsed() < Duration::from_secs(5),
@@ -1039,6 +1051,44 @@ pub(super) async fn smoke_batch_progress(ui: &Rc<Ui>) -> Result<()> {
     anyhow::ensure!(
         !panel.testing.get() && panel.test.is_sensitive() && panel.pending.borrow().is_empty(),
         "批量测速完成后操作未恢复"
+    );
+    let obsolete = CancellationToken::new();
+    panel.receive_measurements(
+        ui,
+        tags.clone(),
+        true,
+        obsolete.clone(),
+        futures::stream::pending(),
+    );
+    // Keep the old panel alive to prove navigation explicitly cancels its work,
+    // rather than depending on the last Rc happening to be released.
+    ui.navigate(Page::Logs);
+    anyhow::ensure!(obsolete.is_cancelled(), "切换页面后旧批次仍在测速");
+    ui.navigate(Page::Nodes);
+    let panel = ui.node_panel.borrow().clone().context("没有返回节点页")?;
+    panel.receive_measurements(
+        ui,
+        tags.clone(),
+        true,
+        CancellationToken::new(),
+        futures::stream::iter(tags.into_iter().map(|tag| (tag, Ok(19)))),
+    );
+    while ui.jobs.get() > 0 {
+        anyhow::ensure!(
+            started.elapsed() < Duration::from_secs(5),
+            "取消批次后任务未释放"
+        );
+        glib::timeout_future(Duration::from_millis(16)).await;
+    }
+    anyhow::ensure!(
+        panel
+            .cards
+            .borrow()
+            .iter()
+            .all(|card| card.delay.text() == "19 ms")
+            && panel.test.is_sensitive()
+            && panel.pending.borrow().is_empty(),
+        "旧批次完成回调污染了新面板的结果或按钮状态"
     );
     panel.reload_local(ui);
     Ok(())

@@ -42,9 +42,9 @@ jobs:
         run: |
           mkdir -p target/protocol-reference
           cd target/protocol-reference
-          curl --fail --location --retry 3 --output peer.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.6/sing-box-1.14.6-linux-amd64.tar.gz
-          echo '273e16c1c7881bee94d71e2e38f5bbb5e14971995fd8dd4e145394bf6d23311b  peer.tar.gz' | sha256sum --check --strict
-          tar -xzf peer.tar.gz --strip-components=1 sing-box-1.14.6-linux-amd64/sing-box
+          curl --fail --location --retry 3 --output peer.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.7/sing-box-1.14.7-linux-amd64.tar.gz
+          echo 'f75e976ec0159c7d4734708d66247303a3f5c923614aa37c5764bfd82e57b97a  peer.tar.gz' | sha256sum --check --strict
+          tar -xzf peer.tar.gz --strip-components=1 sing-box-1.14.7-linux-amd64/sing-box
           echo "AEROBOX_TEST_PEER=$PWD/sing-box" >> "$GITHUB_ENV"
       - name: Prepare pinned independent Xray server
         run: |

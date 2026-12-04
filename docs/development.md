@@ -21,10 +21,12 @@ cargo clean
 
 应用与 `src/net/` 共用根 Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承根目录 `[workspace.package]`，构建与测试共用根 `Cargo.lock`。`cargo xtask test` 和 GitHub Actions 执行工作区格式、Clippy 和全部默认测试；`cargo test --workspace --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
 
-`cargo xtask network` 检查网络任务的归属，并验证 Vision 分帧状态机和基准工具。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。`tools/xtask/fuzz` 保持 cargo-fuzz 所需的独立测试工作区和锁文件，引用根工作区的 xtask 状态机库；它不属于应用构建或发布产物。
+`cargo xtask network` 检查网络任务的归属和独立 fuzz 工作区的格式。开发工具的格式、Clippy、Vision 状态机及基准工具测试统一由工作区检查执行一次。CI 另行启用 `network-fixtures`，执行该 feature 下的进程重载、恢复及进程契约测试；默认工作区测试不会包含这些用例。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。`tools/xtask/fuzz` 保持 cargo-fuzz 所需的独立测试工作区和锁文件，引用根工作区的 xtask 状态机库；它不属于应用构建或发布产物。
+
+测试精简依据见 [2026-12-03 维护检查](maintenance-review-2026-12-03.md)；后续实现、TUN 基线入口和上游能力边界见 [2026-12-04 维护改进](maintenance-followup-2026-12-04.md)。
 
 
-`Protocol interoperability` 是独立工作流，在 main 推送、pull request、每周及手动触发时运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.6、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。标签发布执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的两条工作流。kTLS 和特权 TUN 环境测试仍单独运行。
+`Protocol interoperability` 是独立工作流，在 main 推送、pull request、每周及手动触发时运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.7、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。标签发布执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的两条工作流。kTLS 和特权 TUN 环境测试仍单独运行。
 
 额外测试按需显式运行，测试服务端不属于应用运行依赖：
 

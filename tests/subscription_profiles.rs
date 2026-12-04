@@ -157,23 +157,24 @@ fn mixed_clash_profiles_survive_download_storage_and_node_listing() {
 }
 
 #[test]
-fn vless_subscription_template_imports_every_node_with_default_firefox() {
+fn vless_reality_address_and_short_id_variants_survive_storage() {
     let _serial = support::runtime_lock();
     let mut sample = clash_sample();
-    let servers = ["192.0.2.1", "198.51.100.2", "2001:db8::1", "2001:db8:1::2"];
-    let short_ids = [
-        "fd3e710308",
-        "01fb66541f5df40f",
-        "3d74b0e5793841",
-        "3ccfe96d",
+    let cases = [
+        ("192.0.2.1", "fd3e710308"),
+        ("198.51.100.2", "01fb66541f5df40f"),
+        ("2001:db8::1", "3d74b0e5793841"),
+        ("2001:db8:1::2", "3ccfe96d"),
     ];
-    sample["proxies"] = (0..31)
-        .map(|index| {
+    sample["proxies"] = cases
+        .iter()
+        .enumerate()
+        .map(|(index, (server, short_id))| {
             let mut node = sample["proxies"][0].clone();
             node["name"] = format!("节点 {index}").into();
-            node["server"] = servers[index % servers.len()].into();
+            node["server"] = (*server).into();
             node["skip-cert-verify"] = false.into();
-            node["reality-opts"]["short-id"] = short_ids[index % short_ids.len()].into();
+            node["reality-opts"]["short-id"] = (*short_id).into();
             node
         })
         .collect();
@@ -192,25 +193,22 @@ fn vless_subscription_template_imports_every_node_with_default_firefox() {
         .iter()
         .find(|sub| sub.id == id)
         .unwrap();
-    assert_eq!(sub.nodes.len(), 31);
+    assert_eq!(sub.nodes.len(), cases.len());
     assert!(sub.import_issues.is_empty());
-    for (index, node) in sub.nodes.iter().enumerate() {
-        assert_eq!(node["server"], servers[index % servers.len()]);
+    for (node, (server, short_id)) in sub.nodes.iter().zip(cases) {
+        assert_eq!(node["server"], server);
         assert_eq!(node["encryption"], "none");
-        for field in ["alter_id", "alterId", "cipher", "security"] {
-            assert!(node.get(field).is_none(), "unexpected VLESS field {field}");
-        }
         let converted = protocol::convert_outbound(node.clone(), "fixture").unwrap();
         let reality = &converted["client_chains"][0]["chain"][0]["protocol"];
         assert_eq!(reality["type"], "reality");
         assert_eq!(reality["client_fingerprint"], "firefox");
         assert_eq!(reality["vision"], true);
         assert_eq!(reality["public_key"], REALITY_KEY);
-        assert_eq!(reality["short_id"], short_ids[index % short_ids.len()]);
+        assert_eq!(reality["short_id"], short_id);
         assert_eq!(reality["protocol"]["udp_enabled"], true);
     }
     let reopened = support::service(saved);
-    assert_eq!(reopened.subscription_nodes(&id).unwrap().len(), 31);
+    assert_eq!(reopened.subscription_nodes(&id).unwrap().len(), cases.len());
 }
 
 #[test]

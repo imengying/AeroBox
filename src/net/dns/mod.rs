@@ -20,6 +20,8 @@ pub mod fake_ip;
 mod guard;
 mod hickory_resolver;
 mod hosts;
+#[cfg(test)]
+mod keepalive_tests;
 pub(crate) mod message;
 mod network;
 mod parsed;

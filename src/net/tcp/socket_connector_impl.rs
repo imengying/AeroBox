@@ -223,7 +223,11 @@ fn wrap_quic_socket(
     crate::net::socket_util::set_udp_socket_buffers(socket2::SockRef::from(&socket), buffer_size);
     let socket = dial_options.wrap_quic_socket(socket)?;
     Ok(match obfs {
-        Some(obfs) => {
+        Some(obfs @ Obfuscation::Gecko { .. }) => {
+            let (min, max) = obfs.gecko_packet_sizes().unwrap();
+            crate::net::quic_client::gecko::Gecko::wrap(socket, obfs.password().clone(), min, max)?
+        }
+        Some(obfs @ Obfuscation::Salamander { .. }) => {
             crate::net::quic_client::salamander::Salamander::wrap(socket, obfs.password().clone())
         }
         None => socket,

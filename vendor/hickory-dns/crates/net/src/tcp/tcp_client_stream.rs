@@ -58,7 +58,9 @@ impl<S: DnsTcpStream> TcpClientStream<S> {
         let (future, sender) = Self::new(remote_addr, bind_addr, Some(timeout), provider);
 
         // TODO: need config for Signer...
-        let mut multiplexer = DnsMultiplexer::new(future.await?, sender).with_timeout(timeout);
+        let mut multiplexer = DnsMultiplexer::new(future.await?, sender)
+            .with_timeout(timeout)
+            .with_tcp_keepalive();
         if let Some(max) = max_active_requests {
             multiplexer = multiplexer.with_max_active_requests(max);
         }

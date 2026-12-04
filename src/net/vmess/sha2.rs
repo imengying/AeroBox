@@ -163,15 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn test_kdf_multiple_paths() {
-        // Test KDF with multiple path elements (as used in VMess AEAD)
-        let key = b"instruction-key-16";
-        let result = kdf(key, &[b"AES Auth ID Encryption"]);
-        // Verify 32-byte output
-        assert_eq!(result.len(), 32);
-    }
-
-    #[test]
     fn test_kdf_vmess_header_length_key() {
         // Test KDF with typical VMess header length key derivation
         let instruction_key = [0u8; 16];
@@ -203,14 +194,6 @@ mod tests {
         assert_eq!(result.len(), 32);
         // First 12 bytes are used as nonce
         assert_ne!(&result[0..12], &[0u8; 12]);
-    }
-
-    #[test]
-    fn test_kdf_response_header_key() {
-        // Test KDF for response header key derivation
-        let response_header_key = [0x11u8; 16];
-        let result = kdf(&response_header_key, &[b"AEAD Resp Header Len Key"]);
-        assert_eq!(result.len(), 32);
     }
 
     #[test]

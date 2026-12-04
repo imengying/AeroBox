@@ -189,11 +189,19 @@ impl LayoutState {
         );
         hello.renegotiation_info = Some(PayloadU8::new(vec![]));
         hello.sct_request = Some(());
-        if !hello
-            .application_settings
+        let offers_h2 = hello
+            .protocols
             .as_ref()
-            .is_some_and(|names| names.len() == 1 && names[0].as_ref() == b"h2")
-        {
+            .is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|name| name.as_ref() == b"h2")
+            });
+        let valid_settings = match &hello.application_settings {
+            Some(names) => offers_h2 && names.len() == 1 && names[0].as_ref() == b"h2",
+            None => !offers_h2,
+        };
+        if !valid_settings {
             return Err(invalid());
         }
         // Chrome requests TLS 1.2 tickets even without a client-side cache.

@@ -28,25 +28,12 @@ fn cargo(args: &[&str]) -> Result<()> {
 }
 
 fn network() -> Result<()> {
-    let manifest = "tools/xtask/Cargo.toml";
-    cargo(&["fmt", "--manifest-path", manifest, "--check"])?;
     cargo(&[
         "fmt",
         "--manifest-path",
         "tools/xtask/fuzz/Cargo.toml",
         "--check",
     ])?;
-    cargo(&[
-        "clippy",
-        "--manifest-path",
-        manifest,
-        "--locked",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ])?;
-    cargo(&["test", "--manifest-path", manifest, "--locked"])?;
     let files =
         task_owner::check_network(&root().join("src/net/mod.rs")).map_err(anyhow::Error::msg)?;
     println!("Task ownership: {files} production modules checked");
@@ -89,7 +76,7 @@ fn run() -> Result<()> {
     ensure!(args.is_empty(), "Unexpected arguments: {args:?}");
     match command.to_str() {
         Some("help" | "--help" | "-h") => println!(
-            "cargo xtask <command>\n\n  test                 Format, Clippy and application/component tests\n  network              Development tools and network task checks\n  wayland              Build and test the Wayland UI (AEROBOX_TEST_SCALE=1/1.25/2)\n  package              Build, package and verify the release\n  check-package FILE   Verify an existing release archive\n  bench [options]      Loopback performance comparison; --help for options\n  tls12-peer           Build the independent TLS renegotiation test peer"
+            "cargo xtask <command>\n\n  test                 Format, Clippy and application/component tests\n  network              Network task ownership and fuzz formatting\n  wayland              Build and test the Wayland UI (AEROBOX_TEST_SCALE=1/1.25/2)\n  package              Build, package and verify the release\n  check-package FILE   Verify an existing release archive\n  bench [options]      Loopback performance comparison; --help for options\n  tls12-peer           Build the independent TLS renegotiation test peer"
         ),
         Some("network") => network()?,
         Some("test") => {

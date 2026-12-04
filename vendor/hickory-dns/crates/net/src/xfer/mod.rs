@@ -45,11 +45,32 @@ pub use retry_dns_handle::RetryDnsHandle;
 pub struct DnsResponseStream {
     inner: DnsResponseStreamInner,
     done: bool,
+    on_drop: Option<std::sync::Arc<futures_util::task::AtomicWaker>>,
 }
 
 impl DnsResponseStream {
     fn new(inner: DnsResponseStreamInner) -> Self {
-        Self { inner, done: false }
+        Self {
+            inner,
+            done: false,
+            on_drop: None,
+        }
+    }
+
+    fn wake_on_drop(mut self, waker: std::sync::Arc<futures_util::task::AtomicWaker>) -> Self {
+        self.on_drop = Some(waker);
+        self
+    }
+}
+
+impl Drop for DnsResponseStream {
+    fn drop(&mut self) {
+        // Drop the receiver before waking its owner, so cancellation is visible
+        // even if that owner runs immediately on another executor thread.
+        self.inner = DnsResponseStreamInner::Error(None);
+        if let Some(waker) = &self.on_drop {
+            waker.wake();
+        }
     }
 }
 
@@ -65,7 +86,7 @@ impl Stream for DnsResponseStream {
         }
 
         // split mutable refs to Self
-        let Self { inner, done } = self.get_mut();
+        let Self { inner, done, .. } = self.get_mut();
 
         let result = match inner {
             Timeout(fut) => {

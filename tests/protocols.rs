@@ -12,14 +12,6 @@ use std::{
 };
 
 const UUID: &str = "00000000-0000-4000-8000-000000000001";
-fn tcp_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 #[test]
 fn android_protocols_carry_tcp_and_udp_payloads_and_release_listeners() {
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -50,7 +42,7 @@ fn android_protocols_carry_tcp_and_udp_payloads_and_release_listeners() {
         "tuic",
         "naive",
     ] {
-        let inbound = tcp_port();
+        let inbound = support::free_port();
         let quic = matches!(kind, "hysteria2" | "tuic");
         let peer = if quic {
             UdpSocket::bind("127.0.0.1:0")
@@ -59,7 +51,7 @@ fn android_protocols_carry_tcp_and_udp_payloads_and_release_listeners() {
                 .unwrap()
                 .port()
         } else {
-            tcp_port()
+            support::free_port()
         };
         let mut node =
             json!({"tag":"test-node","type":kind,"server":"127.0.0.1","server_port":peer});

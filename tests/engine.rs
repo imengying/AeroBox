@@ -452,13 +452,9 @@ fn failed_rule_commit_restores_the_previous_cached_file() {
     fs::create_dir_all(cache.parent().unwrap()).unwrap();
     fs::write(&cache, b"original cache").unwrap();
     let before = service.snapshot();
-    let state = service.dir().join("state.json");
-    let saved = service.dir().join("state.saved");
-    fs::rename(&state, &saved).unwrap();
-    fs::create_dir(&state).unwrap();
+    let blocked = BlockStateWrite::new(&service.dir());
     let result = service.update_ruleset(&id);
-    fs::remove_dir(&state).unwrap();
-    fs::rename(&saved, &state).unwrap();
+    drop(blocked);
     assert!(result.is_err());
     assert_eq!(fs::read(&cache).unwrap(), b"original cache");
     assert_eq!(
@@ -613,6 +609,7 @@ fn concurrent_manual_and_automatic_updates_do_not_override_an_edit() {
 
 #[test]
 fn isolated_autostart_form_failure_helper() {
+    use std::os::unix::fs::PermissionsExt;
     let Ok(directory) = std::env::var("AEROBOX_TEST_AUTOSTART_DIRECTORY") else {
         return;
     };
@@ -627,17 +624,62 @@ fn isolated_autostart_form_failure_helper() {
         std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("autostart"),
     )
     .unwrap();
-    let saved = service.dir().join("state.json");
-    let copy = service.dir().join("state.saved");
-    fs::rename(&saved, &copy).unwrap();
-    fs::create_dir(&saved).unwrap();
-    let result = service.save_form(previous.clone(), previous.clone(), true);
-    fs::remove_dir(&saved).unwrap();
-    fs::rename(&copy, &saved).unwrap();
-    assert!(result.is_err());
-    assert_eq!(service.snapshot().settings, previous);
+    let startup = model::config_home()
+        .unwrap()
+        .join("autostart")
+        .join(format!("{}.desktop", aerobox_for_linux::platform::APP_ID));
+    let backup = service.dir().join("rollback-backup.json");
+    service.export_backup(&backup).unwrap();
+    let saved_state = fs::read(service.dir().join("state.json")).unwrap();
+    for form in ["save", "reset", "restore"] {
+        for login in [false, true] {
+            // Enabling starts with no entry. Disabling must restore the exact
+            // existing launcher, rather than generating a replacement.
+            if login {
+                let _ = fs::remove_file(&startup);
+            } else {
+                fs::create_dir_all(startup.parent().unwrap()).unwrap();
+                fs::write(&startup, b"[Desktop Entry]\nName=custom launcher\n").unwrap();
+                fs::set_permissions(&startup, fs::Permissions::from_mode(0o640)).unwrap();
+            }
+            let original = fs::read(&startup).ok();
+            let blocked = BlockStateWrite::new(&service.dir());
+            let result = match form {
+                "save" => service.save_form(previous.clone(), previous.clone(), login),
+                "reset" => service.reset_form(previous.clone(), login),
+                "restore" => service.restore_backup_form(&backup, login).map(|_| ()),
+                _ => unreachable!(),
+            };
+            drop(blocked);
+            let message = format!("{:#}", result.unwrap_err());
+            assert!(
+                message.contains("登录启动项已恢复"),
+                "{form}/{login}: {message}"
+            );
+            assert_eq!(service.snapshot().settings, previous, "{form}/{login}");
+            assert_eq!(
+                fs::read(service.dir().join("state.json")).unwrap(),
+                saved_state
+            );
+            assert_eq!(fs::read(&startup).ok(), original, "{form}/{login}");
+            if !login {
+                assert_eq!(
+                    fs::metadata(&startup).unwrap().permissions().mode() & 0o777,
+                    0o640
+                );
+            }
+        }
+    }
+    let mut next = previous.clone();
+    next.font_size = 15;
+    service.save_form(previous, next.clone(), true).unwrap();
+    assert_eq!(service.snapshot().settings, next);
     assert!(aerobox_for_linux::platform::autostart_enabled());
-    println!("autostart failures preserve application state; partial startup changes are visible");
+    service.reset_form(next, false).unwrap();
+    assert!(!aerobox_for_linux::platform::autostart_enabled());
+    service.restore_backup_form(&backup, true).unwrap();
+    assert!(aerobox_for_linux::platform::autostart_enabled());
+    println!("all form transactions restore startup files and application state on failure");
 }
 
 #[test]
@@ -832,6 +874,213 @@ fn rule_versions_are_reclaimed_only_after_a_successful_transaction() {
     fs::remove_file(current).unwrap();
     app.service.select_subscription_node(&id, "B").unwrap();
     assert_eq!(request(&app.service, &url).unwrap(), "proxy");
+}
+
+#[test]
+fn batch_measurements_report_fast_nodes_before_slow_nodes_and_reject_old_batches() {
+    use aerobox_for_linux::model::NodeSelection;
+    let _serial = runtime_lock();
+    let app = App::new();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release = std::sync::Mutex::new(release_rx);
+    let requests = std::sync::atomic::AtomicUsize::new(0);
+    let slow = Server::spawn(move |mut stream| {
+        if support::socks_handshake(&mut stream).is_err() || support::headers(&mut stream).is_err()
+        {
+            return;
+        }
+        if requests.fetch_add(1, Ordering::Relaxed) == 0 {
+            let _ = entered_tx.send(());
+            if release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .is_err()
+            {
+                return;
+            }
+        }
+        let _ = support::respond(&mut stream, b"probe");
+    });
+    let (fast, _) = support::socks_http(b"probe".to_vec());
+    let id = app.import(
+        "batch",
+        vec![
+            socks_node("slow", slow.address),
+            socks_node("fast", fast.address),
+        ],
+    );
+    let mut settings = app.service.settings();
+    settings.test_url = "http://1.1.1.1:12345/probe".into();
+    settings.test_timeout = 8_000;
+    app.service.apply_settings(settings).unwrap();
+    let key = |tag: &str| NodeSelection {
+        subscription_id: id.clone(),
+        node_tag: tag.into(),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut previous = app
+        .service
+        .test_subscription_nodes(vec![key("slow"), key("fast")]);
+    entered_rx.recv_timeout(Duration::from_secs(4)).unwrap();
+    let fast_result = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), previous.next())
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(fast_result.node.node_tag, "fast");
+    fast_result.delay.unwrap();
+    assert!(
+        app.service
+            .subscription_nodes(&id)
+            .unwrap()
+            .iter()
+            .find(|node| node.node_tag == "slow")
+            .unwrap()
+            .delay_ms
+            .is_none()
+    );
+    let mut replacement = app.service.test_subscription_nodes(vec![key("slow")]);
+    let new_delay = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), replacement.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .delay
+            .unwrap()
+    });
+    release_tx.send(()).unwrap();
+    let stale = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), previous.next())
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(stale.node.node_tag, "slow");
+    assert!(stale.delay.is_err());
+    assert_eq!(
+        app.service
+            .subscription_nodes(&id)
+            .unwrap()
+            .iter()
+            .find(|node| node.node_tag == "slow")
+            .unwrap()
+            .delay_ms,
+        Some(new_delay)
+    );
+    assert!(
+        !app.service.status().running,
+        "a batch must not start the proxy listener"
+    );
+}
+
+#[test]
+fn cancelling_node_batches_closes_inflight_sockets_and_skips_queued_nodes() {
+    use aerobox_for_linux::model::NodeSelection;
+    let _serial = runtime_lock();
+    let app = App::new();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (closed_tx, closed_rx) = mpsc::channel();
+    let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let accepted = requests.clone();
+    let node = Server::spawn(move |mut stream| {
+        if support::socks_handshake(&mut stream).is_err() || support::headers(&mut stream).is_err()
+        {
+            return;
+        }
+        accepted.fetch_add(1, Ordering::Relaxed);
+        let _ = entered_tx.send(());
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let mut byte = [0];
+        let closed = match stream.read(&mut byte) {
+            Ok(0) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+            _ => false,
+        };
+        let _ = closed_tx.send(closed);
+    });
+    let id = app.import(
+        "cancel",
+        (0..7)
+            .map(|index| socks_node(&format!("node-{index}"), node.address))
+            .collect(),
+    );
+    let mut settings = app.service.settings();
+    settings.test_url = "http://1.1.1.1:12345/probe".into();
+    settings.test_timeout = 8_000;
+    app.service.apply_settings(settings).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for (cycle, action) in ["drop", "stop", "config", "active-drop"]
+        .into_iter()
+        .enumerate()
+    {
+        if action == "active-drop" {
+            app.service.start().unwrap();
+        }
+        let mut batch = app.service.test_subscription_nodes(
+            (0..7)
+                .map(|index| NodeSelection {
+                    subscription_id: id.clone(),
+                    node_tag: format!("node-{index}"),
+                })
+                .collect(),
+        );
+        for _ in 0..4 {
+            entered_rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        }
+        let cancelled = batch.cancellation();
+        match action {
+            "drop" | "active-drop" => drop(batch),
+            "stop" | "config" => {
+                if action == "stop" {
+                    app.service.stop().unwrap();
+                } else {
+                    let mut settings = app.service.settings();
+                    settings.test_url.push_str("?updated");
+                    app.service.apply_settings(settings).unwrap();
+                }
+                assert!(
+                    runtime
+                        .block_on(async {
+                            tokio::time::timeout(Duration::from_secs(1), batch.next())
+                                .await
+                                .unwrap()
+                        })
+                        .is_none()
+                );
+            }
+            _ => unreachable!(),
+        }
+        assert!(cancelled.is_cancelled(), "{action}");
+        for _ in 0..4 {
+            assert!(
+                closed_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                "{action}: probe socket retained"
+            );
+        }
+        assert_eq!(
+            requests.load(Ordering::Relaxed),
+            (cycle + 1) * 4,
+            "{action}: queued nodes started after cancellation"
+        );
+        assert!(
+            app.service
+                .subscription_nodes(&id)
+                .unwrap()
+                .iter()
+                .all(|node| node.delay_ms.is_none())
+        );
+    }
 }
 
 #[test]

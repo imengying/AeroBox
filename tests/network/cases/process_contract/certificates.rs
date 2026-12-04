@@ -54,7 +54,7 @@ async fn file_rotation_keeps_tcp_and_quic_tunnels_and_rejects_bad_reload() {
 }
 
 #[tokio::test]
-async fn legacy_file_references_rotate_without_triggering_config_reload() {
+async fn inline_file_references_rotate_without_triggering_config_reload() {
     rotation_roundtrip(false, false).await;
 }
 

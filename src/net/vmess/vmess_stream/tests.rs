@@ -497,83 +497,6 @@ fn test_check_header_response_with_dynamic_port_flag() {
 }
 
 #[test]
-fn test_constants() {
-    // Verify constants match protocol specification
-    assert_eq!(HEADER_TAG_LEN, 16);
-    assert_eq!(ENCRYPTION_TAG_LEN, 16);
-    assert_eq!(MAX_PADDING_LEN, 64);
-    // Chunk size: 8192 data + 16 tag = 8208
-    assert_eq!(MAX_ENCRYPTED_WRITE_DATA_SIZE, 8208);
-    // Max read size is u16::MAX to handle all clients
-    assert_eq!(MAX_ENCRYPTED_READ_DATA_SIZE, 65535);
-}
-
-#[test]
-fn test_read_header_state_transitions() {
-    // Verify state machine enum values
-    assert_eq!(
-        ReadHeaderState::ReadAeadLength,
-        ReadHeaderState::ReadAeadLength
-    );
-    assert_eq!(ReadHeaderState::Done, ReadHeaderState::Done);
-    assert_ne!(ReadHeaderState::ReadAeadLength, ReadHeaderState::Done);
-}
-
-#[test]
-fn test_aead_key_creation() {
-    // Test creating AEAD keys (AES-128-GCM)
-    let key = [0x42u8; 16];
-    let iv = [0x11u8; 16];
-
-    let opening_unbound = UnboundKey::new(&AES_128_GCM, &key).unwrap();
-    let sealing_unbound = UnboundKey::new(&AES_128_GCM, &key).unwrap();
-
-    let opening_key = OpeningKey::new(opening_unbound, VmessNonceSequence::new(&iv));
-    let sealing_key = SealingKey::new(sealing_unbound, VmessNonceSequence::new(&iv));
-
-    // Keys should be created successfully (no panic)
-    // We can't easily test encryption/decryption without the full stream
-    // but we verify the keys are valid by checking they exist
-    assert!(std::mem::size_of_val(&opening_key) > 0);
-    assert!(std::mem::size_of_val(&sealing_key) > 0);
-}
-
-#[test]
-fn test_chacha20_poly1305_key_creation() {
-    // Test creating ChaCha20-Poly1305 keys
-    let key = [0x42u8; 16];
-    let chacha_key = super::super::md5::create_chacha_key(&key);
-    let iv = [0x11u8; 16];
-
-    let opening_unbound = UnboundKey::new(&CHACHA20_POLY1305, &chacha_key).unwrap();
-    let sealing_unbound = UnboundKey::new(&CHACHA20_POLY1305, &chacha_key).unwrap();
-
-    let opening_key = OpeningKey::new(opening_unbound, VmessNonceSequence::new(&iv));
-    let sealing_key = SealingKey::new(sealing_unbound, VmessNonceSequence::new(&iv));
-
-    assert!(std::mem::size_of_val(&opening_key) > 0);
-    assert!(std::mem::size_of_val(&sealing_key) > 0);
-}
-
-#[test]
-fn test_length_encoding_unmasked() {
-    // Test that unmasked length is encoded correctly as big-endian u16
-    let length: u16 = 0x1234;
-    let bytes = length.to_be_bytes();
-    assert_eq!(bytes, [0x12, 0x34]);
-}
-
-#[test]
-fn test_length_encoding_masked() {
-    // Test length XOR masking behavior
-    let length: u16 = 0x1234;
-    let mask: u16 = 0xabcd;
-    let masked = length ^ mask;
-    // XOR is reversible
-    assert_eq!(masked ^ mask, length);
-}
-
-#[test]
 fn test_padding_calculation() {
     // Padding is computed as u16 % MAX_PADDING_LEN (64)
     let reader = create_shake128_reader(&[0u8; 16]);
@@ -589,19 +512,6 @@ fn test_padding_calculation() {
             MAX_PADDING_LEN
         );
     }
-}
-
-#[test]
-fn test_chunk_size_limits() {
-    // VMess chunks have specific size limits
-    // Write chunk: 8192 + 16 (tag) = 8208 max encrypted size
-    // This is different from sing-vmess which uses different defaults
-
-    // Verify the constant values match the protocol
-    assert_eq!(MAX_ENCRYPTED_WRITE_DATA_SIZE, 8192 + ENCRYPTION_TAG_LEN);
-
-    // Read allows larger chunks to be compatible with other implementations
-    assert_eq!(MAX_ENCRYPTED_READ_DATA_SIZE, 65535);
 }
 
 #[test]

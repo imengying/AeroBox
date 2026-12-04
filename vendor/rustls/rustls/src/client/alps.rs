@@ -74,11 +74,23 @@ impl ApplicationSettings {
         {
             return Err(Error::General("ALPS requires an ALPN offer".into()));
         }
-        let names = self
+        let names: Vec<_> = self
             .protocols
             .iter()
+            .filter(|(name, _)| {
+                extensions
+                    .protocols
+                    .as_ref()
+                    .is_some_and(|alpn| {
+                        alpn.iter()
+                            .any(|offered| offered.as_ref() == name)
+                    })
+            })
             .map(|(name, _)| ProtocolName::from(name.clone()))
             .collect();
+        if names.is_empty() {
+            return Ok(());
+        }
         match self.codepoint {
             ApplicationSettingsCodepoint::Legacy => {
                 extensions.application_settings_legacy = Some(names)

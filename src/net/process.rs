@@ -15,6 +15,8 @@ use crate::net::option_util::OneOrSome;
 use crate::net::resources;
 use crate::net::tcp::tcp_server::TcpListeners;
 
+mod requests;
+
 #[cfg(unix)]
 use crate::net::rule_updater::CacheLease;
 #[cfg(not(unix))]
@@ -1541,44 +1543,17 @@ impl NetworkProcess {
         #[cfg(unix)] cache: &crate::net::session::RuleCacheState,
     ) -> Option<crate::net::session::Command> {
         use crate::net::session::Command;
-        let flows = || {
-            control
-                .map(|control| &control.runtime.flows)
-                .ok_or_else(|| io::Error::other("session flow registry missing"))
-        };
+        let command = requests::query(command, control.map(|control| &control.runtime))?;
         match command {
             #[cfg(unix)]
             Command::RuleCacheState(reply) => {
                 let _ = reply.send(Ok(cache.clone()));
             }
-            Command::Stats(reply) => {
-                let _ = reply.send(flows().map(|flows| flows.stats()));
-            }
-            Command::Connections(reply) => {
-                let result = flows().map(|flows| {
-                    let mut snapshot = flows.snapshot(0);
-                    snapshot.connections.truncate(500);
-                    snapshot
-                });
-                let _ = reply.send(result);
-            }
-            Command::CloseAll(reply) => {
-                if let Some(control) = control {
-                    control.runtime.flows.cancel_all();
-                }
-                let _ = reply.send(Ok(()));
-            }
-            Command::Close(id, reply) => {
-                if let Some(control) = control {
-                    control.runtime.flows.cancel(&id);
-                }
-                let _ = reply.send(Ok(()));
-            }
             Command::UrlTest {
                 name,
                 url,
                 timeout_ms,
-                reply,
+                mut reply,
             } => {
                 let inputs = (|| {
                     let control =
@@ -1600,13 +1575,13 @@ impl NetworkProcess {
                         // stopping or changing that network cancels it and
                         // releases its reply without blocking this actor.
                         lifetime.spawn(async move {
-                            let result = crate::net::control::probes::probe(
-                                &runtime,
-                                &generation,
-                                &name,
-                                &query,
-                            )
-                            .await;
+                            let result = tokio::select! {
+                                biased;
+                                _ = reply.closed() => return,
+                                result = crate::net::control::probes::probe(
+                                    &runtime, &generation, &name, &query,
+                                ) => result,
+                            };
                             let _ = reply.send(result);
                         });
                     }
@@ -1635,6 +1610,7 @@ impl NetworkProcess {
         }
         let mut shutdown_reply = None;
         let mut terminal = None;
+        let mut deferred = requests::DeferredCommands::new(commands.max_capacity());
         let cancelled = self.cancelled.clone();
         let serving = Box::pin(async {
             // Stats/connection polling must not restart the recovery delay each
@@ -1652,11 +1628,19 @@ impl NetworkProcess {
                     loop {
                         let event = tokio::select! {
                             biased;
-                            _ = &mut refresh, if !self.reconnecting => Event::Rules,
-                            command = commands.recv() => Event::Command(command),
                             error = self.running.tun_failure(), if !self.reconnecting => Event::Failed(error),
                             _ = self.network.changed() => Event::Network,
                             _ = tokio::time::sleep_until(retry_at), if self.reconnecting && self.network.available() => Event::Retry,
+                            _ = &mut refresh, if !self.reconnecting => Event::Rules,
+                            // Check network work between queued transactions as well.
+                            // New mutations received during a slow transaction must
+                            // not keep an earlier physical network change waiting.
+                            command = async {
+                                match deferred.pop() {
+                                    Some(command) => Some(command),
+                                    None => commands.recv().await,
+                                }
+                            } => Event::Command(command),
                         };
                         match event {
                             Event::Command(Some(command)) => {
@@ -1689,37 +1673,66 @@ impl NetworkProcess {
                         terminal = Some(error);
                         break;
                     }
-                    Event::Network => {
-                        if let Err(error) = self.network_changed().await {
+                    Event::Network | Event::Retry => {
+                        let runtime = self.control.as_ref().map(|control| control.runtime.clone());
+                        let Some(result) = requests::drive(
+                            Box::pin(self.network_changed()),
+                            runtime,
+                            &mut commands,
+                            &mut deferred,
+                            &mut shutdown_reply,
+                        )
+                        .await
+                        else {
+                            break;
+                        };
+                        if let Err(error) = result {
                             log::warn!(target: "aerobox::network", "Network recovery deferred: {error}");
                         }
                         retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
                     }
                     Event::Rules => {
-                        let result = async {
+                        let runtime = self.control.as_ref().map(|control| control.runtime.clone());
+                        let operation = async {
                             let (configs, duplicate) = self.source.refreshed(&self.configs).await?;
                             self.reload(configs, duplicate).await
-                        }
-                        .await;
+                        };
+                        let Some(result) = requests::drive(
+                            Box::pin(operation),
+                            runtime,
+                            &mut commands,
+                            &mut deferred,
+                            &mut shutdown_reply,
+                        )
+                        .await
+                        else {
+                            break;
+                        };
                         if let Err(error) = result {
                             self.source.rejected(&error, "current servers retained");
                         }
                     }
-                    Event::Retry => {
-                        if let Err(error) = self.network_changed().await {
-                            log::warn!(target: "aerobox::network", "Network recovery deferred: {error}");
-                        }
-                        retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
-                    }
                     Event::Command(Some(Command::Reload(configs, reply))) => {
-                        let result = self.reload(configs, true).await;
+                        let runtime = self.control.as_ref().map(|control| control.runtime.clone());
+                        let Some(result) = requests::drive(
+                            Box::pin(self.reload(configs, true)),
+                            runtime,
+                            &mut commands,
+                            &mut deferred,
+                            &mut shutdown_reply,
+                        )
+                        .await
+                        else {
+                            break;
+                        };
                         if self.reconnecting && self.network.available() {
                             retry_at = tokio::time::Instant::now();
                         }
                         let _ = reply.send(result);
                     }
                     Event::Command(Some(Command::Select(group, member, reply))) => {
-                        let result = async {
+                        let runtime = self.control.as_ref().map(|control| control.runtime.clone());
+                        let operation = async {
                             let control = self
                                 .control
                                 .as_ref()
@@ -1744,8 +1757,18 @@ impl NetworkProcess {
                             } else {
                                 control.runtime.select(generation.id, group, member).await
                             }
-                        }
-                        .await;
+                        };
+                        let Some(result) = requests::drive(
+                            Box::pin(operation),
+                            runtime,
+                            &mut commands,
+                            &mut deferred,
+                            &mut shutdown_reply,
+                        )
+                        .await
+                        else {
+                            break;
+                        };
                         let _ = reply.send(result);
                     }
                     Event::Command(Some(_)) => unreachable!("query commands handled while polling"),

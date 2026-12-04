@@ -320,9 +320,49 @@ async fn hysteria2_sing_box_salamander() {
 
 #[tokio::test]
 async fn hysteria2_sing_box_hopping_with_salamander_keeps_existing_flows() {
+    exercise_obfuscated_hopping(json!({"type": "salamander", "password": "obfs-password"})).await;
+}
+
+#[tokio::test]
+async fn hysteria2_sing_box_gecko_tcp_udp_and_custom_padding() {
+    // sing-box 1.14.7's quic-go basicConn supplies a 1452-byte receive buffer
+    // directly to Gecko, truncating larger wire fragments before reassembly.
+    // Keep this peer inside its receive limit; the independent wire/GRO tests
+    // exercise the full 2048-byte padding range with a smaller Quinn buffer.
+    for sizes in [None, Some((1024, 1400))] {
+        let mut obfs = json!({"type": "gecko", "password": "obfs-password"});
+        if let Some((min, max)) = sizes {
+            obfs["min_packet_size"] = json!(min);
+            obfs["max_packet_size"] = json!(max);
+        }
+        exercise(json!({"type": "hysteria2", "password": "test-password", "obfs": obfs})).await;
+    }
+}
+
+#[tokio::test]
+async fn hysteria2_sing_box_gecko_hopping_keeps_existing_flows() {
+    exercise_obfuscated_hopping(json!({"type": "gecko", "password": "obfs-password"})).await;
+}
+
+#[tokio::test]
+async fn hysteria2_sing_box_gecko_recovers_from_fragment_loss_and_delay() {
+    exercise_with_options(
+        json!({"type": "hysteria2", "password": "test-password",
+            "obfs": {"type": "gecko", "password": "obfs-password"}}),
+        PeerOptions {
+            relay_ports: 1,
+            impaired: true,
+            tls: TlsPolicy::Pinned,
+            ..Default::default()
+        },
+    )
+    .await;
+}
+
+async fn exercise_obfuscated_hopping(obfs: serde_json::Value) {
     let peer = peer_with_options(
         json!({"type": "hysteria2", "password": "test-password",
-        "obfs": {"type": "salamander", "password": "obfs-password"},
+        "obfs": obfs,
         "hopping": {"ports": "peer", "interval_secs": 5}}),
         PeerOptions {
             // Random selection may repeat a port. Many live ports make a long

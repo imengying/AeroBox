@@ -222,6 +222,7 @@ impl RawDnsExchange {
         if let Some(edns) = &mut request.edns {
             edns.set_max_payload(edns.max_payload().min(super::message::UDP_PAYLOAD_LIMIT));
             edns.options_mut().remove(EdnsCode::Cookie);
+            edns.options_mut().remove(EdnsCode::Keepalive);
         }
         let timeout = self.request_timeout();
         let transport_deadline = tokio::time::Instant::now().checked_add(timeout);
@@ -280,6 +281,10 @@ impl RawDnsExchange {
             ));
         }
         let mut answer = result?;
+        if let Some(edns) = &mut answer.edns {
+            // Connection lifetime belongs to the upstream hop, never to our caller.
+            edns.options_mut().remove(EdnsCode::Keepalive);
+        }
         answer.metadata.id = id;
         answer.queries.clone_from(&request.queries);
         answer.to_vec().map_err(io::Error::other)

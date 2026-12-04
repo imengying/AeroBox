@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "aerobox-crypto"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "aerobox-for-linux"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "aerobox-crypto",
  "aerobox-test-support",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "aerobox-test-support"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "aerobox-crypto",
  "base64 0.23.1",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "aerobox-xtask"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "flate2",

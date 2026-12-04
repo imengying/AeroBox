@@ -14,6 +14,7 @@ use core::{
 };
 use std::collections::{HashMap, hash_map::Entry};
 use std::io;
+use std::sync::Arc;
 
 use futures_channel::mpsc;
 use futures_util::{
@@ -27,7 +28,11 @@ use tracing::debug;
 use super::{
     BufDnsStreamHandle, DnsClientStream, DnsRequestSender, DnsResponseStream, ignore_send,
 };
-use crate::proto::op::{DnsRequest, DnsResponse, SerialMessage};
+use crate::proto::op::{DnsRequest, DnsResponse, MessageType, OpCode, Query, SerialMessage};
+use crate::proto::rr::{
+    RecordType,
+    rdata::opt::{EdnsCode, EdnsOption},
+};
 #[cfg(feature = "__dnssec")]
 use crate::proto::rr::{TSigVerifier, TSigner};
 use crate::{DnsStreamHandle, error::NetError, runtime::Time};
@@ -37,6 +42,7 @@ struct ActiveRequest {
     completion: mpsc::Sender<Result<DnsResponse, NetError>>,
     request_id: u16,
     timeout: BoxFuture<'static, ()>,
+    keepalive_query: Option<Query>,
     #[cfg(feature = "__dnssec")]
     verifier: Option<TSigVerifier>,
 }
@@ -53,6 +59,7 @@ impl ActiveRequest {
             request_id,
             // request,
             timeout,
+            keepalive_query: None,
             #[cfg(feature = "__dnssec")]
             verifier,
         }
@@ -94,6 +101,12 @@ pub struct DnsMultiplexer<S> {
     #[cfg(feature = "__dnssec")]
     signer: Option<TSigner>,
     is_shutdown: bool,
+    tcp_keepalive: bool,
+    draining: bool,
+    idle: Option<BoxFuture<'static, ()>>,
+    idle_timeout: Option<Duration>,
+    idle_expired: bool,
+    cancelled: Arc<futures_util::task::AtomicWaker>,
 }
 
 impl<S: DnsClientStream> DnsMultiplexer<S> {
@@ -118,12 +131,24 @@ impl<S: DnsClientStream> DnsMultiplexer<S> {
             #[cfg(feature = "__dnssec")]
             signer: None,
             is_shutdown: false,
+            tcp_keepalive: false,
+            draining: false,
+            idle: None,
+            idle_timeout: None,
+            idle_expired: false,
+            cancelled: Arc::new(futures_util::task::AtomicWaker::new()),
         }
     }
 
     /// Change the default timeout of the DnsMultiplexer stream.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout_duration = timeout;
+        self
+    }
+
+    /// Negotiate RFC 7828 idle lifetimes. Enable only for TCP and DNS-over-TLS.
+    pub fn with_tcp_keepalive(mut self) -> Self {
+        self.tcp_keepalive = true;
         self
     }
 
@@ -197,12 +222,31 @@ impl<S: DnsClientStream> DnsMultiplexer<S> {
             active_request.complete_with_error(error.clone());
         }
     }
+
+    fn poll_idle(&mut self, cx: &mut Context<'_>) -> bool {
+        if self
+            .idle
+            .as_mut()
+            .is_some_and(|idle| idle.poll_unpin(cx).is_ready())
+        {
+            self.idle = None;
+            self.idle_expired = true;
+        }
+        self.idle_expired
+    }
 }
 
 impl<S: DnsClientStream> DnsRequestSender for DnsMultiplexer<S> {
     fn send_message(&mut self, request: DnsRequest) -> DnsResponseStream {
         if self.is_shutdown {
             panic!("can not send messages after stream is shutdown")
+        }
+        if self.draining {
+            return NetError::from(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "DNS server requested connection drainage",
+            ))
+            .into();
         }
 
         if self.active_requests.len() >= self.max_active_requests {
@@ -216,6 +260,27 @@ impl<S: DnsClientStream> DnsRequestSender for DnsMultiplexer<S> {
 
         let (mut request, _) = request.into_parts();
         request.metadata.id = query_id;
+        let keepalive_query = if self.tcp_keepalive
+            && request.signature.is_none()
+            && request.metadata.op_code == OpCode::Query
+            && request.queries.len() == 1
+            && !matches!(
+                request.queries[0].query_type,
+                RecordType::AXFR | RecordType::IXFR
+            ) {
+            let options = request
+                .edns
+                .get_or_insert_with(Default::default)
+                .options_mut();
+            options.remove(EdnsCode::Keepalive);
+            options.insert(EdnsOption::Unknown(11, Vec::new()));
+            Some(request.queries[0].clone())
+        } else {
+            None
+        };
+        // Canceling a request must not discard the negotiated connection lifetime.
+        self.idle = self.idle_timeout.map(S::Time::delay_for);
+        self.idle_expired = false;
 
         #[cfg(feature = "__dnssec")]
         let mut verifier = None;
@@ -238,13 +303,14 @@ impl<S: DnsClientStream> DnsRequestSender for DnsMultiplexer<S> {
         let (complete, receiver) = mpsc::channel(QUERY_RESPONSE_BUFFER_SIZE);
 
         // send the message
-        let active_request = ActiveRequest::new(
+        let mut active_request = ActiveRequest::new(
             complete,
             request.id,
             timeout,
             #[cfg(feature = "__dnssec")]
             verifier,
         );
+        active_request.keepalive_query = keepalive_query;
 
         match request.to_vec() {
             Ok(buffer) => {
@@ -278,7 +344,7 @@ impl<S: DnsClientStream> DnsRequestSender for DnsMultiplexer<S> {
             }
         }
 
-        receiver.into()
+        DnsResponseStream::from(receiver).wake_on_drop(self.cancelled.clone())
     }
 
     fn shutdown(&mut self) {
@@ -294,8 +360,14 @@ impl<S: DnsClientStream> Stream for DnsMultiplexer<S> {
     type Item = Result<(), NetError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.cancelled.register(cx.waker());
         // Always drop the cancelled queries first
         self.drop_cancelled(cx);
+
+        let idle_expired = self.poll_idle(cx);
+        if self.active_requests.is_empty() && (self.draining || idle_expired) {
+            self.is_shutdown = true;
+        }
 
         if self.is_shutdown && self.active_requests.is_empty() {
             debug!("stream is done: {}", self.stream.name_server_addr());
@@ -315,6 +387,29 @@ impl<S: DnsClientStream> Stream for DnsMultiplexer<S> {
                     match DnsResponse::from_buffer(buffer.into_parts().0) {
                         Ok(response) => match self.active_requests.entry(response.id) {
                             Entry::Occupied(mut request_entry) => {
+                                let keepalive = request_entry
+                                    .get()
+                                    .keepalive_query
+                                    .as_ref()
+                                    .filter(|query| {
+                                        response.metadata.message_type == MessageType::Response
+                                            && response.metadata.op_code == OpCode::Query
+                                            && response.queries.as_slice()
+                                                == std::slice::from_ref(*query)
+                                    })
+                                    .map(|_| {
+                                        let options = response.edns.as_ref().map(|edns| {
+                                            edns.options().get_all(EdnsCode::Keepalive)
+                                        });
+                                        match options.as_deref() {
+                                            Some([EdnsOption::Unknown(11, bytes)])
+                                                if bytes.len() == 2 =>
+                                            {
+                                                Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+                                            }
+                                            _ => None,
+                                        }
+                                    });
                                 // send the response, complete the request...
                                 let active_request = request_entry.get_mut();
                                 #[cfg(feature = "__dnssec")]
@@ -331,6 +426,21 @@ impl<S: DnsClientStream> Stream for DnsMultiplexer<S> {
                                 }
                                 #[cfg(not(feature = "__dnssec"))]
                                 ignore_send(active_request.completion.try_send(Ok(response)));
+                                if let Some(timeout) = keepalive {
+                                    // This is a single-query exchange, not a zone transfer.
+                                    // Deliver its queued response before retiring this sender.
+                                    request_entry.remove();
+                                    if timeout == Some(0) {
+                                        self.draining = true;
+                                    }
+                                    // A missing or malformed option withdraws the prior idle offer.
+                                    // Close slightly before the advertised 100 ms units expire.
+                                    self.idle_timeout = timeout
+                                        .filter(|value| *value != 0)
+                                        .map(|value| Duration::from_millis(u64::from(value) * 90));
+                                    self.idle = self.idle_timeout.map(S::Time::delay_for);
+                                    self.idle_expired = false;
+                                }
                             }
                             Entry::Vacant(..) => debug!("unexpected request_id: {}", response.id),
                         },
@@ -354,6 +464,12 @@ impl<S: DnsClientStream> Stream for DnsMultiplexer<S> {
                 }
                 Poll::Pending => break,
             }
+        }
+
+        let idle_expired = self.poll_idle(cx);
+        if self.active_requests.is_empty() && (self.draining || idle_expired) {
+            self.is_shutdown = true;
+            return Poll::Ready(None);
         }
 
         // If still active, then if the qos (for _ in 0..100 loop) limit

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -127,16 +128,33 @@ func capture(profile utls.ClientHelloID, tc captureCase) (r map[string]any) {
 	wire := new(captureConn)
 	conn := utls.UClient(wire, cfg, profile)
 	err := conn.BuildHandshakeState()
-	// Match sing-box's wrapper: keep its original requested ALPN before the
-	// profile's ApplyConfig can overwrite Config.NextProtos.
+	// Match sing-box v1.14.7: intersect ALPS with the requested ALPN before
+	// rebuilding the wire state. Keep the original ALPN before ApplyConfig.
 	if err == nil && len(requestedALPN) > 0 {
+		extensions := conn.Extensions[:0]
 		for _, ext := range conn.Extensions {
-			if alpn, ok := ext.(*utls.ALPNExtension); ok {
+			switch alpn := ext.(type) {
+			case *utls.ALPNExtension:
 				alpn.AlpnProtocols = requestedALPN
-				err = conn.BuildHandshakeState()
-				break
+			case *utls.ApplicationSettingsExtension:
+				alpn.SupportedProtocols = slices.DeleteFunc(alpn.SupportedProtocols, func(protocol string) bool {
+					return !slices.Contains(requestedALPN, protocol)
+				})
+				if len(alpn.SupportedProtocols) == 0 {
+					continue
+				}
+			case *utls.ApplicationSettingsExtensionNew:
+				alpn.SupportedProtocols = slices.DeleteFunc(alpn.SupportedProtocols, func(protocol string) bool {
+					return !slices.Contains(requestedALPN, protocol)
+				})
+				if len(alpn.SupportedProtocols) == 0 {
+					continue
+				}
 			}
+			extensions = append(extensions, ext)
 		}
+		conn.Extensions = extensions
+		err = conn.BuildHandshakeState()
 	}
 	r["build_error"] = errString(err)
 	r["min_after"] = cfg.MinVersion
@@ -167,6 +185,8 @@ func main() {
 		{"cipher_only_c02f", func(c *utls.Config) { c.CipherSuites = []uint16{utls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256} }},
 		{"group_only_p521", func(c *utls.Config) { c.CurvePreferences = []utls.CurveID{utls.CurveP521} }},
 		{"alpn_h2_h1", func(c *utls.Config) { c.NextProtos = []string{"h2", "http/1.1"} }},
+		{"alpn_h2", func(c *utls.Config) { c.NextProtos = []string{"h2"} }},
+		{"alpn_h1", func(c *utls.Config) { c.NextProtos = []string{"http/1.1"} }},
 		{"alpn_custom", func(c *utls.Config) { c.NextProtos = []string{"audit-custom"} }},
 		{"no_sni_verify_name", func(c *utls.Config) { c.ServerName = ""; c.InsecureServerNameToVerify = "android11.example" }},
 		{"ip_sni", func(c *utls.Config) { c.ServerName = "192.0.2.1" }},

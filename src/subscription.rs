@@ -704,7 +704,21 @@ pub fn uri(input: &str) -> Result<Value> {
                 format!("{user}:{pass}")
             });
             if !q("obfs").is_empty() {
-                node["obfs"] = json!({"type":q("obfs"),"password":q("obfs-password")})
+                node["obfs"] = json!({"type":q("obfs"),"password":q("obfs-password")});
+                if typ == "hysteria2" {
+                    // Current v2rayN/v2rayNG share-link extension names.
+                    for (key, field) in [
+                        ("minPacketSize", "min_packet_size"),
+                        ("maxPacketSize", "max_packet_size"),
+                    ] {
+                        if query_keys.contains(key) {
+                            node["obfs"][field] = q(key)
+                                .parse::<u16>()
+                                .with_context(|| format!("无效的 {key}"))?
+                                .into();
+                        }
+                    }
+                }
             }
             if typ == "hysteria2" && query_keys.contains("disable_loss_compensation") {
                 node["disable_loss_compensation"] =
@@ -960,6 +974,8 @@ fn clash(v: &Value) -> Result<Value> {
             "up",
             "down",
             "disable-loss-compensation",
+            "obfs-min-packet-size",
+            "obfs-max-packet-size",
         ]);
     }
     if typ == "tuic" {
@@ -1449,13 +1465,19 @@ fn clash(v: &Value) -> Result<Value> {
         "quic" => n["transport"] = json!({"type":"quic"}),
         other => bail!("不支持的 Clash 传输: {other}"),
     }
-    if let Some(obfs) = v.get("obfs") {
-        n["obfs"] = json!({"type":obfs,"password":v["obfs-password"]})
-    } else {
-        ensure!(
-            v.get("obfs-password").is_none(),
-            "obfs-password 缺少 obfs 类型"
-        );
+    let mut obfs = serde_json::Map::new();
+    for (key, field) in [
+        ("obfs", "type"),
+        ("obfs-password", "password"),
+        ("obfs-min-packet-size", "min_packet_size"),
+        ("obfs-max-packet-size", "max_packet_size"),
+    ] {
+        if let Some(value) = v.get(key) {
+            obfs.insert(field.into(), value.clone());
+        }
+    }
+    if !obfs.is_empty() {
+        n["obfs"] = obfs.into();
     }
     validate_server(&n)?;
     Ok(n)

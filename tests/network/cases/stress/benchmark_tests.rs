@@ -11,6 +11,7 @@ use common::test_fixture::{ProxyTestFixture, VmessCipher};
 
 /// 2GB streaming test for REALITY+VLESS (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vless_singbox_client_shoes_server_2gb()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -36,6 +37,7 @@ async fn test_reality_vless_singbox_client_shoes_server_2gb()
 
 /// 2GB streaming test for REALITY+VLESS with SHA256 verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vless_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -61,6 +63,7 @@ async fn test_reality_vless_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for REALITY Vision over HTTPS (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vision_https_singbox_client_shoes_server_2gb()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -86,6 +89,7 @@ async fn test_reality_vision_https_singbox_client_shoes_server_2gb()
 
 /// 2GB streaming test for REALITY Vision over HTTPS with SHA256 verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vision_https_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -113,6 +117,7 @@ async fn test_reality_vision_https_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for VMess ChaCha20-Poly1305 (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_chacha_singbox_client_shoes_server_2gb()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -139,6 +144,7 @@ async fn test_vmess_chacha_singbox_client_shoes_server_2gb()
 
 /// 2GB streaming test for VMess AES-128-GCM (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_aes_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = ProxyTestFixture::new()
@@ -165,6 +171,7 @@ async fn test_vmess_aes_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn 
 
 /// 2GB streaming test for VMess ChaCha20-Poly1305 with SHA256 verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_chacha_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -191,6 +198,7 @@ async fn test_vmess_chacha_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for VMess AES-128-GCM with SHA256 verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_aes_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -220,6 +228,7 @@ async fn test_vmess_aes_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for REALITY+VLESS (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vless_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = ProxyTestFixture::new()
@@ -244,6 +253,7 @@ async fn test_reality_vless_shoes_client_shoes_server_2gb() -> Result<(), Box<dy
 
 /// 2GB streaming test for REALITY+VLESS with verification (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vless_shoes_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -268,6 +278,7 @@ async fn test_reality_vless_shoes_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for REALITY Vision over HTTPS (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vision_https_shoes_client_shoes_server_2gb()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -292,6 +303,7 @@ async fn test_reality_vision_https_shoes_client_shoes_server_2gb()
 
 /// 2GB streaming test for REALITY Vision over HTTPS with verification (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_reality_vision_https_shoes_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -316,6 +328,7 @@ async fn test_reality_vision_https_shoes_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for VMess ChaCha20 (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_chacha_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = ProxyTestFixture::new()
@@ -340,6 +353,7 @@ async fn test_vmess_chacha_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn
 
 /// 2GB streaming test for VMess ChaCha20 with verification (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_chacha_shoes_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -364,6 +378,7 @@ async fn test_vmess_chacha_shoes_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for VMess AES-GCM (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_aes_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_shoes_vmess_client(VmessCipher::Aes128Gcm)
@@ -387,6 +402,7 @@ async fn test_vmess_aes_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn st
 
 /// 2GB streaming test for VMess AES-GCM with verification (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_vmess_aes_shoes_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -413,6 +429,7 @@ async fn test_vmess_aes_shoes_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for AnyTLS with verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -438,6 +455,7 @@ async fn test_anytls_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for AnyTLS over HTTPS (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_https_singbox_client_shoes_server_2gb()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -463,6 +481,7 @@ async fn test_anytls_https_singbox_client_shoes_server_2gb()
 
 /// 2GB streaming test for AnyTLS over HTTPS with verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_https_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -491,6 +510,7 @@ async fn test_anytls_https_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming: shoes AnyTLS client -> shoes AnyTLS server
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_shoes_anytls_client()
@@ -515,6 +535,7 @@ async fn test_anytls_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::
 
 /// 2GB streaming: shoes AnyTLS client -> sing-box AnyTLS server
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_shoes_client_singbox_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_shoes_anytls_client()
@@ -539,6 +560,7 @@ async fn test_anytls_shoes_client_singbox_server_2gb() -> Result<(), Box<dyn std
 
 /// 2GB streaming: sing-box AnyTLS client -> shoes AnyTLS server
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_singbox_anytls_client()
@@ -563,6 +585,7 @@ async fn test_anytls_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std
 
 /// 2GB streaming: sing-box AnyTLS client -> sing-box AnyTLS server
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_anytls_singbox_client_singbox_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_singbox_anytls_client()
@@ -589,6 +612,7 @@ async fn test_anytls_singbox_client_singbox_server_2gb() -> Result<(), Box<dyn s
 
 /// 2GB streaming test for NaiveProxy (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_naiveproxy_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_shoes_naiveproxy_client()
@@ -613,6 +637,7 @@ async fn test_naiveproxy_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn s
 
 /// 2GB streaming test for NaiveProxy with verification (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_naiveproxy_shoes_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -640,6 +665,7 @@ async fn test_naiveproxy_shoes_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for Hysteria2 (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_hysteria2_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = ProxyTestFixture::new()
@@ -665,6 +691,7 @@ async fn test_hysteria2_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn 
 
 /// 2GB streaming test for Hysteria2 with verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_hysteria2_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -692,6 +719,7 @@ async fn test_hysteria2_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for TUIC v5 (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_tuic_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_singbox_tuic_client()
@@ -716,6 +744,7 @@ async fn test_tuic_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std::
 
 /// 2GB streaming test for TUIC v5 with verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_tuic_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -758,6 +787,7 @@ async fn test_tuic_singbox_client_shoes_server_2gb_verified()
 /// This test streams 2GB through the TUN device and netstack TCP/IP stack.
 /// Uses sudo internally for TUN device creation.
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_tun_streaming_2gb() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_tun_entry()
@@ -783,6 +813,7 @@ async fn test_tun_streaming_2gb() -> Result<(), Box<dyn std::error::Error>> {
 /// Verifies data integrity by computing SHA256 digest on both server and client.
 /// Uses sudo internally for TUN device creation.
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_tun_streaming_2gb_verified() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
         .with_tun_entry()
@@ -811,6 +842,7 @@ async fn test_tun_streaming_2gb_verified() -> Result<(), Box<dyn std::error::Err
 
 /// 2GB streaming test for VLESS+h2mux (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_h2mux_vless_singbox_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = ProxyTestFixture::new()
@@ -836,6 +868,7 @@ async fn test_h2mux_vless_singbox_client_shoes_server_2gb() -> Result<(), Box<dy
 
 /// 2GB streaming test for VLESS+h2mux with verification (sing-box client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_h2mux_vless_singbox_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()
@@ -861,6 +894,7 @@ async fn test_h2mux_vless_singbox_client_shoes_server_2gb_verified()
 
 /// 2GB streaming test for VLESS+h2mux (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_h2mux_vless_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = ProxyTestFixture::new()
@@ -886,6 +920,7 @@ async fn test_h2mux_vless_shoes_client_shoes_server_2gb() -> Result<(), Box<dyn 
 
 /// 2GB streaming test for VLESS+h2mux with verification (shoes client -> shoes server)
 #[tokio::test]
+#[ignore = "2 GiB throughput benchmark; run explicitly with --ignored --nocapture"]
 async fn test_h2mux_vless_shoes_client_shoes_server_2gb_verified()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = ProxyTestFixture::new()

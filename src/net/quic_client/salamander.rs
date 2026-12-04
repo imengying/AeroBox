@@ -39,12 +39,21 @@ fn xor(data: &mut [u8], key: &[u8; 32]) {
     }
 }
 
-fn decode(password: &str, data: &mut [u8]) -> Option<usize> {
+pub(super) fn decode(password: &str, data: &mut [u8]) -> Option<usize> {
     let size = data.len().checked_sub(SALT_LEN).filter(|size| *size > 0)?;
     let key = key(password, &data[..SALT_LEN]);
     data.copy_within(SALT_LEN.., 0);
     xor(&mut data[..size], &key);
     Some(size)
+}
+
+pub(super) fn encode(password: &str, contents: &[u8]) -> Vec<u8> {
+    let mut data = vec![0; contents.len() + SALT_LEN];
+    rand::rng().fill_bytes(&mut data[..SALT_LEN]);
+    let key = key(password, &data[..SALT_LEN]);
+    data[SALT_LEN..].copy_from_slice(contents);
+    xor(&mut data[SALT_LEN..], &key);
+    data
 }
 
 // GRO may combine datagrams even when transmit segmentation is disabled.
@@ -114,11 +123,7 @@ impl AsyncUdpSocket for Salamander {
                 "Salamander transmit segmentation disabled",
             ));
         }
-        let mut data = vec![0; transmit.contents.len() + SALT_LEN];
-        rand::rng().fill_bytes(&mut data[..SALT_LEN]);
-        let key = key(&self.password.0, &data[..SALT_LEN]);
-        data[SALT_LEN..].copy_from_slice(transmit.contents);
-        xor(&mut data[SALT_LEN..], &key);
+        let data = encode(&self.password.0, transmit.contents);
         self.inner.try_send(&Transmit {
             contents: &data,
             segment_size: None,

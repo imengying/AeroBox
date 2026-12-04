@@ -450,13 +450,10 @@ fn restore_commit_failure_removes_new_rule_files_and_preserves_existing_files() 
     // Rule writes succeed, but the final atomic state replacement must fail.
     // Using a directory also works when the tests run with root privileges.
     let state_path = target.dir().join("state.json");
-    let saved_path = target.dir().join("state.saved");
     let saved_bytes = fs::read(&state_path).unwrap();
-    fs::rename(&state_path, &saved_path).unwrap();
-    fs::create_dir(&state_path).unwrap();
+    let blocked = support::BlockStateWrite::new(&target.dir());
     let result = target.restore_backup(&backup_path);
-    fs::remove_dir(&state_path).unwrap();
-    fs::rename(&saved_path, &state_path).unwrap();
+    drop(blocked);
 
     let error = result.unwrap_err();
     assert_eq!(

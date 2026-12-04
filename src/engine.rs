@@ -1,4 +1,5 @@
 mod desktop;
+mod probes;
 pub use crate::net::session::ConnectionSnapshot;
 use crate::{
     model::{self, NodeSelection, RuleSet, Settings, State, Store, atomic_write, now, pretty},
@@ -8,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 pub use desktop::{DashboardSample, HomeState, WindowGeometry};
+pub use probes::{NodeTestBatch, NodeTestResult};
 use reqwest::blocking::Client;
 use serde_json::Value;
 use std::{
@@ -66,6 +68,7 @@ pub struct Service {
     subscription_revision: AtomicU64,
     next_generation: AtomicU64,
     starting: Mutex<Option<crate::net::session::CancellationToken>>,
+    probes: Arc<Mutex<probes::ProbeRegistry>>,
 }
 #[derive(Default)]
 struct SubscriptionAttempt {
@@ -107,6 +110,7 @@ impl Service {
             subscription_revision: AtomicU64::new(0),
             next_generation: AtomicU64::new(1),
             starting: Mutex::new(None),
+            probes: Arc::new(Mutex::new(probes::ProbeRegistry::default())),
         })
     }
     pub fn local_proxy_port(&self) -> u16 {
@@ -124,6 +128,7 @@ impl Service {
     }
     pub fn update(&self, edit: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
         self.store.lock().unwrap().update(edit)?;
+        self.cancel_node_tests();
         self.changed();
         Ok(())
     }
@@ -208,6 +213,7 @@ impl Service {
         Ok(())
     }
     fn start_config_locked(&self, prepared: Prepared, proxy: bool) -> Result<()> {
+        self.cancel_node_tests();
         ensure!(
             self.desired_running.load(Ordering::SeqCst) && !self.closing.load(Ordering::SeqCst),
             "启动已取消"
@@ -287,6 +293,7 @@ impl Service {
     }
     pub fn stop(&self) -> Result<()> {
         self.desired_running.store(false, Ordering::SeqCst);
+        self.cancel_node_tests();
         if let Some(cancelled) = self.starting.lock().unwrap().as_ref() {
             cancelled.cancel();
         }
@@ -296,6 +303,7 @@ impl Service {
         Ok(())
     }
     fn stop_locked(&self) -> Result<()> {
+        self.cancel_node_tests();
         let restore = self.restore_proxy();
         let session = self.running.lock().unwrap().session.clone();
         let stopped = session.map_or(Ok(()), |session| {
@@ -487,70 +495,6 @@ impl Service {
         candidate.settings.active_subscription = id.into();
         self.commit_state(&before, candidate)
     }
-    pub fn test_subscription_node(&self, id: &str, tag: &str) -> Result<u64> {
-        let (state, generation, revision) = {
-            let _op = self.operation.lock().unwrap();
-            ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-            (
-                self.snapshot(),
-                self.status().generation,
-                self.subscription_revision(),
-            )
-        };
-        let key = NodeSelection {
-            subscription_id: id.into(),
-            node_tag: tag.into(),
-        };
-        let source = state
-            .subscriptions
-            .iter()
-            .find(|sub| sub.id == id)
-            .and_then(|sub| model::selectable_nodes(&sub.nodes).find(|node| node["tag"] == tag))
-            .context("节点不存在")?;
-        let active = {
-            let run = self.running.lock().unwrap();
-            run.session
-                .as_ref()
-                .filter(|session| session.is_running())
-                .and_then(|session| {
-                    run.prepared
-                        .as_ref()?
-                        .nodes
-                        .get(&key)
-                        .filter(|node| node.source == *source)
-                        .map(|node| (session.clone(), node.tag.clone()))
-                })
-        };
-        let delay = runtime::executor().block_on(async {
-            if let Some((session, name)) = active {
-                Ok::<_, anyhow::Error>(
-                    session
-                        .urltest(
-                            name,
-                            state.settings.test_url.clone(),
-                            u64::from(state.settings.test_timeout),
-                        )
-                        .await?,
-                )
-            } else {
-                let configs = runtime::prepare_probe(source, &state.settings)?;
-                Ok(crate::net::session::probe_outbound(
-                    configs,
-                    "probe-node",
-                    &state.settings.test_url,
-                    u64::from(state.settings.test_timeout),
-                )
-                .await?)
-            }
-        })? as u64;
-        let _op = self.operation.lock().unwrap();
-        ensure!(
-            self.status().generation == generation && self.subscription_revision() == revision,
-            "连接已变化，请重新测速"
-        );
-        self.running.lock().unwrap().delays.insert(key, delay);
-        Ok(delay)
-    }
     pub fn apply_settings(&self, settings: Settings) -> Result<()> {
         settings.validate()?;
         let _op = self.operation.lock().unwrap();
@@ -574,6 +518,14 @@ impl Service {
     pub fn restore_backup(&self, path: &Path) -> Result<(usize, usize)> {
         let (imported, files) = crate::backup::read(path)?;
         let _op = self.operation.lock().unwrap();
+        self.restore_backup_locked(imported, files)
+    }
+
+    fn restore_backup_locked(
+        &self,
+        imported: State,
+        files: HashMap<String, Vec<u8>>,
+    ) -> Result<(usize, usize)> {
         let before = self.snapshot();
         let (candidate, files) = crate::backup::merge(&before, imported, files)?;
         // Only new IDs are written during a merge; rollback can safely remove
@@ -616,8 +568,12 @@ impl Service {
     }
 
     pub fn apply_settings_form(&self, previous: Settings, settings: Settings) -> Result<()> {
-        settings.validate()?;
         let _op = self.operation.lock().unwrap();
+        self.apply_settings_form_locked(previous, settings)
+    }
+
+    fn apply_settings_form_locked(&self, previous: Settings, settings: Settings) -> Result<()> {
+        settings.validate()?;
         let before = self.snapshot();
         ensure!(
             before.settings == previous,
@@ -630,6 +586,10 @@ impl Service {
 
     pub fn reset_settings(&self, previous: Settings) -> Result<()> {
         let _op = self.operation.lock().unwrap();
+        self.reset_settings_locked(previous)
+    }
+
+    fn reset_settings_locked(&self, previous: Settings) -> Result<()> {
         let before = self.snapshot();
         ensure!(
             before.settings == previous,
@@ -651,23 +611,21 @@ impl Service {
     }
 
     pub fn save_form(&self, previous: Settings, settings: Settings, login: bool) -> Result<()> {
-        // Change the machine-local setting first. If it fails, neither the
-        // form baseline nor the portable application state has moved.
-        platform::set_autostart(login)?;
-        self.apply_settings_form(previous, settings)
-            .map_err(|error| error.context("设置未保存；登录启动状态可能已更改，请检查设置页"))
+        let _op = self.operation.lock().unwrap();
+        platform::with_autostart(login, || {
+            self.apply_settings_form_locked(previous, settings)
+        })
     }
 
     pub fn reset_form(&self, previous: Settings, login: bool) -> Result<()> {
-        platform::set_autostart(login)?;
-        self.reset_settings(previous)
-            .map_err(|error| error.context("未恢复默认设置；登录启动状态可能已更改，请检查设置页"))
+        let _op = self.operation.lock().unwrap();
+        platform::with_autostart(login, || self.reset_settings_locked(previous))
     }
 
     pub fn restore_backup_form(&self, path: &Path, login: bool) -> Result<(usize, usize)> {
-        platform::set_autostart(login)?;
-        self.restore_backup(path)
-            .map_err(|error| error.context("备份未恢复；登录启动状态可能已更改，请检查设置页"))
+        let (imported, files) = crate::backup::read(path)?;
+        let _op = self.operation.lock().unwrap();
+        platform::with_autostart(login, || self.restore_backup_locked(imported, files))
     }
 
     pub fn network_info_updates(
@@ -1580,6 +1538,7 @@ impl Service {
 }
 impl Drop for Service {
     fn drop(&mut self) {
+        self.probes.lock().unwrap().cancel();
         if let Some(session) = self.running.get_mut().unwrap().session.take() {
             let _ = runtime::executor().block_on(session.shutdown());
         }

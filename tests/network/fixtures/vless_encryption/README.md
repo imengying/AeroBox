@@ -115,7 +115,9 @@ seconds, and checks both read and write DIRECT transitions in the Shoes logs.
 Both Shoes binaries must be debug builds; release builds omit the DIRECT logs.
 Set `AEROBOX_BASELINE_BINARY` to a debug binary built from
 `001495285ac16e2121a539682d1a1f6a7c07c5ed` and run that named test with `--ignored`.
-The pinned-peer CI job builds that baseline and runs the comparison explicitly.
+This historical comparison is an optional local tool. The current CI workflow
+does not build the baseline or run this test; its results must not be counted as
+current CI coverage.
 
 Run the self-contained pressure test with
 `cargo test --features stress-tests --test network_stress vless_encryption -- --nocapture`.

@@ -8,10 +8,17 @@ use async_trait::async_trait;
 
 #[tokio::test]
 async fn dns_spawn_preserves_background_probe_context() {
+    let resolver = Arc::new(NativeResolver::new());
+    let provider = ProxyRuntimeProvider::with_bootstrap(
+        Arc::new(build_direct_chain_group(resolver.clone())),
+        resolver,
+        TEST_CONNECT_TIMEOUT,
+    );
     for background in [false, true] {
         let (send, receive) = tokio::sync::oneshot::channel();
+        let mut handle = provider.create_handle();
         let spawn = async move {
-            TokioSpawnHandle::default().spawn_bg(async move {
+            handle.spawn_bg(async move {
                 send.send(crate::net::control::url_test::is_background())
                     .unwrap();
             });
@@ -248,24 +255,6 @@ async fn test_connect_tcp_with_direct_chain_connects_to_target() {
             .await
             .is_ok()
     );
-}
-
-#[test]
-fn test_create_handle() {
-    let resolver = Arc::new(NativeResolver::new());
-    let chain_group = Arc::new(build_direct_chain_group(resolver.clone()));
-    let provider =
-        ProxyRuntimeProvider::with_bootstrap(chain_group, resolver, TEST_CONNECT_TIMEOUT);
-    let _handle = provider.create_handle();
-}
-
-#[test]
-fn test_quic_binder_available() {
-    let resolver = Arc::new(NativeResolver::new());
-    let chain_group = Arc::new(build_direct_chain_group(resolver.clone()));
-    let provider =
-        ProxyRuntimeProvider::with_bootstrap(chain_group, resolver, TEST_CONNECT_TIMEOUT);
-    assert!(provider.quic_binder().is_some());
 }
 
 fn run_quic_test_in_child(name: &str) -> bool {

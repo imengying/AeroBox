@@ -13,11 +13,12 @@ python3 normalize.py captures.json > normalized-captures.json
 CGO_ENABLED=0 GOMAXPROCS=2 go run -mod=readonly . negotiate > negotiation.json
 ```
 
-`captures.json` contains 14 configuration cases for each of Android 11 OkHttp
+`captures.json` contains 16 configuration cases for each of Android 11 OkHttp
 and Chrome 155. The fake socket captures the actual first record written by
 uTLS and then returns EOF: **this proves wire construction, not a successful
-server handshake**. The small ALPN wrapper reproduces sing-box v1.14.4's rule
-of replacing an existing extension without adding a missing one. The tool is
+server handshake**. The small ALPN wrapper reproduces sing-box v1.14.7's rule
+of replacing an existing ALPN extension and filtering ALPS to that offer,
+including removal when no protocol overlaps. The tool is
 otherwise directly using the pinned uTLS library, not importing all sing-box.
 
 `normalized-captures.json` removes random session IDs, client randoms, key share
@@ -38,4 +39,4 @@ No deployed credentials or signing keys are needed.
 
 The ECH capture cases use a fixed test-only X25519 key to encode an ECHConfigList. Android 11 remains historical comparison data only; it does not enable that profile or TLS 1.0/1.1 in AeroBoxForLinux.
 
-Provenance: regenerated on 2026-12-01 from the pinned published module. Chrome155 includes signature GREASE, ML-DSA signature schemes and the trust_anchors extension. The Rust layout is compared against this capture with random fields normalized. Three real ML-DSA certificate chains and CertificateVerify handshakes are separately tested against Go in the TLS profile peer. Capture data alone does not prove negotiation support.
+Provenance: wire captures regenerated on 2026-12-03 from the pinned published module with the [sing-box ALPN/ALPS fix](https://github.com/SagerNet/sing-box/commit/ac752224f6cadb4c5bf363ea20e279e8931d2c19). Chrome155 includes signature GREASE, ML-DSA signature schemes and the trust_anchors extension. The Rust layout is compared against this capture with random fields normalized. Three real ML-DSA certificate chains and CertificateVerify handshakes are separately tested against Go in the TLS profile peer. Capture data alone does not prove negotiation support.

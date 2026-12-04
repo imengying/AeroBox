@@ -34,10 +34,14 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --bin AeroBox --features ui-smoke --locked -- -D warnings
-      - name: Check task ownership and protocol state machines
+      - name: Check network task ownership and fuzz formatting
         run: cargo xtask network
       - name: Test
         run: cargo test --workspace --locked -- --test-threads=1
+      - name: Test process recovery and reload contracts
+        run: |
+          cargo test --features network-fixtures --lib --locked net::process::tests:: -- --test-threads=1
+          cargo test --features network-fixtures --test network_process_contract --locked -- --test-threads=1
       - name: Test network privileges and scoped DNS in private namespaces
         run: |
           # Ubuntu's runner AppArmor setting otherwise prevents unshare from
@@ -100,15 +104,15 @@ jobs:
 
             连接、分流、DNS 和 TUN 直接集成在应用中，无需下载或指定外部内核。
 
-            - 网络实现移入 src/net，与界面使用同一个 Cargo 包；共享密码库、测试与开发工具统一工作区、版本和构建锁文件。
-            - 修复全局模式下“绕过局域网”失效的问题，TUN 和本机代理入口均遵循该开关。
-            - 更新 Chrome155 TLS 指纹，支持 ML-DSA-44/65/87 证书验证；补齐 REALITY 认证版本与已泄露证书公钥拒绝名单。
-            - XHTTP 新增会话与序号的 Header、Cookie、Query 放置方式及自定义上行方法；Hysteria2 新增 Reno 和关闭 Brutal 丢包补偿选项；AnyTLS 支持禁用连接复用。
-            - 删除 VMess 旧认证、非零 alter-ID 和 CFB 实现，仅保留 AEAD。
-            - 订阅指纹统一转换为当前 Chrome / Firefox：指定 chrome 使用 Chrome，其余名称使用 Firefox。
-            - 修复出口 IP 重新检测或仅返回 IPv4 时的卡片高度变化，完善 Wayland 界面与资源释放检查。
+            - 批量测速共用一次状态快照，完成即显示；切页、停止及配置变化会取消剩余探测，旧结果不会覆盖新批次。
+            - 慢重载与网络恢复期间继续响应统计、连接关闭及退出请求；设置保存失败时恢复登录启动项。
+            - 修复 Chrome ALPN/ALPS 不一致导致 HTTP/1.1 握手失败；订阅指纹继续统一转换为当前 Chrome / Firefox。
+            - DNS TCP/DoT 按服务端声明管理连接空闲寿命，支持并发查询排空及取消后的连接回收。
+            - Hysteria2 新增 Gecko 混淆，支持分片、填充、端口跳跃和当前 JSON / Clash / 分享链接参数。
+            - 完善 GNOME/Wayland 权限、带作用域 IPv6 DNS 和网络恢复；不增加旧版本迁移或兼容接口。
+            - 清理冗余测试，大流量基准改为显式运行；新增隔离 TUN 性能测量，独立参考服务端更新至 sing-box 1.14.7。
 
-            协议能力边界与验证结果见 [协议检查记录](https://github.com/imengying/AeroBoxForLinux/blob/${{ github.ref_name }}/docs/protocol-review-2026-12-01.md)。
+            sing-box 1.14.7 的 Gecko 入站存在大填充包截断限制，连接该版本时建议使用默认填充范围。能力边界与验证结果见 [维护改进记录](https://github.com/imengying/AeroBoxForLinux/blob/${{ github.ref_name }}/docs/maintenance-followup-2026-12-04.md)。
 
             Arch Linux 运行依赖：`sudo pacman -S --needed gtk4 libadwaita gtksourceview5 librsvg`
             安装包适用于 Intel / AMD 的 x86_64 电脑。下载并解压 tar.gz 后运行 `./install.sh`。
