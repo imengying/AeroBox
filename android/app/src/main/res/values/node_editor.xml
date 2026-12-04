@@ -95,15 +95,15 @@
     <string name="node_edit_invalid_alter_id">Alter ID must be between 0 and 65535.</string>
     <string name="node_edit_invalid_anytls_duration">Use 6 to 4294967295 whole seconds with ms, s, m or h units. No fractions or mixed units.</string>
     <string name="node_edit_invalid_heartbeat">Use a whole-second duration from 1s to 30s.</string>
-    <string name="node_edit_invalid_hop_interval">Use a whole-second duration of at least 5s.</string>
-    <string name="node_edit_invalid_obfs_password">Salamander requires a password of at least 4 UTF-8 bytes.</string>
+    <string name="node_edit_invalid_hop_interval">Use 0 for the 30s default, or a whole-second interval of at least 5s.</string>
+    <string name="node_edit_invalid_obfs_password">Salamander and Gecko require a password of at least 4 UTF-8 bytes.</string>
     <string name="node_edit_invalid_mux_connections">Use at most 64 connections; empty or 0 uses the default.</string>
     <string name="node_edit_invalid_mux_streams">Use at most 128 streams; empty or 0 means unlimited.</string>
     <string name="node_edit_invalid_public_key_pin">Use Base64-encoded 32-byte SPKI SHA-256 hashes, separated by commas or newlines.</string>
     <string name="node_edit_invalid_certificate_pin">Use 64 hexadecimal digits per SHA-256 hash; colons are optional. Separate hashes with commas or newlines.</string>
     <string name="node_edit_invalid_network_types">Use wifi, cellular, ethernet or other, separated by commas.</string>
     <string name="node_edit_quic_requires_tls">QUIC transport requires TLS.</string>
-    <string name="node_edit_vision_transport_conflict">Vision requires TLS or REALITY without an extra transport.</string>
+    <string name="node_edit_vision_transport_conflict">Vision cannot use multiplexing. Without VLESS encryption, it also requires TLS or REALITY and no extra transport.</string>
     <string name="node_edit_vision_packet_encoding">Vision requires the default packet encoding or xudp.</string>
     <string name="node_edit_quic_tls_conflict">This setting requires stream TLS and cannot be used with QUIC.</string>
     <string name="node_edit_reality_tls_conflict">Clear this ordinary TLS setting when using REALITY.</string>
@@ -119,4 +119,36 @@
     <string name="node_edit_tls_kernel_tx">Kernel TLS transmit</string>
     <string name="node_edit_tls_kernel_rx">Kernel TLS receive</string>
     <string name="node_edit_unsupported_tls_option">Clear this TLS setting; the selected protocol does not support it.</string>
+    <string name="node_edit_grpc_permit_without_stream">Send gRPC keepalive without active streams</string>
+    <string name="node_edit_brutal_bandwidth_required">TCP Brutal requires upload and download rates greater than 0 Mbps.</string>
+    <string name="node_edit_brutal_debug">TCP Brutal debug (unsupported)</string>
+    <string name="diag_unsupported_node_option">Node option %1$s is not supported on Android.</string>
+    <string name="diag_invalid_node_number">Node option %1$s must be a whole number in the supported range.</string>
+    <string name="node_edit_anytls_client_metadata">Client metadata</string>
+    <string name="node_edit_anytls_disable_reuse">Disable session reuse</string>
+    <string name="node_edit_http_version">HTTP proxy version</string>
+    <string name="node_edit_http_disable_fallback">Disable HTTP/1.1 fallback</string>
+    <string name="node_edit_http_idle_timeout">HTTP/2 read idle timeout</string>
+    <string name="node_edit_http_ping_timeout">HTTP/2 PING response timeout</string>
+    <string name="node_edit_tls_handshake_timeout">TLS handshake timeout</string>
+    <string name="node_edit_tls_certificate_chain_sha256">Certificate chain SHA-256 (Base64)</string>
+    <string name="node_edit_invalid_anytls_metadata">Use one line of at most 65479 UTF-8 bytes.</string>
+    <string name="node_edit_invalid_duration">Use a non-negative duration such as 250ms or 1.5s, within 9223372036854775807 nanoseconds.</string>
+    <string name="node_edit_invalid_chain_pin">Enter Base64-encoded 32-byte SHA-256 hashes of certificate DER, separated by commas or newlines.</string>
+    <string name="node_edit_http2_header_conflict">HTTP/2 CONNECT cannot use a custom path or Host header.</string>
+    <string name="node_edit_http2_timeout_required">A nonzero idle or PING timeout requires HTTP/2. Select HTTP/2, or clear the timeout.</string>
+    <string name="diag_invalid_node_option">Node option %1$s has an invalid type or conflicting aliases.</string>
+    <string name="node_edit_hop_interval_max">Maximum port hopping interval</string>
+    <string name="node_edit_disable_loss_compensation">Disable Brutal loss compensation</string>
+    <string name="node_edit_invalid_tls_timeout">Use whole milliseconds from 0 to 4294967295ms, such as 250ms or 1.5s. Zero uses the 15s default.</string>
+    <string name="node_edit_invalid_hop_interval_max">Use whole seconds. A nonzero maximum must be at least the interval (30s by default).</string>
+    <string name="node_edit_hopping_requires_ports">Set hopping ports before using a nonzero interval.</string>
+    <string name="node_edit_vless_encryption">VLESS encryption</string>
+    <string name="node_edit_obfs_min_packet_size">Gecko minimum padding size (0 = 512)</string>
+    <string name="node_edit_obfs_max_packet_size">Gecko maximum padding size (0 = 1200)</string>
+    <string name="node_edit_invalid_obfs_packet_size">Use a whole number from 0 to 2048. Zero selects the default padding size.</string>
+    <string name="node_edit_invalid_obfs_packet_range">After applying defaults, the maximum padding size must be at least the minimum.</string>
+    <string name="node_edit_gecko_required">Packet padding sizes require Gecko obfuscation. Clear these fields for other modes.</string>
+    <string name="node_edit_invalid_vless_encryption">Use none, or a VLESS encryption string with its mode, 0rtt or 1rtt, optional padding and Base64url public keys.</string>
+    <string name="node_edit_kernel_tls_conflict">Kernel TLS requires ordinary TLS over a direct TCP connection, without REALITY, QUIC, TLS fragmentation or unencrypted Vision.</string>
 </resources>

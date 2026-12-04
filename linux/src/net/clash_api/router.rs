@@ -202,7 +202,7 @@ async fn route(
         (&Method::GET, []) => super::json(StatusCode::OK, &json!({"hello":"aerobox"})),
         (&Method::GET, ["version"]) => super::json(
             StatusCode::OK,
-            &json!({"version":concat!("AeroBox ",env!("CARGO_PKG_VERSION")),"meta":false}),
+            &json!({"version":concat!("AeroBox ",env!("AEROBOX_VERSION")),"meta":false}),
         ),
         (&Method::GET, ["configs"]) => super::json(
             StatusCode::OK,

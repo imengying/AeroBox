@@ -6,7 +6,10 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /** The caller serializes writes and flushes any buffered wrapper before returning. */
-internal fun File.writeAtomically(write: (FileOutputStream) -> Unit) {
+internal fun File.writeAtomically(
+    validate: (File) -> Unit = {},
+    write: (FileOutputStream) -> Unit
+) {
     val directory = requireNotNull(parentFile)
     check(directory.isDirectory || directory.mkdirs()) { "Cannot create storage directory" }
     val temporary = File(directory, "$name.tmp")
@@ -15,6 +18,7 @@ internal fun File.writeAtomically(write: (FileOutputStream) -> Unit) {
             write(stream)
             stream.fd.sync()
         }
+        validate(temporary)
         Files.move(temporary.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     } finally {
         temporary.delete()

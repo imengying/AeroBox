@@ -1,12 +1,16 @@
 package com.aerobox.data.repository
 
 import com.aerobox.data.model.ProxyNode
+import com.aerobox.data.model.VpnPhase
 import com.aerobox.data.model.VpnState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class RuntimeSettingsResult(
     val applied: Boolean,
@@ -17,7 +21,7 @@ data class RuntimeSettingsResult(
 /** Owns the save/reload/compensate transaction shared by all settings entry points. */
 class RuntimeSettingsCoordinator(
     private val mutex: Mutex,
-    private val state: () -> VpnState,
+    private val state: StateFlow<VpnState>,
     private val stopRevision: () -> Long,
     private val reload: suspend (ProxyNode, Long) -> VpnConnectionResult,
     private val reportRestoreFailure: (VpnConnectionResult) -> Unit
@@ -28,10 +32,22 @@ class RuntimeSettingsCoordinator(
         transform: suspend (T) -> T
     ): RuntimeSettingsResult = mutex.withLock {
         val revision = stopRevision()
-        val activeNode = state().takeIf { it.isConnected }?.currentNode
         val previous = readCurrent()
         val updated = transform(previous)
         if (previous == updated) return@withLock RuntimeSettingsResult(applied = true)
+
+        // A pending start already owns a configuration snapshot. Wait for its
+        // result before saving and reloading, otherwise the UI can show settings
+        // that the newly connected core never received.
+        val ready = withTimeoutOrNull(30_000L) {
+            state.first { it.phase != VpnPhase.STARTING }
+        } ?: return@withLock RuntimeSettingsResult(
+            applied = false,
+            failure = VpnConnectionResult.Failure(
+                IllegalStateException("Timed out waiting for VPN startup before applying settings")
+            )
+        )
+        val activeNode = ready.takeIf { it.isConnected }?.currentNode
 
         var compensationStarted = false
         suspend fun compensate() = withContext(NonCancellable) {
@@ -40,7 +56,7 @@ class RuntimeSettingsCoordinator(
             // A user stop keeps the new preference for the next connection.
             if (stopRevision() != revision) return@withContext
             persist(previous)
-            if (activeNode != null && !state().isConnected && stopRevision() == revision) {
+            if (activeNode != null && !state.value.isConnected && stopRevision() == revision) {
                 val restored = try {
                     reload(activeNode, revision)
                 } catch (error: Exception) {

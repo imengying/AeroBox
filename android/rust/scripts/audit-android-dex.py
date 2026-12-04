@@ -21,6 +21,7 @@ STRING = 'Ljava/lang/String;'
 NATIVES = {
     'nativeInit': f'({STRING}){STRING}',
     'nativeCheck': f'({STRING}){STRING}',
+    'nativeValidateRuleSetFile': f'({STRING}){STRING}',
     'nativeStart': f'({STRING}I{CALLBACK}){STRING}',
     'nativeStop': f'(){STRING}',
     'nativeNetworkChanged': f'(){STRING}',

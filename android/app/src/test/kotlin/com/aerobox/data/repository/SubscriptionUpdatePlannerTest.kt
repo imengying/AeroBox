@@ -26,6 +26,29 @@ class SubscriptionUpdatePlannerTest {
         assertEquals(1, plan.changed.size)
     }
 
+    @Test fun newProtocolSettingsInvalidateLatencyAndKeepStableId() {
+        val anytls = first.copy(type = ProxyType.ANYTLS)
+        val http = first.copy(type = ProxyType.HTTP, tls = true)
+        val hysteria = first.copy(type = ProxyType.HYSTERIA2, serverPorts = "443,8443")
+        val cases = listOf(
+            anytls to anytls.copy(anytlsClientMetadata = "client"), anytls to anytls.copy(anytlsDisableReuse = true),
+            http to http.copy(httpVersion = 2), http to http.copy(httpDisableVersionFallback = true),
+            http to http.copy(httpIdleTimeout = "1s"), http to http.copy(httpPingTimeout = "1s"),
+            http to http.copy(tlsHandshakeTimeout = "1s"),
+            http to http.copy(tlsCertificateChainSha256 = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="),
+            hysteria to hysteria.copy(hysteria2DisableLossCompensation = true), hysteria to hysteria.copy(hopIntervalMax = "30s"),
+            hysteria to hysteria.copy(obfsMinPacketSize = 0), hysteria to hysteria.copy(obfsMaxPacketSize = 1200),
+            http to http.copy(tlsKernelTx = true), http to http.copy(tlsKernelRx = true),
+            first.copy(type = ProxyType.VLESS) to first.copy(type = ProxyType.VLESS, vlessEncryption = "none")
+        )
+        for ((original, fresh) in cases) {
+            val plan = SubscriptionUpdatePlanner.plan(listOf(original), listOf(fresh.copy(id = 0)), 8L, 999L)
+            assertEquals(1L, plan.nodes.single().id)
+            assertEquals(NodeLatencyState.UNTESTED, plan.nodes.single().latency)
+            assertEquals(SubscriptionUpdateSummary(updatedCount = 1), plan.summary)
+        }
+    }
+
     @Test fun reorderAndDuplicateEndpointsDoNotReuseAnId() {
         val second = first.copy(id = 2, name = "B", createdAt = 101)
         val plan = SubscriptionUpdatePlanner.plan(listOf(first, second),

@@ -45,7 +45,7 @@ class VpnRepository(
     val runtimeSettingsMutex = Mutex()
     val runtimeSettings = RuntimeSettingsCoordinator(
         mutex = runtimeSettingsMutex,
-        state = { VpnStateManager.vpnState.value },
+        state = VpnStateManager.vpnState,
         stopRevision = { VpnStateManager.stopRevision.get() },
         reload = ::reloadActiveConnection,
         reportRestoreFailure = { result ->
@@ -66,11 +66,13 @@ class VpnRepository(
 
     suspend fun connectNode(node: ProxyNode): VpnConnectionResult {
         val stopRevision = VpnStateManager.stopRevision.get()
-        val preparation = VpnStateManager.tryBeginStart()
-            ?: throw CancellationException("VPN start already in progress")
-        var delivered = false
-        try {
-            val result = runtimeSettingsMutex.withLock {
+        val result = runtimeSettingsMutex.withLock {
+            // Reserve STARTING only once this request owns the configuration
+            // lock. A settings update may be waiting for STARTING to finish.
+            val preparation = VpnStateManager.tryBeginStart()
+                ?: throw CancellationException("VPN start already in progress")
+            var delivered = false
+            try {
                 if (VpnStateManager.stopRevision.get() != stopRevision) {
                     throw CancellationException("VPN start cancelled")
                 }
@@ -81,14 +83,14 @@ class VpnRepository(
                     startServiceWithAction(AeroBoxVpnService.ACTION_START, config, resolvedNode.id, stopRevision = stopRevision)
                     delivered = true
                 }
+            } finally {
+                // A later service start/stop owns a newer generation and must stay intact.
+                if (!delivered) VpnStateManager.stopped(preparation)
             }
-            val triggerNode = (result as? VpnConnectionResult.Success)?.node ?: node
-            refreshDueSubscriptionsInBackground(triggerNode)
-            return result
-        } finally {
-            // A later service start/stop owns a newer generation and must stay intact.
-            if (!delivered) VpnStateManager.stopped(preparation)
         }
+        val triggerNode = (result as? VpnConnectionResult.Success)?.node ?: node
+        refreshDueSubscriptionsInBackground(triggerNode)
+        return result
     }
 
     suspend fun switchToNode(node: ProxyNode): VpnConnectionResult {

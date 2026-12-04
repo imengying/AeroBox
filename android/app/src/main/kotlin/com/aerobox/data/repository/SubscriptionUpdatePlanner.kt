@@ -15,6 +15,14 @@ internal data class SubscriptionUpdatePlan(
 
 /** Pure calculation against the current transaction snapshot; performs no I/O. */
 internal object SubscriptionUpdatePlanner {
+    fun selectionAfterRefresh(selectedId: Long, existing: List<ProxyNode>, refreshed: List<ProxyNode>): Long? {
+        val selected = existing.firstOrNull { it.id == selectedId } ?: return null
+        return refreshed.firstOrNull { it.id == selectedId }?.id
+            ?: ProxyNodeMatcher(refreshed).takeBestMatch(selected)?.id
+            ?: refreshed.firstOrNull()?.id
+            ?: 0L
+    }
+
     fun plan(existing: List<ProxyNode>, fresh: List<ProxyNode>, subscriptionId: Long, now: Long): SubscriptionUpdatePlan {
         val nodes = stabilize(existing, fresh, subscriptionId, now)
         val byId = existing.associateBy { it.id }

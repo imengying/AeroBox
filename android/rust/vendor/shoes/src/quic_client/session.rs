@@ -493,6 +493,8 @@ mod tests {
         Protocol::Hysteria2(Hysteria2ClientConfig {
             up_mbps: 0,
             down_mbps: 0,
+            congestion_control: Default::default(),
+            disable_loss_compensation: false,
             password: Secret("test".into()),
             obfs: None,
             hopping: None,

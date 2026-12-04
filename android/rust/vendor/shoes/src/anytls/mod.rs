@@ -22,5 +22,6 @@ mod pool_tests;
 
 pub use anytls_client_handler::AnyTlsClientHandler;
 pub use anytls_client_pool::PoolOptions;
+pub(crate) use anytls_client_session::validate_client_metadata;
 pub use anytls_padding::PaddingFactory;
 pub use anytls_server_handler::AnyTlsServerHandler;

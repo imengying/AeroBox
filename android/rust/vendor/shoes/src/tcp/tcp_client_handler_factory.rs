@@ -274,6 +274,8 @@ pub(crate) fn create_with_hop_context(
                         *udp_enabled,
                     )
                     .with_fragmentation(fragmentation)
+                    .with_kernel(options.kernel_tx, options.kernel_rx)?
+                    .with_handshake_timeout(options.handshake_timeout_ms)
                     .with_ech(ech, resolver.clone()),
                 )
             } else {
@@ -283,11 +285,14 @@ pub(crate) fn create_with_hop_context(
                 Box::new(
                     TlsClientHandler::new(client_config, tls_buffer_size, server_name, handler)
                         .with_fragmentation(fragmentation)
+                        .with_kernel(options.kernel_tx, options.kernel_rx)?
+                        .with_handshake_timeout(options.handshake_timeout_ms)
                         .with_ech(ech, resolver.clone()),
                 )
             }
         }
         ResolvedClientProxyConfig::Reality {
+            handshake_timeout_ms,
             fingerprint,
             alpn_protocols,
             fragmentation,
@@ -337,6 +342,7 @@ pub(crate) fn create_with_hop_context(
                         user_id_bytes,
                         *udp_enabled,
                     )
+                    .with_handshake_timeout(handshake_timeout_ms)
                     .with_mldsa65_verify(mldsa65_verify)
                     .with_fingerprint(fingerprint)?
                     .with_alpn(alpn_protocols.into_vec())
@@ -353,6 +359,7 @@ pub(crate) fn create_with_hop_context(
                         cipher_suites,
                         inner_handler,
                     )
+                    .with_handshake_timeout(handshake_timeout_ms)
                     .with_mldsa65_verify(mldsa65_verify)
                     .with_fingerprint(fingerprint)?
                     .with_alpn(alpn_protocols.into_vec())
@@ -456,6 +463,7 @@ pub(crate) fn create_with_hop_context(
         ResolvedClientProxyConfig::PortForward => Box::new(PortForwardClientHandler),
         ResolvedClientProxyConfig::Anytls {
             password,
+            client_metadata,
             udp_enabled,
             padding_scheme,
             idle_session_check_interval_secs,
@@ -470,17 +478,20 @@ pub(crate) fn create_with_hop_context(
                 }
                 None => PaddingFactory::default_factory(),
             };
-            Box::new(AnyTlsClientHandler::with_options(
-                password,
-                padding,
-                udp_enabled,
-                crate::anytls::PoolOptions {
-                    idle_session_check_interval_secs,
-                    idle_session_timeout_secs,
-                    min_idle_session,
-                    disable_reuse,
-                },
-            ))
+            Box::new(
+                AnyTlsClientHandler::with_options(
+                    password,
+                    padding,
+                    udp_enabled,
+                    crate::anytls::PoolOptions {
+                        idle_session_check_interval_secs,
+                        idle_session_timeout_secs,
+                        min_idle_session,
+                        disable_reuse,
+                    },
+                )
+                .with_client_metadata(client_metadata)?,
+            )
         }
         ResolvedClientProxyConfig::Naiveproxy {
             settings,

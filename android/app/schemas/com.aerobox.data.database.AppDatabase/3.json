@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "fad5991334fc2f3b259109c5f89994e8",
+    "identityHash": "47389667b2e6af66d09983b67f7d7d57",
     "entities": [
       {
         "tableName": "proxy_nodes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `server` TEXT NOT NULL, `port` INTEGER NOT NULL, `bindInterface` TEXT, `connectTimeout` TEXT, `tcpFastOpen` INTEGER, `tcpMultiPath` INTEGER, `udpFragment` INTEGER, `networkStrategy` TEXT, `networkType` TEXT, `fallbackNetworkType` TEXT, `fallbackDelay` TEXT, `uuid` TEXT, `alterId` INTEGER NOT NULL, `globalPadding` INTEGER, `authenticatedLength` INTEGER, `password` TEXT, `method` TEXT, `flow` TEXT, `security` TEXT, `network` TEXT, `transportType` TEXT, `tls` INTEGER NOT NULL, `sni` TEXT, `transportHost` TEXT, `transportPath` TEXT, `transportMethod` TEXT, `transportHeaders` TEXT, `transportIdleTimeout` TEXT, `transportPingTimeout` TEXT, `grpcPermitWithoutStream` INTEGER, `transportServiceName` TEXT, `wsMaxEarlyData` INTEGER, `wsEarlyDataHeaderName` TEXT, `alpn` TEXT, `tlsDisableSni` INTEGER, `tlsMinVersion` TEXT, `tlsMaxVersion` TEXT, `tlsCipherSuites` TEXT, `tlsCurvePreferences` TEXT, `tlsCertificateSha256` TEXT, `tlsCertificatePublicKeySha256` TEXT, `tlsClientCertificate` TEXT, `tlsClientCertificatePath` TEXT, `tlsClientKey` TEXT, `tlsClientKeyPath` TEXT, `tlsFragment` INTEGER, `tlsFragmentFallbackDelay` TEXT, `tlsRecordFragment` INTEGER, `tlsKernelTx` INTEGER, `tlsKernelRx` INTEGER, `fingerprint` TEXT, `publicKey` TEXT, `shortId` TEXT, `packetEncoding` TEXT, `subscriptionId` INTEGER NOT NULL, `latency` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `username` TEXT, `socksVersion` TEXT, `allowInsecure` INTEGER NOT NULL, `plugin` TEXT, `pluginOpts` TEXT, `udpOverTcpEnabled` INTEGER, `udpOverTcpVersion` INTEGER, `anytlsIdleSessionCheckInterval` TEXT, `anytlsIdleSessionTimeout` TEXT, `anytlsMinIdleSession` INTEGER, `obfsType` TEXT, `obfsPassword` TEXT, `serverPorts` TEXT, `hopInterval` TEXT, `upMbps` INTEGER, `downMbps` INTEGER, `brutalDebug` INTEGER, `muxEnabled` INTEGER, `muxProtocol` TEXT, `muxMaxConnections` INTEGER, `muxMinStreams` INTEGER, `muxMaxStreams` INTEGER, `muxPadding` INTEGER, `muxBrutalEnabled` INTEGER, `muxBrutalUpMbps` INTEGER, `muxBrutalDownMbps` INTEGER, `congestionControl` TEXT, `udpRelayMode` TEXT, `udpOverStream` INTEGER, `zeroRttHandshake` INTEGER, `heartbeat` TEXT, `naiveProtocol` TEXT, `naiveExtraHeaders` TEXT, `naiveInsecureConcurrency` INTEGER, `naiveStreamReceiveWindow` TEXT, `naiveQuicSessionReceiveWindow` TEXT, `tlsCertificate` TEXT, `tlsCertificatePath` TEXT, `echEnabled` INTEGER, `echConfig` TEXT, `echConfigPath` TEXT, `echQueryServerName` TEXT, `disableTcpKeepAlive` INTEGER, `tcpKeepAlive` TEXT, `tcpKeepAliveInterval` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `server` TEXT NOT NULL, `port` INTEGER NOT NULL, `bindInterface` TEXT, `connectTimeout` TEXT, `tcpFastOpen` INTEGER, `tcpMultiPath` INTEGER, `udpFragment` INTEGER, `networkStrategy` TEXT, `networkType` TEXT, `fallbackNetworkType` TEXT, `fallbackDelay` TEXT, `uuid` TEXT, `alterId` INTEGER NOT NULL, `globalPadding` INTEGER, `authenticatedLength` INTEGER, `password` TEXT, `method` TEXT, `flow` TEXT, `vlessEncryption` TEXT, `security` TEXT, `network` TEXT, `transportType` TEXT, `tls` INTEGER NOT NULL, `sni` TEXT, `transportHost` TEXT, `transportPath` TEXT, `transportMethod` TEXT, `transportHeaders` TEXT, `transportIdleTimeout` TEXT, `transportPingTimeout` TEXT, `grpcPermitWithoutStream` INTEGER, `transportServiceName` TEXT, `wsMaxEarlyData` INTEGER, `wsEarlyDataHeaderName` TEXT, `alpn` TEXT, `tlsDisableSni` INTEGER, `tlsHandshakeTimeout` TEXT, `tlsMinVersion` TEXT, `tlsMaxVersion` TEXT, `tlsCipherSuites` TEXT, `tlsCurvePreferences` TEXT, `tlsCertificateSha256` TEXT, `tlsCertificateChainSha256` TEXT, `tlsCertificatePublicKeySha256` TEXT, `tlsClientCertificate` TEXT, `tlsClientCertificatePath` TEXT, `tlsClientKey` TEXT, `tlsClientKeyPath` TEXT, `tlsFragment` INTEGER, `tlsFragmentFallbackDelay` TEXT, `tlsRecordFragment` INTEGER, `tlsKernelTx` INTEGER, `tlsKernelRx` INTEGER, `fingerprint` TEXT, `publicKey` TEXT, `shortId` TEXT, `packetEncoding` TEXT, `subscriptionId` INTEGER NOT NULL, `latency` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `username` TEXT, `socksVersion` TEXT, `httpVersion` INTEGER, `httpDisableVersionFallback` INTEGER, `httpIdleTimeout` TEXT, `httpPingTimeout` TEXT, `allowInsecure` INTEGER NOT NULL, `plugin` TEXT, `pluginOpts` TEXT, `udpOverTcpEnabled` INTEGER, `udpOverTcpVersion` INTEGER, `anytlsIdleSessionCheckInterval` TEXT, `anytlsIdleSessionTimeout` TEXT, `anytlsMinIdleSession` INTEGER, `anytlsClientMetadata` TEXT, `anytlsDisableReuse` INTEGER, `obfsType` TEXT, `obfsPassword` TEXT, `obfsMinPacketSize` INTEGER, `obfsMaxPacketSize` INTEGER, `serverPorts` TEXT, `hopInterval` TEXT, `hopIntervalMax` TEXT, `hysteria2DisableLossCompensation` INTEGER, `upMbps` INTEGER, `downMbps` INTEGER, `brutalDebug` INTEGER, `muxEnabled` INTEGER, `muxProtocol` TEXT, `muxMaxConnections` INTEGER, `muxMinStreams` INTEGER, `muxMaxStreams` INTEGER, `muxPadding` INTEGER, `muxBrutalEnabled` INTEGER, `muxBrutalUpMbps` INTEGER, `muxBrutalDownMbps` INTEGER, `congestionControl` TEXT, `udpRelayMode` TEXT, `udpOverStream` INTEGER, `zeroRttHandshake` INTEGER, `heartbeat` TEXT, `naiveProtocol` TEXT, `naiveExtraHeaders` TEXT, `naiveInsecureConcurrency` INTEGER, `naiveStreamReceiveWindow` TEXT, `naiveQuicSessionReceiveWindow` TEXT, `tlsCertificate` TEXT, `tlsCertificatePath` TEXT, `echEnabled` INTEGER, `echConfig` TEXT, `echConfigPath` TEXT, `echQueryServerName` TEXT, `disableTcpKeepAlive` INTEGER, `tcpKeepAlive` TEXT, `tcpKeepAliveInterval` TEXT)",
         "fields": [
           {
             "fieldPath": "id",
@@ -120,6 +120,11 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "vlessEncryption",
+            "columnName": "vlessEncryption",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "security",
             "columnName": "security",
             "affinity": "TEXT"
@@ -206,6 +211,11 @@
             "affinity": "INTEGER"
           },
           {
+            "fieldPath": "tlsHandshakeTimeout",
+            "columnName": "tlsHandshakeTimeout",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "tlsMinVersion",
             "columnName": "tlsMinVersion",
             "affinity": "TEXT"
@@ -228,6 +238,11 @@
           {
             "fieldPath": "tlsCertificateSha256",
             "columnName": "tlsCertificateSha256",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "tlsCertificateChainSha256",
+            "columnName": "tlsCertificateChainSha256",
             "affinity": "TEXT"
           },
           {
@@ -329,6 +344,26 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "httpVersion",
+            "columnName": "httpVersion",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "httpDisableVersionFallback",
+            "columnName": "httpDisableVersionFallback",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "httpIdleTimeout",
+            "columnName": "httpIdleTimeout",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "httpPingTimeout",
+            "columnName": "httpPingTimeout",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "allowInsecure",
             "columnName": "allowInsecure",
             "affinity": "INTEGER",
@@ -370,6 +405,16 @@
             "affinity": "INTEGER"
           },
           {
+            "fieldPath": "anytlsClientMetadata",
+            "columnName": "anytlsClientMetadata",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "anytlsDisableReuse",
+            "columnName": "anytlsDisableReuse",
+            "affinity": "INTEGER"
+          },
+          {
             "fieldPath": "obfsType",
             "columnName": "obfsType",
             "affinity": "TEXT"
@@ -380,6 +425,16 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "obfsMinPacketSize",
+            "columnName": "obfsMinPacketSize",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "obfsMaxPacketSize",
+            "columnName": "obfsMaxPacketSize",
+            "affinity": "INTEGER"
+          },
+          {
             "fieldPath": "serverPorts",
             "columnName": "serverPorts",
             "affinity": "TEXT"
@@ -388,6 +443,16 @@
             "fieldPath": "hopInterval",
             "columnName": "hopInterval",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hopIntervalMax",
+            "columnName": "hopIntervalMax",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hysteria2DisableLossCompensation",
+            "columnName": "hysteria2DisableLossCompensation",
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "upMbps",
@@ -674,7 +739,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'fad5991334fc2f3b259109c5f89994e8')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '47389667b2e6af66d09983b67f7d7d57')"
     ]
   }
 }

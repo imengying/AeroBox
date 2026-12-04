@@ -294,7 +294,7 @@ fn production_firefox_checks_identity_and_pin_before_dc_and_rejects_unoffered_ke
                     Error::InvalidCertificate(CertificateError::UnknownIssuer)
                 )),
                 Fault::Pin => assert!(
-                    matches!(&error, Error::General(message) if message == "TLS certificate public key pin mismatch")
+                    matches!(&error, Error::General(message) if message == "TLS certificate pin mismatch")
                 ),
                 Fault::None => match mode {
                     "unadvertised-delegated" => assert!(

@@ -30,6 +30,14 @@ fn main() {
         out.join("rustls_config_util/mod.rs"),
     )
     .unwrap();
+    let crypto = root.with_file_name("crypto");
+    println!("cargo:rerun-if-changed={}", crypto.display());
+    copy_modules(&crypto, &out.join("crypto"));
+    fs::write(
+        out.join("transport.rs"),
+        format!("#[path = {:?}] mod transport;\n", out.join("crypto/mod.rs")),
+    )
+    .unwrap();
     fs::write(
         out.join("production.rs"),
         format!(

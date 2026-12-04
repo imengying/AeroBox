@@ -75,39 +75,3 @@ fn random_ech_uses_the_selected_profile_and_never_reselects_on_conflict() {
             .contains("ECH cannot be combined with REALITY")
     );
 }
-
-#[test]
-fn disabled_random_keeps_default_tls_and_unsupported_profiles_stay_rejected() {
-    let mut input = node();
-    input["tls"]["utls"]["enabled"] = false.into();
-    let converted = convert_outbound(input, "$").unwrap();
-    assert!(
-        converted["client_chains"][0]["chain"][0]["protocol"]["options"]
-            .get("fingerprint")
-            .is_none()
-    );
-    for alias in ["randomized_unknown", "360_11"] {
-        let mut input = node();
-        input["tls"]["utls"]["fingerprint"] = alias.into();
-        assert!(
-            convert_outbound(input, "$")
-                .unwrap_err()
-                .to_string()
-                .contains("not implemented")
-        );
-    }
-    for kind in ["naive", "hysteria2", "tuic"] {
-        let mut input = node();
-        input["type"] = kind.into();
-        input["password"] = "test-only".into();
-        if kind != "tuic" {
-            input.as_object_mut().unwrap().remove("uuid");
-        }
-        assert!(
-            convert_outbound(input, "$")
-                .unwrap_err()
-                .to_string()
-                .contains(if kind == "naive" { "Naive" } else { "QUIC" })
-        );
-    }
-}

@@ -276,6 +276,8 @@ async fn abandoned_h3_auth_is_closed_when_its_connector_retires() {
                     &Protocol::Hysteria2(crate::config::quic_client::Hysteria2ClientConfig {
                         up_mbps: 0,
                         down_mbps: 0,
+                        congestion_control: Default::default(),
+                        disable_loss_compensation: false,
                         password: Secret("password".into()),
                         udp_enabled: true,
                         obfs: None,

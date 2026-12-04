@@ -51,6 +51,8 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             ));
         }
     }
+    let mut vision = false;
+    let mut vless_encrypted = false;
     let mut protocol = match kind.as_str() {
         "direct" => json!({"type":"direct"}),
         "shadowsocks" => {
@@ -91,11 +93,33 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             if !["", "xtls-rprx-vision"].contains(&flow.as_str()) {
                 return Err(error(format!("{path}.flow"), "unsupported VLESS flow"));
             }
-            json!({"type":"vless", "packet_encoding":encoding, "user_id":f.text("uuid")?, "vision":flow == "xtls-rprx-vision"})
+            vision = flow == "xtls-rprx-vision";
+            if vision && encoding != "xudp" {
+                return Err(error(
+                    format!("{path}.packet_encoding"),
+                    "VLESS Vision requires XUDP for UDP payloads",
+                ));
+            }
+            let encryption = f.string("encryption")?.unwrap_or_default();
+            vless_encrypted = !matches!(encryption.as_str(), "" | "none");
+            // The native validator parses the complete key-chain format without
+            // echoing credentials. Vision belongs to this layer when encrypted.
+            json!({"type":"vless", "packet_encoding":encoding, "user_id":f.text("uuid")?, "vision":vision, "encryption":encryption})
         }
         "trojan" => json!({"type":"trojan", "password":f.text("password")?}),
         "anytls" => {
             let mut p = json!({"type":"anytls", "password":f.text("password")?});
+            p["disable_reuse"] = f.boolean("disable_reuse", false)?.into();
+            if let Some(metadata) = f.string("client_metadata")? {
+                const MAX_METADATA: usize = 65_479;
+                if metadata.contains(['\r', '\n']) || metadata.len() > MAX_METADATA {
+                    return Err(error(
+                        format!("{path}.client_metadata"),
+                        "expected at most 65479 UTF-8 bytes without line breaks",
+                    ));
+                }
+                p["client_metadata"] = metadata.into();
+            }
             for (src, dst) in [
                 (
                     "idle_session_check_interval",
@@ -130,11 +154,82 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
         }
         "hysteria2" => {
             let mut p = json!({"type":"hysteria2", "password":f.text("password")?});
-            f.copy("obfs", &mut p, "obfs");
+            if let Some(value) = f.take("obfs") {
+                let mut obfs = Fields::new(value, &format!("{path}.obfs"))?;
+                let kind = obfs.text("type")?;
+                if !["salamander", "gecko"].contains(&kind.as_str()) {
+                    return Err(error(
+                        format!("{}.type", obfs.path),
+                        "expected salamander or gecko",
+                    ));
+                }
+                let password = obfs.text("password")?;
+                if password.len() < 4 {
+                    return Err(error(
+                        format!("{}.password", obfs.path),
+                        "must contain at least 4 UTF-8 bytes",
+                    ));
+                }
+                let mut settings = json!({"type":kind, "password":password});
+                if kind == "gecko" {
+                    let mut sizes = [512, 1200];
+                    for (index, key) in ["min_packet_size", "max_packet_size"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if let Some(value) = obfs.take(key) {
+                            let size =
+                                value.as_u64().filter(|size| *size <= 2048).ok_or_else(|| {
+                                    error(
+                                        format!("{}.{key}", obfs.path),
+                                        "expected an integer in 0..2048 (zero uses the default)",
+                                    )
+                                })?;
+                            if size != 0 {
+                                sizes[index] = size;
+                            }
+                            settings[key] = size.into();
+                        }
+                    }
+                    if sizes[0] > sizes[1] {
+                        return Err(error(
+                            format!("{}.max_packet_size", obfs.path),
+                            "must be at least min_packet_size after applying defaults (512/1200)",
+                        ));
+                    }
+                }
+                obfs.finish()?;
+                p["obfs"] = settings;
+            }
+            p["disable_loss_compensation"] = f.boolean("disable_loss_compensation", false)?.into();
+            if let Some(congestion) = f.string("congestion_control")? {
+                if !["", "bbr", "reno"].contains(&congestion.as_str()) {
+                    return Err(error(
+                        format!("{path}.congestion_control"),
+                        "HY2 congestion control must be bbr or reno",
+                    ));
+                }
+                if !congestion.is_empty() {
+                    p["congestion_control"] = congestion.into();
+                }
+            }
             for key in ["up_mbps", "down_mbps"] {
                 f.copy(key, &mut p, key);
             }
-            if let Some(ports) = f.take("server_ports") {
+            let interval = f
+                .take("hop_interval")
+                .filter(|v| v != "" && v != "0")
+                .map(|v| seconds(v, &format!("{path}.hop_interval")))
+                .transpose()?
+                .filter(|v| *v != 0);
+            let max = f
+                .take("hop_interval_max")
+                .filter(|v| v != "" && v != "0")
+                .map(|v| seconds(v, &format!("{path}.hop_interval_max")))
+                .transpose()?
+                .filter(|v| *v != 0);
+            let ports = f.take("server_ports").filter(|ports| ports != &json!([]));
+            if let Some(ports) = ports {
                 let values = ports
                     .as_array()
                     .ok_or_else(|| error(format!("{path}.server_ports"), "expected array"))?;
@@ -148,15 +243,41 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                     .collect::<Result<Vec<_>>>()?
                     .join(",");
                 let mut hopping = json!({"ports":ports});
-                if let Some(v) = f.take("hop_interval") {
-                    hopping["interval_secs"] = seconds(v, &format!("{path}.hop_interval"))?.into();
+                if interval.is_some_and(|value| value < 5) {
+                    return Err(error(
+                        format!("{path}.hop_interval"),
+                        "hopping requires at least 5 seconds",
+                    ));
+                }
+                if let Some(max) = max {
+                    let min = interval.unwrap_or(30);
+                    if max < min {
+                        return Err(error(
+                            format!("{path}.hop_interval_max"),
+                            "maximum hopping interval must be at least the minimum",
+                        ));
+                    }
+                    hopping["min_interval_secs"] = min.into();
+                    hopping["max_interval_secs"] = max.into();
+                } else if let Some(interval) = interval {
+                    hopping["interval_secs"] = interval.into();
                 }
                 p["hopping"] = hopping;
+            } else if interval.is_some() || max.is_some() {
+                return Err(error(
+                    format!(
+                        "{path}.{}",
+                        if interval.is_some() {
+                            "hop_interval"
+                        } else {
+                            "hop_interval_max"
+                        }
+                    ),
+                    "requires server_ports",
+                ));
             }
             f.default_only("disable_chrome_parrot", &[json!(true)])?;
-            // Original HY2 BrutalDebug only emits logger.Debug diagnostics; the App
-            // fixes both VPN and probe log levels to error. It does not change pacing.
-            f.boolean("brutal_debug", false)?;
+            f.default_only("brutal_debug", &[json!(false)])?;
             p
         }
         "tuic" => {
@@ -213,6 +334,56 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 for key in ["path", "headers"] {
                     f.copy(key, &mut settings, key);
                 }
+                let path_option = settings["path"]
+                    .as_str()
+                    .is_some_and(|path| !path.is_empty());
+                let host_option = settings["headers"].as_object().is_some_and(|headers| {
+                    headers.keys().any(|name| name.eq_ignore_ascii_case("host"))
+                });
+                let tls = f
+                    .values
+                    .get("tls")
+                    .is_some_and(|tls| tls["enabled"] == true);
+                let version = match f.take("version").unwrap_or(json!(0)).as_u64() {
+                    Some(0) => {
+                        if path_option || host_option || !tls {
+                            1
+                        } else {
+                            2
+                        }
+                    }
+                    Some(version @ (1 | 2)) => version,
+                    _ => {
+                        return Err(error(
+                            format!("{path}.version"),
+                            "expected HTTP version 0, 1 or 2",
+                        ));
+                    }
+                };
+                if version == 2 && (path_option || host_option) {
+                    return Err(error(
+                        format!("{path}.{}", if path_option { "path" } else { "headers" }),
+                        "HTTP/2 CONNECT cannot carry a path or Host header",
+                    ));
+                }
+                let disable_fallback = f.boolean("disable_version_fallback", false)?;
+                settings["alpn_fallback"] = (version == 2 && tls && !disable_fallback).into();
+                p["http_version"] = if version == 1 { "h1" } else { "h2" }.into();
+                for key in ["idle_timeout", "ping_timeout"] {
+                    if let Some(value) = f.string(key)? {
+                        if !value.is_empty() {
+                            let duration =
+                                crate::duration::nanos(&json!(value), &format!("{path}.{key}"))?;
+                            if version == 1 && duration != 0 {
+                                return Err(error(
+                                    format!("{path}.{key}"),
+                                    "HTTP/2 timeout requires HTTP version 2",
+                                ));
+                            }
+                            settings[key] = value.into();
+                        }
+                    }
+                }
                 p["settings"] = settings;
             }
             p
@@ -227,6 +398,9 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     if let Some(v) = f.take("multiplex") {
         let mut mux = Fields::new(v, &format!("{path}.multiplex"))?;
         if mux.boolean("enabled", false)? {
+            if vision {
+                return Err(error(&mux.path, "VLESS Vision does not support multiplex"));
+            }
             if !["shadowsocks", "vmess", "vless", "trojan"].contains(&kind.as_str()) {
                 return Err(error(
                     &mux.path,
@@ -234,7 +408,15 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 ));
             }
             let mut out = json!({});
-            mux.copy("protocol", &mut out, "protocol");
+            if let Some(name) = mux.string("protocol")? {
+                if !["smux", "yamux", "h2mux"].contains(&name.as_str()) {
+                    return Err(error(
+                        format!("{}.protocol", mux.path),
+                        "multiplex protocol must be smux, yamux or h2mux",
+                    ));
+                }
+                out["protocol"] = name.into();
+            }
             for key in ["max_connections", "min_streams", "max_streams", "padding"] {
                 mux.copy(key, &mut out, key);
             }
@@ -258,6 +440,12 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
         .and_then(|v| v.get("enabled"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if vision && !vless_encrypted && !has_tls {
+        return Err(error(
+            format!("{path}.flow"),
+            "VLESS Vision requires TLS or REALITY",
+        ));
+    }
     if ["anytls", "trojan", "naive", "tuic", "hysteria2"].contains(&kind.as_str()) && !has_tls {
         return Err(error(
             format!("{path}.tls.enabled"),
@@ -275,9 +463,28 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     }
     let mut quic_transport = native_quic || plugin_quic;
     if let Some(v) = f.take("transport") {
+        if vision && !vless_encrypted {
+            return Err(error(
+                format!("{path}.transport"),
+                "VLESS Vision requires TCP without an additional stream transport",
+            ));
+        }
         let (wrapped, quic) = transport(v, protocol, has_tls, path)?;
         protocol = wrapped;
         quic_transport |= quic;
+    }
+    if tls
+        .as_ref()
+        .is_some_and(|tls| tls["kernel_tx"] == true || tls["kernel_rx"] == true)
+        && f.values
+            .get("detour")
+            .and_then(Value::as_str)
+            .is_some_and(|detour| !detour.is_empty())
+    {
+        return Err(error(
+            format!("{path}.detour"),
+            "kTLS requires a direct TCP carrier",
+        ));
     }
     if let Some(tls) = tls {
         let (wrapped, quic) = tls_config(tls, protocol, quic_transport, &kind, path)?;
@@ -394,9 +601,7 @@ fn transport(value: Value, protocol: Value, tls: bool, path: &str) -> Result<(Va
             }
         }
         if kind == "grpc" {
-            // AeroBox's sing-box build omitted with_grpc and used grpc-lite.
-            // That transport accepts this field but has no separate idle-stream policy.
-            f.boolean("permit_without_stream", false)?;
+            out["permit_without_stream"] = f.boolean("permit_without_stream", false)?.into();
         }
     }
     f.finish()?;
@@ -414,24 +619,22 @@ fn tls_config(
         f.finish()?;
         return Ok((protocol, None));
     }
-    let vision = protocol
-        .get("vision")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let encrypted = protocol
+        .get("encryption")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !matches!(value, "" | "none"));
+    let vision = !encrypted
+        && protocol
+            .get("vision")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     if vision {
-        // Android's flow uses legacy Vision on the TLS/REALITY wrapper.
-        // VLESS's own vision flag belongs to native VLESS encryption, which
-        // this input does not configure; retaining it selects two layers.
+        // Without VLESS encryption, flow selects Vision on the TLS/REALITY
+        // carrier. Remove the inner flag to avoid selecting two Vision layers.
         protocol.as_object_mut().unwrap().remove("vision");
     }
     if kind == "naive" {
-        for key in [
-            "disable_sni",
-            "fragment",
-            "record_fragment",
-            "kernel_tx",
-            "kernel_rx",
-        ] {
+        for key in ["disable_sni", "fragment", "record_fragment"] {
             f.default_only(key, &[json!(false)])?;
         }
         for key in [
@@ -497,16 +700,34 @@ fn tls_config(
         }
     }
     let mut options = json!({});
+    for key in ["kernel_tx", "kernel_rx"] {
+        if f.boolean(key, false)? {
+            if quic || vision {
+                return Err(error(
+                    format!("{}.{}", f.path, key),
+                    "kTLS requires ordinary stream TLS without legacy Vision",
+                ));
+            }
+            options[key] = true.into();
+        }
+    }
+    if let Some(value) = f.take("handshake_timeout").filter(|value| value != "") {
+        options["handshake_timeout_ms"] =
+            crate::duration::millis(&value, &format!("{}.handshake_timeout", f.path))?.into();
+    }
     for key in [
         "disable_sni",
         "min_version",
         "max_version",
         "cipher_suites",
+        "certificate_chain_sha256",
         "certificate_public_key_sha256",
     ] {
         if let Some(v) = f.take(key) {
-            options[key] = if matches!(key, "cipher_suites" | "certificate_public_key_sha256")
-                && v.is_string()
+            options[key] = if matches!(
+                key,
+                "cipher_suites" | "certificate_chain_sha256" | "certificate_public_key_sha256"
+            ) && v.is_string()
             {
                 json!([v])
             } else {
@@ -514,23 +735,18 @@ fn tls_config(
             };
         }
     }
-    if let Some(v) = f.take("certificate") {
-        options["root_certificates"] = if v.is_string() { json!([v]) } else { v };
-    }
-    if let Some(v) = f.take("certificate_path") {
-        if options.get("root_certificates").is_some() {
-            return Err(error(
-                &f.path,
-                "certificate and certificate_path cannot both be set",
-            ));
-        }
-        options["root_certificates"] = json!([v]);
+    if let Some(certificate) = pem_setting(&mut f, "certificate", "certificate_path")? {
+        options["root_certificates"] = json!([certificate]);
     }
     if out.get("server_fingerprints").is_some()
-        || options
-            .get("certificate_public_key_sha256")
-            .and_then(Value::as_array)
-            .is_some_and(|pins| !pins.is_empty())
+        || ["certificate_chain_sha256", "certificate_public_key_sha256"]
+            .iter()
+            .any(|key| {
+                options
+                    .get(*key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|pins| !pins.is_empty())
+            })
     {
         if options
             .get("root_certificates")
@@ -549,34 +765,77 @@ fn tls_config(
     if !options.as_object().unwrap().is_empty() {
         out["options"] = options;
     }
-    f.copy("alpn", &mut out, "alpn_protocols");
-    if out.get("alpn_protocols").is_none()
-        && (kind == "naive" || matches!(out["protocol"]["kind"].as_str(), Some("grpc" | "http2")))
+    let configured_alpn = f.take("alpn");
+    let default_alpn = configured_alpn
+        .as_ref()
+        .is_none_or(|value| value == &json!([]));
+    if let Some(value) = configured_alpn {
+        out["alpn_protocols"] = if default_alpn {
+            json!([])
+        } else {
+            crate::singbox::strings(value, &format!("{}.alpn", f.path))?.into()
+        };
+    }
+    let http_fallback = kind == "http"
+        && out["protocol"]["http_version"] == "h2"
+        && out["protocol"]["settings"]["alpn_fallback"] == true;
+    let required_alpn = if kind == "naive"
+        || matches!(out["protocol"]["kind"].as_str(), Some("grpc" | "http2"))
+        || (kind == "http" && out["protocol"]["http_version"] == "h2")
     {
-        out["alpn_protocols"] = json!([if quic { "h3" } else { "h2" }]);
+        Some(if quic { "h3" } else { "h2" })
+    } else if kind == "http"
+        || out["protocol"]["type"] == "websocket"
+        || matches!(
+            out["protocol"]["kind"].as_str(),
+            Some("http_upgrade" | "http1")
+        )
+    {
+        Some("http/1.1")
+    } else {
+        None
+    };
+    if let Some(required) = required_alpn {
+        if default_alpn {
+            out["alpn_protocols"] = if http_fallback {
+                json!(["h2", "http/1.1"])
+            } else {
+                json!([required])
+            };
+        } else if !out["alpn_protocols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == required || http_fallback && value == "http/1.1")
+        {
+            return Err(error(
+                format!("{}.alpn", f.path),
+                format!("this transport requires {required} in the TLS ALPN list"),
+            ));
+        }
     }
     if let Some(groups) = f.take("curve_preferences") {
-        // Android's putStringOrArray emits a scalar for one preference.
-        // The native allowlist always uses a sequence, including one group.
-        out["key_exchange_groups"] = if groups.is_string() {
-            json!([groups])
-        } else {
-            groups
-        };
+        if !groups.as_array().is_some_and(Vec::is_empty) {
+            // Public TLS names differ from the native provider's enum names.
+            out["key_exchange_groups"] =
+                crate::singbox::strings(groups, &format!("{}.curve_preferences", f.path))?
+                    .into_iter()
+                    .map(|group| match group.as_str() {
+                        "P256" => "SecP256r1".into(),
+                        "P384" => "SecP384r1".into(),
+                        "P521" => "SecP521r1".into(),
+                        _ => group,
+                    })
+                    .collect::<Vec<String>>()
+                    .into();
+        }
     }
     for (inline, file, target) in [
         ("client_certificate", "client_certificate_path", "cert"),
         ("client_key", "client_key_path", "key"),
     ] {
-        f.copy(inline, &mut out, target);
-        if let Some(v) = f.take(file) {
-            if out.get(target).is_some() {
-                return Err(error(
-                    &f.path,
-                    "inline client credential and path cannot both be set",
-                ));
-            }
-            out[target] = v;
+        if let Some(value) = pem_setting(&mut f, inline, file)? {
+            out[target] = value.into();
         }
     }
     if let Some(reality) = f.take("reality") {
@@ -591,8 +850,12 @@ fn tls_config(
                     "REALITY does not support explicit curve_preferences",
                 ));
             }
-            if out.get("options").is_some()
-                || out.get("cert").is_some()
+            if let Some(options) = out.as_object_mut().unwrap().remove("options") {
+                let mut options = Fields::new(options, &f.path)?;
+                options.copy("handshake_timeout_ms", &mut out, "handshake_timeout_ms");
+                options.finish()?;
+            }
+            if out.get("cert").is_some()
                 || out.get("key").is_some()
                 || out.get("server_fingerprints").is_some()
             {
@@ -635,8 +898,10 @@ fn tls_config(
         // configuration check, as with the other outbound duration fields.
         out["fragmentation"] = fragmentation;
     }
-    for key in ["kernel_tx", "kernel_rx"] {
-        f.default_only(key, &[json!(false)])?;
+    if (fragment || record_fragment)
+        && (out["options"]["kernel_tx"] == true || out["options"]["kernel_rx"] == true)
+    {
+        return Err(error(&f.path, "kTLS cannot use TLS fragmentation"));
     }
     if let Some(utls) = f.take("utls") {
         let mut u = Fields::new(utls, &format!("{}.utls", f.path))?;
@@ -687,10 +952,14 @@ fn tls_config(
                         .as_array()
                         .is_some_and(|p| !p.is_empty())
                 {
-                    return Err(error(
-                        &u.path,
-                        "randomized plan did not select ALPN but this transport explicitly requires it",
-                    ));
+                    if default_alpn && out["alpn_protocols"] == json!(["http/1.1"]) {
+                        out.as_object_mut().unwrap().remove("alpn_protocols");
+                    } else {
+                        return Err(error(
+                            &u.path,
+                            "randomized plan did not select ALPN but this transport explicitly requires it",
+                        ));
+                    }
                 }
             }
             if matches!(profile, "android11" | "360_7_5") && (out["type"] == "reality" || vision) {
@@ -698,6 +967,14 @@ fn tls_config(
                     &u.path,
                     "this legacy browser profile is incompatible with REALITY or Vision",
                 ));
+            }
+            if profile == "android11"
+                && default_alpn
+                && out["alpn_protocols"] == json!(["http/1.1"])
+            {
+                // This TLS profile omits ALPN; HTTP/1 works without negotiation.
+                // Explicit ALPN and HTTP/2 transports still fail its native policy.
+                out.as_object_mut().unwrap().remove("alpn_protocols");
             }
             if out["type"] == "reality" {
                 out["fingerprint"] = profile.into();
@@ -789,6 +1066,37 @@ fn tls_config(
     } else {
         Ok((out, None))
     }
+}
+
+fn pem_setting(fields: &mut Fields, inline: &str, file: &str) -> Result<Option<String>> {
+    let text = fields
+        .take(inline)
+        .map(|value| match value {
+            Value::String(text) => Ok(text),
+            Value::Array(lines) => lines
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    line.as_str().map(str::to_owned).ok_or_else(|| {
+                        error(
+                            format!("{}.{inline}[{index}]", fields.path),
+                            "expected a PEM string",
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>>>()
+                .map(|lines| lines.join("\n")),
+            _ => Err(error(
+                format!("{}.{inline}", fields.path),
+                "expected PEM text or an array of PEM lines",
+            )),
+        })
+        .transpose()?;
+    let path = fields.string(file)?;
+    // Match the editor and Linux: nonempty inline credentials take precedence.
+    Ok(text
+        .filter(|text| !text.trim().is_empty())
+        .or_else(|| path.filter(|path| !path.trim().is_empty())))
 }
 
 fn naive_extra_headers(value: Value, path: &str) -> Result<Value> {

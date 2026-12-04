@@ -95,6 +95,10 @@ impl NaiveProxyTcpClientHandler {
 
 #[async_trait]
 impl TcpClientHandler for NaiveProxyTcpClientHandler {
+    fn validate_alpn(&self, alpn: Option<&[u8]>) -> io::Result<()> {
+        crate::http2::alpn::validate_http2(alpn)
+    }
+
     fn has_session_pool(&self) -> bool {
         true
     }

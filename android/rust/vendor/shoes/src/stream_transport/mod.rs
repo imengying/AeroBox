@@ -70,10 +70,15 @@ pub struct Config<P> {
     pub idle_timeout: Option<DialDuration>,
     #[serde(default)]
     pub ping_timeout: Option<DialDuration>,
+    #[serde(default)]
+    pub permit_without_stream: bool,
     pub protocol: Box<P>,
 }
 impl<P> Config<P> {
     pub fn validate(&self) -> io::Result<()> {
+        if self.kind != Kind::Grpc && self.permit_without_stream {
+            return Err(invalid("permit_without_stream requires gRPC"));
+        }
         if !self.path.starts_with('/')
             || self.path.contains(['\r', '\n', ' '])
             || self.path.len() > 8192
@@ -113,6 +118,7 @@ impl<P> Config<P> {
             headers: self.headers,
             idle_timeout: self.idle_timeout,
             ping_timeout: self.ping_timeout,
+            permit_without_stream: self.permit_without_stream,
             protocol: Box::new(f(*self.protocol)),
         }
     }
@@ -242,6 +248,7 @@ impl Handler {
                 .ping_timeout
                 .map(|value| value.0)
                 .unwrap_or_default(),
+            !grpc || self.options.permit_without_stream,
         )
         .await?;
         let stream = session.reserve().open_late(request, grpc).await?;
@@ -254,6 +261,13 @@ impl Handler {
 }
 #[async_trait]
 impl TcpClientHandler for Handler {
+    fn validate_alpn(&self, alpn: Option<&[u8]>) -> io::Result<()> {
+        match self.options.kind {
+            Kind::Grpc | Kind::Http2 => crate::http2::alpn::validate_http2(alpn),
+            Kind::HttpUpgrade | Kind::Http1 => crate::http2::alpn::validate_http1(alpn),
+        }
+    }
+
     fn has_session_pool(&self) -> bool {
         self.inner.has_session_pool()
     }

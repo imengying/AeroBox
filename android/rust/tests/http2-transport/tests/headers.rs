@@ -1,4 +1,6 @@
-use aerobox_http2_transport_check::{validate_websocket_headers, wrap_transport};
+use aerobox_http2_transport_check::{
+    validate_transport_alpn, validate_websocket_headers, wrap_transport,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -99,4 +101,129 @@ fn websocket_headers_accept_repeats_without_weakening_handshake_validation() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn grpc_ping_option_is_decoded_and_rejected_for_other_transports() {
+    for kind in ["grpc", "http2", "http1", "http_upgrade"] {
+        for permit in [false, true] {
+            let mut value = config(kind);
+            value["permit_without_stream"] = permit.into();
+            let config: aerobox_http2_transport_check::stream_transport::Config<()> =
+                serde_json::from_value(value).unwrap();
+            assert_eq!(config.permit_without_stream, permit);
+            assert_eq!(config.validate().is_ok(), kind == "grpc" || !permit);
+        }
+    }
+}
+
+#[test]
+fn negotiated_alpn_must_match_the_http_framing() {
+    for kind in ["grpc", "http2", "http1", "http_upgrade"] {
+        for alpn in [
+            None,
+            Some(b"http/1.1".as_slice()),
+            Some(b"h2".as_slice()),
+            Some(b"h3".as_slice()),
+            Some(b"".as_slice()),
+            Some(b"HTTP/1.1".as_slice()),
+        ] {
+            let valid = if matches!(kind, "grpc" | "http2") {
+                alpn == Some(b"h2".as_slice())
+            } else {
+                alpn.is_none() || alpn == Some(b"http/1.1".as_slice())
+            };
+            let result = validate_transport_alpn(config(kind), alpn);
+            assert_eq!(result.is_ok(), valid, "kind={kind}, ALPN={alpn:?}");
+            if let Err(error) = result {
+                assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn http_proxy_uses_negotiated_h2_or_allowed_h1_fallback() {
+    use aerobox_http2_transport_check::{
+        config::HttpVersion, connect_http_proxy, http_proxy::HttpClientOptions,
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        for (version, fallback, alpn, h2) in [
+            (HttpVersion::H1, false, None, false),
+            (HttpVersion::H1, false, Some(b"http/1.1".as_slice()), false),
+            (HttpVersion::H2, true, None, false),
+            (HttpVersion::H2, true, Some(b"http/1.1".as_slice()), false),
+            (HttpVersion::H2, true, Some(b"h2".as_slice()), true),
+            (HttpVersion::H2, false, Some(b"h2".as_slice()), true),
+        ] {
+            let (io, mut peer) = tokio::io::duplex(8192);
+            let server = tokio::spawn(async move {
+                if h2 {
+                    let mut connection = h2::server::handshake(peer).await.unwrap();
+                    let (request, mut response) = connection.accept().await.unwrap().unwrap();
+                    assert_eq!(request.method(), http::Method::CONNECT);
+                    assert_eq!(request.uri().authority().unwrap(), "target.test:443");
+                    let mut send = response
+                        .send_response(http::Response::new(()), false)
+                        .unwrap();
+                    send.send_data(bytes::Bytes::from_static(b"R"), true)
+                        .unwrap();
+                    let _request = request;
+                    while connection.accept().await.is_some() {}
+                } else {
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        request.push(peer.read_u8().await.unwrap());
+                    }
+                    assert!(request.starts_with(b"CONNECT target.test:443 HTTP/1.1\r\n"));
+                    peer.write_all(b"HTTP/1.1 200 OK\r\n\r\nR").await.unwrap();
+                }
+            });
+            let mut result = connect_http_proxy(
+                version,
+                HttpClientOptions {
+                    alpn_fallback: fallback,
+                    ..Default::default()
+                },
+                alpn,
+                io,
+            )
+            .await
+            .unwrap();
+            let mut reply = result.early_data.take().unwrap_or_default();
+            if reply.is_empty() {
+                reply.push(result.client_stream.read_u8().await.unwrap());
+            }
+            assert_eq!(reply, b"R");
+            drop(result);
+            server.abort();
+        }
+        for (fallback, alpn) in [
+            (false, None),
+            (false, Some(b"http/1.1".as_slice())),
+            (true, Some(b"h3".as_slice())),
+        ] {
+            let (io, mut peer) = tokio::io::duplex(8192);
+            let error = connect_http_proxy(
+                HttpVersion::H2,
+                HttpClientOptions {
+                    alpn_fallback: fallback,
+                    ..Default::default()
+                },
+                alpn,
+                io,
+            )
+            .await
+            .err()
+            .unwrap();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(
+                peer.read(&mut [0]).await.unwrap(),
+                0,
+                "invalid ALPN must send no CONNECT bytes"
+            );
+        }
+    })
+    .await
+    .unwrap();
 }

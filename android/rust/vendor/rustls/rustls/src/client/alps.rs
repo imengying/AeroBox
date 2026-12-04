@@ -74,11 +74,23 @@ impl ApplicationSettings {
         {
             return Err(Error::General("ALPS requires an ALPN offer".into()));
         }
-        let names = self
+        let names: Vec<_> = self
             .protocols
             .iter()
+            .filter(|(name, _)| {
+                extensions
+                    .protocols
+                    .as_ref()
+                    .is_some_and(|alpn| {
+                        alpn.iter()
+                            .any(|offered| offered.as_ref() == name)
+                    })
+            })
             .map(|(name, _)| ProtocolName::from(name.clone()))
             .collect();
+        if names.is_empty() {
+            return Ok(());
+        }
         match self.codepoint {
             ApplicationSettingsCodepoint::Legacy => {
                 extensions.application_settings_legacy = Some(names)
@@ -86,6 +98,30 @@ impl ApplicationSettings {
             ApplicationSettingsCodepoint::Chrome => extensions.application_settings = Some(names),
         }
         Ok(())
+    }
+}
+
+/// A browser's fixed settings protocol is emitted only when ALPN offers it.
+pub(super) fn matches_alpn(
+    extensions: &ClientExtensions<'_>,
+    codepoint: ApplicationSettingsCodepoint,
+    protocol: &[u8],
+) -> bool {
+    let offered = extensions
+        .protocols
+        .as_ref()
+        .is_some_and(|names| {
+            names
+                .iter()
+                .any(|name| name.as_ref() == protocol)
+        });
+    let settings = match codepoint {
+        ApplicationSettingsCodepoint::Legacy => &extensions.application_settings_legacy,
+        ApplicationSettingsCodepoint::Chrome => &extensions.application_settings,
+    };
+    match settings {
+        Some(names) => offered && names.len() == 1 && names[0].as_ref() == protocol,
+        None => !offered,
     }
 }
 

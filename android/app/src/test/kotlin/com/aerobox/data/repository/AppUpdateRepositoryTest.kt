@@ -11,17 +11,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdateRepositoryTest {
-    @Test fun selectsHighestAndroidVersionAmongMixedPlatformsAndReleaseStates() {
+    @Test fun selectsHighestUnifiedVersionAmongReleaseStates() {
         val repository = repository {
             page(
                 release("linux-v99.0.0"),
-                release("v99.0.0"),
+                release("android-v99.0.0"),
                 release("android-beta"),
-                release("android-v20.0.0", draft = true),
-                release("android-v30.0.0", prerelease = true),
-                release("android-v1.9.0"),
-                release("android-v1.10.0"),
-                release("android-v1.8.9")
+                release("v20.0.0", draft = true),
+                release("v30.0.0", prerelease = true),
+                release("v1.9.0"),
+                release("v1.10.0"),
+                release("v1.8.9")
             )
         }
 
@@ -29,28 +29,28 @@ class AppUpdateRepositoryTest {
 
         assertEquals("1.9.2", result.currentVersion)
         assertEquals("1.10.0", result.latestVersion)
-        assertEquals("$RELEASES_WEB/tag/android-v1.10.0", result.releaseUrl)
+        assertEquals("$RELEASES_WEB/tag/v1.10.0", result.releaseUrl)
         assertTrue(result.isUpdateAvailable)
     }
 
-    @Test fun traversesLinuxPagesAndFindsTheHighestVersionOnALaterPage() {
+    @Test fun traversesPrereleasePagesAndFindsTheHighestVersionOnALaterPage() {
         val requestedPages = mutableListOf<String?>()
         val repository = repository { request ->
             val number = request.url.queryParameter("page")
             requestedPages += number
             when (number) {
                 "1" -> page(
-                    *Array(100) { release("linux-v10.0.$it") },
+                    *Array(100) { release("v10.0.$it", prerelease = true) },
                     link = "<$RELEASES_API?per_page=100&page=3>; rel=\"last\", " +
                         "<$RELEASES_API?per_page=100&page=2>; rel=\"next\""
                 )
                 "2" -> page(
-                    release("android-v2.9.0"),
+                    release("v2.9.0"),
                     link = "<$RELEASES_API?per_page=100&page=1>; rel=\"prev\", " +
                         "<$RELEASES_API?per_page=100&page=3>; rel=\"next\""
                 )
                 "3" -> page(
-                    release("android-v2.10.0"), release("android-v1.99.0"),
+                    release("v2.10.0"), release("v1.99.0"),
                     link = "<$RELEASES_API?per_page=100&page=2>; rel=\"prev\""
                 )
                 else -> error("Unexpected page: $number")
@@ -64,14 +64,14 @@ class AppUpdateRepositoryTest {
         assertTrue(result.isUpdateAvailable)
     }
 
-    @Test fun rejectsLegacyAndMalformedReleaseTagsWithoutHidingValidAndroidReleases() {
+    @Test fun rejectsUnrecognizedAndMalformedReleaseTags() {
         val repository = repository {
             page(
-                release("1.99.0"), release("v2.0.0"), release("V3.0.0"),
-                release("Android-v4.0.0"), release("android-vv5.0.0"),
-                release("android-v"), release("android-v-1.0"),
-                release("android-v1..6"), release("android-v1.6.x"),
-                release("android-v2147483648.0"), release("android-v1.6.0")
+                release("1.99.0"), release("android-v2.0.0"), release("V3.0.0"),
+                release("v4"), release("vv5.0.0"),
+                release("v"), release("v-1.0"),
+                release("v1..6"), release("v1.6.x"),
+                release("v2147483648.0"), release("v1.6.0")
             )
         }
 
@@ -79,9 +79,9 @@ class AppUpdateRepositoryTest {
     }
 
     @Test fun equalVersionsAndCurrentBuildSuffixesDoNotOfferAnUpdate() {
-        val repository = repository { page(release("android-v1.0.0")) }
+        val repository = repository { page(release("v1.0.0")) }
 
-        for (current in listOf("1", "1.0", "1.0.0", "1.0.0-beta.12", "1.0.0+build.12")) {
+        for (current in listOf("1.0.0", "1.0.0-beta.12", "1.0.0+build.12")) {
             val result = repository.checkLatestRelease(current)
             assertEquals(current, result.currentVersion)
             assertFalse(current, result.isUpdateAvailable)
@@ -89,29 +89,29 @@ class AppUpdateRepositoryTest {
     }
 
     @Test fun newerInstalledVersionDoesNotOfferADowngrade() {
-        val repository = repository { page(release("android-v1.10.9")) }
+        val repository = repository { page(release("v1.10.9")) }
 
         assertFalse(repository.checkLatestRelease("2.0.0").isUpdateAvailable)
     }
 
-    @Test fun missingReleaseUrlFallsBackToTheSelectedAndroidTag() {
+    @Test fun missingReleaseUrlFallsBackToTheSelectedUnifiedTag() {
         val repository = repository {
-            page(release("android-v1.2.3").apply { remove("html_url") })
+            page(release("v1.2.3").apply { remove("html_url") })
         }
 
         assertEquals(
-            "$RELEASES_WEB/tag/android-v1.2.3",
+            "$RELEASES_WEB/tag/v1.2.3",
             repository.checkLatestRelease("1.0.0").releaseUrl
         )
     }
 
-    @Test fun noStableAndroidReleaseReportsFailureForEmptyOrUnmatchedLists() {
+    @Test fun noStableReleaseReportsFailureForEmptyOrUnmatchedLists() {
         val responses = listOf(
             page(),
             page(
-                release("linux-v5.0.0"), release("v6.0.0"), release("android-beta"),
-                release("android-v7.0.0", draft = true),
-                release("android-v8.0.0", prerelease = true), release("android-vinvalid")
+                release("linux-v5.0.0"), release("android-v6.0.0"), release("android-beta"),
+                release("v7.0.0", draft = true),
+                release("v8.0.0", prerelease = true), release("vinvalid")
             )
         )
 
@@ -120,7 +120,7 @@ class AppUpdateRepositoryTest {
             val error = assertThrows(IllegalStateException::class.java) {
                 repository.checkLatestRelease("1.0.0")
             }
-            assertEquals("No stable Android release found", error.message)
+            assertEquals("No stable AeroBox release found", error.message)
         }
     }
 
@@ -128,7 +128,7 @@ class AppUpdateRepositoryTest {
         val repository = repository { request ->
             when (request.url.queryParameter("page")) {
                 "1" -> page(
-                    release("android-v2.0.0"),
+                    release("v2.0.0"),
                     link = "<$RELEASES_API?per_page=100&page=2>; rel=\"next\""
                 )
                 "2" -> Page("rate limited", status = 403)

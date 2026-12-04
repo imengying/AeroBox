@@ -1,8 +1,8 @@
 #!/bin/sh
 # Real Chinese input and local typography, in a private compositor/D-Bus session.
-# Requires weston, gjs, ibus, ibus-libpinyin and the selected font.
+# Requires sway, wtype, gjs, GTK IBus modules, ibus-libpinyin and the selected font.
 set -eu
-for executable in weston gjs ibus-daemon fc-match; do
+for executable in sway swaymsg wtype gjs ibus-daemon fc-match dbus-update-activation-environment; do
   command -v "$executable" >/dev/null || { printf 'Missing: %s\n' "$executable" >&2; exit 1; }
 done
 test_font=${AEROBOX_TEST_FONT:-'HarmonyOS Sans SC 10'}

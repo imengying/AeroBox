@@ -330,6 +330,7 @@ fn alps_rejects_invalid_local_configuration() {
         .collect();
     protocols.push((vec![b'z'; 252], vec![]));
     let mut cfg = config(None, vec![]);
+    cfg.alpn_protocols = protocols.iter().map(|(name, _)| name.clone()).collect();
     cfg.application_settings = Some(ApplicationSettings::new(cp, protocols).unwrap());
     // The ALPS list itself fits, but leaves insufficient space for the other extensions.
     assert!(ClientConnection::new(Arc::new(cfg), "localhost".try_into().unwrap()).is_err());
@@ -340,29 +341,32 @@ fn alps_checks_ech_extension_lengths_before_encoding() {
     use rustls::client::EchGreaseConfig;
     let suite = aerobox_crypto::hpke::ALL_SUPPORTED_SUITES[0];
     let (public, _) = suite.generate_key_pair().unwrap();
-    for count in [1, 240] {
+    for count in [1, 120] {
         let mut roots = RootCertStore::empty();
         roots
             .add(include_bytes!("fixtures/rsa-cert.der").as_slice().into())
             .unwrap();
-        let mut config = ClientConfig::builder_with_provider(Arc::new(aerobox_crypto::provider()))
+        let mut ech = ClientConfig::builder_with_provider(Arc::new(aerobox_crypto::provider()))
             .with_ech(EchGreaseConfig::new(suite, public.clone()).into())
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        config.alpn_protocols = vec![b"h2".to_vec()];
-        let protocols = (0..count as u16)
+        let protocols: Vec<_> = (0..count as u16)
             .map(|i| {
                 let mut name = vec![b'x'; 254];
                 name[..2].copy_from_slice(&i.to_be_bytes());
                 (name, vec![])
             })
             .collect();
-        config.application_settings =
+        ech.alpn_protocols = protocols.iter().map(|(name, _)| name.clone()).collect();
+        ech.application_settings =
             Some(ApplicationSettings::new(Codepoint::Chrome, protocols).unwrap());
-        // Both unprotected lists fit individually; the outer ClientHello must
-        // also fit the ECH payload that copies the inner ALPS protocol list.
-        let result = ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap());
+        // The ordinary ClientHello fits; ECH adds a copy of the inner ALPS list.
+        let mut plain = config(None, vec![]);
+        plain.alpn_protocols = ech.alpn_protocols.clone();
+        plain.application_settings = ech.application_settings.clone();
+        assert!(ClientConnection::new(Arc::new(plain), "localhost".try_into().unwrap()).is_ok());
+        let result = ClientConnection::new(Arc::new(ech), "localhost".try_into().unwrap());
         assert_eq!(result.is_ok(), count == 1);
     }
 }

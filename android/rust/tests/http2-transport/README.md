@@ -1,19 +1,26 @@
-# HTTP transport regression checks
+# Focused transport regression checks
 
-This small host crate compiles the production HTTP/2 session, stream transport,
-header validation and WebSocket early-data validation sources directly. It tests
-configured PING timeouts, incoming-traffic idle detection, defaults, and repeated
-headers against independent HTTP/1 and HTTP/2 wire peers. Small adapters provide
-unrelated runtime types; no protocol implementation is copied into this crate.
+This host crate compiles production HTTP/2 sessions, HTTP CONNECT clients, stream
+transports, AnyTLS sessions/pools, Naive HTTP/2 framing, and Hysteria 2 congestion
+controllers and obfuscation sockets directly. It checks PING timeouts, idle
+detection, ALPN fallback, repeated headers, AnyTLS metadata/reuse, and Hysteria
+loss compensation and hopping bounds. HTTP and AnyTLS checks use independent
+local wire peers. Gecko uses captured sing-quic wire vectors, actual UDP sockets,
+and the production hopping/network-task owners to check fragmentation, reordered
+reassembly, GRO, bounded queues, MTU overhead and socket retirement. Its Quinn
+dependency enables UDP runtime support without compiling the TLS engine.
+Small adapters provide unrelated runtime types; no protocol implementation is
+copied here.
 
 From the repository root, enter the Android project and use the shared build limit:
 
 ```sh
 cd android
 python3 rust/scripts/run-bounded-build.py -- cargo +1.100.0 test --locked \
-  --manifest-path rust/tests/http2-transport/Cargo.toml --test keepalive --test headers
+  --manifest-path rust/tests/http2-transport/Cargo.toml
 ```
 
 Full WebSocket upgrade assertions remain in the runtime's existing
-`websocket/early_tests.rs` tests. App-to-JNI configuration checks are in
-`rust/android/tests/config-contract/` relative to the Android project.
+`websocket/early_tests.rs` tests. The Kotlin-to-native configuration contract runs
+through `scripts/ci/run-regression-tests.sh`; set `AEROBOX_TEST_HTTP2=1` to also
+run this suite. See [field support](../../../docs/field-support.md) for scope.

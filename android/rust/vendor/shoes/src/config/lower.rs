@@ -77,6 +77,7 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
             h2mux,
         },
         ClientProxyConfig::Reality {
+            handshake_timeout_ms,
             fingerprint,
             alpn_protocols,
             fragmentation,
@@ -88,6 +89,7 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
             vision,
             protocol,
         } => ResolvedClientProxyConfig::Reality {
+            handshake_timeout_ms,
             fingerprint,
             alpn_protocols,
             fragmentation,
@@ -156,6 +158,7 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
         ClientProxyConfig::PortForward => ResolvedClientProxyConfig::PortForward,
         ClientProxyConfig::Anytls {
             password,
+            client_metadata,
             udp_enabled,
             padding_scheme,
             idle_session_check_interval_secs,
@@ -164,6 +167,7 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
             disable_reuse,
         } => ResolvedClientProxyConfig::Anytls {
             password,
+            client_metadata,
             udp_enabled,
             padding_scheme,
             idle_session_check_interval_secs,

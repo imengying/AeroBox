@@ -1612,6 +1612,10 @@ pub(super) fn resolve_client_config(
     }
 
     if let Some(ref mut quic_config) = client_config.quic_settings {
+        if quic_config.options.kernel_tx || quic_config.options.kernel_rx {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+                "QUIC cannot use kTLS"));
+        }
         if client_config.transport != Transport::Quic {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -1813,6 +1817,12 @@ fn validate_client_proxy_config(
         }
 
         ClientProxyConfig::Tls(tls_config) => {
+            if (tls_config.options.kernel_tx || tls_config.options.kernel_rx)
+                && (tls_config.vision || tls_config.fragmentation.enabled())
+            {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+                    "kTLS cannot use legacy Vision or TLS fragmentation"));
+            }
             if tls_config.options.fingerprint
                 == Some(crate::config::tls::TlsClientFingerprint::Randomized)
                 && source_contains_naive(&tls_config.protocol)
@@ -1905,11 +1915,15 @@ fn validate_client_proxy_config(
         }
 
         ClientProxyConfig::Anytls {
-            padding_scheme: Some(lines),
+            client_metadata,
+            padding_scheme,
             ..
         } => {
-            crate::anytls::PaddingFactory::new(lines.join("\n").as_bytes())
-                .map_err(std::io::Error::other)?;
+            crate::anytls::validate_client_metadata(client_metadata)?;
+            if let Some(lines) = padding_scheme {
+                crate::anytls::PaddingFactory::new(lines.join("\n").as_bytes())
+                    .map_err(std::io::Error::other)?;
+            }
         }
 
         _ => {}

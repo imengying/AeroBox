@@ -1,6 +1,7 @@
 package com.aerobox.viewmodel.nodeeditor
 
 import com.aerobox.R
+import com.aerobox.core.config.NodeHeaders
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.effectiveTransportType
@@ -43,12 +44,20 @@ object NodeEditFields {
     private fun hasVmessAead(n: ProxyNode) = n.type == ProxyType.VMESS && n.security !in setOf("none", "zero", "aes-128-cfb")
     fun usesReality(n: ProxyNode) = n.type in setOf(ProxyType.VLESS, ProxyType.TROJAN) && !n.publicKey.isNullOrBlank()
     fun usesVision(n: ProxyNode) = n.type == ProxyType.VLESS && n.flow == "xtls-rprx-vision"
+    fun usesVlessEncryption(n: ProxyNode) = n.type == ProxyType.VLESS && !n.vlessEncryption.isNullOrEmpty() && n.vlessEncryption != "none"
+    fun usesTlsVision(n: ProxyNode) = usesVision(n) && !usesVlessEncryption(n)
     fun usesEch(n: ProxyNode) = n.echEnabled != false && (n.echEnabled == true ||
         !n.echConfig.isNullOrBlank() || !n.echConfigPath.isNullOrBlank() || !n.echQueryServerName.isNullOrBlank())
     fun usesQuic(n: ProxyNode) = n.usesQuicTransport()
+    fun canUseKernelTls(n: ProxyNode) = hasTls(n) && !usesQuic(n) && !usesReality(n) && !usesTlsVision(n) &&
+        n.tlsFragment != true && n.tlsRecordFragment != true
     fun hasTls(n: ProxyNode) = n.type !in ssTypes && n.type != ProxyType.SOCKS &&
         (n.type !in setOf(ProxyType.VMESS, ProxyType.VLESS, ProxyType.HTTP) || n.tls ||
             (n.type == ProxyType.VLESS && !n.publicKey.isNullOrBlank()))
+    fun hasHttp1Options(n: ProxyNode): Boolean = !n.transportPath.isNullOrBlank() ||
+        !n.transportHost.isNullOrBlank() || runCatching { NodeHeaders.host(NodeHeaders.parse(n.transportHeaders)) != null }.getOrDefault(false)
+    fun usesHttp2(n: ProxyNode): Boolean = n.type == ProxyType.HTTP &&
+        (n.httpVersion == 2 || (n.httpVersion == null || n.httpVersion == 0) && n.tls && !hasHttp1Options(n))
 
     val all = listOf(
         NodeEditField("name", R.string.node_edit_name, EditorSection.GENERAL, EditorInput.TEXT,
@@ -101,11 +110,36 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.VLESS },
             read = { n -> n.flow.orEmpty() },
             write = { n, v -> n.copy(flow = v.trim().ifEmpty { null }) }),
+        NodeEditField("vlessEncryption", R.string.node_edit_vless_encryption, EditorSection.AUTH, EditorInput.SECRET,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.VLESS },
+            read = { n -> n.vlessEncryption.orEmpty() },
+            write = { n, v -> n.copy(vlessEncryption = v.trim().ifEmpty { null }) }),
         NodeEditField("socksVersion", R.string.node_edit_socks_version, EditorSection.AUTH, EditorInput.TEXT,
             choices = { listOf("", "5") },
             visible = { n -> n.type == ProxyType.SOCKS },
             read = { n -> n.socksVersion.orEmpty() },
             write = { n, v -> n.copy(socksVersion = v.trim().ifEmpty { null }) }),
+        NodeEditField("httpVersion", R.string.node_edit_http_version, EditorSection.PROTOCOL, EditorInput.NUMBER,
+            choices = { listOf("", "0", "1", "2") },
+            visible = { n -> n.type == ProxyType.HTTP },
+            read = { n -> n.httpVersion?.toString().orEmpty() },
+            write = { n, v -> n.copy(httpVersion = v.trim().toIntOrNull()) }),
+        NodeEditField("httpDisableVersionFallback", R.string.node_edit_http_disable_fallback, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.HTTP },
+            read = { n -> n.httpDisableVersionFallback?.toString().orEmpty() },
+            write = { n, v -> n.copy(httpDisableVersionFallback = v.toBooleanStrictOrNull()) }),
+        NodeEditField("httpIdleTimeout", R.string.node_edit_http_idle_timeout, EditorSection.PROTOCOL, EditorInput.TEXT,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.HTTP },
+            read = { n -> n.httpIdleTimeout.orEmpty() },
+            write = { n, v -> n.copy(httpIdleTimeout = v.trim().ifEmpty { null }) }),
+        NodeEditField("httpPingTimeout", R.string.node_edit_http_ping_timeout, EditorSection.PROTOCOL, EditorInput.TEXT,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.HTTP },
+            read = { n -> n.httpPingTimeout.orEmpty() },
+            write = { n, v -> n.copy(httpPingTimeout = v.trim().ifEmpty { null }) }),
         NodeEditField("packetEncoding", R.string.node_edit_packet_encoding, EditorSection.AUTH, EditorInput.TEXT,
             advanced = true,
             choices = { n -> if (usesVision(n)) listOf("", "xudp") else listOf("", "none", "xudp", "packetaddr") },
@@ -143,6 +177,11 @@ object NodeEditFields {
             visible = { n -> n.type in transportTypes && n.effectiveTransportType() == "grpc" },
             read = { n -> n.transportServiceName.orEmpty() },
             write = { n, v -> n.copy(transportServiceName = v.ifEmpty { null }) }),
+        NodeEditField("grpcPermitWithoutStream", R.string.node_edit_grpc_permit_without_stream, EditorSection.TRANSPORT, EditorInput.OPTIONAL_BOOLEAN,
+            advanced = true,
+            visible = { n -> n.type in transportTypes && n.effectiveTransportType() == "grpc" },
+            read = { n -> n.grpcPermitWithoutStream?.toString().orEmpty() },
+            write = { n, v -> n.copy(grpcPermitWithoutStream = v.toBooleanStrictOrNull()) }),
         NodeEditField("transportMethod", R.string.node_edit_transport_method, EditorSection.TRANSPORT, EditorInput.TEXT,
             advanced = true,
             visible = { n -> n.type in transportTypes && n.effectiveTransportType() in setOf("http", "h2") },
@@ -183,8 +222,18 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.ANYTLS },
             read = { n -> n.anytlsMinIdleSession?.toString().orEmpty() },
             write = { n, v -> n.copy(anytlsMinIdleSession = v.trim().toIntOrNull()) }),
+        NodeEditField("anytlsClientMetadata", R.string.node_edit_anytls_client_metadata, EditorSection.PROTOCOL, EditorInput.TEXT,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.ANYTLS },
+            read = { n -> n.anytlsClientMetadata.orEmpty() },
+            write = { n, v -> n.copy(anytlsClientMetadata = v.ifEmpty { null }) }),
+        NodeEditField("anytlsDisableReuse", R.string.node_edit_anytls_disable_reuse, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.ANYTLS },
+            read = { n -> n.anytlsDisableReuse?.toString().orEmpty() },
+            write = { n, v -> n.copy(anytlsDisableReuse = v.toBooleanStrictOrNull()) }),
         NodeEditField("obfsType", R.string.node_edit_obfs_type, EditorSection.PROTOCOL, EditorInput.TEXT,
-            choices = { listOf("", "salamander") },
+            choices = { listOf("", "salamander", "gecko") },
             visible = { n -> n.type == ProxyType.HYSTERIA2 },
             read = { n -> n.obfsType.orEmpty() },
             write = { n, v -> n.copy(obfsType = v.trim().ifEmpty { null }) }),
@@ -192,14 +241,31 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.HYSTERIA2 && !n.obfsType.isNullOrBlank() },
             read = { n -> n.obfsPassword.orEmpty() },
             write = { n, v -> n.copy(obfsPassword = v.ifEmpty { null }) }),
+        NodeEditField("obfsMinPacketSize", R.string.node_edit_obfs_min_packet_size, EditorSection.PROTOCOL, EditorInput.NUMBER,
+            visible = { n -> n.type == ProxyType.HYSTERIA2 && (n.obfsType == "gecko" || n.obfsMinPacketSize != null) },
+            read = { n -> n.obfsMinPacketSize?.toString().orEmpty() },
+            write = { n, v -> n.copy(obfsMinPacketSize = v.trim().toIntOrNull()) }),
+        NodeEditField("obfsMaxPacketSize", R.string.node_edit_obfs_max_packet_size, EditorSection.PROTOCOL, EditorInput.NUMBER,
+            visible = { n -> n.type == ProxyType.HYSTERIA2 && (n.obfsType == "gecko" || n.obfsMaxPacketSize != null) },
+            read = { n -> n.obfsMaxPacketSize?.toString().orEmpty() },
+            write = { n, v -> n.copy(obfsMaxPacketSize = v.trim().toIntOrNull()) }),
         NodeEditField("serverPorts", R.string.node_edit_server_ports, EditorSection.PROTOCOL, EditorInput.TEXT,
             visible = { n -> n.type == ProxyType.HYSTERIA2 },
             read = { n -> n.serverPorts.orEmpty() },
             write = { n, v -> n.copy(serverPorts = v.trim().ifEmpty { null }) }),
         NodeEditField("hopInterval", R.string.node_edit_hop_interval, EditorSection.PROTOCOL, EditorInput.TEXT,
-            visible = { n -> n.type == ProxyType.HYSTERIA2 && !n.serverPorts.isNullOrBlank() },
+            visible = { n -> n.type == ProxyType.HYSTERIA2 && (!n.serverPorts.isNullOrBlank() || !n.hopInterval.isNullOrBlank()) },
             read = { n -> n.hopInterval.orEmpty() },
             write = { n, v -> n.copy(hopInterval = v.trim().ifEmpty { null }) }),
+        NodeEditField("hopIntervalMax", R.string.node_edit_hop_interval_max, EditorSection.PROTOCOL, EditorInput.TEXT,
+            visible = { n -> n.type == ProxyType.HYSTERIA2 && (!n.serverPorts.isNullOrBlank() || !n.hopIntervalMax.isNullOrBlank()) },
+            read = { n -> n.hopIntervalMax.orEmpty() },
+            write = { n, v -> n.copy(hopIntervalMax = v.trim().ifEmpty { null }) }),
+        NodeEditField("hysteria2DisableLossCompensation", R.string.node_edit_disable_loss_compensation, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.HYSTERIA2 },
+            read = { n -> n.hysteria2DisableLossCompensation?.toString().orEmpty() },
+            write = { n, v -> n.copy(hysteria2DisableLossCompensation = v.toBooleanStrictOrNull()) }),
         NodeEditField("upMbps", R.string.node_edit_up_mbps, EditorSection.PROTOCOL, EditorInput.NUMBER,
             visible = { n -> n.type == ProxyType.HYSTERIA2 },
             read = { n -> n.upMbps?.toString().orEmpty() },
@@ -208,10 +274,17 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.HYSTERIA2 },
             read = { n -> n.downMbps?.toString().orEmpty() },
             write = { n, v -> n.copy(downMbps = v.trim().toIntOrNull()) }),
+        NodeEditField("brutalDebug", R.string.node_edit_brutal_debug, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            advanced = true,
+            choices = { listOf("", "false") },
+            visible = { n -> n.type == ProxyType.HYSTERIA2 && n.brutalDebug == true },
+            read = { n -> n.brutalDebug?.toString().orEmpty() },
+            write = { n, v -> n.copy(brutalDebug = v.toBooleanStrictOrNull()) }),
         NodeEditField("congestionControl", R.string.node_edit_congestion_control, EditorSection.PROTOCOL, EditorInput.TEXT,
-            choices = { n -> if (n.type == ProxyType.NAIVE) listOf("", "cubic", "reno", "bbr", "bbr2")
+            choices = { n -> if (n.type == ProxyType.HYSTERIA2) listOf("", "bbr", "reno")
+                else if (n.type == ProxyType.NAIVE) listOf("", "cubic", "reno", "bbr", "bbr2")
                 else listOf("", "cubic", "new_reno", "bbr", "bbr2") },
-            visible = { n -> n.type == ProxyType.TUIC || (n.type == ProxyType.NAIVE && naiveQuic(n)) },
+            visible = { n -> n.type in setOf(ProxyType.TUIC, ProxyType.HYSTERIA2) || (n.type == ProxyType.NAIVE && naiveQuic(n)) },
             read = { n -> n.congestionControl.orEmpty() },
             write = { n, v -> n.copy(congestionControl = v.trim().ifEmpty { null }) }),
         NodeEditField("udpRelayMode", R.string.node_edit_udp_relay_mode, EditorSection.PROTOCOL, EditorInput.TEXT,
@@ -296,6 +369,11 @@ object NodeEditFields {
             visible = { n -> hasTls(n) && n.type != ProxyType.NAIVE },
             read = { n -> n.tlsDisableSni?.toString().orEmpty() },
             write = { n, v -> n.copy(tlsDisableSni = v.toBooleanStrictOrNull()) }),
+        NodeEditField("tlsHandshakeTimeout", R.string.node_edit_tls_handshake_timeout, EditorSection.TLS_ADVANCED, EditorInput.TEXT,
+            advanced = true,
+            visible = { n -> hasTls(n) },
+            read = { n -> n.tlsHandshakeTimeout.orEmpty() },
+            write = { n, v -> n.copy(tlsHandshakeTimeout = v.trim().ifEmpty { null }) }),
         NodeEditField("tlsMinVersion", R.string.node_edit_tls_min_version, EditorSection.TLS_ADVANCED, EditorInput.TEXT,
             advanced = true,
             choices = { listOf("", "1.0", "1.1", "1.2", "1.3") },
@@ -338,6 +416,11 @@ object NodeEditFields {
             visible = { n -> hasTls(n) },
             read = { n -> n.tlsCertificateSha256.orEmpty() },
             write = { n, v -> n.copy(tlsCertificateSha256 = v.trim().ifEmpty { null }) }),
+        NodeEditField("tlsCertificateChainSha256", R.string.node_edit_tls_certificate_chain_sha256, EditorSection.TLS_ADVANCED, EditorInput.TEXT,
+            advanced = true,
+            visible = { n -> hasTls(n) },
+            read = { n -> n.tlsCertificateChainSha256.orEmpty() },
+            write = { n, v -> n.copy(tlsCertificateChainSha256 = v.trim().ifEmpty { null }) }),
         NodeEditField("tlsClientCertificate", R.string.node_edit_tls_client_certificate, EditorSection.TLS_ADVANCED, EditorInput.MULTILINE,
             advanced = true,
             visible = { n -> hasTls(n) && n.type != ProxyType.NAIVE },
@@ -375,14 +458,12 @@ object NodeEditFields {
             write = { n, v -> n.copy(tlsRecordFragment = v.toBooleanStrictOrNull()) }),
         NodeEditField("tlsKernelTx", R.string.node_edit_tls_kernel_tx, EditorSection.TLS_ADVANCED, EditorInput.OPTIONAL_BOOLEAN,
             advanced = true,
-            choices = { listOf("", "false") },
-            visible = { n -> hasTls(n) && n.tlsKernelTx == true },
+            visible = { n -> canUseKernelTls(n) || n.tlsKernelTx == true },
             read = { n -> n.tlsKernelTx?.toString().orEmpty() },
             write = { n, v -> n.copy(tlsKernelTx = v.toBooleanStrictOrNull()) }),
         NodeEditField("tlsKernelRx", R.string.node_edit_tls_kernel_rx, EditorSection.TLS_ADVANCED, EditorInput.OPTIONAL_BOOLEAN,
             advanced = true,
-            choices = { listOf("", "false") },
-            visible = { n -> hasTls(n) && n.tlsKernelRx == true },
+            visible = { n -> canUseKernelTls(n) || n.tlsKernelRx == true },
             read = { n -> n.tlsKernelRx?.toString().orEmpty() },
             write = { n, v -> n.copy(tlsKernelRx = v.toBooleanStrictOrNull()) }),
         NodeEditField("echEnabled", R.string.node_edit_ech_enabled, EditorSection.ECH, EditorInput.OPTIONAL_BOOLEAN,
@@ -465,7 +546,6 @@ object NodeEditFields {
         NodeEditField("network", R.string.node_edit_network, EditorSection.DIAL, EditorInput.TEXT,
             advanced = true,
             choices = { listOf("", "tcp", "udp") },
-            visible = { n -> n.type !in setOf(ProxyType.ANYTLS, ProxyType.NAIVE, ProxyType.HTTP) },
             read = { n -> n.network.orEmpty() },
             write = { n, v -> n.copy(network = v.trim().ifEmpty { null }) }),
         NodeEditField("bindInterface", R.string.node_edit_bind_interface, EditorSection.DIAL, EditorInput.TEXT,

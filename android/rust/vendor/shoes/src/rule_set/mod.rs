@@ -1,4 +1,6 @@
 mod binary;
+mod export;
+pub use export::{validate_bytes, validate_file};
 #[cfg(test)]
 mod config_tests;
 mod geodata;

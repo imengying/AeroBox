@@ -7,7 +7,7 @@ AeroBox for Android combines a Rust 2024 proxy core with a native Kotlin Android
 
 ## 下载 / Downloads
 
-- [GitHub Releases](https://github.com/imengying/AeroBox/releases)：Android 正式版本使用 `android-v*` 标签
+- [GitHub Releases](https://github.com/imengying/AeroBox/releases)：正式版本使用与 Linux 共用的 `v*` 标签
 - [Android 测试版本](https://github.com/imengying/AeroBox/releases/tag/android-beta)
 
 ## 功能 / Features

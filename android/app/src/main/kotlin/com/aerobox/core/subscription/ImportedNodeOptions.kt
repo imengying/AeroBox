@@ -1,0 +1,170 @@
+package com.aerobox.core.subscription
+
+import com.aerobox.data.model.ProxyNode
+import com.aerobox.data.model.ProxyType
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Shared typed reads keep JSON, Clash and URI options from turning invalid values into defaults. */
+internal data class ImportedNodeOptions(
+    val vlessEncryption: String? = null,
+    val obfsType: String? = null,
+    val obfsPassword: String? = null,
+    val obfsMinPacketSize: Int? = null,
+    val obfsMaxPacketSize: Int? = null,
+    val tlsKernelTx: Boolean? = null,
+    val tlsKernelRx: Boolean? = null,
+    val anytlsClientMetadata: String? = null,
+    val anytlsDisableReuse: Boolean? = null,
+    val httpVersion: Int? = null,
+    val httpDisableVersionFallback: Boolean? = null,
+    val httpIdleTimeout: String? = null,
+    val httpPingTimeout: String? = null,
+    val tlsHandshakeTimeout: String? = null,
+    val tlsCertificateChainSha256: String? = null,
+    val hysteria2DisableLossCompensation: Boolean? = null,
+    val congestionControl: String? = null,
+    val hopInterval: String? = null,
+    val hopIntervalMax: String? = null
+) {
+    enum class Format { JSON, CLASH, URI }
+    class InvalidField(val field: String) : IllegalArgumentException(field)
+
+    fun applyTo(node: ProxyNode): ProxyNode = node.copy(
+        vlessEncryption = vlessEncryption ?: node.vlessEncryption,
+        obfsType = obfsType ?: node.obfsType,
+        obfsPassword = obfsPassword ?: node.obfsPassword,
+        obfsMinPacketSize = obfsMinPacketSize ?: node.obfsMinPacketSize,
+        obfsMaxPacketSize = obfsMaxPacketSize ?: node.obfsMaxPacketSize,
+        tlsKernelTx = tlsKernelTx ?: node.tlsKernelTx,
+        tlsKernelRx = tlsKernelRx ?: node.tlsKernelRx,
+        anytlsClientMetadata = anytlsClientMetadata ?: node.anytlsClientMetadata,
+        anytlsDisableReuse = anytlsDisableReuse ?: node.anytlsDisableReuse,
+        httpVersion = httpVersion ?: node.httpVersion,
+        httpDisableVersionFallback = httpDisableVersionFallback ?: node.httpDisableVersionFallback,
+        httpIdleTimeout = httpIdleTimeout ?: node.httpIdleTimeout,
+        httpPingTimeout = httpPingTimeout ?: node.httpPingTimeout,
+        tlsHandshakeTimeout = tlsHandshakeTimeout ?: node.tlsHandshakeTimeout,
+        tlsCertificateChainSha256 = tlsCertificateChainSha256 ?: node.tlsCertificateChainSha256,
+        hysteria2DisableLossCompensation = hysteria2DisableLossCompensation ?: node.hysteria2DisableLossCompensation,
+        congestionControl = congestionControl ?: node.congestionControl,
+        hopInterval = hopInterval ?: node.hopInterval,
+        hopIntervalMax = hopIntervalMax ?: node.hopIntervalMax
+    )
+
+    companion object {
+        fun read(type: ProxyType?, source: Any?, format: Format): ImportedNodeOptions {
+            val reader = Reader(source, format)
+            val hopping = if (type == ProxyType.HYSTERIA2) reader.hopping() else null to null
+            return ImportedNodeOptions(
+                vlessEncryption = if (type == ProxyType.VLESS) reader.text("encryption") else null,
+                obfsType = if (type == ProxyType.HYSTERIA2) reader.obfsType() else null,
+                obfsPassword = if (type == ProxyType.HYSTERIA2) reader.text("obfs.password", "obfs_password") else null,
+                obfsMinPacketSize = if (type == ProxyType.HYSTERIA2) reader.integer("obfs.min_packet_size", "obfs_min_packet_size", "minpacketsize") else null,
+                obfsMaxPacketSize = if (type == ProxyType.HYSTERIA2) reader.integer("obfs.max_packet_size", "obfs_max_packet_size", "maxpacketsize") else null,
+                tlsKernelTx = reader.boolean("tls.kernel_tx", "kernel_tx"),
+                tlsKernelRx = reader.boolean("tls.kernel_rx", "kernel_rx"),
+                anytlsClientMetadata = if (type == ProxyType.ANYTLS) reader.text("client_metadata") else null,
+                anytlsDisableReuse = if (type == ProxyType.ANYTLS) reader.boolean("disable_reuse") else null,
+                httpVersion = if (type == ProxyType.HTTP) reader.integer("version", "http_version") else null,
+                httpDisableVersionFallback = if (type == ProxyType.HTTP) reader.boolean("disable_version_fallback") else null,
+                httpIdleTimeout = if (type == ProxyType.HTTP) reader.text("idle_timeout") else null,
+                httpPingTimeout = if (type == ProxyType.HTTP) reader.text("ping_timeout") else null,
+                tlsHandshakeTimeout = reader.handshakeTimeout(),
+                tlsCertificateChainSha256 = reader.pins(),
+                hysteria2DisableLossCompensation = if (type == ProxyType.HYSTERIA2) reader.boolean("disable_loss_compensation") else null,
+                congestionControl = if (type == ProxyType.HYSTERIA2) reader.text("congestion_control", "congestion_controller", "quic_congestion_control") else null,
+                hopInterval = hopping.first,
+                hopIntervalMax = hopping.second
+            )
+        }
+    }
+
+    private class Reader(val source: Any?, val format: Format) {
+        fun text(vararg keys: String): String? = first(*keys)?.let { value ->
+            value as? String ?: throw InvalidField(keys.first())
+        }
+
+        fun boolean(vararg keys: String): Boolean? = first(*keys)?.let { value ->
+            if (value is Boolean) value
+            else if (format == Format.URI && value is String) UriNodeParser.parseBooleanOrNull(value)
+                ?: throw InvalidField(keys.first())
+            else throw InvalidField(keys.first())
+        }
+
+        fun obfsType(): String? = first("obfs")?.let { value ->
+            when (value) {
+                is String -> value
+                is JSONObject, is Map<*, *> -> text("obfs.type")
+                else -> throw InvalidField("obfs.type")
+            }
+        }
+
+        fun integer(vararg keys: String): Int? = first(*keys)?.let { value ->
+            if (value !is Number && !(format == Format.URI && value is String)) throw InvalidField(keys.first())
+            value.toString().toIntOrNull() ?: throw InvalidField(keys.first())
+        }
+
+        fun handshakeTimeout(): String? = first("tls.handshake_timeout", "handshake_timeout", "tls_handshake_timeout")?.let { value ->
+            when {
+                value is String -> value
+                format == Format.CLASH && value is Number -> {
+                    val seconds = value.toString().toLongOrNull()?.takeIf { it >= 0 }
+                        ?: throw InvalidField("tls.handshake_timeout")
+                    "${seconds}s"
+                }
+                else -> throw InvalidField("tls.handshake_timeout")
+            }
+        }
+
+        fun pins(): String? = first("tls.certificate_chain_sha256", "certificate_chain_sha256")?.let { value ->
+            val pins = when (value) {
+                is String -> return@let value
+                is JSONArray -> (0 until value.length()).map(value::get)
+                is List<*> -> value
+                else -> throw InvalidField("tls.certificate_chain_sha256")
+            }
+            if (pins.any { it !is String || it.isBlank() }) throw InvalidField("tls.certificate_chain_sha256")
+            pins.takeIf { it.isNotEmpty() }?.joinToString(",")
+        }
+
+        fun hopping(): Pair<String?, String?> {
+            fun duration(key: String): String? = first(key)?.let { value ->
+                if (format == Format.CLASH && value is Number) {
+                    val seconds = value.toString().toLongOrNull() ?: throw InvalidField(key)
+                    "${seconds}s"
+                } else value as? String ?: throw InvalidField(key)
+            }
+            val interval = duration("hop_interval")
+            val maximum = duration("hop_interval_max")
+            val range = if (format == Format.CLASH) interval?.let { Regex("([0-9]+)\\s*-\\s*([0-9]+)").matchEntire(it.trim()) } else null
+            if (range != null) {
+                if (maximum != null) throw InvalidField("hop_interval_max")
+                return "${range.groupValues[1]}s" to "${range.groupValues[2]}s"
+            }
+            return interval to maximum
+        }
+
+        private fun first(vararg keys: String): Any? {
+            val values = keys.mapNotNull(::lookup)
+            if (values.size > 1) throw InvalidField(keys.first())
+            return values.singleOrNull()
+        }
+
+        private fun lookup(path: String): Any? {
+            var current = source
+            for (name in path.split('.')) {
+                val matches = when (val parent = current) {
+                    is JSONObject -> parent.keys().asSequence().filter { normalize(it) == name }.map(parent::opt).toList()
+                    is Map<*, *> -> parent.entries.filter { normalize(it.key.toString()) == name }.map { it.value }
+                    else -> emptyList()
+                }.filter { it != null && it != JSONObject.NULL }
+                if (matches.size > 1) throw InvalidField(path)
+                current = matches.singleOrNull()
+            }
+            return current
+        }
+
+        private fun normalize(key: String) = key.lowercase().replace('-', '_')
+    }
+}

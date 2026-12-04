@@ -597,6 +597,10 @@ impl ClientHandshake {
 
 #[async_trait]
 impl TcpClientHandler for WebsocketTcpClientHandler {
+    fn validate_alpn(&self, alpn: Option<&[u8]>) -> std::io::Result<()> {
+        crate::http2::alpn::validate_http1(alpn)
+    }
+
     fn has_session_pool(&self) -> bool {
         self.handler.has_session_pool()
     }

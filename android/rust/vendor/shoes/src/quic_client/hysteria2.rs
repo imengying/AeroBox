@@ -99,10 +99,7 @@ pub(super) async fn authenticate(
     request.finish().await.map_err(io::Error::other)?;
     let response = request.recv_response().await.map_err(io::Error::other)?;
     let enabled = auth_response(&response)?;
-    let controller:Arc<dyn quinn::congestion::ControllerFactory+Send+Sync>=match upload_rate(&response,config.up_mbps)? {
-        Some(rate)=>Arc::new(super::brutal::Config(rate)),
-        None=>Arc::new(quinn::congestion::BbrConfig::default()),
-    };
+    let controller = super::brutal::controller(config, upload_rate(&response, config.up_mbps)?);
     connection.set_congestion_controller(controller);
     request.stop_sending(h3::error::Code::H3_REQUEST_CANCELLED);
     Ok((enabled, task))
@@ -348,6 +345,8 @@ mod tests {
         Hysteria2ClientConfig {
             up_mbps: 0,
             down_mbps: 0,
+            congestion_control: Default::default(),
+            disable_loss_compensation: false,
             password: Secret(password.into()),
             udp_enabled: true,
             obfs: None,

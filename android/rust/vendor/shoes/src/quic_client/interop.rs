@@ -474,7 +474,7 @@ async fn sing_box_rejects_wrong_pins_and_untrusted_certificates() {
                 };
                 let message = error.to_string();
                 let expected = match tls {
-                    TlsPolicy::WrongPin => "unknown server fingerprint",
+                    TlsPolicy::WrongPin => "TLS certificate pin mismatch",
                     TlsPolicy::WebPkiAndPin => "UnknownIssuer",
                     _ => unreachable!(),
                 };

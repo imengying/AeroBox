@@ -18,7 +18,6 @@ import org.json.JSONObject
  */
 internal object OutboundConfigBuilder {
     private val hysteriaPortRangePattern = Regex("""^(\d{1,5})\s*-\s*(\d{1,5})$""")
-    private val supportedMuxProtocols = setOf("smux", "yamux", "h2mux")
 
     fun buildProxyOutbound(
         node: ProxyNode
@@ -45,7 +44,6 @@ internal object OutboundConfigBuilder {
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
                 node.plugin?.takeIf { it.isNotBlank() }?.let { outbound.put("plugin", it) }
                 node.pluginOpts?.takeIf { it.isNotBlank() }?.let { outbound.put("plugin_opts", it) }
-                enabledNetwork?.let { outbound.put("network", it) }
                 buildUdpOverTcp(node.udpOverTcpEnabled, node.udpOverTcpVersion)?.let {
                     outbound.put("udp_over_tcp", it)
                 }
@@ -62,25 +60,23 @@ internal object OutboundConfigBuilder {
                 if (node.tls) {
                     outbound.put("tls", buildTlsObject(node))
                 }
-                enabledNetwork?.let { outbound.put("network", it) }
             }
 
             ProxyType.VLESS -> {
                 outbound.put("type", "vless")
                 node.uuid?.takeIf { it.isNotBlank() }?.let { outbound.put("uuid", it) }
                 node.flow?.takeIf { it.isNotBlank() }?.let { outbound.put("flow", it) }
+                node.vlessEncryption?.let { outbound.put("encryption", it) }
                 node.packetEncoding?.takeIf { it.isNotBlank() }?.let { outbound.put("packet_encoding", it) }
                 if (node.tls || !node.publicKey.isNullOrBlank()) {
                     outbound.put("tls", buildTlsObject(node, includeReality = true))
                 }
-                enabledNetwork?.let { outbound.put("network", it) }
             }
 
             ProxyType.TROJAN -> {
                 outbound.put("type", "trojan")
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
                 outbound.put("tls", buildTlsObject(node, includeReality = true))
-                enabledNetwork?.let { outbound.put("network", it) }
             }
 
             ProxyType.ANYTLS -> {
@@ -93,19 +89,24 @@ internal object OutboundConfigBuilder {
                     outbound.put("idle_session_timeout", it)
                 }
                 node.anytlsMinIdleSession?.let { outbound.put("min_idle_session", it) }
+                node.anytlsClientMetadata?.let { outbound.put("client_metadata", it) }
+                node.anytlsDisableReuse?.let { outbound.put("disable_reuse", it) }
                 outbound.put("tls", buildTlsObject(node))
             }
 
             ProxyType.HYSTERIA2 -> {
                 outbound.put("type", "hysteria2")
+                node.congestionControl?.takeIf(String::isNotBlank)?.let { outbound.put("congestion_control", it) }
+                node.hysteria2DisableLossCompensation?.let { outbound.put("disable_loss_compensation", it) }
                 outbound.put("disable_chrome_parrot", true)
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
                 outbound.put("tls", buildTlsObject(node))
-                enabledNetwork?.let { outbound.put("network", it) }
-                if (!node.obfsType.isNullOrBlank()) {
+                if (!node.obfsType.isNullOrBlank() || node.obfsMinPacketSize != null || node.obfsMaxPacketSize != null) {
                     val obfs = JSONObject()
                         .put("type", node.obfsType)
-                    node.obfsPassword?.takeIf { it.isNotBlank() }?.let { obfs.put("password", it) }
+                    node.obfsPassword?.takeIf { it.isNotEmpty() }?.let { obfs.put("password", it) }
+                    node.obfsMinPacketSize?.let { obfs.put("min_packet_size", it) }
+                    node.obfsMaxPacketSize?.let { obfs.put("max_packet_size", it) }
                     outbound.put("obfs", obfs)
                 }
                 normalizedHysteriaServerPorts(node.serverPorts)
@@ -115,11 +116,11 @@ internal object OutboundConfigBuilder {
                         val portArray = JSONArray()
                         ports.forEach { portArray.put(it) }
                         outbound.put("server_ports", portArray)
-                        node.hopInterval
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let(::normalizeHysteriaHopInterval)
-                            ?.let { outbound.put("hop_interval", it) }
                     }
+                node.hopInterval?.takeIf(String::isNotBlank)?.let(::normalizeHysteriaHopInterval)
+                    ?.let { outbound.put("hop_interval", it) }
+                node.hopIntervalMax?.takeIf(String::isNotBlank)?.let(::normalizeHysteriaHopInterval)
+                    ?.let { outbound.put("hop_interval_max", it) }
                 node.upMbps?.takeIf { it > 0 }?.let { outbound.put("up_mbps", it) }
                 node.downMbps?.takeIf { it > 0 }?.let { outbound.put("down_mbps", it) }
                 node.brutalDebug?.let { outbound.put("brutal_debug", it) }
@@ -135,7 +136,6 @@ internal object OutboundConfigBuilder {
                 node.zeroRttHandshake?.let { outbound.put("zero_rtt_handshake", it) }
                 node.heartbeat?.takeIf { it.isNotBlank() }?.let { outbound.put("heartbeat", it) }
                 outbound.put("tls", buildTlsObject(node))
-                enabledNetwork?.let { outbound.put("network", it) }
             }
 
             ProxyType.NAIVE -> {
@@ -169,7 +169,6 @@ internal object OutboundConfigBuilder {
                 node.username?.let { outbound.put("username", it) }
                 node.password?.let { outbound.put("password", it) }
                 node.socksVersion?.takeIf { it == "5" }?.let { outbound.put("version", it) }
-                enabledNetwork?.let { outbound.put("network", it) }
                 buildUdpOverTcp(node.udpOverTcpEnabled, node.udpOverTcpVersion)?.let {
                     outbound.put("udp_over_tcp", it)
                 }
@@ -177,6 +176,10 @@ internal object OutboundConfigBuilder {
 
             ProxyType.HTTP -> {
                 outbound.put("type", "http")
+                node.httpVersion?.let { outbound.put("version", it) }
+                node.httpDisableVersionFallback?.let { outbound.put("disable_version_fallback", it) }
+                node.httpIdleTimeout?.takeIf(String::isNotBlank)?.let { outbound.put("idle_timeout", it) }
+                node.httpPingTimeout?.takeIf(String::isNotBlank)?.let { outbound.put("ping_timeout", it) }
                 node.username?.let { outbound.put("username", it) }
                 node.password?.let { outbound.put("password", it) }
                 if (node.tls) {
@@ -189,6 +192,10 @@ internal object OutboundConfigBuilder {
             }
         }
 
+        if ((node.tlsKernelTx == true || node.tlsKernelRx == true) && !outbound.has("tls")) {
+            throw LocalizedException.of(R.string.node_edit_kernel_tls_conflict)
+        }
+        enabledNetwork?.let { outbound.put("network", it) }
         applyDialFields(outbound, node)
         transportType?.takeIf {
             node.type == ProxyType.VMESS ||
@@ -269,30 +276,27 @@ internal object OutboundConfigBuilder {
             outbound.put("multiplex", multiplex)
             return
         }
-        // sing-box accepts smux / yamux / h2mux. Anything else is silently
-        // ignored so passing through unrecognised values is safe, but we
-        // still gate-check to avoid emitting noise into the config.
+        // Preserve explicit values so native validation can reject unsupported
+        // protocols and ranges instead of silently selecting defaults.
         node.muxProtocol
             ?.trim()
             ?.lowercase()
-            ?.takeIf { it in supportedMuxProtocols }
+            ?.takeIf { it.isNotEmpty() }
             ?.let { multiplex.put("protocol", it) }
-        node.muxMaxConnections?.takeIf { it > 0 }?.let { multiplex.put("max_connections", it) }
-        node.muxMinStreams?.takeIf { it > 0 }?.let { multiplex.put("min_streams", it) }
-        node.muxMaxStreams?.takeIf { it > 0 }?.let { multiplex.put("max_streams", it) }
+        node.muxMaxConnections?.let { multiplex.put("max_connections", it) }
+        node.muxMinStreams?.let { multiplex.put("min_streams", it) }
+        node.muxMaxStreams?.let { multiplex.put("max_streams", it) }
         node.muxPadding?.let { multiplex.put("padding", it) }
 
-        // TCP Brutal — only emit when we have at least one bandwidth limit;
-        // sing-box requires both up_mbps and down_mbps when brutal is on, so
-        // missing values fall back to a permissive 1 Gbps.
-        if (node.muxBrutalEnabled == true ||
-            (node.muxBrutalUpMbps != null && node.muxBrutalUpMbps > 0) ||
-            (node.muxBrutalDownMbps != null && node.muxBrutalDownMbps > 0)
+        if (node.muxBrutalEnabled != null ||
+            node.muxBrutalUpMbps != null || node.muxBrutalDownMbps != null
         ) {
             val brutal = JSONObject()
                 .put("enabled", node.muxBrutalEnabled ?: true)
-                .put("up_mbps", node.muxBrutalUpMbps?.takeIf { it > 0 } ?: 1000)
-                .put("down_mbps", node.muxBrutalDownMbps?.takeIf { it > 0 } ?: 1000)
+            if (node.muxBrutalEnabled != false) {
+                node.muxBrutalUpMbps?.let { brutal.put("up_mbps", it) }
+                node.muxBrutalDownMbps?.let { brutal.put("down_mbps", it) }
+            }
             multiplex.put("brutal", brutal)
         }
 
@@ -349,45 +353,16 @@ internal object OutboundConfigBuilder {
     }
 
     private fun buildHeaderObject(raw: String?, host: String? = null): JSONObject? {
-        val headers = parseHeaderObject(raw) ?: JSONObject()
+        val headers = try {
+            NodeHeaders.parse(raw) ?: JSONObject()
+        } catch (error: Exception) {
+            throw LocalizedException(R.string.node_edit_invalid_headers, cause = error)
+        }
         host?.trim()?.takeIf { it.isNotEmpty() }?.let { hostValue ->
-            if (!headers.has("Host") && !headers.has("host")) {
+            if (NodeHeaders.host(headers) == null) {
                 headers.put("Host", hostValue)
             }
         }
-        return headers.takeIf { it.length() > 0 }
-    }
-
-    private fun parseHeaderObject(raw: String?): JSONObject? {
-        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if (value.startsWith("{")) {
-            return runCatching { JSONObject(value) }
-                .getOrNull()
-                ?.takeIf { it.length() > 0 }
-        }
-
-        val headers = JSONObject()
-        value
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .split('\n', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .forEach { entry ->
-                val colon = entry.indexOf(':').takeIf { it > 0 }
-                val equals = entry.indexOf('=').takeIf { it > 0 }
-                val separator = when {
-                    colon != null && equals != null -> minOf(colon, equals)
-                    colon != null -> colon
-                    equals != null -> equals
-                    else -> return@forEach
-                }
-                val key = entry.substring(0, separator).trim()
-                val headerValue = entry.substring(separator + 1).trim()
-                if (key.isNotEmpty() && headerValue.isNotEmpty()) {
-                    headers.put(key, headerValue)
-                }
-            }
         return headers.takeIf { it.length() > 0 }
     }
 
@@ -419,6 +394,7 @@ internal object OutboundConfigBuilder {
 
     private fun applyCommonTlsFields(tls: JSONObject, node: ProxyNode) {
         node.tlsDisableSni?.let { tls.put("disable_sni", it) }
+        node.tlsHandshakeTimeout?.takeIf(String::isNotBlank)?.let { tls.put("handshake_timeout", it) }
         if (node.allowInsecure) {
             tls.put("insecure", true)
         }
@@ -428,6 +404,7 @@ internal object OutboundConfigBuilder {
         putStringOrArray(tls, "curve_preferences", node.tlsCurvePreferences)
         putCredential(tls, "certificate", node.tlsCertificate, node.tlsCertificatePath)
         putStringOrArray(tls, "certificate_sha256", node.tlsCertificateSha256)
+        putStringOrArray(tls, "certificate_chain_sha256", node.tlsCertificateChainSha256)
         putStringOrArray(tls, "certificate_public_key_sha256", node.tlsCertificatePublicKeySha256)
         putCredential(tls, "client_certificate", node.tlsClientCertificate, node.tlsClientCertificatePath)
         putCredential(tls, "client_key", node.tlsClientKey, node.tlsClientKeyPath)

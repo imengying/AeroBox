@@ -508,6 +508,30 @@ impl<Data> ConnectionCommon<Data> {
         self.core.dangerous_extract_secrets()
     }
 
+    /// Transfer a fully drained buffered connection into an external record layer.
+    /// The caller must read exactly to a record boundary before transferring ownership.
+    pub fn dangerous_into_kernel_connection(
+        mut self,
+    ) -> Result<(ExtractedSecrets, KernelConnection<Data>), Error> {
+        if !self
+            .deframer_buffer
+            .filled_mut()
+            .is_empty()
+            || !self
+                .core
+                .common_state
+                .received_plaintext
+                .is_empty()
+            || !self.sendable_plaintext.is_empty()
+        {
+            return Err(Error::General(
+                "cannot transfer buffered TLS input or plaintext".into(),
+            ));
+        }
+        self.core
+            .dangerous_into_kernel_connection()
+    }
+
     /// Sets a limit on the internal buffers used to buffer
     /// unsent plaintext (prior to completing the TLS handshake)
     /// and unsent TLS records.  This limit acts only on application

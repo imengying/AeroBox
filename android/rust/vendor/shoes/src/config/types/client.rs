@@ -497,6 +497,8 @@ pub enum ClientProxyConfig {
         h2mux: Option<H2MuxConfig>,
     },
     Reality {
+        #[serde(default, skip_serializing_if = "super::tls::is_zero_timeout")]
+        handshake_timeout_ms: u32,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -574,6 +576,8 @@ pub enum ClientProxyConfig {
     Anytls {
         /// Authentication password
         password: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        client_metadata: String,
         /// UDP over TCP support (default: true)
         #[serde(default = "default_true", skip_serializing_if = "is_true")]
         udp_enabled: bool,
@@ -772,6 +776,8 @@ pub enum ResolvedClientProxyConfig {
         h2mux: Option<H2MuxConfig>,
     },
     Reality {
+        #[serde(default, skip_serializing_if = "super::tls::is_zero_timeout")]
+        handshake_timeout_ms: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fingerprint: Option<super::tls::TlsClientFingerprint>,
         #[serde(
@@ -828,6 +834,8 @@ pub enum ResolvedClientProxyConfig {
     PortForward,
     Anytls {
         password: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        client_metadata: String,
         #[serde(skip_serializing_if = "is_true")]
         udp_enabled: bool,
         #[serde(skip_serializing_if = "Option::is_none")]

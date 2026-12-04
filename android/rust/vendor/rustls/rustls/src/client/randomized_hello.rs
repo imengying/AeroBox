@@ -301,10 +301,11 @@ impl RandomizedClientHello {
             hello.supported_versions = None;
         }
         if self.extensions.contains(&17513)
-            && !hello
-                .application_settings_legacy
-                .as_ref()
-                .is_some_and(|v| v.len() == 1 && v[0].as_ref() == b"h2")
+            && !super::alps::matches_alpn(
+                hello,
+                super::ApplicationSettingsCodepoint::Legacy,
+                b"h2",
+            )
         {
             return Err(invalid());
         }

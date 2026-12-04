@@ -86,10 +86,12 @@ object GeoAssetManager {
     private fun getGeoSiteVersionFile(context: Context): File = File(getGeoDir(context), GEOSITE_CN_VERSION_FILE)
     private fun getGeoAdsVersionFile(context: Context): File = File(getGeoDir(context), GEOSITE_ADS_VERSION_FILE)
 
+    /** UI download status only. Startup must call ensureRuleSetAssets for full validation on IO. */
     fun hasLocalFiles(context: Context, targets: GeoUpdateTargets = GeoUpdateTargets()): Boolean {
-        return (!targets.geoIpCn || getGeoIpFile(context).hasRuleSetHeader()) &&
-            (!targets.geoSiteCn || getGeoSiteFile(context).hasRuleSetHeader()) &&
-            (!targets.geoAds || getGeoAdsFile(context).hasRuleSetHeader())
+        fun present(file: File) = file.isFile && file.length() > 0
+        return (!targets.geoIpCn || present(getGeoIpFile(context))) &&
+            (!targets.geoSiteCn || present(getGeoSiteFile(context))) &&
+            (!targets.geoAds || present(getGeoAdsFile(context)))
     }
 
     fun getGeoIpSize(context: Context): String = formatFileSize(context, getGeoIpFile(context))
@@ -120,7 +122,7 @@ object GeoAssetManager {
         }
         if (targets.geoIpCn && ipOk) {
             fetchLatestReleaseTag(GEOIP_REPO)?.let { version ->
-                writeVersionFile(getGeoIpVersionFile(context), version)
+                getGeoIpVersionFile(context).writeRuleSetVersion(version)
             }
         }
         val cnOk = if (targets.geoSiteCn) {
@@ -135,8 +137,8 @@ object GeoAssetManager {
         }
         if ((targets.geoSiteCn && cnOk) || (targets.geoAds && adsOk)) {
             fetchLatestReleaseTag(GEOSITE_REPO)?.let { version ->
-                if (targets.geoSiteCn && cnOk) writeVersionFile(getGeoSiteVersionFile(context), version)
-                if (targets.geoAds && adsOk) writeVersionFile(getGeoAdsVersionFile(context), version)
+                if (targets.geoSiteCn && cnOk) getGeoSiteVersionFile(context).writeRuleSetVersion(version)
+                if (targets.geoAds && adsOk) getGeoAdsVersionFile(context).writeRuleSetVersion(version)
             }
         }
         return GeoUpdateResult(geoIpOk = ipOk, geoSiteCnOk = cnOk, geoAdsOk = adsOk)
@@ -145,18 +147,19 @@ object GeoAssetManager {
     suspend fun ensureRuleSetAssets(context: Context, targets: GeoUpdateTargets): Boolean = withContext(Dispatchers.IO) {
         if (!targets.hasAny) return@withContext true
         assetUpdateLock.withLock {
-            ensureBundledAssetsLocked(context, targets)
-            if (hasLocalFiles(context, targets)) {
+            val local = ensureBundledAssetsLocked(context, targets)
+            if (local.allOk) {
                 return@withLock true
             }
 
             val missing = GeoUpdateTargets(
-                geoIpCn = targets.geoIpCn && !getGeoIpFile(context).hasRuleSetHeader(),
-                geoSiteCn = targets.geoSiteCn && !getGeoSiteFile(context).hasRuleSetHeader(),
-                geoAds = targets.geoAds && !getGeoAdsFile(context).hasRuleSetHeader()
+                geoIpCn = targets.geoIpCn && !local.geoIpOk,
+                geoSiteCn = targets.geoSiteCn && !local.geoSiteCnOk,
+                geoAds = targets.geoAds && !local.geoAdsOk
             )
             val result = updateAllLocked(context, missing)
-            val available = result.allOk && hasLocalFiles(context, targets)
+            // Successful installs already validated their complete temporary files.
+            val available = result.allOk
             if (!available) {
                 Log.w(TAG, RULE_SET_UNAVAILABLE_LOG_TAG)
             }
@@ -164,31 +167,28 @@ object GeoAssetManager {
         }
     }
 
-    private fun ensureBundledAssetsLocked(context: Context, targets: GeoUpdateTargets) {
-        runCatching {
-            if (targets.geoIpCn) ensureBundledAsset(
-                context = context,
-                fileName = GEOIP_CN_FILE,
-                versionFileName = GEOIP_VERSION_FILE
-            )
-            if (targets.geoSiteCn) ensureBundledAsset(
-                context = context,
-                fileName = GEOSITE_CN_FILE,
-                versionFileName = GEOSITE_CN_VERSION_FILE,
-                assetVersionFileName = GEOSITE_VERSION_FILE
-            )
-            if (targets.geoAds) ensureBundledAsset(
-                context = context,
-                fileName = GEOSITE_ADS_FILE,
-                versionFileName = GEOSITE_ADS_VERSION_FILE,
-                assetVersionFileName = GEOSITE_VERSION_FILE
-            )
-            if (getGeoSiteVersionFile(context).isFile && getGeoAdsVersionFile(context).isFile) {
-                File(getGeoDir(context), GEOSITE_VERSION_FILE).delete()
-            }
-        }.onFailure { e ->
-            Log.w(TAG, "ensureBundledAssets failed: ${e.message}")
+    private fun ensureBundledAssetsLocked(context: Context, targets: GeoUpdateTargets): GeoUpdateResult {
+        val ipOk = !targets.geoIpCn || ensureBundledAsset(
+            context = context,
+            fileName = GEOIP_CN_FILE,
+            versionFileName = GEOIP_VERSION_FILE
+        )
+        val cnOk = !targets.geoSiteCn || ensureBundledAsset(
+            context = context,
+            fileName = GEOSITE_CN_FILE,
+            versionFileName = GEOSITE_CN_VERSION_FILE,
+            assetVersionFileName = GEOSITE_VERSION_FILE
+        )
+        val adsOk = !targets.geoAds || ensureBundledAsset(
+            context = context,
+            fileName = GEOSITE_ADS_FILE,
+            versionFileName = GEOSITE_ADS_VERSION_FILE,
+            assetVersionFileName = GEOSITE_VERSION_FILE
+        )
+        if (getGeoSiteVersionFile(context).isFile && getGeoAdsVersionFile(context).isFile) {
+            File(getGeoDir(context), GEOSITE_VERSION_FILE).delete()
         }
+        return GeoUpdateResult(ipOk, cnOk, adsOk)
     }
 
     private fun downloadFile(url: String, target: File): Boolean {
@@ -212,31 +212,25 @@ object GeoAssetManager {
         fileName: String,
         versionFileName: String,
         assetVersionFileName: String = versionFileName
-    ) {
+    ): Boolean {
         val target = File(getGeoDir(context), fileName)
         val versionFile = File(getGeoDir(context), versionFileName)
 
-        val assetVersion = readAssetText(context, ASSET_PREFIX + assetVersionFileName) ?: return
-        val localVersion = versionFile.takeIf { it.isFile }?.readText()?.trim().orEmpty()
-
-        val shouldExtract = when {
-            !target.hasRuleSetHeader() -> true
-            localVersion.isBlank() -> true
-            else -> shouldReplaceByVersion(assetVersion, localVersion)
-        }
-
-        if (!shouldExtract) return
-
-        try {
-            context.assets.open(ASSET_PREFIX + fileName + ".xz").use { raw ->
-                XZInputStream(raw).use { input -> target.writeRuleSet(input) }
-            }
+        val assetVersion = readAssetText(context, ASSET_PREFIX + assetVersionFileName)
+            ?: return target.isValidRuleSet()
+        return try {
+            target.ensureBundledRuleSet(versionFile, assetVersion, openAsset = {
+                val raw = context.assets.open(ASSET_PREFIX + fileName + ".xz")
+                // Bundled preset-9 assets use a 64 MiB dictionary. Bound decoder
+                // memory independently of the 64 MiB decompressed-file limit.
+                try { XZInputStream(raw, 128 * 1024) } catch (error: Exception) { raw.close(); throw error }
+            })
+            true
         } catch (error: Exception) {
             Log.w(TAG, "Failed to extract $fileName", error)
-            return
+            // A failed bundled update must still allow an existing, valid cache.
+            target.isValidRuleSet()
         }
-
-        writeVersionFile(versionFile, assetVersion)
     }
 
     private fun readAssetText(context: Context, assetPath: String): String? {
@@ -245,13 +239,6 @@ object GeoAssetManager {
         } catch (_: Exception) {
             null
         }
-    }
-
-    private fun shouldReplaceByVersion(assetVersion: String, localVersion: String): Boolean {
-        if (assetVersion == localVersion) return false
-        val assetNum = assetVersion.toLongOrNull()
-        val localNum = localVersion.toLongOrNull()
-        return assetNum == null || localNum == null || assetNum > localNum
     }
 
     private fun fetchLatestReleaseTag(repo: String): String? {
@@ -269,13 +256,6 @@ object GeoAssetManager {
             }
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun writeVersionFile(file: File, version: String) {
-        runCatching {
-            file.parentFile?.takeIf { !it.exists() }?.mkdirs()
-            file.writeText(version.trim())
         }
     }
 

@@ -176,8 +176,14 @@ mod tests {
         assert_eq!(custom["sni_hostname"], "cdn.example");
         assert_eq!(custom["tls"], true, "SIP003 flags are selected by presence");
         assert_eq!(custom["mux"], 0);
-        assert_eq!(custom["root_certificates"], json!(["-----BEGIN CERTIFICATE-----\nbase64\n-----END CERTIFICATE-----\n"]));
-        assert_eq!(read("tls;cert=/local/ca.pem")["root_certificates"], json!(["/local/ca.pem"]));
+        assert_eq!(
+            custom["root_certificates"],
+            json!(["-----BEGIN CERTIFICATE-----\nbase64\n-----END CERTIFICATE-----\n"])
+        );
+        assert_eq!(
+            read("tls;cert=/local/ca.pem")["root_certificates"],
+            json!(["/local/ca.pem"])
+        );
         assert_eq!(
             read("tls;certRaw=YWJj")["root_certificates"],
             json!(["-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n"])

@@ -84,18 +84,12 @@ pub fn try_create_client_config_with_options(
         None
     };
     let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> =
-        if !server_fingerprints.is_empty() {
-            Arc::new(ServerFingerprintVerifier {
-                supported_algs,
-                server_fingerprints: process_fingerprints(&server_fingerprints)?,
-                webpki_verifier,
-            })
-        } else if let Some(verifier) = webpki_verifier {
+        if let Some(verifier) = webpki_verifier {
             verifier
         } else {
             Arc::new(DisabledVerifier { supported_algs })
         };
-    let verifier = tls_options::pin_verifier(verifier, options)?;
+    let verifier = tls_options::pin_verifier(verifier, options, &server_fingerprints)?;
     let verifier = tls_options::ech_verifier(verifier, rejection_verifier);
     let verifier = browser::profile_verifier(verifier, options.fingerprint);
     let builder = builder
@@ -141,6 +135,7 @@ pub fn try_create_client_config_with_options(
     if key_exchange_groups.requires_hybrid() {
         config.enable_early_data = false;
     }
+    config.enable_secret_extraction = options.kernel_tx || options.kernel_rx;
     Ok(config)
 }
 
@@ -164,76 +159,6 @@ pub(crate) fn validate_alpn_protocols(protocols: &[String]) -> std::io::Result<(
         }
     }
     Ok(())
-}
-
-#[derive(Debug)]
-pub struct ServerFingerprintVerifier {
-    supported_algs: rustls::crypto::WebPkiSupportedAlgorithms,
-    server_fingerprints: BTreeSet<Vec<u8>>,
-    webpki_verifier: Option<Arc<rustls::client::WebPkiServerVerifier>>,
-}
-
-impl rustls::client::danger::ServerCertVerifier for ServerFingerprintVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &rustls::pki_types::CertificateDer<'_>,
-        intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        server_name: &rustls::pki_types::ServerName<'_>,
-        ocsp_response: &[u8],
-        now: rustls::pki_types::UnixTime,
-    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        if let Some(ref webpki_verifier) = self.webpki_verifier {
-            let _ = webpki_verifier.verify_server_cert(
-                end_entity,
-                intermediates,
-                server_name,
-                ocsp_response,
-                now,
-            )?;
-        }
-
-        let fingerprint = aerobox_primitives::digest::digest(
-            &aerobox_primitives::digest::SHA256,
-            end_entity.as_ref(),
-        );
-        let fingerprint_bytes = fingerprint.as_ref();
-
-        if self.server_fingerprints.contains(fingerprint_bytes) {
-            Ok(rustls::client::danger::ServerCertVerified::assertion())
-        } else {
-            let hex_fingerprint = fingerprint_bytes
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<Vec<String>>()
-                .join(":");
-
-            Err(rustls::Error::General(format!(
-                "unknown server fingerprint: {hex_fingerprint}"
-            )))
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.supported_algs)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.supported_algs)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.supported_algs.supported_schemes()
-    }
 }
 
 #[derive(Debug)]

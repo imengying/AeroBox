@@ -196,3 +196,83 @@ async fn ordinary_proxy_sessions_still_retire_without_breaking_active_streams() 
     peer.send.send(frame(0, 0, 1, b"D")).unwrap();
     assert_eq!(stream.read_u8().await.unwrap(), b'D');
 }
+
+#[tokio::test(start_paused = true)]
+async fn grpc_idle_ping_policy_tracks_stream_creation_and_removal() {
+    for permit in [false, true] {
+        let (io, peer) = make_peer(true);
+        let session = aerobox_http2_transport_check::transport_session(
+            io,
+            Duration::from_secs(10),
+            Duration::from_secs(3),
+            permit,
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_secs(35)).await;
+        let idle_pings = peer.pings.load(Ordering::SeqCst);
+        assert_eq!(idle_pings > 0, permit, "idle session, permit={permit}");
+        assert!(session.is_ready());
+
+        let mut stream = aerobox_http2_transport_check::open_stream(&session)
+            .await
+            .unwrap();
+        assert_eq!(stream.read_u8().await.unwrap(), b'R');
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert!(
+            peer.pings.load(Ordering::SeqCst) > idle_pings,
+            "active stream must be checked"
+        );
+        drop(stream);
+        tokio::task::yield_now().await;
+        let after_close = peer.pings.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(35)).await;
+        assert_eq!(
+            peer.pings.load(Ordering::SeqCst) > after_close,
+            permit,
+            "last stream closed, permit={permit}"
+        );
+        assert!(session.is_ready());
+    }
+    let (io, peer) = make_peer(false);
+    let session = aerobox_http2_transport_check::transport_session(
+        io,
+        Duration::from_secs(10),
+        Duration::from_secs(3),
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    assert_eq!(peer.pings.load(Ordering::SeqCst), 1);
+    assert!(
+        !session.is_ready(),
+        "unanswered PING also closes an idle permitted session"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn http_proxy_timeouts_reach_the_active_connection() {
+    use aerobox_http2_transport_check::{
+        config::HttpVersion, connect_http_proxy, dial_options::DialDuration,
+        http_proxy::HttpClientOptions,
+    };
+    let (io, peer) = make_peer(false);
+    let mut result = connect_http_proxy(
+        HttpVersion::H2,
+        HttpClientOptions {
+            idle_timeout: Some(DialDuration(Duration::from_secs(10))),
+            ping_timeout: Some(DialDuration(Duration::from_secs(3))),
+            ..Default::default()
+        },
+        Some(b"h2"),
+        io,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.client_stream.read_u8().await.unwrap(), b'R');
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    assert_eq!(peer.pings.load(Ordering::SeqCst), 1);
+    let error = result.client_stream.read_u8().await.unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+}

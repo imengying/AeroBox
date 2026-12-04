@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TlsClientOptions {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kernel_tx: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kernel_rx: bool,
+    /// Zero selects the default 15-second handshake deadline.
+    #[serde(skip_serializing_if = "is_zero_timeout")]
+    pub handshake_timeout_ms: u32,
     /// Explicit browser wire policy. `random` is resolved once per process at
     /// deserialization; serialization records the selected fixed profile.
     /// `randomized` keeps its token and uses a separate process-fixed structural
@@ -18,6 +25,10 @@ pub struct TlsClientOptions {
     pub fingerprint: Option<TlsClientFingerprint>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub root_certificates: Vec<String>,
+    /// Base64 SHA-256 of a leaf or CA in the supplied chain. Pinned CAs
+    /// authenticate only a valid chain for the requested server name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub certificate_chain_sha256: Vec<String>,
     /// Base64 SHA-256 hashes of the leaf certificate's DER SubjectPublicKeyInfo.
     /// Pins add a restriction to `verify`; with `verify: false`, pins still apply.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -35,6 +46,18 @@ pub struct TlsClientOptions {
     /// Encrypt ClientHello using an inline ECH CONFIGS PEM or HTTPS DNS records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ech: Option<crate::ech::EchOptions>,
+}
+
+pub(crate) fn is_zero_timeout(value: &u32) -> bool {
+    *value == 0
+}
+
+pub(crate) fn handshake_timeout(millis: u32) -> std::time::Duration {
+    std::time::Duration::from_millis(if millis == 0 {
+        15_000
+    } else {
+        u64::from(millis)
+    })
 }
 
 impl TlsClientOptions {

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$project_dir"
 ndk_dir="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-sdk/ndk/30.0.16248370}}"
 ndk_tools="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin"
 api_level="${ANDROID_API_LEVEL:-31}"

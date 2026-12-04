@@ -5,6 +5,7 @@ mod brutal;
 mod dial_fields;
 mod dns;
 mod document;
+mod duration;
 mod naive_windows;
 mod outbound;
 mod singbox;

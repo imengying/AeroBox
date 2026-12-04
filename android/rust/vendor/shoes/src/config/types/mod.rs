@@ -21,6 +21,8 @@ pub mod global;
 pub mod groups;
 pub mod ntp;
 pub mod quic_client;
+#[cfg(test)]
+mod quic_client_tests;
 pub mod rules;
 pub mod selection;
 pub mod server;

@@ -68,6 +68,22 @@ internal object UriNodeParser {
                     "invalid_or_unsupported_http_uri"
                 else -> return UriParseResult.Ignored("unsupported_uri_scheme")
             }
+            val optionType = when (uri.substringBefore("://").lowercase()) {
+                "anytls" -> ProxyType.ANYTLS
+                "hysteria2", "hy2" -> ProxyType.HYSTERIA2
+                "http", "https" -> ProxyType.HTTP
+                "vless" -> ProxyType.VLESS
+                else -> null
+            }
+            val params = parseUriParams(uri.substringBefore('#').substringAfter('?', ""))
+            UnsupportedNodeOptions.find(optionType, params)?.let {
+                return UriParseResult.Ignored("unsupported_node_option:$it")
+            }
+            val importedOptions = try {
+                ImportedNodeOptions.read(optionType, params, ImportedNodeOptions.Format.URI)
+            } catch (error: ImportedNodeOptions.InvalidField) {
+                return UriParseResult.Ignored("invalid_node_option:${error.field}")
+            }
             val node = when {
                 uri.startsWith("ss://", ignoreCase = true) -> parseShadowsocksUri(uri)
                 uri.startsWith("vmess://", ignoreCase = true) -> parseVmessUri(uri)
@@ -85,9 +101,9 @@ internal object UriNodeParser {
                 uri.startsWith("https://", ignoreCase = true) -> parseHttpProxyUri(uri)
                 else -> null
             }
-            if (node != null) UriParseResult.Success(node) else UriParseResult.Ignored(reasonPrefix)
-        }.getOrElse {
-            UriParseResult.Ignored("uri_parse_exception")
+            if (node != null) UriParseResult.Success(importedOptions.applyTo(node)) else UriParseResult.Ignored(reasonPrefix)
+        }.getOrElse { error ->
+            UriParseResult.Ignored(if (error is ImportedNodeOptions.InvalidField) "invalid_node_option:${error.field}" else "uri_parse_exception")
         }
     }
 
@@ -150,8 +166,9 @@ internal object UriNodeParser {
             return null
         }
         val rawPath = json.optString("path").ifBlank { null }
+        val importedOptions = ImportedNodeOptions.read(ProxyType.VMESS, json, ImportedNodeOptions.Format.JSON)
 
-        return ProxyNode(
+        return importedOptions.applyTo(ProxyNode(
             name = name,
             type = ProxyType.VMESS,
             server = server,
@@ -185,7 +202,7 @@ internal object UriNodeParser {
                 json.optString("packet_encoding").ifBlank { null }
             ),
             allowInsecure = jsonInsecureEnabled(json)
-        )
+        ))
     }
 
     internal fun parseVlessUri(uri: String): ProxyNode? {

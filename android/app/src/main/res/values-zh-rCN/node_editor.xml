@@ -95,15 +95,15 @@
     <string name="node_edit_invalid_alter_id">Alter ID 必须在 0～65535 之间。</string>
     <string name="node_edit_invalid_anytls_duration">请输入 6～4294967295 整秒，单位为 ms、s、m 或 h，不支持小数或复合时长。</string>
     <string name="node_edit_invalid_heartbeat">请输入 1s～30s 的整秒时长。</string>
-    <string name="node_edit_invalid_hop_interval">请输入至少 5s 的整秒时长。</string>
-    <string name="node_edit_invalid_obfs_password">Salamander 密码的 UTF-8 长度至少为 4 字节。</string>
+    <string name="node_edit_invalid_hop_interval">0 使用默认的 30 秒，其他值须为至少 5 秒的整秒时长。</string>
+    <string name="node_edit_invalid_obfs_password">Salamander 和 Gecko 密码的 UTF-8 长度至少为 4 字节。</string>
     <string name="node_edit_invalid_mux_connections">最多 64 个连接；留空或 0 使用默认值。</string>
     <string name="node_edit_invalid_mux_streams">最多 128 个流；留空或 0 表示不限制。</string>
     <string name="node_edit_invalid_public_key_pin">请输入 Base64 编码的 32 字节 SPKI SHA-256，可用逗号或换行分隔多项。</string>
     <string name="node_edit_invalid_certificate_pin">每个 SHA-256 需 64 位十六进制字符，可包含冒号；多项用逗号或换行分隔。</string>
     <string name="node_edit_invalid_network_types">请填写 wifi、cellular、ethernet 或 other，多项用逗号分隔。</string>
     <string name="node_edit_quic_requires_tls">QUIC 传输必须启用 TLS。</string>
-    <string name="node_edit_vision_transport_conflict">Vision 需要 TLS 或 REALITY，且不能叠加额外传输层。</string>
+    <string name="node_edit_vision_transport_conflict">Vision 不能使用多路复用；未启用 VLESS 加密时，还需要 TLS 或 REALITY，且不能使用额外传输。</string>
     <string name="node_edit_vision_packet_encoding">Vision 仅支持默认数据包编码或 xudp。</string>
     <string name="node_edit_quic_tls_conflict">此设置需要流式 TLS，不能与 QUIC 同时使用。</string>
     <string name="node_edit_reality_tls_conflict">使用 REALITY 时请清除此普通 TLS 设置。</string>
@@ -119,4 +119,36 @@
     <string name="node_edit_tls_kernel_tx">内核 TLS 发送</string>
     <string name="node_edit_tls_kernel_rx">内核 TLS 接收</string>
     <string name="node_edit_unsupported_tls_option">当前协议不支持此 TLS 设置，请将其清除。</string>
+    <string name="node_edit_grpc_permit_without_stream">无活动流时发送 gRPC 保活</string>
+    <string name="node_edit_brutal_bandwidth_required">TCP Brutal 的上传和下载速率都必须大于 0 Mbps。</string>
+    <string name="node_edit_brutal_debug">TCP Brutal 调试（不支持）</string>
+    <string name="diag_unsupported_node_option">Android 暂不支持节点参数 %1$s。</string>
+    <string name="diag_invalid_node_number">节点参数 %1$s 必须是支持范围内的整数。</string>
+    <string name="node_edit_anytls_client_metadata">客户端元数据</string>
+    <string name="node_edit_anytls_disable_reuse">禁用会话复用</string>
+    <string name="node_edit_http_version">HTTP 代理版本</string>
+    <string name="node_edit_http_disable_fallback">禁止回退到 HTTP/1.1</string>
+    <string name="node_edit_http_idle_timeout">HTTP/2 读取空闲时长</string>
+    <string name="node_edit_http_ping_timeout">HTTP/2 PING 响应超时</string>
+    <string name="node_edit_tls_handshake_timeout">TLS 握手超时</string>
+    <string name="node_edit_tls_certificate_chain_sha256">证书链 SHA-256（Base64）</string>
+    <string name="node_edit_invalid_anytls_metadata">请输入单行文本，UTF-8 编码最多 65479 字节。</string>
+    <string name="node_edit_invalid_duration">请输入非负时长，如 250ms 或 1.5s，最大 9223372036854775807 纳秒。</string>
+    <string name="node_edit_invalid_chain_pin">请输入证书 DER 的 32 字节 SHA-256 摘要，使用 Base64 编码，多项以逗号或换行分隔。</string>
+    <string name="node_edit_http2_header_conflict">HTTP/2 CONNECT 不能使用自定义路径或 Host 请求头。</string>
+    <string name="node_edit_http2_timeout_required">非零的空闲或 PING 超时需要 HTTP/2，请选择 HTTP/2 或清空超时。</string>
+    <string name="diag_invalid_node_option">节点参数 %1$s 的类型无效或重复使用了冲突别名。</string>
+    <string name="node_edit_hop_interval_max">跳端口最大间隔</string>
+    <string name="node_edit_disable_loss_compensation">禁用 Brutal 丢包补偿</string>
+    <string name="node_edit_invalid_tls_timeout">请输入 0–4294967295ms 的整毫秒时长，如 250ms 或 1.5s；0 使用默认的 15 秒。</string>
+    <string name="node_edit_invalid_hop_interval_max">请输入整秒时长；非零最大间隔不能小于最小间隔（默认 30 秒）。</string>
+    <string name="node_edit_hopping_requires_ports">使用非零间隔前请先设置跳跃端口。</string>
+    <string name="node_edit_vless_encryption">VLESS 加密</string>
+    <string name="node_edit_obfs_min_packet_size">Gecko 最小填充长度（0 = 512）</string>
+    <string name="node_edit_obfs_max_packet_size">Gecko 最大填充长度（0 = 1200）</string>
+    <string name="node_edit_invalid_obfs_packet_size">请输入 0–2048 的整数，0 使用默认填充长度。</string>
+    <string name="node_edit_invalid_obfs_packet_range">应用默认值后，最大填充长度不能小于最小值。</string>
+    <string name="node_edit_gecko_required">包填充长度仅适用于 Gecko 混淆，使用其他模式时请清除这些字段。</string>
+    <string name="node_edit_invalid_vless_encryption">请输入 none，或包含模式、0rtt/1rtt、可选填充和 Base64url 公钥的 VLESS 加密串。</string>
+    <string name="node_edit_kernel_tls_conflict">内核 TLS 需要直连 TCP 上的普通 TLS，不能同时使用 REALITY、QUIC、TLS 分片或未启用 VLESS 加密的 Vision。</string>
 </resources>

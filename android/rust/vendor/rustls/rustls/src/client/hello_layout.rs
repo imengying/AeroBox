@@ -1,5 +1,5 @@
 //! Controlled ClientHello construction before transcript hashing.
-use super::{hs::ClientContext, ClientConfig};
+use super::{alps, hs::ClientContext, ApplicationSettingsCodepoint, ClientConfig};
 use crate::crypto::SecureRandom;
 use crate::msgs::base::{PayloadU16, PayloadU8};
 use crate::msgs::enums::{ExtensionType, HpkeAead, HpkeKdf};
@@ -351,7 +351,7 @@ impl LayoutState {
             || config.cert_decompressors.len() != 1
             || u16::from(config.cert_decompressors[0].algorithm()) != 2
             || !config.application_settings.as_ref().is_some_and(|s| {
-                s.codepoint == super::ApplicationSettingsCodepoint::Chrome
+                s.codepoint == ApplicationSettingsCodepoint::Chrome
                     && s.settings(b"h2").is_some()
             })
             || config.alpn_protocols.is_empty()
@@ -440,7 +440,7 @@ impl LayoutState {
             || config.cert_decompressors.len() != 1
             || u16::from(config.cert_decompressors[0].algorithm()) != 2
             || !config.application_settings.as_ref().is_some_and(|s| {
-                s.codepoint == super::ApplicationSettingsCodepoint::Chrome
+                s.codepoint == ApplicationSettingsCodepoint::Chrome
                     && s.settings(alps).is_some_and(|settings| settings.is_empty())
             })
             || config.alpn_protocols.is_empty()
@@ -519,7 +519,7 @@ impl LayoutState {
         hello.renegotiation_info = Some(PayloadU8::new(vec![]));
         hello.sct_request = Some(());
         if hello.session_ticket.is_none() { hello.session_ticket = Some(ClientSessionTicket::Request); }
-        if !hello.application_settings.as_ref().is_some_and(|names| names.len() == 1 && names[0].as_ref() == b"h2") {
+        if !alps::matches_alpn(hello, ApplicationSettingsCodepoint::Chrome, b"h2") {
             return Err(naive150_invalid());
         }
         let shares = hello.key_shares.as_mut().ok_or_else(naive150_invalid)?;
@@ -786,11 +786,7 @@ impl LayoutState {
         );
         hello.renegotiation_info = Some(PayloadU8::new(vec![]));
         hello.sct_request = Some(());
-        if !hello
-            .application_settings
-            .as_ref()
-            .is_some_and(|names| names.len() == 1 && names[0].as_ref() == b"h2")
-        {
+        if !alps::matches_alpn(hello, ApplicationSettingsCodepoint::Chrome, b"h2") {
             return Err(invalid());
         }
         // Chrome requests TLS 1.2 tickets even without a client-side cache.
@@ -1004,7 +1000,7 @@ impl LayoutState {
                 config.application_settings.is_none()
             }
             ClientHelloLayout::Qq11_1 => config.application_settings.as_ref().is_some_and(|s| {
-                s.codepoint == super::ApplicationSettingsCodepoint::Legacy
+                s.codepoint == ApplicationSettingsCodepoint::Legacy
                     && s.settings(b"h2").is_some()
             }),
             _ => false,
@@ -1104,13 +1100,10 @@ impl LayoutState {
             hello.session_ticket = Some(ClientSessionTicket::Request);
         }
         if self.profile == ClientHelloLayout::Qq11_1
-            && !hello
-                .application_settings_legacy
-                .as_ref()
-                .is_some_and(|names| names.len() == 1 && names[0].as_ref() == b"h2")
+            && !alps::matches_alpn(hello, ApplicationSettingsCodepoint::Legacy, b"h2")
         {
             return Err(Error::General(
-                "QQ11.1 requires exactly the h2 ALPS offer".into(),
+                "QQ11.1 requires h2 ALPS to match the ALPN offer".into(),
             ));
         }
         if !changed_group {

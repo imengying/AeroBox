@@ -125,26 +125,103 @@ class NodeEditValidationTest {
             assertFalse("globalPadding" in keys(node.copy(type = ProxyType.VMESS, security = security)))
             assertFalse("authenticatedLength" in keys(node.copy(type = ProxyType.VMESS, security = security)))
         }
-        assertFalse("grpcPermitWithoutStream" in NodeEditFields.byKey)
-        assertFalse("brutalDebug" in NodeEditFields.byKey)
-        assertFalse("tlsKernelTx" in keys(tcp))
-        assertFalse("tlsKernelRx" in keys(tcp))
+        assertFalse("grpcPermitWithoutStream" in keys(tcp))
+        assertFalse("brutalDebug" in keys(node.copy(type = ProxyType.HYSTERIA2)))
+        assertTrue("tlsKernelTx" in keys(tcp))
+        assertTrue("tlsKernelRx" in keys(tcp))
     }
 
     @Test fun unsupportedImportedTlsSettingsCanBeCleared() {
-        for (field in listOf("tlsKernelTx", "tlsKernelRx")) {
-            val draft = NodeEditDraft(node.copy(tls = true)).change(field, "true")
-            assertTrue(field in keys(draft.node()))
-            assertEquals(R.string.node_edit_invalid_choice, draft.errors()[field])
-            assertEquals(listOf("", "false"), NodeEditFields.byKey.getValue(field).choices(draft.node()))
-            assertValid(draft.change(field, "false"))
-            assertValid(draft.change(field, ""))
-        }
         for ((field, value) in listOf("fingerprint" to "firefox", "tlsClientKey" to "private key",
             "tlsDisableSni" to "true", "tlsMinVersion" to "1.2", "alpn" to "h2")) {
             val draft = NodeEditDraft(node.copy(type = ProxyType.NAIVE)).change(field, value)
             assertEquals(R.string.node_edit_unsupported_tls_option, draft.errors()[field])
             assertValid(draft.change(field, ""))
+        }
+        val debug = NodeEditDraft(node.copy(type = ProxyType.HYSTERIA2, password = "secret", brutalDebug = true))
+        assertTrue("brutalDebug" in keys(debug.node()))
+        assertEquals(R.string.node_edit_invalid_choice, debug.errors()["brutalDebug"])
+        assertValid(debug.change("brutalDebug", "false"))
+        assertValid(debug.change("brutalDebug", ""))
+    }
+
+    @Test fun kernelTlsRequiresAnOrdinaryUnfragmentedTlsCarrier() {
+        for (field in listOf("tlsKernelTx", "tlsKernelRx")) {
+            for (valid in listOf(node.copy(tls = true), node.copy(type = ProxyType.NAIVE),
+                node.copy(tls = true, transportType = "ws", fingerprint = "chrome"))) {
+                val enabled = NodeEditDraft(valid).change(field, "true")
+                assertTrue(field in keys(enabled.node()))
+                assertValid(enabled)
+                assertTrue(outbound(enabled).getJSONObject("tls").getBoolean(if (field == "tlsKernelTx") "kernel_tx" else "kernel_rx"))
+            }
+            for (invalid in listOf(
+                node, node.copy(tls = true, flow = "xtls-rprx-vision"), node.copy(publicKey = realityKey),
+                node.copy(tls = true, transportType = "quic"), node.copy(type = ProxyType.NAIVE, naiveProtocol = "quic"),
+                node.copy(type = ProxyType.HYSTERIA2, password = "fixture"),
+                node.copy(tls = true, tlsFragment = true), node.copy(tls = true, tlsRecordFragment = true)
+            )) {
+                val enabled = NodeEditDraft(invalid).change(field, "true")
+                assertTrue(field in keys(enabled.node()))
+                assertEquals(R.string.node_edit_kernel_tls_conflict, enabled.errors()[field])
+                assertValid(enabled.change(field, "false"))
+                assertValid(enabled.change(field, ""))
+            }
+        }
+        assertThrows(com.aerobox.core.errors.LocalizedException::class.java) {
+            outbound(NodeEditDraft(node.copy(tlsKernelTx = true)))
+        }
+    }
+
+    @Test fun geckoDefaultsRangesAndModeChangesCannotSilentlyIgnoreOptions() {
+        val gecko = node.copy(type = ProxyType.HYSTERIA2, password = "secret", obfsType = "gecko", obfsPassword = "密码")
+        assertValid(NodeEditDraft(gecko))
+        for ((minimum, maximum) in listOf(0 to 0, 1 to 1, 512 to 0, 0 to 512, 2048 to 2048)) {
+            assertValid(NodeEditDraft(gecko.copy(obfsMinPacketSize = minimum, obfsMaxPacketSize = maximum)))
+        }
+        for ((minimum, maximum) in listOf(1201 to 0, 0 to 511, 2048 to 1024)) {
+            assertEquals(R.string.node_edit_invalid_obfs_packet_range,
+                NodeEditDraft(gecko.copy(obfsMinPacketSize = minimum, obfsMaxPacketSize = maximum)).errors()["obfsMaxPacketSize"])
+        }
+        for (field in listOf("obfsMinPacketSize", "obfsMaxPacketSize")) {
+            for (value in listOf("-1", "1.5", "2147483648")) {
+                assertEquals(R.string.node_edit_invalid_number, NodeEditDraft(gecko).change(field, value).errors()[field])
+            }
+            assertEquals(R.string.node_edit_invalid_obfs_packet_size, NodeEditDraft(gecko).change(field, "2049").errors()[field])
+            val configured = NodeEditDraft(gecko).change(field, "0")
+            for (mode in listOf("salamander", "")) {
+                val changed = configured.change("obfsType", mode)
+                assertTrue(field in keys(changed.node()))
+                assertEquals(R.string.node_edit_gecko_required, changed.errors()[field])
+                assertTrue(outbound(changed).getJSONObject("obfs").has(if (field == "obfsMinPacketSize") "min_packet_size" else "max_packet_size"))
+                assertValid(changed.change(field, ""))
+            }
+        }
+        assertValid(NodeEditDraft(gecko).change("obfsPassword", "    "))
+        assertEquals(R.string.node_edit_invalid_obfs_password, NodeEditDraft(gecko).change("obfsPassword", "密").errors()["obfsPassword"])
+    }
+
+    @Test fun encryptedVisionUsesTheVlessLayerAndValidatesCredentialSyntax() {
+        val encryption = "mlkem768x25519plus.native.0rtt.$realityKey"
+        val encrypted = NodeEditDraft(node.copy(flow = "xtls-rprx-vision", vlessEncryption = encryption))
+        assertValid(encrypted)
+        for (transport in listOf("", "ws", "grpc", "http", "httpupgrade")) assertValid(encrypted.change("transportType", transport))
+        assertValid(encrypted.change("tls", "true").change("tlsMaxVersion", "1.2").change("tlsKernelTx", "true"))
+        assertValid(encrypted.change("publicKey", realityKey))
+        assertEquals(R.string.node_edit_vision_transport_conflict, encrypted.change("muxEnabled", "true").errors()["flow"])
+        assertTrue("packetEncoding" in encrypted.change("packetEncoding", "none").errors())
+        for (disabled in listOf("", "none")) {
+            assertEquals(R.string.node_edit_vision_transport_conflict, encrypted.change("vlessEncryption", disabled).errors()["flow"])
+            assertValid(encrypted.change("vlessEncryption", disabled).change("flow", ""))
+        }
+        for (mode in listOf("native", "xorpub", "random")) {
+            for (rtt in listOf("0rtt", "1rtt")) {
+                assertValid(encrypted.change("vlessEncryption", "mlkem768x25519plus.$mode.$rtt.100-35-100.50-0-20.$realityKey"))
+            }
+        }
+        for (value in listOf("unsupported", "NONE", "mlkem768x25519plus.native.2rtt.$realityKey",
+            "mlkem768x25519plus.native.0rtt.100-1-35.$realityKey", "mlkem768x25519plus.native.0rtt.100-35-65554.$realityKey",
+            "mlkem768x25519plus.native.0rtt.100-35-100.50-0-30001.$realityKey", "$encryption=", "$encryption.")) {
+            assertEquals(value, R.string.node_edit_invalid_vless_encryption, encrypted.change("vlessEncryption", value).errors()["vlessEncryption"])
         }
     }
 
@@ -173,11 +250,37 @@ class NodeEditValidationTest {
         assertEquals("retained", NodeEditDraft(tls).change("name", "Renamed").node().echConfig)
     }
 
+    @Test fun enabledBrutalRequiresBothRatesAndGrpcKeepaliveReachesTheTransport() {
+        val original = node.copy(muxEnabled = true)
+        val draft = NodeEditDraft(original).change("muxBrutalEnabled", "true")
+        for (key in listOf("muxBrutalUpMbps", "muxBrutalDownMbps")) {
+            assertEquals(R.string.node_edit_brutal_bandwidth_required, draft.errors()[key])
+            assertEquals(R.string.node_edit_brutal_bandwidth_required, draft.change(key, "0").errors()[key])
+        }
+        val valid = draft.change("muxBrutalUpMbps", "10").change("muxBrutalDownMbps", "20")
+        assertValid(valid)
+        assertEquals(20, outbound(valid).getJSONObject("multiplex").getJSONObject("brutal").getInt("down_mbps"))
+        assertValid(draft.change("muxBrutalEnabled", "false"))
+        assertValid(draft.change("muxEnabled", "false"))
+        assertEquals(R.string.node_edit_brutal_bandwidth_required,
+            NodeEditDraft(original.copy(muxBrutalUpMbps = 10)).errors()["muxBrutalDownMbps"])
+        assertEquals(R.string.node_edit_invalid_choice, NodeEditDraft(original).change("muxProtocol", "unknown").errors()["muxProtocol"])
+
+        val grpc = NodeEditDraft(node.copy(transportType = "grpc")).change("grpcPermitWithoutStream", "true")
+        assertValid(grpc)
+        assertTrue("grpcPermitWithoutStream" in keys(grpc.node()))
+        assertTrue(outbound(grpc).getJSONObject("transport").getBoolean("permit_without_stream"))
+        assertEquals(true, grpc.change("transportType", "ws").node().grpcPermitWithoutStream)
+        assertFalse("grpcPermitWithoutStream" in keys(grpc.change("transportType", "ws").node()))
+        assertFalse(outbound(grpc.change("grpcPermitWithoutStream", "")).getJSONObject("transport").has("permit_without_stream"))
+    }
+
     @Test fun quicVisionRealityAndEchConflictsStayCorrectable() {
         assertEquals(R.string.node_edit_quic_requires_tls, NodeEditDraft(node.copy(transportType = "quic")).errors()["tls"])
         val vision = NodeEditDraft(node.copy(tls = true, flow = "xtls-rprx-vision"))
         assertValid(vision)
         assertEquals(R.string.node_edit_vision_transport_conflict, vision.change("transportType", "ws").errors()["flow"])
+        assertEquals(R.string.node_edit_vision_transport_conflict, vision.change("muxEnabled", "true").errors()["flow"])
         assertTrue("packetEncoding" in vision.change("packetEncoding", "none").errors())
         val reality = NodeEditDraft(node.copy(publicKey = realityKey))
         assertValid(reality)
@@ -228,5 +331,84 @@ class NodeEditValidationTest {
         assertValid(ws.change("wsMaxEarlyData", "1024"))
         assertEquals(R.string.node_edit_invalid_headers,
             ws.change("transportHeaders", "{\"X-Test\":\"good\\r\\nInjected: header\"}").errors()["transportHeaders"])
+    }
+
+    @Test fun anytlsMetadataChecksUtf8FrameLimitsWithoutChangingText() {
+        val base = NodeEditDraft(node.copy(type = ProxyType.ANYTLS, password = "secret"))
+        val maximum = "中".repeat(21826) + "x"
+        assertValid(base.change("anytlsClientMetadata", maximum))
+        for (metadata in listOf("line\nnext", "line\rnext", " \n ", maximum + "x")) {
+            assertEquals(R.string.node_edit_invalid_anytls_metadata,
+                base.change("anytlsClientMetadata", metadata).errors()["anytlsClientMetadata"])
+        }
+        val metadata = "  client=value 测试  "
+        val draft = base.change("anytlsClientMetadata", metadata).change("anytlsDisableReuse", "true")
+        assertValid(draft)
+        assertEquals(metadata, outbound(draft).getString("client_metadata"))
+        assertTrue(outbound(draft).getBoolean("disable_reuse"))
+    }
+
+    @Test fun httpVersionSelectionAndExactKeepaliveDurationsMatchTheCore() {
+        val base = NodeEditDraft(node.copy(type = ProxyType.HTTP, uuid = null, tls = true))
+        for (duration in listOf("0", "+0", "1ns", "250us", "1µs", "1.5s", "1m30s", "9223372036854775807ns")) {
+            assertValid(base.change("httpIdleTimeout", duration).change("httpPingTimeout", duration))
+        }
+        for (duration in listOf("0.5ns", "1.s", "-1s", "9223372036854775808ns", "1.0000000000000000001s", "forever")) {
+            assertEquals(duration, R.string.node_edit_invalid_duration, base.change("httpIdleTimeout", duration).errors()["httpIdleTimeout"])
+        }
+        assertEquals(R.string.node_edit_invalid_choice, base.change("httpVersion", "3").errors()["httpVersion"])
+        val explicit = base.change("httpVersion", "2")
+        assertValid(explicit.change("tls", "false"))
+        for (headers in listOf("Host: example.invalid", "{\"hOsT\":\"\"}", "{\"Host\":[]}")) {
+            assertEquals(R.string.node_edit_http2_header_conflict,
+                explicit.change("transportHeaders", headers).errors()["httpVersion"])
+        }
+        assertEquals(R.string.node_edit_http2_header_conflict, explicit.change("transportPath", "/").errors()["httpVersion"])
+        val automatic = base.change("httpIdleTimeout", "1s")
+        assertEquals(R.string.node_edit_http2_timeout_required, automatic.change("transportHost", "h1.example").errors()["httpIdleTimeout"])
+        assertEquals(R.string.node_edit_http2_timeout_required, automatic.change("httpVersion", "1").errors()["httpIdleTimeout"])
+        assertValid(base.change("httpVersion", "1").change("httpIdleTimeout", "0s").change("httpPingTimeout", "0s"))
+    }
+
+    @Test fun tlsTimeoutAndChainPinsUseTheirOwnUnitsAndTrustRules() {
+        val base = NodeEditDraft(node.copy(tls = true))
+        for (duration in listOf("0", "+0", "250ms", "1.5s", "1m30s", "1000us", "4294967295ms")) {
+            assertValid(base.change("tlsHandshakeTimeout", duration))
+        }
+        for (duration in listOf("1us", "0.5ms", "4294967296ms", "-1s", "1.s", "0.0000000011s")) {
+            assertEquals(duration, R.string.node_edit_invalid_tls_timeout,
+                base.change("tlsHandshakeTimeout", duration).errors()["tlsHandshakeTimeout"])
+        }
+        for (type in listOf(ProxyType.VLESS, ProxyType.TROJAN, ProxyType.NAIVE, ProxyType.HYSTERIA2, ProxyType.TUIC)) {
+            val draft = NodeEditDraft(node.copy(type = type, tls = true, password = "secret"))
+                .change("tlsHandshakeTimeout", "1.5s").change("tlsCertificateChainSha256", spki)
+            assertValid(draft)
+            assertEquals(spki, outbound(draft).getJSONObject("tls").getString("certificate_chain_sha256"))
+            assertEquals(R.string.node_edit_pin_root_conflict,
+                draft.change("tlsCertificatePath", "/root.pem").errors()["tlsCertificateChainSha256"])
+            assertEquals(R.string.node_edit_invalid_chain_pin,
+                draft.change("tlsCertificateChainSha256", certificate).errors()["tlsCertificateChainSha256"])
+        }
+        val reality = base.change("publicKey", realityKey).change("tlsHandshakeTimeout", "250ms")
+        assertValid(reality)
+        assertEquals(R.string.node_edit_reality_tls_conflict,
+            reality.change("tlsCertificateChainSha256", spki).errors()["tlsCertificateChainSha256"])
+    }
+
+    @Test fun hysteriaRandomHoppingUsesDefaultMinAndRequiresConfiguredPorts() {
+        val base = NodeEditDraft(node.copy(type = ProxyType.HYSTERIA2, password = "secret", serverPorts = "443,8443"))
+        for (congestion in listOf("", "bbr", "reno")) assertValid(base.change("congestionControl", congestion))
+        for (congestion in listOf("cubic", "bbr2", "new_reno")) {
+            assertEquals(congestion, R.string.node_edit_invalid_choice, base.change("congestionControl", congestion).errors()["congestionControl"])
+        }
+        assertValid(base.change("hopInterval", "0").change("hopIntervalMax", "30s"))
+        assertValid(base.change("hopInterval", "5000ms").change("hopIntervalMax", "1m"))
+        assertEquals(R.string.node_edit_invalid_hop_interval_max, base.change("hopIntervalMax", "29s").errors()["hopIntervalMax"])
+        assertEquals(R.string.node_edit_invalid_hop_interval_max, base.change("hopIntervalMax", "1.5s").errors()["hopIntervalMax"])
+        val hopping = base.change("hopInterval", "10s").change("hopIntervalMax", "30s").change("serverPorts", "")
+        assertEquals(R.string.node_edit_hopping_requires_ports, hopping.errors()["hopInterval"])
+        assertEquals(R.string.node_edit_hopping_requires_ports, hopping.errors()["hopIntervalMax"])
+        assertTrue("hopIntervalMax" in keys(hopping.node()))
+        assertEquals("30s", outbound(hopping).getString("hop_interval_max"))
     }
 }

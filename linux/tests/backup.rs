@@ -682,3 +682,119 @@ fn corrupted_binary_rule_backups_are_rejected_without_changing_saved_data() {
         assert!(!service.dir().join("rules").exists());
     }
 }
+
+#[test]
+fn failed_exports_preserve_the_previous_restorable_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backup.json");
+    let original = state();
+    backup::export(&path, &original, |_| None).unwrap();
+    let saved = fs::read(&path).unwrap();
+
+    let mut invalid = original.clone();
+    invalid.rulesets.push(RuleSet {
+        name: "损坏缓存".into(),
+        binary: true,
+        ..Default::default()
+    });
+    for corrupt in [b"SRS\x01".as_slice(), b"SRS\xff", &SRS[..SRS.len() / 2]] {
+        let error = backup::export(&path, &invalid, |_| Some(corrupt.to_vec())).unwrap_err();
+        assert!(format!("{error:#}").contains("SRS 规则数据无效"));
+        assert_eq!(fs::read(&path).unwrap(), saved);
+    }
+
+    invalid = original.clone();
+    invalid.settings.active_subscription = aerobox_for_linux::model::id();
+    assert!(backup::export(&path, &invalid, |_| None).is_err());
+    assert_eq!(fs::read(&path).unwrap(), saved);
+
+    // JSON output (including metadata and Base64) shares the reader's byte cap.
+    invalid = original.clone();
+    invalid.subscriptions[0].name = "x".repeat(32 * 1024 * 1024);
+    let error = backup::export(&path, &invalid, |_| None).unwrap_err();
+    assert!(format!("{error:#}").contains("32 MiB"));
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    let (restored, _) = backup::read(&path).unwrap();
+    assert_eq!(json_eq(&restored), json_eq(&original));
+
+    let large = dir.path().join("too-large.json");
+    fs::File::create(&large)
+        .unwrap()
+        .set_len(32 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(
+        backup::read(&large)
+            .unwrap_err()
+            .to_string()
+            .contains("32 MiB")
+    );
+}
+
+#[test]
+fn export_read_and_merge_share_resource_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backup.json");
+    let original = state();
+    backup::export(&path, &original, |_| None).unwrap();
+    let saved = fs::read(&path).unwrap();
+
+    for subscriptions in [true, false] {
+        let mut at_limit = state();
+        if subscriptions {
+            at_limit.subscriptions = (0..5000)
+                .map(|index| Subscription {
+                    name: format!("订阅 {index}"),
+                    ..Default::default()
+                })
+                .collect();
+            at_limit.settings.active_subscription.clear();
+        } else {
+            at_limit.rulesets = (0..5000)
+                .map(|index| RuleSet {
+                    name: format!("规则 {index}"),
+                    ..Default::default()
+                })
+                .collect();
+        }
+        let mut imported = state();
+        if !subscriptions {
+            imported.rulesets.push(RuleSet::default());
+        }
+        assert!(backup::merge(&at_limit, imported.clone(), Default::default()).is_err());
+        let mut too_many = at_limit.clone();
+        if subscriptions {
+            too_many.subscriptions.push(Subscription::default());
+        } else {
+            too_many.rulesets.push(RuleSet::default());
+        }
+        assert!(backup::export(&path, &too_many, |_| None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        if subscriptions {
+            at_limit.subscriptions.pop();
+        } else {
+            at_limit.rulesets.pop();
+        }
+        let (merged, files) = backup::merge(&at_limit, imported, Default::default()).unwrap();
+        let boundary = dir.path().join("at-limit.json");
+        backup::export(&boundary, &merged, |_| None).unwrap();
+        let (restored, _) = backup::read(&boundary).unwrap();
+        assert_eq!(json_eq(&restored), json_eq(&merged));
+        assert!(files.is_empty());
+        let mut value: Value = serde_json::from_slice(&fs::read(&boundary).unwrap()).unwrap();
+        let field = if subscriptions {
+            "subscriptions"
+        } else {
+            "rulesets"
+        };
+        // Count validation precedes duplicate-ID checks on complete entries.
+        value[field] = Value::Array(vec![value[field][0].clone(); 5001]);
+        let oversized = dir.path().join("too-many.json");
+        fs::write(&oversized, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(
+            backup::read(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("5000")
+        );
+    }
+}

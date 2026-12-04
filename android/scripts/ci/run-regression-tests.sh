@@ -2,10 +2,23 @@
 set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_dir/rust"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_dir/rust/target}"
+if [[ "$CARGO_TARGET_DIR" != /* ]]; then
+  export CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR"
+fi
+cargo fmt --all --check
 # Default checks cover the App boundary. Run protocol-specific suites only
 # when changing that implementation; vendored library suites are not a gate.
 cargo test --locked -p aerobox-config
 bash scripts/test-android-platform.sh
+cargo build --locked --manifest-path crates/aerobox-android/Cargo.toml --example check-config
+export AEROBOX_CONFIG_CHECKER="$CARGO_TARGET_DIR/debug/examples/check-config"
+if [[ "${AEROBOX_TEST_TLS:-0}" == 1 ]]; then
+  cargo test --locked --manifest-path tests/tls-options/Cargo.toml
+fi
+if [[ "${AEROBOX_TEST_HTTP2:-0}" == 1 ]]; then
+  cargo test --locked --manifest-path tests/http2-transport/Cargo.toml
+fi
 cd "$project_dir"
 ./gradlew --no-daemon --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process \
-  --stacktrace :app:testDebugUnitTest :app:testRustPlatform
+  --stacktrace :app:testDebugUnitTest :app:testRustPlatform "$@"

@@ -3,15 +3,23 @@ name: AeroBox Linux
 on:
   push:
     branches: [main]
-    tags: ["linux-v*"]
     paths:
       - "linux/**"
       - ".github/workflows/linux-release.yml"
+      - ".github/workflows/release.yml"
+      - ".github/scripts/**"
   pull_request:
     paths:
       - "linux/**"
       - ".github/workflows/linux-release.yml"
+      - ".github/workflows/release.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version_name:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,7 +30,7 @@ defaults:
     working-directory: linux
 
 concurrency:
-  group: linux-release-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/linux-v') && github.ref || (github.event_name == 'pull_request' && github.ref || 'beta') }}
+  group: linux-release-${{ inputs.version_name || (github.event_name == 'pull_request' && github.ref || 'beta') }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +40,7 @@ jobs:
     permissions:
       contents: write
     env:
+      AEROBOX_VERSION: ${{ inputs.version_name }}
       BASH_ENV: ${{ github.workspace }}/linux/scripts/ci-log.sh
     steps:
       - uses: actions/checkout@v6
@@ -48,7 +57,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev librsvg2-common pkg-config weston sway dbus-daemon dconf-service gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux gjs ibus ibus-libpinyin xdg-desktop-portal-gtk
+          sudo apt-get install -y --no-install-recommends build-essential cmake libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev librsvg2-common pkg-config weston sway wtype dbus-daemon dconf-service gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux gjs ibus ibus-gtk3 ibus-gtk4 ibus-libpinyin xdg-desktop-portal-gtk
       - name: Check formatting and lint
         run: |
           cargo fmt --all --check
@@ -92,22 +101,23 @@ jobs:
         run: timeout 90s scripts/test-wayland.sh
       - name: Build and verify release package
         run: cargo xtask package
+      - name: Stage Linux release asset
+        if: inputs.version_name != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-linux
+          overwrite: true
+          path: linux/target/packages/AeroBoxForLinux-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
       - name: Prepare Linux release notes
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.version_name == ''
         id: release
         run: |
           release_tag=linux-beta
           prerelease=true
           previous_ref="$GITHUB_SHA"
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/linux-v* ]]; then
-            release_tag="$GITHUB_REF_NAME"
-            prerelease=false
-            previous_ref="$GITHUB_SHA^"
-            case "$release_tag" in
-              *dev*|*preview*|*alpha*|*beta*|*rc*) prerelease=true ;;
-            esac
-          fi
-          previous_tag=$(git describe --tags --match 'linux-v*' --abbrev=0 "$previous_ref" 2>/dev/null || true)
+          previous_tag=$(git describe --tags --match 'v[0-9]*' --abbrev=0 "$previous_ref" 2>/dev/null || true)
           release_range="$GITHUB_SHA"
           if [[ -n "$previous_tag" ]]; then
             release_range="$previous_tag..$GITHUB_SHA"
@@ -127,7 +137,7 @@ jobs:
           } > target/linux-release-notes.md
           printf 'tag=%s\nprerelease=%s\n' "$release_tag" "$prerelease" >> "$GITHUB_OUTPUT"
       - name: Update Linux beta tag
-        if: github.event_name != 'pull_request' && steps.release.outputs.tag == 'linux-beta'
+        if: github.event_name != 'pull_request' && inputs.version_name == '' && steps.release.outputs.tag == 'linux-beta'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -139,7 +149,7 @@ jobs:
               -f ref=refs/tags/linux-beta -f sha="$GITHUB_SHA" --silent
           fi
       - name: Publish Linux package
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.version_name == ''
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release.outputs.tag }}

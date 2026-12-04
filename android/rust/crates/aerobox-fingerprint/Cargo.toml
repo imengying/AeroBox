@@ -1,9 +1,9 @@
 [package]
 name = "aerobox-fingerprint"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 description = "Shared process selection for AeroBox's Android random TLS fingerprint"
 
 [dependencies]

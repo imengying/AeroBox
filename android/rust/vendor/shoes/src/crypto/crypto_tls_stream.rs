@@ -19,6 +19,7 @@ use crate::sync_adapter::{SyncReadAdapter, SyncWriteAdapter};
 pub enum TlsReadMode {
     Stream,
     PreserveRecords,
+    ExactRecords,
 }
 
 enum TlsInput {
@@ -92,6 +93,8 @@ pub struct CryptoTlsStream<IO> {
     write_raw: bool,
     raw_write_prefix: Option<Bytes>,
     write_error: Option<Arc<io::Error>>,
+    exact_records: bool,
+    kernel: Option<Box<super::ktls::Connection>>,
 }
 
 /// Preserve the original transport error, including its source, across polls.
@@ -140,7 +143,8 @@ impl<IO: AsyncStream> CryptoTlsStream<IO> {
         preread: &[u8],
     ) -> io::Result<Self> {
         let preserve = matches!(mode, TlsReadMode::PreserveRecords);
-        let input = if preserve || !preread.is_empty() {
+        let input = if preserve || matches!(mode, TlsReadMode::ExactRecords) || !preread.is_empty()
+        {
             let mut deframer = TlsDeframer::new();
             deframer.feed(preread);
             TlsInput::Records { deframer, preserve }
@@ -148,6 +152,7 @@ impl<IO: AsyncStream> CryptoTlsStream<IO> {
             TlsInput::Stream
         };
         let mut stream = Self::with_input(io, session, input);
+        stream.exact_records = matches!(mode, TlsReadMode::ExactRecords);
         super::crypto_handshake::perform_crypto_handshake(&mut stream).await?;
         Ok(stream)
     }
@@ -164,6 +169,8 @@ impl<IO: AsyncStream> CryptoTlsStream<IO> {
             write_raw: false,
             raw_write_prefix: None,
             write_error: None,
+            exact_records: false,
+            kernel: None,
         }
     }
 
@@ -181,11 +188,38 @@ impl<IO: AsyncStream> CryptoTlsStream<IO> {
     }
 
     pub fn alpn_protocol(&self) -> Option<&[u8]> {
-        self.session.alpn_protocol()
+        self.kernel.as_ref().map_or_else(
+            || self.session.alpn_protocol(),
+            |kernel| kernel.alpn.as_deref(),
+        )
+    }
+
+    pub(crate) fn enable_kernel(&mut self, tx: bool, rx: bool) -> io::Result<()> {
+        if !tx && !rx {
+            return Ok(());
+        }
+        self.transfer_record_layer(tx, rx)
+    }
+
+    /// Transfer record ownership after an exact, drained handshake. Each
+    /// direction may use the kernel or the same userspace record engine.
+    pub(crate) fn transfer_record_layer(&mut self, tx: bool, rx: bool) -> io::Result<()> {
+        if !self.exact_records {
+            return Err(io::Error::other("kTLS requires exact TLS record reads"));
+        }
+        let alpn = self.session.alpn_protocol().map(<[u8]>::to_vec);
+        let group = self.session.negotiated_group();
+        let (secrets, kernel) = self.session.take_kernel()?;
+        self.kernel = Some(Box::new(super::ktls::Connection::new(
+            &self.io, secrets, kernel, tx, rx, alpn, group,
+        )?));
+        Ok(())
     }
 
     pub fn negotiated_group(&self) -> Option<rustls::NamedGroup> {
-        self.session.negotiated_group()
+        self.kernel
+            .as_ref()
+            .map_or_else(|| self.session.negotiated_group(), |kernel| kernel.group)
     }
 
     pub fn is_reality(&self) -> bool {
@@ -220,7 +254,8 @@ impl<IO: AsyncStream> CryptoTlsStream<IO> {
     }
 
     fn release_empty_deframer(&mut self) {
-        if matches!(&self.input, TlsInput::Records { deframer, preserve: false }
+        if !self.exact_records
+            && matches!(&self.input, TlsInput::Records { deframer, preserve: false }
             if deframer.pending_bytes() == 0)
         {
             self.input = TlsInput::Stream;
@@ -511,6 +546,9 @@ impl<IO: AsyncStream> AsyncRead for CryptoTlsStream<IO> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        if let Some(kernel) = &mut this.kernel {
+            return kernel.poll_read(&mut this.io, cx, buf);
+        }
         match &mut this.reader_waker {
             Some(waker) => waker.clone_from(cx.waker()),
             None => this.reader_waker = Some(cx.waker().clone()),
@@ -576,6 +614,10 @@ impl<IO: AsyncStream> AsyncWrite for CryptoTlsStream<IO> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        let this = self.as_mut().get_mut();
+        if let Some(kernel) = &mut this.kernel {
+            return kernel.poll_write(&mut this.io, cx, buf);
+        }
         self.register_writer(cx);
         self.check_write_error()?;
         if !self.state.writeable() {
@@ -629,6 +671,14 @@ impl<IO: AsyncStream> AsyncWrite for CryptoTlsStream<IO> {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        if self.kernel.is_some() {
+            return self.poll_write(
+                cx,
+                bufs.iter()
+                    .find(|b| !b.is_empty())
+                    .map_or(&[], |b| b.as_ref()),
+            );
+        }
         self.register_writer(cx);
         self.check_write_error()?;
         if !self.state.writeable() {
@@ -674,6 +724,9 @@ impl<IO: AsyncStream> AsyncWrite for CryptoTlsStream<IO> {
     }
 
     fn is_write_vectored(&self) -> bool {
+        if self.kernel.is_some() {
+            return false;
+        }
         if self.write_raw {
             self.io.is_write_vectored()
         } else {
@@ -682,6 +735,10 @@ impl<IO: AsyncStream> AsyncWrite for CryptoTlsStream<IO> {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.as_mut().get_mut();
+        if let Some(kernel) = &mut this.kernel {
+            return kernel.poll_flush(&mut this.io, cx);
+        }
         self.register_writer(cx);
         self.check_write_error()?;
         // Drain complete records accepted before a fatal cipher error before
@@ -699,6 +756,10 @@ impl<IO: AsyncStream> AsyncWrite for CryptoTlsStream<IO> {
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.as_mut().get_mut();
+        if let Some(kernel) = &mut this.kernel {
+            return kernel.poll_shutdown(&mut this.io, cx);
+        }
         self.register_writer(cx);
         self.check_write_error()?;
         if !self.write_raw {
@@ -741,6 +802,9 @@ impl<IO: AsyncStream> AsyncPing for CryptoTlsStream<IO> {
 }
 
 impl<IO: AsyncStream> AsyncStream for CryptoTlsStream<IO> {
+    fn negotiated_alpn(&self) -> Option<&[u8]> {
+        self.alpn_protocol()
+    }
     fn tcp_socket_control(
         &self,
     ) -> std::io::Result<Option<crate::tcp::socket_control::TcpSocketControl>> {

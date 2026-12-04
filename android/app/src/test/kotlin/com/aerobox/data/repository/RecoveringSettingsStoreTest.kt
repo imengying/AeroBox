@@ -35,7 +35,10 @@ class RecoveringSettingsStoreTest {
     private var applications = 0
     private fun store() = RecoveringSettingsStore(disk, { journal }) { current, pending ->
         applications++
-        current.toMutablePreferences().apply { this[valueKey] = pending.settings }
+        current.toMutablePreferences().apply {
+            this[valueKey] = pending.settings
+            this[PreferenceSelectedNodeStore.KEY] = pending.selectedNodeId
+        }
     }
 
     @Test fun restartAfterDatabaseCommitCompletesSettingsBeforeFirstRead() = runTest {
@@ -84,19 +87,25 @@ class RecoveringSettingsStoreTest {
         assertNull(journal.read())
     }
 
-    @Test fun normalWriteWaitsForRestoreAndKeepsItsNewValue() = runTest {
+    @Test fun selectedNodeWriteWaitsForRestoreAndKeepsTheNewUserChoice() = runTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val store = store()
+        val selected = PreferenceSelectedNodeStore(store)
+        selected.write(10L)
         val restoring = async {
             store.commitRestore { entered.complete(Unit); release.await(); journal.insert(record) }
         }
         entered.await()
-        val writing = async { store.updateData { it.toMutablePreferences().apply { this[valueKey] = "new" } } }
+        val writeStarted = CompletableDeferred<Unit>()
+        val writing = async { writeStarted.complete(Unit); selected.write(77L) }
+        writeStarted.await()
+        assertFalse(writing.isCompleted)
         release.complete(Unit)
         restoring.await()
         writing.await()
-        assertEquals("new", store.data.first()[valueKey])
+        assertEquals("restored", store.data.first()[valueKey])
+        assertEquals(77L, selected.read())
     }
 
     @Test fun screenCancellationFinishesRecoveryAfterCommit() = runTest {

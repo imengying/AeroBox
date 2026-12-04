@@ -581,6 +581,15 @@ class SubscriptionViewModel(application: Application, private val repository: Su
     }
 
     private fun diagnosticsHint(reason: String): String? {
+        if (reason.startsWith("unsupported_node_option:")) {
+            return appString(R.string.diag_unsupported_node_option, reason.substringAfter(':'))
+        }
+        if (reason.startsWith("invalid_multiplex_number:")) {
+            return appString(R.string.diag_invalid_node_number, "multiplex.${reason.substringAfter(':')}")
+        }
+        if (reason.startsWith("invalid_node_option:")) {
+            return appString(R.string.diag_invalid_node_option, reason.substringAfter(':'))
+        }
         val resId = when (reason) {
             "unsupported_subscription_content",
             "invalid_json_content" -> R.string.diag_unsupported_subscription_content
@@ -597,7 +606,11 @@ class SubscriptionViewModel(application: Application, private val repository: Su
             "missing_clash_endpoint" -> R.string.diag_missing_endpoint
 
             "invalid_json_item",
-            "invalid_clash_proxy_item" -> R.string.diag_invalid_item
+            "invalid_clash_proxy_item",
+            "invalid_clash_certificate_pins",
+            "conflicting_clash_certificate_pins",
+            "invalid_clash_udp",
+            "invalid_clash_heartbeat_interval" -> R.string.diag_invalid_item
 
             "invalid_or_unsupported_shadowsocks_uri",
             "invalid_or_unsupported_vmess_uri",

@@ -76,6 +76,17 @@ internal object JsonNodeParser {
                 diagnostics = diagnostics.withIgnored("unsupported_json_type")
                 continue
             }
+            val unsupportedOption = UnsupportedNodeOptions.find(type, obj)
+            if (unsupportedOption != null) {
+                diagnostics = diagnostics.withIgnored("unsupported_node_option:$unsupportedOption")
+                continue
+            }
+            val importedOptions = try {
+                ImportedNodeOptions.read(type, obj, ImportedNodeOptions.Format.JSON)
+            } catch (error: ImportedNodeOptions.InvalidField) {
+                diagnostics = diagnostics.withIgnored("invalid_node_option:${error.field}")
+                continue
+            }
 
             val server = obj.optString("server", obj.optString("address", ""))
             val serverPorts = UriNodeParser.firstNonBlank(
@@ -166,8 +177,23 @@ internal object JsonNodeParser {
                     continue
                 }
             }
+            val muxValues = mapOf(
+                "max_connections" to multiplex?.opt("max_connections"),
+                "min_streams" to multiplex?.opt("min_streams"),
+                "max_streams" to multiplex?.opt("max_streams"),
+                "brutal.up_mbps" to multiplex?.optJSONObject("brutal")?.opt("up_mbps"),
+                "brutal.down_mbps" to multiplex?.optJSONObject("brutal")?.opt("down_mbps")
+            ).mapValues { (_, value) -> value?.takeUnless { it == JSONObject.NULL } }
+            val invalidMuxNumber = muxValues.entries.firstOrNull { (_, value) ->
+                value != null && value.toString().trim().toIntOrNull() == null
+            }
+            if (invalidMuxNumber != null) {
+                diagnostics = diagnostics.withIgnored("invalid_multiplex_number:${invalidMuxNumber.key}")
+                continue
+            }
+            val muxNumbers = muxValues.mapValues { (_, value) -> value?.toString()?.trim()?.toIntOrNull() }
 
-            result += ProxyNode(
+            result += importedOptions.applyTo(ProxyNode(
                 name = listOf("name", "ps", "tag")
                     .map { obj.optString(it, "") }
                     .firstOrNull { it.isNotBlank() } ?: type.name,
@@ -321,13 +347,13 @@ internal object JsonNodeParser {
                     null
                 },
                 username = obj.optString("username", "").ifBlank { null },
-                socksVersion = UriNodeParser.firstNonBlank(
+                socksVersion = if (type == ProxyType.SOCKS) UriNodeParser.firstNonBlank(
                     obj.optString("version", "").ifBlank { null },
                     when (typeRaw) {
                         "socks5" -> "5"
                         else -> null
                     }
-                ),
+                ) else null,
                 allowInsecure = UriNodeParser.jsonInsecureEnabled(obj, tlsObject),
                 plugin = obj.optString("plugin", "").ifBlank { null },
                 pluginOpts = UriNodeParser.firstNonBlank(
@@ -340,7 +366,7 @@ internal object JsonNodeParser {
                 udpOverTcpVersion = udpOverTcp.second,
                 obfsType = UriNodeParser.firstNonBlank(
                     obfsObject?.optString("type", "")?.ifBlank { null },
-                    obj.optString("obfs", "").ifBlank { null }
+                    (obj.opt("obfs") as? String)?.ifBlank { null }
                 ),
                 obfsPassword = UriNodeParser.firstNonBlank(
                     obfsObject?.optString("password", "")?.ifBlank { null },
@@ -357,18 +383,16 @@ internal object JsonNodeParser {
                 brutalDebug = UriNodeParser.optBooleanField(obj, "brutal_debug", "brutal-debug"),
                 muxEnabled = UriNodeParser.optBooleanField(multiplex, "enabled"),
                 muxProtocol = multiplex?.optString("protocol", "")?.ifBlank { null },
-                muxMaxConnections = multiplex?.optInt("max_connections", -1)?.takeIf { it > 0 },
-                muxMinStreams = multiplex?.optInt("min_streams", -1)?.takeIf { it > 0 },
-                muxMaxStreams = multiplex?.optInt("max_streams", -1)?.takeIf { it > 0 },
+                muxMaxConnections = muxNumbers["max_connections"],
+                muxMinStreams = muxNumbers["min_streams"],
+                muxMaxStreams = muxNumbers["max_streams"],
                 muxPadding = UriNodeParser.optBooleanField(multiplex, "padding"),
                 muxBrutalEnabled = UriNodeParser.optBooleanField(
                     multiplex?.optJSONObject("brutal"),
                     "enabled"
                 ),
-                muxBrutalUpMbps = multiplex?.optJSONObject("brutal")
-                    ?.optInt("up_mbps", -1)?.takeIf { it > 0 },
-                muxBrutalDownMbps = multiplex?.optJSONObject("brutal")
-                    ?.optInt("down_mbps", -1)?.takeIf { it > 0 },
+                muxBrutalUpMbps = muxNumbers["brutal.up_mbps"],
+                muxBrutalDownMbps = muxNumbers["brutal.down_mbps"],
                 congestionControl = UriNodeParser.firstNonBlank(
                     obj.optString("congestion_control", "").ifBlank { null },
                     obj.optString("congestion-control", "").ifBlank { null },
@@ -470,7 +494,7 @@ internal object JsonNodeParser {
                     UriNodeParser.jsonScalarString(obj.opt("ech_query_server_name")),
                     UriNodeParser.jsonScalarString(obj.opt("ech-query-server-name"))
                 )
-            )
+            ))
         }
         return NodeParseBatch(nodes = result, diagnostics = diagnostics)
     }

@@ -21,6 +21,13 @@ pub struct H2ClientSession {
     driver_handle: Arc<DriverHandle>,
 }
 
+#[derive(Clone, Copy)]
+struct KeepAlive {
+    idle_timeout: Duration,
+    ping_timeout: Duration,
+    permit_without_stream: bool,
+}
+
 struct DriverHandle {
     errors: TransportErrors,
     driver: tokio::task::AbortHandle,
@@ -33,6 +40,7 @@ struct DriverHandle {
 struct ActiveStreams {
     count: AtomicUsize,
     idle: Notify,
+    changed: Notify,
 }
 
 impl ActiveStreams {
@@ -51,6 +59,7 @@ impl Drop for StreamReservation {
         if active.count.fetch_sub(1, Ordering::SeqCst) == 1 {
             active.idle.notify_one();
         }
+        active.changed.notify_one();
     }
 }
 
@@ -82,31 +91,37 @@ impl H2ClientSession {
         Self::start(stream, None).await
     }
 
-    /// Match sing-box's grpc-lite and HTTP/2 transport ReadIdleTimeout/PingTimeout.
-    /// Zero idle disables health checks; zero ping timeout uses x/net/http2's 15s default.
+    /// HTTP/2 transport health checks; gRPC may restrict PINGs to active streams.
+    /// Zero idle disables checks; zero ping timeout selects the 15s default.
     pub(crate) async fn new_transport(
         stream: Box<dyn AsyncStream>,
         idle_timeout: Duration,
         ping_timeout: Duration,
+        permit_without_stream: bool,
     ) -> io::Result<Self> {
         let ping_timeout = if ping_timeout.is_zero() {
             Duration::from_secs(15)
         } else {
             ping_timeout
         };
-        Self::start(stream, Some((idle_timeout, ping_timeout))).await
+        Self::start(
+            stream,
+            Some(KeepAlive {
+                idle_timeout,
+                ping_timeout,
+                permit_without_stream,
+            }),
+        )
+        .await
     }
 
-    async fn start(
-        stream: Box<dyn AsyncStream>,
-        read_idle: Option<(Duration, Duration)>,
-    ) -> io::Result<Self> {
+    async fn start(stream: Box<dyn AsyncStream>, read_idle: Option<KeepAlive>) -> io::Result<Self> {
         const MAX_FRAME_SIZE: u32 = 16 * 1024;
 
         let errors = TransportErrors::default();
         let received = Arc::new(parking_lot::Mutex::new(tokio::time::Instant::now()));
         let io = errors.wrap(stream);
-        let io = if read_idle.is_some_and(|(idle, _)| !idle.is_zero()) {
+        let io = if read_idle.is_some_and(|options| !options.idle_timeout.is_zero()) {
             io.observe_receive(received.clone())
         } else {
             io
@@ -134,7 +149,7 @@ impl H2ClientSession {
             let completed = tokio::select! {
                 result = &mut connection => Some(result),
                 _ = &mut drain_rx => None,
-                result = keep_alive(ping, read_idle, received) => {
+                result = keep_alive(ping, read_idle, received, &driver_active) => {
                     debug!("HTTP/2 client session retired after keepalive failure: {result:?}");
                     driver_retired.store(true, Ordering::SeqCst);
                     if read_idle.is_some() {
@@ -209,6 +224,7 @@ impl H2ClientSession {
                 Err(current) => active = current,
             }
         }
+        self.driver_handle.active.changed.notify_one();
         Some(StreamReservation(self.clone()))
     }
 
@@ -217,6 +233,7 @@ impl H2ClientSession {
             .active
             .count
             .fetch_add(1, Ordering::SeqCst);
+        self.driver_handle.active.changed.notify_one();
         StreamReservation(self.clone())
     }
 
@@ -235,24 +252,33 @@ impl H2ClientSession {
 
 async fn keep_alive(
     mut ping: h2::PingPong,
-    read_idle: Option<(Duration, Duration)>,
+    read_idle: Option<KeepAlive>,
     received: Arc<parking_lot::Mutex<tokio::time::Instant>>,
+    active: &ActiveStreams,
 ) -> io::Result<()> {
-    let (interval, timeout) =
-        read_idle.unwrap_or((Duration::from_secs(30), Duration::from_secs(5)));
+    let (interval, timeout) = read_idle
+        .map(|options| (options.idle_timeout, options.ping_timeout))
+        .unwrap_or((Duration::from_secs(30), Duration::from_secs(5)));
     if interval.is_zero() {
         return std::future::pending().await;
     }
     loop {
-        if read_idle.is_some() {
-            // Recheck after waking: inbound DATA/control traffic postpones a health check,
-            // while outbound-only traffic cannot hide a blackholed peer.
-            loop {
-                let deadline = *received.lock() + interval;
-                tokio::time::sleep_until(deadline).await;
-                if received.lock().elapsed() >= interval {
-                    break;
-                }
+        if let Some(options) = read_idle {
+            if !options.permit_without_stream && active.count.load(Ordering::SeqCst) == 0 {
+                active.changed.notified().await;
+                continue;
+            }
+            let deadline = *received.lock() + interval;
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => {},
+                _ = active.changed.notified() => continue,
+            }
+            // Inbound DATA/control traffic postpones the PING. Recheck stream
+            // activity after waking so closing the last stream suspends checks.
+            if received.lock().elapsed() < interval
+                || (!options.permit_without_stream && active.count.load(Ordering::SeqCst) == 0)
+            {
+                continue;
             }
         } else {
             tokio::time::sleep(interval).await;

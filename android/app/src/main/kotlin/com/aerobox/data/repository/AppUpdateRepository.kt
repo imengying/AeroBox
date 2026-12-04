@@ -18,7 +18,7 @@ class AppUpdateRepository(
             .addQueryParameter("page", "1")
             .build()
         val visitedPages = mutableSetOf<HttpUrl>()
-        var latest: AndroidRelease? = null
+        var latest: StableRelease? = null
 
         while (true) {
             val pageUrl = nextPage ?: break
@@ -38,12 +38,12 @@ class AppUpdateRepository(
                     val release = releases.optJSONObject(index) ?: continue
                     if (release.optBoolean("draft", true) || release.optBoolean("prerelease", true)) continue
                     val tag = release.optString("tag_name").trim()
-                    if (!tag.startsWith(ANDROID_TAG_PREFIX)) continue
-                    val version = tag.removePrefix(ANDROID_TAG_PREFIX)
+                    if (!tag.startsWith(RELEASE_TAG_PREFIX)) continue
+                    val version = tag.removePrefix(RELEASE_TAG_PREFIX)
                     val parts = parseVersion(version) ?: continue
                     val previous = latest
                     if (previous == null || compareVersions(parts, previous.parts) > 0) {
-                        latest = AndroidRelease(
+                        latest = StableRelease(
                             version = version,
                             parts = parts,
                             url = release.optString("html_url").trim()
@@ -51,14 +51,14 @@ class AppUpdateRepository(
                         )
                     }
                 }
-                // Linux releases and older Android patch lines can occupy any page.
+                // Prereleases and maintenance releases can occupy any page.
                 nextPage = response.headers("Link").firstNotNullOfOrNull { header ->
                     NEXT_PAGE_LINK.find(header)?.groupValues?.get(1)
                 }?.toHttpUrl()
             }
         }
 
-        val release = latest ?: error("No stable Android release found")
+        val release = latest ?: error("No stable AeroBox release found")
         return AppUpdateInfo(
             currentVersion = currentVersion,
             latestVersion = release.version,
@@ -89,14 +89,14 @@ class AppUpdateRepository(
         }
     }
 
-    private data class AndroidRelease(val version: String, val parts: List<Int>, val url: String)
+    private data class StableRelease(val version: String, val parts: List<Int>, val url: String)
 
     companion object {
         private const val REPOSITORY = "imengying/AeroBox"
-        private const val ANDROID_TAG_PREFIX = "android-v"
+        private const val RELEASE_TAG_PREFIX = "v"
         private const val RELEASES_API_URL = "https://api.github.com/repos/$REPOSITORY/releases"
         private const val RELEASES_WEB_URL = "https://github.com/$REPOSITORY/releases"
-        private val VERSION_PATTERN = Regex("[0-9]+(?:\\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?")
+        private val VERSION_PATTERN = Regex("[0-9]+(?:\\.[0-9]+){2}(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?")
         private val NEXT_PAGE_LINK = Regex("<([^>]+)>\\s*;\\s*rel=\"next\"")
     }
 }

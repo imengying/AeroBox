@@ -15,7 +15,13 @@ pub fn naive_config(
     options: &tls::TlsClientOptions,
     quic: bool,
 ) -> std::io::Result<rustls::ClientConfig> {
-    rustls_config_util::naive::create_config(options, quic)
+    rustls_config_util::naive::create_config(options, quic, true, &[])
+}
+
+pub fn naive_pinned_config(
+    options: &tls::TlsClientOptions,
+) -> std::io::Result<rustls::ClientConfig> {
+    rustls_config_util::naive::create_config(options, false, false, &[])
 }
 
 mod config {
@@ -75,4 +81,105 @@ mod reality {
             match *self {}
         }
     }
+}
+
+#[allow(unused_imports)]
+mod production_transport {
+    include!(concat!(env!("OUT_DIR"), "/transport.rs"));
+    pub(crate) use transport::{CryptoTlsStream, TlsConnection, TlsReadMode};
+}
+use production_transport as transport;
+#[path = "../../../vendor/shoes/src/sync_adapter.rs"]
+mod sync_adapter;
+
+// Boundary adapters only; handshakes, deframing, record I/O and kTLS are actual
+// production modules. No application routing or JNI is needed for these peers.
+mod tcp {
+    pub mod socket_control {
+        pub struct TcpSocketControl;
+    }
+}
+mod control {
+    pub mod flows {
+        pub struct FlowEntry;
+    }
+}
+mod async_stream {
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::{
+        io::{AsyncRead, AsyncWrite},
+        net::TcpStream,
+    };
+    pub trait AsyncPing {
+        fn supports_ping(&self) -> bool;
+        fn poll_write_ping(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<bool>>;
+    }
+    pub trait AsyncStream: AsyncRead + AsyncWrite + AsyncPing + Unpin + Send {
+        fn negotiated_alpn(&self) -> Option<&[u8]> {
+            None
+        }
+        fn tcp_socket_control(
+            &self,
+        ) -> std::io::Result<Option<crate::tcp::socket_control::TcpSocketControl>> {
+            Ok(None)
+        }
+        fn local_addr(&self) -> Option<std::net::SocketAddr> {
+            None
+        }
+        fn peer_addr(&self) -> Option<std::net::SocketAddr> {
+            None
+        }
+        fn flow(&self) -> Option<&std::sync::Arc<crate::control::flows::FlowEntry>> {
+            None
+        }
+        fn plain_tcp(&self) -> Option<&TcpStream> {
+            None
+        }
+        fn preferred_write_size(&self) -> Option<std::num::NonZeroUsize> {
+            None
+        }
+    }
+    impl AsyncPing for TcpStream {
+        fn supports_ping(&self) -> bool {
+            false
+        }
+        fn poll_write_ping(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<std::io::Result<bool>> {
+            Poll::Ready(Ok(false))
+        }
+    }
+    impl AsyncStream for TcpStream {
+        fn plain_tcp(&self) -> Option<&TcpStream> {
+            Some(self)
+        }
+    }
+}
+
+pub async fn kernel_tls(
+    socket: tokio::net::TcpStream,
+    config: rustls::ClientConfig,
+    tx: bool,
+    rx: bool,
+) -> std::io::Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> {
+    let session =
+        rustls::ClientConnection::new(std::sync::Arc::new(config), "localhost".try_into().unwrap())
+            .map_err(std::io::Error::other)?;
+    let mut stream = transport::CryptoTlsStream::handshake(
+        socket,
+        transport::TlsConnection::new(session),
+        transport::TlsReadMode::ExactRecords,
+        &[],
+    )
+    .await?;
+    stream.transfer_record_layer(tx, rx)?;
+    assert_eq!(stream.alpn_protocol(), Some(&b"h2"[..]));
+    Ok(stream)
 }

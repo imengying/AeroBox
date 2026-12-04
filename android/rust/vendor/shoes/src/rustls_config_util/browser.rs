@@ -401,7 +401,7 @@ pub(crate) fn configure(config: &mut ClientConfig, reality: bool) -> io::Result<
     if config.alpn_protocols.is_empty() {
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     }
-    // The pinned uTLS wrapper overrides ALPN while retaining the h2 ALPS offer.
+    // Keep the profile's h2 settings; rustls offers them only if ALPN includes h2.
     config.application_settings = Some(
         ApplicationSettings::new(
             ApplicationSettingsCodepoint::Chrome,

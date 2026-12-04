@@ -784,7 +784,7 @@ impl Service {
             .no_proxy()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(5))
-            .user_agent(concat!("AeroBox/", env!("CARGO_PKG_VERSION")));
+            .user_agent(concat!("AeroBox/", env!("AEROBOX_VERSION")));
         if let Some(port) = self.download_proxy_port() {
             builder = builder.proxy(network::local_proxy(port)?);
         }
@@ -1429,7 +1429,7 @@ impl Service {
     fn download_rule(&self, rule: &mut RuleSet) -> Result<Vec<u8>> {
         ensure!(!rule.source.is_empty(), "请填写规则集来源");
         let bytes = if rule.is_remote() {
-            self.download(&rule.source, concat!("AeroBox/", env!("CARGO_PKG_VERSION")))?
+            self.download(&rule.source, concat!("AeroBox/", env!("AEROBOX_VERSION")))?
                 .0
         } else {
             fs::read(&rule.source).context("无法读取规则文件")?

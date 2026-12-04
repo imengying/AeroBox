@@ -227,6 +227,99 @@ fn production_naive_tls12_and_tls13_authenticate_custom_roots_and_reject_wrong_n
     }
 }
 
+#[test]
+fn certificate_chain_pins_require_a_valid_issuer_chain_and_allow_alternative_pins() {
+    const LEAF: &[u8] =
+        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/leaf.der");
+    const ROOT: &[u8] =
+        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/ca.der");
+    const LEAF_KEY: &[u8] =
+        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/key.der");
+    let hash =
+        |der: &[u8]| aerobox_primitives::digest::digest(&aerobox_primitives::digest::SHA256, der);
+    let root_pin = STANDARD.encode(hash(ROOT));
+    for naive in [false, true] {
+        for (name, rogue, leaf_pin, spki_pin, certificate_pin, success) in [
+            ("localhost", false, false, false, false, true),
+            ("wrong.test", false, false, false, false, false),
+            ("localhost", true, false, false, false, false),
+            ("wrong.test", false, true, false, false, true),
+            ("wrong.test", false, false, true, false, true),
+            ("wrong.test", false, false, false, true, true),
+        ] {
+            if naive && certificate_pin {
+                continue;
+            } // generic builder exposes hexadecimal leaf pins
+            let (cert, key) = if rogue { (CERT, KEY) } else { (LEAF, LEAF_KEY) };
+            let (_, parsed) = x509_parser::parse_x509_certificate(cert).unwrap();
+            let options = TlsClientOptions {
+                certificate_chain_sha256: vec![if leaf_pin {
+                    STANDARD.encode(hash(cert))
+                } else {
+                    root_pin.clone()
+                }],
+                certificate_public_key_sha256: vec![if spki_pin {
+                    STANDARD.encode(hash(parsed.public_key().raw))
+                } else {
+                    STANDARD.encode([0u8; 32])
+                }],
+                ..Default::default()
+            };
+            let client_config = if naive {
+                aerobox_tls_options_check::naive_pinned_config(&options).unwrap()
+            } else {
+                let leaf_pins = if certificate_pin {
+                    vec![
+                        hash(cert)
+                            .as_ref()
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect(),
+                    ]
+                } else {
+                    vec![]
+                };
+                aerobox_tls_options_check::try_create_client_config_with_options(
+                    false,
+                    leaf_pins,
+                    vec!["h2".into()],
+                    true,
+                    None,
+                    false,
+                    &Default::default(),
+                    &options,
+                )
+                .unwrap()
+            };
+            let mut peer =
+                ServerConfig::builder_with_provider(Arc::new(aerobox_crypto::provider()))
+                    .with_protocol_versions(&[&rustls::version::TLS13])
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_single_cert(
+                        vec![cert.into(), ROOT.into()],
+                        rustls::pki_types::PrivatePkcs8KeyDer::from(key.to_vec()).into(),
+                    )
+                    .unwrap();
+            peer.alpn_protocols = vec![b"h2".to_vec()];
+            let (mut client, mut peer) = pair(&Arc::new(client_config), &Arc::new(peer), name);
+            let result = settle(&mut client, &mut peer);
+            assert_eq!(
+                result.is_ok(),
+                success,
+                "naive={naive}, name={name}, rogue={rogue}, leaf={leaf_pin}, spki={spki_pin}, hex={certificate_pin}: {result:?}"
+            );
+        }
+    }
+    for invalid in ["not-base64", "YWJj"] {
+        let options = TlsClientOptions {
+            certificate_chain_sha256: vec![invalid.into()],
+            ..Default::default()
+        };
+        assert!(aerobox_tls_options_check::naive_pinned_config(&options).is_err());
+    }
+}
+
 #[derive(Debug)]
 struct Clock(AtomicU64);
 impl rustls::time_provider::TimeProvider for Clock {

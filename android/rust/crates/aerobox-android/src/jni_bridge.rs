@@ -388,6 +388,21 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeCheck<'
     emit(&mut env, || runtime()?.check_details(&config?))
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeValidateRuleSetFile<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    path: JString<'local>,
+) -> JString<'local> {
+    let path = read_string(&mut env, &path);
+    emit(&mut env, || {
+        shoes::rule_set::validate_file(std::path::Path::new(&path?), true)?;
+        Ok(Value::Null)
+    })
+}
+
 macro_rules! no_args {
     ($name:ident, $action:expr) => {
         #[unsafe(no_mangle)]

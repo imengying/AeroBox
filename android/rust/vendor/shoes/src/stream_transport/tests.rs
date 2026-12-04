@@ -13,6 +13,7 @@ fn handler(kind: Kind) -> Handler {
                 .unwrap(),
             idle_timeout: None,
             ping_timeout: None,
+            permit_without_stream: false,
             protocol: Box::new(()),
         },
         "ignored:443".into(),

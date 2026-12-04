@@ -32,7 +32,7 @@ Linux 工作流位于仓库根目录的 `.github/workflows/linux-*.yml`。`linux
 
 `Linux protocol interoperability` 是独立工作流，除上述路径触发外还支持每周及手动运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.7、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。发布工作流执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的发布和互通工作流。kTLS 和特权 TUN 环境测试仍单独运行。
 
-推送 `linux-v*` 标签发布对应 Linux 版本；main 推送及手动运行更新 `linux-beta` 预发布。PR 只验证，不发布。构建 job 直接将 `AeroBoxForLinux-linux-amd64.tar.gz` 上传到对应 Release，安装包不存入 Actions artifact；构建日志、Wayland 截图与日志、协议互通日志及 fuzz 语料以 artifact 保留 3 天。发布任务用 `scripts/ci-log.sh` 将 shell 输出同步写入 `target/build-logs/build.log`，保留原命令的失败状态。发布说明从最近的 `linux-v*` 标签之后、只涉及 `linux/` 或 Linux 工作流的非 merge 提交标题生成，首次发布使用该路径的全部历史；正式标签发布不把当前标签用作比较起点。
+推送统一 `vMAJOR.MINOR.PATCH` 标签时，根目录 `release.yml` 同时调用 Android 与 Linux 构建，两端成功后公开同一个 Release；标签版本传入 Linux 二进制并参与安装包验收。main 的 Linux 变更及手动运行只更新 `linux-beta`，PR 只验证。正式安装包经保留 1 天的临时 artifact 交给统一发布任务；Beta 包直接上传 Release。构建日志、Wayland 截图与日志、协议互通日志及 fuzz 语料保留 3 天。`scripts/ci-log.sh` 将 shell 输出写入 `target/build-logs/build.log`，保留原命令的失败状态。Beta 发布说明从最近的 `v*` 标签之后、只涉及 Linux 的提交生成；正式说明包含上一个统一标签以来的两端变更。
 
 额外测试按需显式运行，测试服务端不属于应用运行依赖：
 
@@ -72,7 +72,7 @@ kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / Cha
 
 界面检查包含全屏与恢复窗口、缩放临界宽度、大字号侧栏和悬浮按钮避让。默认使用 1400×1000 逻辑桌面，`AEROBOX_TEST_WIDTH=1920` 可检查更宽的桌面；桌面缩放与应用的宽屏布局分别验证，普通窗口保持用户设置的字号。
 
-本机中文桌面回归先执行 `cargo build --bin AeroBox --features ui-smoke --locked`，再运行 `scripts/test-wayland-desktop.sh`。额外依赖 `gjs`、`ibus`、`ibus-libpinyin` 和 HarmonyOS Sans SC 字体。脚本使用私有 Wayland、D-Bus、IBus 和 XDG 目录，验证 10 pt 中文字体、125% 文字缩放、GTK IBus/libpinyin 的预编辑与“你好”提交、完整页面流程和关闭弹窗后的控件释放；也检查静止页面不会持续请求动画帧。设置 `AEROBOX_TEST_PORTAL=1` 可额外通过安装的 `xdg-desktop-portal-gtk` 验证 GUI 自身读取 Portal 设置。此路径验证 GTK IBus 模块，不代替 GNOME 合成器的 text-input-v3 键盘端到端测试。
+本机中文桌面回归先执行 `cargo build --bin AeroBox --features ui-smoke --locked`，再运行 `scripts/test-wayland-desktop.sh`。额外依赖 `gjs`、`wtype`、`ibus`、`ibus-libpinyin`、GTK 的 IBus 模块和 HarmonyOS Sans SC 字体；Ubuntu 需显式安装 `ibus-gtk3`、`ibus-gtk4`，尤其在使用 `--no-install-recommends` 时。脚本在私有 Sway、D-Bus、IBus 和 XDG 目录中运行，通过 `wtype` 注册虚拟 Wayland 键盘，等待 GTK 焦点和 IBus 上下文就绪后再发送按键。验收包含 10 pt 中文字体、125% 文字缩放、GTK IBus/libpinyin 的预编辑与“你好”提交、完整页面流程和关闭弹窗后的控件释放；也检查静止页面不会持续请求动画帧。输入法检查失败会立即结束本次验收。设置 `AEROBOX_TEST_PORTAL=1` 可额外通过安装的 `xdg-desktop-portal-gtk` 验证 GUI 自身读取 Portal 设置；后端激活环境只更新私有 D-Bus 会话。普通整数缩放检查使用 Weston，中文输入和 Portal 检查使用 Sway，避免依赖旧版 Ubuntu Weston 缺少的虚拟 seat 能力。此路径验证 GTK IBus 模块，不代替 GNOME 合成器的 text-input-v3 键盘端到端测试。
 
 `src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过合并通知唤醒 GTK；会话退出主动触发清理，旧会话的通知不能停止新会话。界面仍按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 为 GTK 界面。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64。
 
@@ -92,7 +92,7 @@ CI 额外执行私有命名空间下的权限助手、带作用域 IPv6 DNS 和�
 - `src/ui/`：页面与共用组件；`smoke.rs` 负责 Wayland 界面回归。
 - `resources/icons/`、`resources/styles/`：图标与 Material 3 样式。桌面入口由 `platform.rs` 按实际安装路径生成。
 - `resources/rules/`：初始规则数据及来源说明。
-- `build.rs`：构建时将资源清单编译到 Cargo 输出目录，不在源码中保存生成的资源包。需要 `glib-compile-resources`（GLib 开发工具）。通过 Git 查询实际元数据路径，构建修订只匹配 `linux-v*` 标签。
+- `build.rs`：构建时将资源清单编译到 Cargo 输出目录，不在源码中保存生成的资源包。需要 `glib-compile-resources`（GLib 开发工具）。通过 Git 查询实际元数据路径，构建修订只匹配统一 `v*` 标签，正式构建使用调用工作流传入的 `AEROBOX_VERSION`；本地构建默认使用 Cargo 版本。
 - `tests/`：应用的集成测试；`network/` 保存协议回归、测试服务端、配置样例和测试辅助库。
 - `src/net/`：与应用一起编译的网络实现。来源、版权和依赖说明见 `docs/network-origin/`。
 - `tools/xtask/`：统一的 Rust 开发工具：打包、桌面检查、网络基准、任务检查与 Vision 模糊测试。

@@ -6,7 +6,7 @@
 
 ## 安装
 
-从 [Releases](https://github.com/imengying/AeroBox/releases) 的 `linux-v*` 版本下载 `AeroBoxForLinux-linux-amd64.tar.gz`；`linux-beta` 提供 main 分支和手动构建的预发布包。安装包适用于 Intel / AMD 的 x86_64 电脑，目前仅构建和发布此架构。
+从 [Releases](https://github.com/imengying/AeroBox/releases) 的 `v*` 双端版本下载 `AeroBoxForLinux-linux-amd64.tar.gz`；`linux-beta` 提供 main 分支和手动构建的预发布包。安装包适用于 Intel / AMD 的 x86_64 电脑，目前仅构建和发布此架构。
 
 Arch Linux：
 
@@ -65,6 +65,8 @@ TUN 的路由与防回环由引擎统一管理，停止时清理。默认网络�
 配置与备份直接保存设置、订阅和规则；读取时校验字段、节点选择及规则内容。无效数据会报错并保留原文件。
 
 设置中的备份功能导出订阅、凭据、规则及设置；恢复时合并资源，重名资源生成副本，不覆盖现有资源。窗口尺寸和登录启动保留本机值。缺少规则数据或校验失败时不写入半份状态。恢复默认设置保留订阅、节点、规则、当前选择及窗口尺寸。
+
+备份文件上限为 32 MiB，订阅与规则集分别最多 5000 项；导出、恢复共用限制，合并也检查合并后的资源数量。导出前校验状态和 SRS 内容，数据损坏或超限时保留目标位置已有的备份。
 
 ## 开发
 

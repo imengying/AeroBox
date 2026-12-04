@@ -17,6 +17,7 @@ pub struct RealityClientHandler {
     cipher_suites: Vec<CipherSuite>,
     handler: RealityInnerClientHandler,
     fragmentation: crate::tls_fragment::TlsFragmentOptions,
+    handshake_timeout: std::time::Duration,
     fingerprint: Option<crate::config::tls::TlsClientFingerprint>,
     alpn_protocols: Vec<String>,
 }
@@ -43,6 +44,7 @@ impl RealityClientHandler {
             cipher_suites,
             handler: RealityInnerClientHandler::Default(handler),
             fragmentation: Default::default(),
+            handshake_timeout: crate::config::tls::handshake_timeout(0),
             fingerprint: None,
             alpn_protocols: Vec::new(),
         }
@@ -66,6 +68,7 @@ impl RealityClientHandler {
                 udp_enabled,
             },
             fragmentation: Default::default(),
+            handshake_timeout: crate::config::tls::handshake_timeout(0),
             fingerprint: None,
             alpn_protocols: Vec::new(),
         }
@@ -101,6 +104,11 @@ impl RealityClientHandler {
 
     pub fn with_alpn(mut self, protocols: Vec<String>) -> Self {
         self.alpn_protocols = protocols;
+        self
+    }
+
+    pub(crate) fn with_handshake_timeout(mut self, millis: u32) -> Self {
+        self.handshake_timeout = crate::config::tls::handshake_timeout(millis);
         self
     }
 
@@ -144,13 +152,22 @@ impl RealityClientHandler {
             RealityInnerClientHandler::VisionVless { .. } => TlsReadMode::PreserveRecords,
             RealityInnerClientHandler::Default(_) => TlsReadMode::Stream,
         };
-        let stream = CryptoTlsStream::handshake(
-            self.fragmentation.wrap(client_stream)?,
-            connection,
-            mode,
-            &[],
+        let stream = tokio::time::timeout(
+            self.handshake_timeout,
+            CryptoTlsStream::handshake(
+                self.fragmentation.wrap(client_stream)?,
+                connection,
+                mode,
+                &[],
+            ),
         )
-        .await?;
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "REALITY handshake timed out")
+        })??;
+        if let RealityInnerClientHandler::Default(handler) = &self.handler {
+            handler.validate_alpn(stream.alpn_protocol())?;
+        }
         log::debug!(
             "REALITY CLIENT: Handshake completed successfully, negotiated_group={:?}",
             stream.negotiated_group()

@@ -10,15 +10,19 @@ Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工�
 
 Kotlin 负责界面、订阅、配置、VpnService、TUN 建立和系统网络回调；Rust 2024 负责协议、TUN 数据处理及密码运算。`RustCore` 管理初始化、配置检查和测速，`AeroBoxVpnService` 持有 `RustVpnSession`。会话直接提供流量、连接和日志，平台回调通过 JNI 接入。原生函数及回调的 R8 保留规则在 `app/proguard-rules.pro`。
 
-外部节点 URI、Clash/sing-box JSON 和 SRS 仍是支持的数据格式。当前配置转换会拒绝未知字段，不能通过忽略字段来声称实现功能。数据库和备份仍使用当前 schema；旧内核 API 和版本迁移层不属于此开发分支。
+外部节点 URI、Clash/sing-box JSON 和 SRS 仍是支持的数据格式。Rust 配置转换会拒绝未知字段；订阅导入对已确认但未接入的 Linux 字段给出诊断，不声称会拒绝任意未知订阅字段。不能通过忽略字段来声称实现功能。数据库和备份仍使用当前 schema；旧内核 API 和版本迁移层不属于此开发分支。
 
 Android 配置在 Rust 侧只经过一次 JSON 解析，再直接转换为运行时结构。App 不接受原型 `schema_version`、原生配置数组、混入的 `native` 配置或已废弃的 `experimental.v2ray_api`；启动、切换节点与测速只保留实际使用的 JNI 入口。TUN 由 Android VpnService 创建并传入文件描述符，配置层不再提供按 Linux 设备名创建 TUN 的旁路。
 
 ## 节点字段
 
+Gecko、VLESS encryption 与可选 kTLS 已接通模型、导入、编辑和原生运行逻辑。kTLS 依赖设备内核，默认关闭；系统不支持时明确失败。字段组合和验证范围以支持表为准。
+
+当前协议、字段链路、本轮修复和 Linux 差异见 [字段支持表](field-support.md)。配置校验通过不等同于所有服务端和网络组合已经互通验收。
+
 AnyTLS 的空闲检查间隔、空闲超时和最小保留会话数已贯通 Clash/JSON 导入、Room、编辑器、导出与原生会话池。Clash 间隔使用秒数，JSON 使用带单位的时长；当前内核的显式间隔和超时范围为 6 到 4294967295 个整秒，留空使用 30 秒。最小会话数允许显式为 0。
 
-TLS 的 ClientHello 指纹、整证书 SHA-256（十六进制）与 SPKI SHA-256（Base64）分别存储。整证书指纹通过 AeroBox 的 `tls.certificate_sha256` 映射到原生 `server_fingerprints`，两种固定校验均可替代公共 CA 验证，与自定义 CA 同时配置时报告冲突。`insecure` 不会绕过已指定的指纹。Clash 的 `certificate`/`private-key` 按 mTLS 客户端凭据导入，`ech-opts.config` 的 Base64 按 ECH CONFIGS PEM 传给内核。
+TLS 的 ClientHello 指纹、整证书 SHA-256（十六进制）、证书链 SHA-256 与 SPKI SHA-256（Base64）分别存储。Clash `fingerprint` 与 Linux 一致映射为证书链 pin，`certificate-sha256` 为叶证书 pin。三种 pin 为备选匹配，可替代公共 CA 验证；固定 CA 时仍校验链、域名和有效期。与自定义 CA 同时配置时报告冲突，`insecure` 不会绕过已指定的 pin。Clash 的 `certificate`/`private-key` 按 mTLS 客户端凭据导入，`ech-opts.config` 的 Base64 按 ECH CONFIGS PEM 传给内核。
 
 Naive HTTPS 与 QUIC 共用节点的证书验证策略，保留自身的握手特征；任意 ClientHello 配置和 mTLS 仍不属于 Naive 支持范围。额外请求头保留所有值。编辑器根据当前协议和传输显示生效字段，冲突字段仍可修改或清除，保存前继续执行原生配置检查。
 
@@ -56,6 +60,12 @@ Linux 构建入口串行执行并限制内存为 5 GiB、swap 为 1 GiB；需要
 ## 验证范围
 
 默认 CI 仅运行 App 配置、Android 原生接口及 Kotlin 回归。日常开发按实际修改点验证：页面或文案调整做必要编译检查，连接和配置逻辑运行相关回归，修改协议时才运行对应专项。通过后不重复扩大测试，不因小改动重跑全部协议、全部 ABI 或模拟器验收。
+
+配置用例通过一个 `configuration` 集成入口按功能模块组织，避免为每个文件重复链接测试程序。回归脚本还构建宿主 `check-config`，让真实 Kotlin 生成配置经过 JNI 同源的原生校验。其 `--check-rules PATH` 入口供 JVM 规则文件回归复用实际 SRS 解码器与编译器；单独执行 JVM 任务而未提供校验器时会明确跳过配置矩阵与 SRS 回归。
+
+规则下载和内置资源解压均在完整校验后原子替换，失败保留旧缓存与版本；原始 SRS 上限为 64 MiB，内置 XZ 解码器内存上限为 128 MiB。启动时在 IO 线程验证缓存，损坏文件可回退内置资源；界面显示文件状态不触发规则编译。新增 JNI 校验入口纳入现有 R8 后审计。
+
+CI 对 TLS/密码/指纹路径变更额外执行轻量 `tls-options`，覆盖 ALPS 必须属于实际 ALPN 的线格式与握手回归。HTTP/2、gRPC、相关传输及握手变化选择轻量 `http2-transport`，检查协商策略和真实本地 HTTP/2 对端的保活行为。正式标签和手动构建执行两者；普通 Kotlin PR 不编译这两个专项套件。
 
 `vendor/shoes`、HTTP/2、HTTP/3 等底层库的整套测试不作为默认门槛。即使只过滤某个模块，`cargo test --lib` 仍需编译整个内核测试程序；不要用它验证普通 App 改动。历史测试数量不代表产品功能范围，也不作为继续扩展功能的依据。
 

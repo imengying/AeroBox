@@ -27,7 +27,7 @@ class VpnConfigResolver(
         if (selectedId > 0L) nodeDao.getNodeById(selectedId)?.let { return it }
         val fallbackNode = nodeDao.getFirstNode() ?: return null
         if (fallbackNode.id > 0L) {
-            PreferenceManager.setLastSelectedNodeId(context, fallbackNode.id)
+            PreferenceManager.replaceSelectedNode(context, selectedId, fallbackNode.id)
         }
         return fallbackNode
     }

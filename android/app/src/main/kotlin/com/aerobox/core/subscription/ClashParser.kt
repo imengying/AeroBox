@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
+import java.util.Base64
 
 /**
  * Clash/Clash Meta YAML parser.
@@ -89,6 +90,16 @@ object ClashParser {
         if ((type == ProxyType.SHADOWSOCKS || type == ProxyType.SHADOWSOCKS_2022) && isShadowTlsSsPlugin(map)) {
             return ProxyParseResult.Ignored("unsupported_clash_type")
         }
+        UnsupportedNodeOptions.find(type, map)?.let {
+            return ProxyParseResult.Ignored("unsupported_node_option:$it")
+        }
+        val importedOptions = try {
+            ImportedNodeOptions.read(type, map, ImportedNodeOptions.Format.CLASH)
+        } catch (error: ImportedNodeOptions.InvalidField) {
+            return ProxyParseResult.Ignored("invalid_node_option:${error.field}")
+        }
+        val udp = value(map, "udp")
+        if (udp != null && udp !is Boolean) return ProxyParseResult.Ignored("invalid_clash_udp")
         val hysteriaServerPorts = firstNonBlank(
             joinedValue(map, "server-ports"),
             joinedValue(map, "server_ports"),
@@ -149,6 +160,18 @@ object ClashParser {
         }
         val wsOpts = value(map, "ws-opts")
         val smux = value(map, "smux")
+        val muxValues = mapOf(
+            "max_connections" to firstNonNullValue(value(smux, "max-connections"), value(smux, "max_connections")),
+            "min_streams" to firstNonNullValue(value(smux, "min-streams"), value(smux, "min_streams")),
+            "max_streams" to firstNonNullValue(value(smux, "max-streams"), value(smux, "max_streams")),
+            "brutal.up_mbps" to firstNonNullValue(value(smux, "brutal-opts", "up-mbps"),
+                value(smux, "brutal_opts", "up_mbps"), value(smux, "brutal-opts", "up"), value(smux, "brutal_opts", "up")),
+            "brutal.down_mbps" to firstNonNullValue(value(smux, "brutal-opts", "down-mbps"),
+                value(smux, "brutal_opts", "down_mbps"), value(smux, "brutal-opts", "down"), value(smux, "brutal_opts", "down"))
+        )
+        muxValues.entries.firstOrNull { (_, value) -> value != null && value.toString().trim().toIntOrNull() == null }
+            ?.let { return ProxyParseResult.Ignored("invalid_multiplex_number:${it.key}") }
+        val muxNumbers = muxValues.mapValues { (_, value) -> value?.toString()?.trim()?.toIntOrNull() }
         val clashEchOptions = firstNonNullValue(
             value(map, "ech-opts"),
             value(map, "ech_opts")
@@ -187,6 +210,40 @@ object ClashParser {
         } else null
         val clientCertificate = multiLineValue(map, "certificate")
         val clientKey = multiLineValue(map, "private-key")
+        val tuicHeartbeat = if (type == ProxyType.TUIC) value(map, "heartbeat-interval")?.let {
+            val millis = it.toString().toLongOrNull()?.takeIf { count -> count >= 0 }
+                ?: return ProxyParseResult.Ignored("invalid_clash_heartbeat_interval")
+            "${millis}ms"
+        } else null
+        val certificatePinSources = listOf(
+            "fingerprint" to value(map, "fingerprint"),
+            "certificate-sha256" to value(map, "certificate-sha256"),
+            "certificate_sha256" to value(map, "certificate_sha256"),
+            "tls.certificate-sha256" to value(map, "tls", "certificate-sha256"),
+            "tls.certificate_sha256" to value(map, "tls", "certificate_sha256")
+        ).filter { (_, source) -> source != null && source != "" && source != emptyList<Any>() }
+        if (certificatePinSources.size > 1) {
+            return ProxyParseResult.Ignored("conflicting_clash_certificate_pins")
+        }
+        val certificatePins = certificatePinSources.singleOrNull()?.let { (key, source) ->
+            val pins = when {
+                source is String -> listOf(source)
+                source is List<*> && key != "fingerprint" -> source
+                else -> return ProxyParseResult.Ignored("invalid_clash_certificate_pins")
+            }
+            if (pins.any { pin ->
+                    val hex = (pin as? String)?.replace(":", "")?.replace(" ", "")
+                    hex == null || hex.length != 64 || !hex.all { it in "0123456789abcdefABCDEF" }
+                }) return ProxyParseResult.Ignored("invalid_clash_certificate_pins")
+            pins.joinToString(",")
+        }
+        val fingerprintPin = if (certificatePinSources.singleOrNull()?.first == "fingerprint") {
+            if (!importedOptions.tlsCertificateChainSha256.isNullOrBlank()) {
+                return ProxyParseResult.Ignored("conflicting_clash_certificate_pins")
+            }
+            val hex = certificatePins!!.replace(":", "").replace(" ", "")
+            Base64.getEncoder().encodeToString(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        } else null
         val transportPath = firstNonBlank(
             stringValue(map, "ws-opts", "path"),
             stringValue(map, "ws-path"),
@@ -247,9 +304,10 @@ object ClashParser {
         )
 
         return ProxyParseResult.Success(
-            ProxyNode(
+            importedOptions.copy(tlsCertificateChainSha256 = fingerprintPin ?: importedOptions.tlsCertificateChainSha256).applyTo(ProxyNode(
             name = name,
             type = type,
+            network = if (udp == false) "tcp" else null,
             server = server,
             port = port,
             bindInterface = firstNonBlank(
@@ -389,7 +447,7 @@ object ClashParser {
                 stringValue(map, "packet_encoding")
             ).takeIf { type == ProxyType.VMESS || type == ProxyType.VLESS },
             username = stringValue(map, "username"),
-            socksVersion = stringValue(map, "version"),
+            socksVersion = if (type == ProxyType.SOCKS) stringValue(map, "version") else null,
             allowInsecure = insecure,
             plugin = stringValue(map, "plugin"),
             pluginOpts = firstNonBlank(
@@ -398,7 +456,7 @@ object ClashParser {
             ),
             udpOverTcpEnabled = udpOverTcp.first,
             udpOverTcpVersion = udpOverTcpVersion,
-            obfsType = stringValue(map, "obfs"),
+            obfsType = importedOptions.obfsType,
             obfsPassword = firstNonBlank(
                 stringValue(map, "obfs-password"),
                 stringValue(map, "obfs_password")
@@ -416,23 +474,14 @@ object ClashParser {
                 stringValue(smux, "protocol"),
                 stringValue(map, "smux", "protocol")
             ),
-            muxMaxConnections = intValue(smux, "max-connections")
-                ?: intValue(smux, "max_connections"),
-            muxMinStreams = intValue(smux, "min-streams")
-                ?: intValue(smux, "min_streams"),
-            muxMaxStreams = intValue(smux, "max-streams")
-                ?: intValue(smux, "max_streams"),
+            muxMaxConnections = muxNumbers["max_connections"],
+            muxMinStreams = muxNumbers["min_streams"],
+            muxMaxStreams = muxNumbers["max_streams"],
             muxPadding = booleanValue(smux, "padding"),
             muxBrutalEnabled = booleanValue(smux, "brutal-opts", "enabled")
                 ?: booleanValue(smux, "brutal_opts", "enabled"),
-            muxBrutalUpMbps = intValue(smux, "brutal-opts", "up-mbps")
-                ?: intValue(smux, "brutal_opts", "up_mbps")
-                ?: intValue(smux, "brutal-opts", "up")
-                ?: intValue(smux, "brutal_opts", "up"),
-            muxBrutalDownMbps = intValue(smux, "brutal-opts", "down-mbps")
-                ?: intValue(smux, "brutal_opts", "down_mbps")
-                ?: intValue(smux, "brutal-opts", "down")
-                ?: intValue(smux, "brutal_opts", "down"),
+            muxBrutalUpMbps = muxNumbers["brutal.up_mbps"],
+            muxBrutalDownMbps = muxNumbers["brutal.down_mbps"],
             congestionControl = firstNonBlank(
                 stringValue(map, "congestion-controller"),
                 stringValue(map, "congestion_control"),
@@ -446,11 +495,13 @@ object ClashParser {
             ),
             udpOverStream = booleanValue(map, "udp-over-stream") ?: booleanValue(map, "udp_over_stream"),
             zeroRttHandshake = booleanValue(map, "zero-rtt-handshake")
-                ?: booleanValue(map, "zero_rtt_handshake"),
+                ?: booleanValue(map, "zero_rtt_handshake")
+                ?: booleanValue(map, "reduce-rtt"),
             heartbeat = firstNonBlank(
                 stringValue(map, "heartbeat"),
                 stringValue(map, "tuic-heartbeat"),
-                stringValue(map, "tuic_heartbeat")
+                stringValue(map, "tuic_heartbeat"),
+                tuicHeartbeat
             ),
             anytlsIdleSessionCheckInterval = anytlsCheckInterval,
             anytlsIdleSessionTimeout = anytlsTimeout,
@@ -491,7 +542,7 @@ object ClashParser {
                 joinedValue(map, "tls", "certificate-public-key-sha256"),
                 joinedValue(map, "tls", "certificate_public_key_sha256")
             ),
-            tlsCertificateSha256 = stringValue(map, "fingerprint"),
+            tlsCertificateSha256 = certificatePins.takeIf { fingerprintPin == null },
             tlsClientCertificate = firstNonBlank(
                 clientCertificate?.takeIf { it.startsWith("-----BEGIN ") },
                 multiLineValue(map, "client-certificate"),
@@ -568,7 +619,7 @@ object ClashParser {
                 stringValue(map, "ech-query-server-name"),
                 stringValue(map, "ech_query_server_name")
             )
-        )
+        ))
         )
     }
 

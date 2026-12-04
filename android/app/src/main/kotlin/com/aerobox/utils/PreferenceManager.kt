@@ -2,10 +2,8 @@ package com.aerobox.utils
 
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.aerobox.appContainer
@@ -13,6 +11,7 @@ import com.aerobox.data.model.CustomRuleSet
 import com.aerobox.data.model.CustomRuleSetCodec
 import com.aerobox.data.model.IPv6Mode
 import com.aerobox.data.model.RoutingMode
+import com.aerobox.data.repository.PreferenceSelectedNodeStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -29,7 +28,7 @@ object PreferenceManager {
     private val LANGUAGE_TAG = stringPreferencesKey("language_tag")
     private val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
     private val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
-    private val LAST_SELECTED_NODE_ID = longPreferencesKey("last_selected_node_id")
+    private val LAST_SELECTED_NODE_ID = PreferenceSelectedNodeStore.KEY
 
     // Routing & Network
     private val ROUTING_MODE = stringPreferencesKey("routing_mode")
@@ -198,15 +197,11 @@ object PreferenceManager {
     }
 
     suspend fun setLastSelectedNodeId(context: Context, nodeId: Long) {
-        context.dataStore.edit { preferences: MutablePreferences ->
-            preferences[LAST_SELECTED_NODE_ID] = nodeId
-        }
+        PreferenceSelectedNodeStore(context).write(nodeId)
     }
 
     suspend fun replaceSelectedNode(context: Context, expectedId: Long, nodeId: Long) {
-        context.dataStore.edit {
-            if ((it[LAST_SELECTED_NODE_ID] ?: -1L) == expectedId) it[LAST_SELECTED_NODE_ID] = nodeId
-        }
+        PreferenceSelectedNodeStore(context).replace(expectedId, nodeId)
     }
 
     suspend fun setRoutingMode(context: Context, mode: RoutingMode) {

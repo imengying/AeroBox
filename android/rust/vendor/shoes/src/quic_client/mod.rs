@@ -1,5 +1,6 @@
 mod brutal;
 mod early_stream;
+pub(crate) mod gecko;
 #[cfg(test)]
 mod early_tests;
 pub(crate) mod hop;
@@ -8,6 +9,7 @@ mod hysteria2;
 mod interop;
 #[cfg(test)]
 mod lifecycle_tests;
+pub(crate) mod obfs;
 pub(crate) mod salamander;
 mod session;
 mod tuic;

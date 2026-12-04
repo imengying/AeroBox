@@ -2,12 +2,13 @@ package com.aerobox.viewmodel.nodeeditor
 
 import com.aerobox.R
 import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.NodeHeaders
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
+import com.aerobox.data.model.effectiveTransportType
+import org.json.JSONObject
 import java.util.Base64
 import java.util.UUID
-import org.json.JSONArray
-import org.json.JSONObject
 
 data class NodeEditDraft(
     val original: ProxyNode,
@@ -17,7 +18,44 @@ data class NodeEditDraft(
     fun value(field: NodeEditField): String = edits[field.key] ?: field.read(original)
     fun change(key: String, value: String): NodeEditDraft {
         val field = requireNotNull(NodeEditFields.byKey[key])
-        return copy(edits = if (value == field.read(original)) edits - key else edits + (key to value))
+        if (this.value(field) == value) return this
+        var next = edits
+        fun set(fieldKey: String, fieldValue: String) {
+            val field = requireNotNull(NodeEditFields.byKey[fieldKey])
+            next = if (fieldValue == field.read(original)) next - fieldKey else next + (fieldKey to fieldValue)
+        }
+        set(key, value)
+        val current = node()
+        if (current.type == ProxyType.HTTP || current.effectiveTransportType() == "ws") {
+            if (key == "transportHost") {
+                runCatching {
+                    val headers = NodeHeaders.parse(current.transportHeaders) ?: JSONObject()
+                    val originalHeaders = NodeHeaders.parse(original.transportHeaders)
+                    if (NodeHeaders.host(headers) != null || NodeHeaders.host(originalHeaders) != null) {
+                        val hostKey = headers.keys().asSequence().firstOrNull { it.equals("Host", true) }
+                            ?: originalHeaders?.keys()?.asSequence()?.firstOrNull { it.equals("Host", true) }
+                            ?: "Host"
+                        NodeHeaders.removeHost(headers)
+                        value.trim().takeIf(String::isNotEmpty)?.let { host ->
+                            val originalKey = originalHeaders?.keys()?.asSequence()?.firstOrNull { it.equals("Host", true) }
+                            headers.put(hostKey, if (host == original.transportHost && originalKey != null) {
+                                originalHeaders.get(originalKey)
+                            } else host)
+                        }
+                        set("transportHeaders", if (NodeHeaders.equivalent(headers, originalHeaders)) {
+                            original.transportHeaders.orEmpty()
+                        } else if (headers.length() == 0) "" else headers.toString())
+                    }
+                }
+            } else if (key == "transportHeaders") {
+                runCatching {
+                    val previousHost = runCatching { NodeHeaders.host(NodeHeaders.parse(current.transportHeaders)) }.getOrNull()
+                    val nextHost = NodeHeaders.host(NodeHeaders.parse(value))
+                    if (previousHost != null || nextHost != null) set("transportHost", nextHost.orEmpty())
+                }
+            }
+        }
+        return copy(edits = next)
     }
     val changed: Boolean get() = edits.isNotEmpty()
     fun node(): ProxyNode = NodeEditFields.all.fold(original) { current, field ->
@@ -29,7 +67,7 @@ data class NodeEditDraft(
         return buildMap {
             NodeEditFields.all.filter { it.visible(node) }.forEach { field ->
                 val raw = value(field)
-                val value = raw.trim()
+                val value = if (field.key == "obfsPassword") raw else raw.trim()
                 val required = when (field.key) {
                     "name", "server", "port", "uuid", "alterId" -> true
                     "password" -> node.type !in setOf(ProxyType.SOCKS, ProxyType.HTTP, ProxyType.NAIVE)
@@ -70,28 +108,7 @@ data class NodeEditDraft(
         Base64.getUrlDecoder().decode(value).size == 32
     }.getOrDefault(false)
 
-    private fun validHeaders(value: String): Boolean {
-        if (value.isEmpty()) return true
-        if (value.startsWith("{")) return runCatching {
-            val headers = JSONObject(value)
-            headers.keys().asSequence().all { key ->
-                val v = headers.get(key)
-                validHeaderName(key) && (v is String && validHeaderValue(v) ||
-                    (v is JSONArray && (0 until v.length()).all { v.get(it) is String && validHeaderValue(v.getString(it)) }))
-            }
-        }.getOrDefault(false)
-        return value.replace("\r\n", "\n").replace('\r', '\n').split('\n', ';').filter(String::isNotBlank).all { line ->
-            val separator = line.indexOfFirst { it == ':' || it == '=' }
-            separator > 0 && validHeaderName(line.substring(0, separator).trim()) &&
-                line.substring(separator + 1).isNotBlank() && validHeaderValue(line.substring(separator + 1))
-        }
-    }
-
-    private fun validHeaderValue(value: String) = value.none { it < ' ' && it != '\t' || it == '\u007f' }
-
-    private fun validHeaderName(value: String) = value.isNotEmpty() && value.all {
-        it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "!#$%&'*+-.^_`|~"
-    }
+    private fun validHeaders(value: String): Boolean = runCatching { NodeHeaders.parse(value) }.isSuccess
 
     private fun validPorts(value: String): Boolean = value.isBlank() || value.split(',').all { part ->
         val ports = part.trim().split(':', '-').map(String::trim)

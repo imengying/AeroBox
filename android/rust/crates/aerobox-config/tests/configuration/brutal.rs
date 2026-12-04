@@ -46,3 +46,21 @@ fn brutal_rejects_missing_zero_negative_overflow_and_unknown_fields() {
         assert_eq!(error.path, format!("$.node.multiplex.brutal.{key}"));
     }
 }
+
+#[test]
+fn multiplex_protocol_errors_keep_the_original_field_path() {
+    for value in [
+        json!("unsupported-mux"),
+        json!(""),
+        json!(2),
+        json!(false),
+        json!(["smux"]),
+        json!({"protocol":"smux"}),
+        Value::Null,
+    ] {
+        let mut input = node(json!({"enabled":false}));
+        input["multiplex"]["protocol"] = value;
+        let error = convert_outbound(input, "$.node").unwrap_err();
+        assert_eq!(error.path, "$.node.multiplex.protocol");
+    }
+}

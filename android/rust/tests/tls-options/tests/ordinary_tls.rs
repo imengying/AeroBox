@@ -417,7 +417,7 @@ fn ordinary_old_tls_rejects_default_versions_wrong_name_root_and_pin() {
                 "{failure}: {error:?}"
             ),
             "pin" => assert!(
-                matches!(error, rustls::Error::General(message) if message == "TLS certificate public key pin mismatch"),
+                matches!(error, rustls::Error::General(message) if message == "TLS certificate pin mismatch"),
                 "{error:?}"
             ),
             _ => unreachable!(),

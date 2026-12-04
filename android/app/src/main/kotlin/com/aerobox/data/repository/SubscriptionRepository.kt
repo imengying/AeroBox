@@ -152,18 +152,20 @@ class SubscriptionRepository(
     suspend fun deleteNodes(nodeIds: List<Long>) {
         val ids = nodeIds.toSet()
         if (ids.isEmpty()) return
-        val selectedId = selectedNodeStore.read()
         withMutationLocks(0) {
-            database.withTransaction {
-                val nodes = ids.toList().chunked(500).flatMap { proxyNodeDao.getNodesByIds(it) }
-                proxyNodeDao.deleteAll(nodes)
-                nodes.map { it.subscriptionId }.distinct().filter { it > 0 }.forEach { recomputeLocalGroupCount(it) }
+            selectedNodeStore.repairAfterMutation { selectedId ->
+                database.withTransaction {
+                    val nodes = ids.toList().chunked(500).flatMap { proxyNodeDao.getNodesByIds(it) }
+                    proxyNodeDao.deleteAll(nodes)
+                    nodes.map { it.subscriptionId }.distinct().filter { it > 0 }.forEach { recomputeLocalGroupCount(it) }
+                    NodeSelectionCommit(Unit, 0L.takeIf { nodes.any { it.id == selectedId } })
+                }
             }
         }
-        if (selectedId in ids) selectedNodeStore.replace(selectedId, 0L)
     }
 
-    // Batch deletion spans groups; acquire stripes in a fixed order before opening the transaction.
+    // Deletion can select a fallback in another group; stabilize all groups through selection repair.
+    // Only top-level mutations acquire all stripes, in a fixed order.
     private suspend fun <T> withMutationLocks(index: Int, action: suspend () -> T): T {
         if (index == subscriptionMutationLocks.size) return action()
         return subscriptionMutationLocks[index].withLock { withMutationLocks(index + 1, action) }
@@ -257,35 +259,26 @@ class SubscriptionRepository(
     }
 
     suspend fun deleteSubscription(subscription: Subscription) {
-        val selectedNodeId = selectedNodeStore.read()
-        val selectedNode = selectedNodeId
-            .takeIf { it > 0L }
-            ?.let { proxyNodeDao.getNodeById(it) }
-        var replacementSelectedNodeId: Long? = null
-        var shouldMoveSelection = false
-
-        subscriptionMutationLock(subscription.id).withLock {
-            database.withTransaction {
-                val current = subscriptionDao.getById(subscription.id) ?: return@withTransaction
-                shouldMoveSelection = !current.isLocalGroup() &&
-                    selectedNode?.subscriptionId == current.id
-                if (current.isLocalGroup()) {
-                    // Preserve user-imported nodes by moving them back to the default bucket.
-                    proxyNodeDao.reassignBySubscription(
-                        fromSubscriptionId = current.id,
-                        targetSubscriptionId = 0L
-                    )
-                } else {
-                    proxyNodeDao.deleteBySubscription(current.id)
-                }
-                subscriptionDao.deleteById(current.id)
-                if (shouldMoveSelection) {
-                    replacementSelectedNodeId = proxyNodeDao.getFirstNode()?.id ?: 0L
+        withMutationLocks(0) {
+            selectedNodeStore.repairAfterMutation { selectedNodeId ->
+                database.withTransaction {
+                    val current = subscriptionDao.getById(subscription.id)
+                        ?: return@withTransaction NodeSelectionCommit(Unit)
+                    val shouldMoveSelection = !current.isLocalGroup() &&
+                        proxyNodeDao.getNodeById(selectedNodeId)?.subscriptionId == current.id
+                    if (current.isLocalGroup()) {
+                        // Preserve user-imported nodes by moving them back to the default bucket.
+                        proxyNodeDao.reassignBySubscription(
+                            fromSubscriptionId = current.id,
+                            targetSubscriptionId = 0L
+                        )
+                    } else {
+                        proxyNodeDao.deleteBySubscription(current.id)
+                    }
+                    subscriptionDao.deleteById(current.id)
+                    NodeSelectionCommit(Unit, if (shouldMoveSelection) proxyNodeDao.getFirstNode()?.id ?: 0L else null)
                 }
             }
-        }
-        if (shouldMoveSelection) {
-            selectedNodeStore.write(replacementSelectedNodeId ?: 0L)
         }
         rescheduleUpdates()
     }
@@ -676,51 +669,47 @@ class SubscriptionRepository(
                 }
 
                 val prepared = prepareSubscriptionImport(snapshot.url)
-                val selectedNodeId = selectedNodeStore.read()
                 val outcome = subscriptionMutationLock(snapshot.id).withLock {
-                    val committed = database.withTransaction {
-                        val current = subscriptionDao.getById(snapshot.id)
-                            ?: return@withTransaction RefreshCommitOutcome.Deleted
-                        if (current.url != snapshot.url) {
-                            return@withTransaction RefreshCommitOutcome.Retry(current)
-                        }
+                    selectedNodeStore.repairAfterMutation { selectedNodeId ->
+                        val committed = database.withTransaction {
+                            val current = subscriptionDao.getById(snapshot.id)
+                                ?: return@withTransaction RefreshCommitOutcome.Deleted
+                            if (current.url != snapshot.url) {
+                                return@withTransaction RefreshCommitOutcome.Retry(current)
+                            }
 
-                        val existingNodes = proxyNodeDao.getNodesBySubscription(current.id)
-                        val plan = SubscriptionUpdatePlanner.plan(existingNodes, prepared.nodes, current.id, System.currentTimeMillis())
-                        if (plan.removed.isNotEmpty()) proxyNodeDao.deleteAll(plan.removed)
-                        if (plan.changed.isNotEmpty()) proxyNodeDao.updateAll(plan.changed)
-                        if (plan.added.isNotEmpty()) proxyNodeDao.insertAll(plan.added)
-                        val updatedRows = subscriptionDao.updateRefreshState(
-                            id = current.id,
-                            url = prepared.resolvedUrl ?: current.url,
-                            updateTime = System.currentTimeMillis(),
-                            nodeCount = plan.nodes.size,
-                            trafficBytes = prepared.trafficBytes,
-                            expireTimestamp = prepared.expireTimestamp,
-                            updateInterval = prepared.resolvedUpdateInterval
-                                ?.takeIf { current.autoUpdate }
-                                ?: normalizeUpdateInterval(current.updateInterval)
-                        )
-                        if (updatedRows != 1) {
-                            throw IllegalStateException("Subscription disappeared during refresh commit")
+                            val existingNodes = proxyNodeDao.getNodesBySubscription(current.id)
+                            val plan = SubscriptionUpdatePlanner.plan(existingNodes, prepared.nodes, current.id, System.currentTimeMillis())
+                            if (plan.removed.isNotEmpty()) proxyNodeDao.deleteAll(plan.removed)
+                            if (plan.changed.isNotEmpty()) proxyNodeDao.updateAll(plan.changed)
+                            if (plan.added.isNotEmpty()) proxyNodeDao.insertAll(plan.added)
+                            val updatedRows = subscriptionDao.updateRefreshState(
+                                id = current.id,
+                                url = prepared.resolvedUrl ?: current.url,
+                                updateTime = System.currentTimeMillis(),
+                                nodeCount = plan.nodes.size,
+                                trafficBytes = prepared.trafficBytes,
+                                expireTimestamp = prepared.expireTimestamp,
+                                updateInterval = prepared.resolvedUpdateInterval
+                                    ?.takeIf { current.autoUpdate }
+                                    ?: normalizeUpdateInterval(current.updateInterval)
+                            )
+                            if (updatedRows != 1) {
+                                throw IllegalStateException("Subscription disappeared during refresh commit")
+                            }
+                            RefreshCommitOutcome.Success(
+                                subscription = current,
+                                existingNodes = existingNodes,
+                                persistedNodes = if (plan.added.isEmpty()) plan.nodes else {
+                                    proxyNodeDao.getNodesBySubscription(current.id)
+                                },
+                                summary = plan.summary
+                            )
                         }
-                        RefreshCommitOutcome.Success(
-                            subscription = current,
-                            existingNodes = existingNodes,
-                            persistedNodes = if (plan.added.isEmpty()) plan.nodes else {
-                                proxyNodeDao.getNodesBySubscription(current.id)
-                            },
-                            summary = plan.summary
-                        )
+                        NodeSelectionCommit(committed, if (committed is RefreshCommitOutcome.Success) {
+                            SubscriptionUpdatePlanner.selectionAfterRefresh(selectedNodeId, committed.existingNodes, committed.persistedNodes)
+                        } else null)
                     }
-                    if (committed is RefreshCommitOutcome.Success) {
-                        maybeUpdateSelectedNode(
-                            selectedNodeId = selectedNodeId,
-                            existingNodes = committed.existingNodes,
-                            refreshedNodes = committed.persistedNodes
-                        )
-                    }
-                    committed
                 }
 
                 when (outcome) {
@@ -752,20 +741,6 @@ class SubscriptionRepository(
 
     private fun subscriptionRefreshLock(subscriptionId: Long): Mutex {
         return subscriptionRefreshLocks[(subscriptionId and (SUBSCRIPTION_LOCK_COUNT - 1).toLong()).toInt()]
-    }
-
-    private suspend fun maybeUpdateSelectedNode(
-        selectedNodeId: Long,
-        existingNodes: List<ProxyNode>,
-        refreshedNodes: List<ProxyNode>
-    ) {
-        val previouslySelected = existingNodes.firstOrNull { it.id == selectedNodeId } ?: return
-        val replacement = refreshedNodes.firstOrNull { it.id == selectedNodeId }
-            ?: ProxyNodeMatcher(refreshedNodes).takeBestMatch(previouslySelected)
-            ?: return
-        if (replacement.id != selectedNodeId) {
-            selectedNodeStore.write(replacement.id)
-        }
     }
 
     private fun assignFetchedNodeOrder(

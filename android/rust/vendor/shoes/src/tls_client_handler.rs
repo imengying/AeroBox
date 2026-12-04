@@ -15,6 +15,9 @@ pub struct TlsClientHandler {
     pub server_name: rustls::pki_types::ServerName<'static>,
     pub handler: TlsInnerClientHandler,
     fragmentation: crate::tls_fragment::TlsFragmentOptions,
+    handshake_timeout: std::time::Duration,
+    kernel_tx: bool,
+    kernel_rx: bool,
     ech: Option<(Arc<crate::ech::Policy>, Arc<dyn crate::resolver::Resolver>)>,
 }
 
@@ -43,6 +46,20 @@ impl TlsClientHandler {
 
     pub(crate) async fn handshake(
         &self,
+        stream: Box<dyn AsyncStream>,
+        mode: TlsReadMode,
+        reopen: Option<crate::tcp::tcp_handler::ReopenTransport<'_>>,
+    ) -> std::io::Result<CryptoTlsStream<Box<dyn AsyncStream>>> {
+        tokio::time::timeout(
+            self.handshake_timeout,
+            self.handshake_inner(stream, mode, reopen),
+        )
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "TLS handshake timed out"))?
+    }
+
+    async fn handshake_inner(
+        &self,
         mut stream: Box<dyn AsyncStream>,
         mode: TlsReadMode,
         reopen: Option<crate::tcp::tcp_handler::ReopenTransport<'_>>,
@@ -62,18 +79,28 @@ impl TlsClientHandler {
             match CryptoTlsStream::handshake(
                 self.fragmentation.wrap(stream)?,
                 TlsConnection::new(connection),
-                mode,
+                if self.kernel_tx || self.kernel_rx {
+                    TlsReadMode::ExactRecords
+                } else {
+                    mode
+                },
                 &[],
             )
             .await
             {
-                Ok(stream) => {
+                Ok(mut stream) => {
+                    stream.enable_kernel(self.kernel_tx, self.kernel_rx)?;
                     if attempt == 1 {
                         if let (Some((policy, _)), Some(previous), Some(prepared)) =
                             (&self.ech, &original, &prepared)
                         {
                             policy.accepted_retry(previous, prepared.mode.clone());
                         }
+                    }
+                    // TCP, UDP and pooled transports all pass this point,
+                    // including an accepted ECH retry.
+                    if let TlsInnerClientHandler::Default(handler) = &self.handler {
+                        handler.validate_alpn(stream.alpn_protocol())?;
                     }
                     return Ok(stream);
                 }
@@ -105,6 +132,18 @@ impl TlsClientHandler {
         self.handshake(stream, TlsReadMode::Stream, reopen).await
     }
 
+    pub(crate) fn with_kernel(mut self, tx: bool, rx: bool) -> std::io::Result<Self> {
+        if (tx || rx) && matches!(self.handler, TlsInnerClientHandler::VisionVless { .. }) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "kTLS cannot switch to Vision raw TLS passthrough",
+            ));
+        }
+        self.kernel_tx = tx;
+        self.kernel_rx = rx;
+        Ok(self)
+    }
+
     pub(crate) fn with_ech(
         mut self,
         policy: Option<Arc<crate::ech::Policy>>,
@@ -126,6 +165,9 @@ impl TlsClientHandler {
             server_name,
             handler: TlsInnerClientHandler::Default(handler),
             fragmentation: Default::default(),
+            handshake_timeout: crate::config::tls::handshake_timeout(0),
+            kernel_tx: false,
+            kernel_rx: false,
             ech: None,
         }
     }
@@ -143,12 +185,20 @@ impl TlsClientHandler {
             server_name,
             handler: TlsInnerClientHandler::VisionVless { uuid, udp_enabled },
             fragmentation: Default::default(),
+            handshake_timeout: crate::config::tls::handshake_timeout(0),
+            kernel_tx: false,
+            kernel_rx: false,
             ech: None,
         }
     }
 
     pub fn with_fragmentation(mut self, options: crate::tls_fragment::TlsFragmentOptions) -> Self {
         self.fragmentation = options;
+        self
+    }
+
+    pub(crate) fn with_handshake_timeout(mut self, millis: u32) -> Self {
+        self.handshake_timeout = crate::config::tls::handshake_timeout(millis);
         self
     }
 
@@ -169,7 +219,6 @@ impl TlsClientHandler {
     ) -> std::io::Result<TcpClientSetupResult> {
         match &self.handler {
             TlsInnerClientHandler::Default(handler) => {
-                handler.validate_alpn(tls_stream.alpn_protocol())?;
                 handler
                     .setup_client_tcp_stream(Box::new(tls_stream), remote_location)
                     .await
@@ -222,14 +271,8 @@ impl TcpClientHandler for TlsClientHandler {
     ) -> std::io::Result<TcpClientSetupResult> {
         if let TlsInnerClientHandler::Default(handler) = &self.handler {
             let reopen = transport.reopen.clone();
-            let transport = transport.wrap(move |stream| {
-                let reopen = reopen.clone();
-                async move {
-                    let stream = self.wrap_pooled_transport(stream, reopen).await?;
-                    handler.validate_alpn(stream.alpn_protocol())?;
-                    Ok(stream)
-                }
-            });
+            let transport =
+                transport.wrap(move |stream| self.wrap_pooled_transport(stream, reopen.clone()));
             handler.connect_client_tcp(transport, target).await
         } else {
             let tls_stream = self
@@ -614,15 +657,14 @@ mod tests {
                 "CONNECT rejected"
             );
         }
-        let wrappers: Vec<Box<dyn TcpClientHandler>> = vec![
-            Box::new(crate::websocket::WebsocketTcpClientHandler::new(
+        let wrappers: Vec<Box<dyn TcpClientHandler>> =
+            vec![Box::new(crate::websocket::WebsocketTcpClientHandler::new(
                 "localhost:443".into(),
                 None,
                 None,
                 Default::default(),
                 Box::new(RejectReuse),
-            )),
-        ];
+            ))];
         for handler in defaults.into_iter().chain(wrappers) {
             assert_eq!(
                 handler

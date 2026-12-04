@@ -8,22 +8,35 @@ class BackupCodecTest {
     private val settings = JSONObject().put("theme", "深色 🌙")
     private val group = JSONObject().put("id", 7L).put("name", "订阅")
     private val node = JSONObject().put("id", 42L).put("password", "fixture-only").put("optional", JSONObject.NULL)
+        .put("anytlsClientMetadata", "  client=测试  ").put("anytlsDisableReuse", 0)
+        .put("httpVersion", 0).put("httpDisableVersionFallback", 1)
+        .put("httpIdleTimeout", "250us").put("httpPingTimeout", "0s")
+        .put("tlsHandshakeTimeout", "1.5s").put("tlsCertificateChainSha256", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+        .put("hysteria2DisableLossCompensation", 0).put("hopIntervalMax", "30s")
+        .put("vlessEncryption", "mlkem768x25519plus.native.0rtt.AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE")
+        .put("obfsMinPacketSize", 0).put("obfsMaxPacketSize", 2048).put("tlsKernelTx", 1).put("tlsKernelRx", 0)
 
     private fun encode(codec: BackupCodec, groups: Int = 1, nodes: Int = 1): ByteArray =
-        codec.encode(2, "test", settings, (1..groups).asSequence().map { group }, (1..nodes).asSequence().map { node })
+        codec.encode(3, "test", settings, (1..groups).asSequence().map { group }, (1..nodes).asSequence().map { node })
 
     @Test fun roundTripPreservesEnvelopeSettingsAndRows() {
         val codec = BackupCodec()
         val restored = codec.read(encode(codec).inputStream())
         assertEquals("aerobox-backup", restored.getString("format"))
         assertEquals(1, restored.getInt("version"))
-        assertEquals(2, restored.getInt("schema"))
+        assertEquals(3, restored.getInt("schema"))
         assertEquals("test", restored.getString("appVersion"))
         assertEquals("深色 🌙", restored.getJSONObject("settings").getString("theme"))
         assertEquals(7L, restored.getJSONArray("subscriptions").getJSONObject(0).getLong("id"))
         val restoredNode = restored.getJSONArray("proxy_nodes").getJSONObject(0)
         assertEquals("fixture-only", restoredNode.getString("password"))
         assertTrue(restoredNode.isNull("optional"))
+        assertEquals(node.keys().asSequence().toSet(), restoredNode.keys().asSequence().toSet())
+        node.keys().forEach { key ->
+            val expected = node.get(key)
+            if (expected is Number) assertEquals(key, expected.toLong(), restoredNode.getLong(key))
+            else assertEquals(key, expected, restoredNode.get(key))
+        }
     }
 
     @Test fun byteLimitIsIdenticalForExportAndRestoreIncludingMultibyteText() {

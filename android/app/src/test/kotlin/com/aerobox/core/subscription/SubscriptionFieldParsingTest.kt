@@ -2,6 +2,7 @@ package com.aerobox.core.subscription
 
 import com.aerobox.core.config.ConfigGenerator
 import com.aerobox.data.model.ProxyNode
+import java.util.Base64
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -107,14 +108,16 @@ class SubscriptionFieldParsingTest {
               fixture-key
               -----END PRIVATE KEY-----
         """).nodes.single()
-        assertEquals(pin, node.tlsCertificateSha256)
+        val chainPin = Base64.getEncoder().encodeToString(ByteArray(32) { 0xab.toByte() })
+        assertEquals(chainPin, node.tlsCertificateChainSha256)
+        assertNull(node.tlsCertificateSha256)
         assertEquals("chrome", node.fingerprint)
         assertNull(node.tlsCertificate)
         assertNull(node.tlsCertificatePublicKeySha256)
         assertTrue(node.tlsClientCertificate!!.contains("fixture-certificate"))
         assertTrue(node.tlsClientKey!!.contains("fixture-key"))
         val tls = outbound(node).getJSONObject("tls")
-        assertEquals(pin, tls.getString("certificate_sha256"))
+        assertEquals(chainPin, tls.getString("certificate_chain_sha256"))
         assertTrue(tls.has("client_certificate"))
         assertTrue(tls.has("client_key"))
         assertFalse(tls.has("certificate"))
@@ -158,6 +161,66 @@ class SubscriptionFieldParsingTest {
         assertEquals(20, mux.getJSONObject("brutal").getInt("down_mbps"))
     }
 
+    @Test fun clashCertificatePinListsReachTheOutboundAndSurviveReimport() {
+        val first = "ab".repeat(32)
+        val second = List(32) { "cd" }.joinToString(":")
+        for (fields in listOf(
+            "certificate-sha256: ['$first', '$second']",
+            "certificate_sha256: ['$first', '$second']",
+            "tls: {certificate-sha256: ['$first', '$second']}"
+        )) {
+            val node = clash("anytls", "$fields\nclient-fingerprint: chrome").nodes.single()
+            assertEquals("$first,$second", node.tlsCertificateSha256)
+            assertEquals("chrome", node.fingerprint)
+            val pins = outbound(node).getJSONObject("tls").getJSONArray("certificate_sha256")
+            assertEquals(listOf(first, second), (0 until pins.length()).map(pins::getString))
+            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+            assertEquals(node.tlsCertificateSha256, restored.tlsCertificateSha256)
+            assertEquals(node.fingerprint, restored.fingerprint)
+        }
+        assertEquals(first, clash("anytls", "certificate-sha256: '$first'").nodes.single().tlsCertificateSha256)
+        for (fields in listOf("certificate-sha256: true", "certificate-sha256: ['$first', 123]",
+            "certificate-sha256: ['$first', '']", "fingerprint: chrome")) {
+            val result = clash("anytls", fields)
+            assertTrue(fields, result.nodes.isEmpty())
+            assertEquals(mapOf("invalid_clash_certificate_pins" to 1), result.diagnostics.reasonCounts)
+        }
+        val conflict = clash("anytls", "fingerprint: '$first'\ncertificate-sha256: '$second'")
+        assertTrue(conflict.nodes.isEmpty())
+        assertEquals(mapOf("conflicting_clash_certificate_pins" to 1), conflict.diagnostics.reasonCounts)
+    }
+
+    @Test fun multiplexNumbersKeepExplicitValuesAndRejectUnrepresentableInput() {
+        for (field in listOf("max_connections", "min_streams", "max_streams", "brutal.up_mbps", "brutal.down_mbps")) {
+            fun inputs(raw: String): Pair<ClashParser.ClashParseResult, NodeParseBatch> {
+                val inner = field.substringAfter('.')
+                val jsonOptions = if (field.startsWith("brutal.")) "\"brutal\":{\"enabled\":true,\"$inner\":$raw}"
+                    else "\"$field\":$raw"
+                val yamlOptions = if (field.startsWith("brutal.")) "brutal-opts: {enabled: true, ${inner.replace('_', '-')}: $raw}"
+                    else "${field.replace('_', '-')}: $raw"
+                return clash("vless", "smux: {enabled: true, $yamlOptions}") to
+                    json("vless", "\"multiplex\":{\"enabled\":true,$jsonOptions}")
+            }
+            for (number in listOf(-1, 0, 8)) {
+                val (yaml, json) = inputs(number.toString())
+                for (node in yaml.nodes + json.nodes) {
+                    val mux = outbound(node).getJSONObject("multiplex")
+                    val options = if (field.startsWith("brutal.")) mux.getJSONObject("brutal") else mux
+                    assertEquals(field, number, options.getInt(field.substringAfter('.')))
+                }
+                assertEquals(1, yaml.nodes.size)
+                assertEquals(1, json.nodes.size)
+            }
+            for (raw in listOf("1.5", "2147483648", "true", "\"oops\"")) {
+                val (yaml, json) = inputs(raw)
+                assertTrue("$field/$raw", yaml.nodes.isEmpty())
+                assertTrue("$field/$raw", json.nodes.isEmpty())
+                assertEquals(mapOf("invalid_multiplex_number:$field" to 1), yaml.diagnostics.reasonCounts)
+                assertEquals(mapOf("invalid_multiplex_number:$field" to 1), json.diagnostics.reasonCounts)
+            }
+        }
+    }
+
     @Test fun jsonArrayHostsAndAlpnDoNotBecomeJsonText() {
         val node = json("vless", """
             "uuid": "11111111-2222-3333-4444-555555555555",
@@ -178,6 +241,56 @@ class SubscriptionFieldParsingTest {
         assertEquals("ws.example", ws.transportHost)
         assertEquals(2048, ws.wsMaxEarlyData)
         assertEquals("Sec-WebSocket-Protocol", ws.wsEarlyDataHeaderName)
+    }
+
+    @Test fun unsupportedDetoursAndServerDecryptionAreRejectedBeforeLosingTheirMeaning() {
+        val cases = listOf(
+            Triple("hysteria2", "detour", "other-proxy"),
+            Triple("anytls", "detour", "other-proxy"),
+            Triple("vless", "decryption", "none")
+        )
+        for ((type, field, value) in cases) {
+            val expected = mapOf("unsupported_node_option:$field" to 1)
+            val yamlResult = clash(type, "${field.replace('_', '-')}: '$value'")
+            assertTrue("$type/$field", yamlResult.nodes.isEmpty())
+            assertEquals(expected, yamlResult.diagnostics.reasonCounts)
+            val jsonResult = json(type, "\"$field\":\"$value\"")
+            assertTrue("$type/$field", jsonResult.nodes.isEmpty())
+            assertEquals(expected, jsonResult.diagnostics.reasonCounts)
+            val uriResult = UriNodeParser.parseUriList("$type://fixture@proxy.test:443?$field=$value")
+            assertTrue("$type/$field", uriResult.nodes.isEmpty())
+            assertEquals(expected, uriResult.diagnostics.reasonCounts)
+        }
+        assertEquals(1, json("vless", "\"encryption\":\"none\"").nodes.size)
+        assertEquals(1, json("vless", "\"detour\":\"\"").nodes.size)
+        assertEquals(1, clash("tuic", "congestion-controller: bbr").nodes.size)
+        assertEquals(1, clash("naive", "quic-congestion-control: bbr").nodes.size)
+    }
+
+    @Test fun clashTuicReduceRttAndHeartbeatUseTheNativeFieldsAndUnits() {
+        val node = clash("tuic", "reduce-rtt: true\nheartbeat-interval: 30000").nodes.single()
+        assertEquals(true, node.zeroRttHandshake)
+        assertEquals("30000ms", node.heartbeat)
+        val config = outbound(node)
+        assertTrue(config.getBoolean("zero_rtt_handshake"))
+        assertEquals("30000ms", config.getString("heartbeat"))
+        val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+        assertEquals(node.zeroRttHandshake, restored.zeroRttHandshake)
+        assertEquals(node.heartbeat, restored.heartbeat)
+        assertEquals(mapOf("invalid_clash_heartbeat_interval" to 1),
+            clash("tuic", "heartbeat-interval: 1.5").diagnostics.reasonCounts)
+    }
+
+    @Test fun disablingClashUdpRestrictsUserTrafficAcrossProtocols() {
+        for (type in listOf("ss", "vless", "tuic", "hysteria2", "anytls", "naive", "http")) {
+            val node = clash(type, "udp: false").nodes.single()
+            assertEquals(type, "tcp", node.network)
+            assertEquals("tcp", outbound(node).getString("network"))
+            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+            assertEquals("tcp", restored.network)
+            assertFalse(outbound(clash(type, "udp: true").nodes.single()).has("network"))
+        }
+        assertEquals(mapOf("invalid_clash_udp" to 1), clash("anytls", "udp: maybe").diagnostics.reasonCounts)
     }
 
     @Test fun jsonCertificateHashListAndDisabledTlsExtensionsKeepTheirMeaning() {

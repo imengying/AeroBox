@@ -231,6 +231,9 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
         val options = if (field.input == EditorInput.OPTIONAL_BOOLEAN && choices.isEmpty()) listOf("", "true", "false") else choices
         val labels = (options + value).distinct().associateWith { option ->
             when {
+                field.key == "httpVersion" && option == "0" -> stringResource(R.string.node_edit_default)
+                field.key == "httpVersion" && option == "1" -> "HTTP/1.1"
+                field.key == "httpVersion" && option == "2" -> "HTTP/2"
                 field.input == EditorInput.OPTIONAL_BOOLEAN && option == "true" -> stringResource(R.string.node_edit_on)
                 field.input == EditorInput.OPTIONAL_BOOLEAN && option == "false" -> stringResource(R.string.node_edit_off)
                 option.isEmpty() && field.key == "transportType" -> stringResource(R.string.node_edit_transport_none)
@@ -254,7 +257,8 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
             "transportHeaders", "naiveExtraHeaders" -> { { Text("Host: example.com") } }
             "serverPorts" -> { { Text("443,1000:2000") } }
             "alpn" -> { { Text("h2,http/1.1") } }
-            "hopInterval", "heartbeat", "connectTimeout", "transportIdleTimeout", "transportPingTimeout",
+            "hopInterval", "hopIntervalMax", "heartbeat", "connectTimeout", "transportIdleTimeout", "transportPingTimeout",
+            "httpIdleTimeout", "httpPingTimeout", "tlsHandshakeTimeout",
             "fallbackDelay", "tlsFragmentFallbackDelay", "tcpKeepAlive", "tcpKeepAliveInterval" -> { { Text("5s") } }
             "anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout" -> { { Text("30s") } }
             else -> null

@@ -129,8 +129,8 @@ impl Fields<'_> {
         if self.has(16) && !requested_alpn {
             config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         }
-        // Fixed uTLS keeps the h2 ALPS object when explicit ALPN replaces the
-        // ALPN object's protocols. Never synthesize or rewrite that structure.
+        // Retain the plan's h2 settings. The wire offer is restricted to the
+        // actual ALPN protocols, including explicit transport overrides.
         config.application_settings = if self.has(17513) {
             Some(
                 rustls::client::ApplicationSettings::new(

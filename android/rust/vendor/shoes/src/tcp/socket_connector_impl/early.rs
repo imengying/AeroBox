@@ -133,9 +133,8 @@ impl SocketConnectorImpl {
             ));
         };
         if let Some(naive) = naive {
-            self.network.udp(|binding| {
-                naive.open(address, self.bind_interface.clone(), binding)
-            })
+            self.network
+                .udp(|binding| naive.open(address, self.bind_interface.clone(), binding))
         } else if let Some(hopping) = hopping {
             self.network
                 .udp(|binding| hopping.open(address, self.bind_interface.clone(), binding.cloned()))
@@ -156,7 +155,10 @@ impl SocketConnectorImpl {
         overall_deadline: Instant,
     ) -> io::Result<PendingQuicCarrier> {
         let TransportConfig::Quic {
-            sni_hostname, ech, ..
+            sni_hostname,
+            ech,
+            handshake_timeout,
+            ..
         } = &self.transport
         else {
             return Err(io::Error::new(
@@ -175,7 +177,7 @@ impl SocketConnectorImpl {
         let domain = sni_hostname.as_deref().unwrap_or(&name);
         let mut last_error = io::Error::other("no resolved addresses succeeded");
         for address in addresses {
-            let deadline = overall_deadline.min(Instant::now() + NATIVE_QUIC_ATTEMPT_TIMEOUT);
+            let deadline = overall_deadline.min(Instant::now() + *handshake_timeout);
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,

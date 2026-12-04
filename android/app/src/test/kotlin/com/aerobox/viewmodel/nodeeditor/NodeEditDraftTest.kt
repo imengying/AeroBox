@@ -2,6 +2,7 @@ package com.aerobox.viewmodel.nodeeditor
 
 import com.aerobox.R
 import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.subscription.JsonNodeParser
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import java.util.Base64
@@ -72,6 +73,41 @@ class NodeEditDraftTest {
         for (value in listOf("broken header", "{not json}", "{\"Host\":false}", "{\"Host\":[1]}", "Bad Name: value", "   : value", "{\"Bad Name\":\"value\"}")) {
             assertEquals(value, R.string.node_edit_invalid_headers,
                 NodeEditDraft(original).change("transportHeaders", value).errors()["transportHeaders"])
+        }
+    }
+
+    @Test fun repeatedAndEmptyHeadersReachTheOutboundWithoutSplittingCookies() {
+        val draft = NodeEditDraft(node.copy(transportType = "ws")).change("transportHeaders",
+            "X-Test: one\nx-test: two\nX-Empty:\nCookie: session=one; theme=dark")
+        assertTrue(draft.errors().isEmpty())
+        val exported = ConfigGenerator.exportNodes(listOf(draft.node()))
+        val headers = JSONObject(exported).getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("transport").getJSONObject("headers")
+        assertEquals("[\"one\",\"two\"]", headers.getJSONArray("X-Test").toString())
+        assertEquals("", headers.getString("X-Empty"))
+        assertEquals("session=one; theme=dark", headers.getString("Cookie"))
+        val restored = JsonNodeParser.parseJsonContent(exported).nodes.single()
+        assertEquals(headers.getJSONArray("X-Test").toString(),
+            JSONObject(restored.transportHeaders!!).getJSONArray("X-Test").toString())
+        assertTrue(runCatching { ConfigGenerator.exportNodes(listOf(draft.node().copy(transportHeaders = "broken"))) }.isFailure)
+    }
+
+    @Test fun editingImportedHostUpdatesBothRepresentationsAndCanBeReverted() {
+        for (type in listOf("vless", "http")) {
+            val headerLocation = if (type == "vless") "\"transport\":{\"type\":\"ws\",\"headers\":{\"host\":[\"old.example\"],\"X-Test\":\"kept\"}}"
+                else "\"headers\":{\"host\":[\"old.example\"],\"X-Test\":\"kept\"}"
+            val original = JsonNodeParser.parseJsonContent("""{"type":"$type","server":"proxy.test",
+                "server_port":443,"uuid":"fixture",$headerLocation}""").nodes.single()
+            val draft = NodeEditDraft(original).change("transportHost", "new.example")
+            assertEquals("new.example", draft.node().transportHost)
+            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(draft.node()))).nodes.single()
+            assertEquals("new.example", restored.transportHost)
+            assertEquals("new.example", JSONObject(restored.transportHeaders!!).getString("host"))
+            assertEquals("kept", JSONObject(restored.transportHeaders).getString("X-Test"))
+            assertFalse(draft.change("transportHost", "old.example").changed)
+            val editedHeaders = draft.change("transportHeaders", "Host: headers.example\nX-Test: kept")
+            assertEquals("headers.example", editedHeaders.node().transportHost)
+            assertNull(editedHeaders.change("transportHeaders", "X-Test: kept").node().transportHost)
         }
     }
 
@@ -192,8 +228,18 @@ class NodeEditDraftTest {
             .getJSONArray("outbounds").getJSONObject(0).getString("hop_interval"))
         val fixed = hopping.change("serverPorts", "")
         assertEquals("10s", fixed.node().hopInterval)
-        assertFalse(JSONObject(ConfigGenerator.exportNodes(listOf(fixed.node())))
+        assertEquals(R.string.node_edit_hopping_requires_ports, fixed.errors()["hopInterval"])
+        assertTrue(NodeEditFields.byKey.getValue("hopInterval").visible(fixed.node()))
+        assertEquals("10s", JSONObject(ConfigGenerator.exportNodes(listOf(fixed.node())))
+            .getJSONArray("outbounds").getJSONObject(0).getString("hop_interval"))
+        val corrected = fixed.change("hopInterval", "")
+        assertTrue(corrected.errors().isEmpty())
+        assertFalse(JSONObject(ConfigGenerator.exportNodes(listOf(corrected.node())))
             .getJSONArray("outbounds").getJSONObject(0).has("hop_interval"))
+        assertTrue(fixed.change("hopInterval", "0s").errors().isEmpty())
+        val restored = fixed.change("serverPorts", "443,8443")
+        assertTrue(restored.errors().isEmpty())
+        assertEquals("10s", restored.node().hopInterval)
         for (raw in listOf("0", "80,", "2000:1000", "65536", "100-200-300")) {
             assertEquals(raw, R.string.node_edit_invalid_ports, NodeEditDraft(original).change("serverPorts", raw).errors()["serverPorts"])
         }

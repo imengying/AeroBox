@@ -14,5 +14,9 @@ fi
   set +o pipefail
   yes | "${SDKMANAGER}" --licenses >/dev/null
 )
-"${SDKMANAGER}" "platforms;android-37.2" "build-tools;37.0.0" "ndk;${ANDROID_NDK_VERSION}"
+case "${1:-all}" in
+  all) "${SDKMANAGER}" "platforms;android-37.2" "build-tools;37.0.0" "ndk;${ANDROID_NDK_VERSION}" ;;
+  ndk) "${SDKMANAGER}" "ndk;${ANDROID_NDK_VERSION}" ;;
+  *) printf 'Usage: %s [all|ndk]\n' "$0" >&2; exit 2 ;;
+esac
 echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" >> "${GITHUB_ENV}"

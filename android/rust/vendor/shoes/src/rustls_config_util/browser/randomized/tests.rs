@@ -143,7 +143,7 @@ fn randomized_adapter_retains_original_structure_for_ordinary_and_tls13_only() {
 }
 
 #[test]
-fn randomized_alpn_and_legacy_alps_follow_the_fixed_extension_objects() {
+fn randomized_alps_follows_the_effective_alpn_offer() {
     assert!(
         config(modern(), false, &["h2"])
             .unwrap_err()
@@ -169,14 +169,16 @@ fn randomized_alpn_and_legacy_alps_follow_the_fixed_extension_objects() {
     assert_eq!(client.alpn_protocols, [b"http/1.1".to_vec()]);
     assert!(client.application_settings.is_some());
     let extensions = hello_extensions(client);
-    assert_eq!(
-        extensions.iter().find(|(id, _)| *id == 17513).unwrap().1,
-        [0, 3, 2, b'h', b'2']
-    );
+    assert!(!extensions.iter().any(|(id, _)| *id == 17513));
     assert!(!extensions.iter().any(|(id, _)| *id == 17613));
     assert_eq!(
         extensions.iter().find(|(id, _)| *id == 16).unwrap().1,
         [0, 9, 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1']
+    );
+    let extensions = hello_extensions(config(with_alps, false, &["h2"]).unwrap());
+    assert_eq!(
+        extensions.iter().find(|(id, _)| *id == 17513).unwrap().1,
+        [0, 3, 2, b'h', b'2']
     );
 }
 
@@ -459,7 +461,7 @@ fn verified_config(fields: Fields<'_>, only: bool, policy: &TlsClientOptions) ->
         rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider.clone())
             .build()
             .unwrap();
-    let verifier = crate::rustls_config_util::tls_options::pin_verifier(verifier, policy).unwrap();
+    let verifier = crate::rustls_config_util::tls_options::pin_verifier(verifier, policy, &[]).unwrap();
     let mut config = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&fields.versions(only).unwrap())
         .unwrap()

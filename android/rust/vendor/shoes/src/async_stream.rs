@@ -172,6 +172,10 @@ impl AsyncShutdownMessage for UdpSocket {
 }
 
 pub trait AsyncStream: AsyncRead + AsyncWrite + AsyncPing + Unpin + Send + Sync {
+    /// Negotiated protocol of the immediately enclosing TLS connection.
+    fn negotiated_alpn(&self) -> Option<&[u8]> {
+        None
+    }
     /// Duplicate a control-only handle for this exclusive TCP carrier. Multiplexed
     /// streams and QUIC deliberately keep the default; this never permits raw I/O.
     fn tcp_socket_control(&self) -> std::io::Result<Option<crate::tcp::socket_control::TcpSocketControl>> {
@@ -478,6 +482,9 @@ impl<T: ?Sized + AsyncWriteSourcedMessage + Unpin> AsyncWriteSourcedMessage for 
 }
 
 impl<T: ?Sized + AsyncStream + Unpin> AsyncStream for Box<T> {
+    fn negotiated_alpn(&self) -> Option<&[u8]> {
+        (**self).negotiated_alpn()
+    }
     fn tcp_socket_control(&self) -> std::io::Result<Option<crate::tcp::socket_control::TcpSocketControl>> {
         (**self).tcp_socket_control()
     }
@@ -500,6 +507,9 @@ impl<T: ?Sized + AsyncStream + Unpin> AsyncStream for Box<T> {
     }
 }
 impl<T: ?Sized + AsyncStream + Unpin> AsyncStream for &mut T {
+    fn negotiated_alpn(&self) -> Option<&[u8]> {
+        (**self).negotiated_alpn()
+    }
     fn tcp_socket_control(&self) -> std::io::Result<Option<crate::tcp::socket_control::TcpSocketControl>> {
         (**self).tcp_socket_control()
     }

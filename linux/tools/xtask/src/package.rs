@@ -80,9 +80,15 @@ pub fn check(path: &Path) -> Result<()> {
     }
     ensure!(expected.is_empty(), "Missing archive files: {expected:?}");
     let manifest: toml::Value = toml::from_str(&fs::read_to_string(root().join("Cargo.toml"))?)?;
-    let version = manifest["workspace"]["package"]["version"]
-        .as_str()
-        .unwrap();
+    let version = std::env::var("AEROBOX_VERSION")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            manifest["workspace"]["package"]["version"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        });
     let package = directory.path().join(NAME);
     let binary = package.join("AeroBox");
     ensure!(

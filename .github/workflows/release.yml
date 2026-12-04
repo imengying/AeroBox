@@ -1,0 +1,63 @@
+name: AeroBox Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.event.deleted == false && github.event.forced == false
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.version_code }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: version
+        run: python3 .github/scripts/release-version.py
+
+  android:
+    needs: version
+    uses: ./.github/workflows/android-release.yml
+    with:
+      version_name: ${{ needs.version.outputs.name }}
+      version_code: ${{ fromJSON(needs.version.outputs.code) }}
+    secrets: inherit
+
+  linux:
+    needs: version
+    permissions:
+      contents: write
+    uses: ./.github/workflows/linux-release.yml
+    with:
+      version_name: ${{ needs.version.outputs.name }}
+
+  publish:
+    needs: [version, android, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish both platforms together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.version.outputs.name }}
+          RELEASE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: bash .github/scripts/publish-release.sh

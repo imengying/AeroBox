@@ -12,6 +12,10 @@ resolver = "3"
 name = "aerobox"
 crate-type = ["cdylib", "rlib"]
 
+[[example]]
+name = "check-config"
+path = "validation/check-config.rs"
+
 [dependencies]
 aerobox-config = { path = "../aerobox-config" }
 shoes = { path = "../../vendor/shoes", features = ["embedded-platform"] }

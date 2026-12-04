@@ -39,6 +39,7 @@ object RustCoreNative {
 
     @JvmStatic private external fun nativeInit(level: String): String
     @JvmStatic private external fun nativeCheck(config: String): String
+    @JvmStatic private external fun nativeValidateRuleSetFile(path: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
@@ -63,26 +64,16 @@ object RustCoreNative {
         return value(nativeInit(level)) as JSONObject
     }
 
-    private fun prepareConfig(configJson: String, platform: PlatformCallbacks? = null): String {
-        val config = JSONObject(configJson)
-        val cache = config.optJSONObject("experimental")?.optJSONObject("cache_file")
-        if (cache != null && cache.optBoolean("enabled") && !cache.has("path")) {
-            val directory = platform?.storageDirectory()?.takeIf { it.isNotBlank() } ?: storageDirectory
-            check(directory.isNotBlank()) { "A private storage directory is required for persistent DNS and rules" }
-            val file = java.io.File(directory)
-            check(file.isDirectory || file.mkdirs()) { "Cannot create core storage directory" }
-            // Android's app mount namespace may expose /data/user/0 as an alias.
-            // Resolve the default private directory before Rust's no-follow
-            // traversal. Explicit cache paths never enter this branch.
-            val canonicalDirectory = file.canonicalFile
-            cache.put("path", java.io.File(canonicalDirectory, "cache").absolutePath)
+    private fun prepareConfig(configJson: String, platform: PlatformCallbacks? = null): String =
+        prepareRustConfig(configJson) {
+            platform?.storageDirectory()?.takeIf { it.isNotBlank() } ?: storageDirectory
         }
-        return config.toString()
-    }
 
     /** Reports deferredRemoteRules; their contents are checked during start. */
     fun checkConfig(configJson: String, platform: PlatformCallbacks? = null): JSONObject =
         value(nativeCheck(prepareConfig(configJson, platform))) as JSONObject
+    /** Fully parse and compile an SRS file; run on IO before installing it. */
+    fun validateRuleSetFile(file: java.io.File) { value(nativeValidateRuleSetFile(file.absolutePath)) }
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
         val prepared = prepareConfig(configJson, platform)

@@ -919,6 +919,20 @@ mod connection {
             self.inner.dangerous_extract_secrets()
         }
 
+        /// Transfer an established, drained connection into an external record layer.
+        pub fn dangerous_into_kernel_connection(
+            self,
+        ) -> Result<
+            (
+                ExtractedSecrets,
+                crate::kernel::KernelConnection<ClientConnectionData>,
+            ),
+            Error,
+        > {
+            self.inner
+                .dangerous_into_kernel_connection()
+        }
+
         /// Return the connection's Encrypted Client Hello (ECH) status.
         pub fn ech_status(&self) -> EchStatus {
             self.inner.core.data.ech_status

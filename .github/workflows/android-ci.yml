@@ -7,13 +7,19 @@ on:
       - 'android/**'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/android-release.yml'
+      - '.github/workflows/android-native.yml'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/**'
   push:
     branches:
-      - "**"
+      - main
     paths:
       - 'android/**'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/android-release.yml'
+      - '.github/workflows/android-native.yml'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/**'
 
 defaults:
   run:
@@ -28,9 +34,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native:
+    uses: ./.github/workflows/android-native.yml
+
   build-check:
+    needs: native
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 60
     permissions:
       contents: write
     env:
@@ -67,53 +77,56 @@ jobs:
           sudo apt-get install -y --no-install-recommends ripgrep binutils
           command -v rustup
 
-      - name: Build Rust JNI libraries (four ABIs, sequential)
-        run: |
-          set -euo pipefail
-          bash scripts/ci/build-rust-core.sh
+      - name: Set up Rust for host checks
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+          components: rustfmt
+
+      - name: Cache Rust host checks
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android/rust/crates/aerobox-android -> ../../target
+          shared-key: android-host
+          key: ${{ hashFiles('android/rust/Cargo.lock') }}
+
+      - name: Download verified JNI libraries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: android-jni-*
+          merge-multiple: true
+          path: android/rust/target/ci-jni
+
+      - name: Select focused core checks
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/ci/select-core-checks.sh
 
       - name: Prepare bundled routing rule-set assets
         run: bash scripts/ci/prepare-geo-assets.sh
 
-      - name: Run regression tests
+      - name: Build, test and lint Android
+        id: checks
+        env:
+          VARIANT: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'Beta' || 'Release' }}
         run: |
           set -euo pipefail
-          sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- bash scripts/ci/run-regression-tests.sh
-
-      - name: Build unsigned release APK
-        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch')
-        run: |
-          set -euo pipefail
-          sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 --stacktrace --warning-mode all :app:assembleRelease
-
-      - name: Run Android lint
-        id: lint
-        run: |
-          set -euo pipefail
-          REPORT="app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt"
-          if ! sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 --stacktrace --warning-mode all :app:lintRelease; then
-            if [ -f "${REPORT}" ]; then
-              cat "${REPORT}"
-            else
-              echo "::warning::Android lint text report was not generated"
-            fi
+          if ! sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" "AEROBOX_TEST_TLS=$AEROBOX_TEST_TLS" "AEROBOX_TEST_HTTP2=$AEROBOX_TEST_HTTP2" python3 rust/scripts/run-bounded-build.py -- bash scripts/ci/run-regression-tests.sh \
+            ":app:assemble${VARIANT}" ":app:lint${VARIANT}" \
+            -PAEROBOX_PREBUILT_JNI_DIR=rust/target/ci-jni; then
+            report="app/build/intermediates/lint_intermediate_text_report/${VARIANT,,}/lintReport${VARIANT}/lint-results-${VARIANT,,}.txt"
+            if [ -f "$report" ]; then cat "$report"; fi
             exit 1
           fi
 
       - name: Upload Android lint report
-        if: failure() && steps.lint.outcome == 'failure'
+        if: failure() && steps.checks.outcome == 'failure'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: aerobox-android-ci-lint-report
-          path: android/app/build/reports/lint-results-release.*
-          if-no-files-found: warn
+          path: android/app/build/reports/lint-results-*
+          if-no-files-found: ignore
           retention-days: 3
-
-      - name: Build installable beta APK
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        run: |
-          set -euo pipefail
-          sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 --stacktrace --warning-mode all :app:assembleBeta
 
       - name: Verify packaged JNI after R8
         run: |

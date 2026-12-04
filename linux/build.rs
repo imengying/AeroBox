@@ -12,7 +12,7 @@ fn git_output(args: &[&str]) -> Option<String> {
 
 fn main() {
     let revision = git_output(&[
-        "describe", "--always", "--dirty", "--tags", "--match", "linux-v*",
+        "describe", "--always", "--dirty", "--tags", "--match", "v[0-9]*",
     ])
     .unwrap_or_else(|| "source-archive".into());
     println!("cargo:rustc-env=AEROBOX_REVISION={revision}");
@@ -23,9 +23,13 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-env-changed=AEROBOX_VERSION");
     println!(
         "cargo:rustc-env=AEROBOX_VERSION={}",
-        env::var("CARGO_PKG_VERSION").unwrap()
+        env::var("AEROBOX_VERSION")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap())
     );
     println!(
         "cargo:rustc-env=AEROBOX_TARGET={}",

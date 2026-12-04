@@ -85,20 +85,22 @@ fn arbitrary_source_rule_and_unknown_dns_options_fail_with_field_paths() {
             .path
             .starts_with("$.dns.servers[0]")
     );
-    for (field, value) in [
-        ("schema_version", json!(2)),
-        ("native", json!([])),
+    for (field, value, expected_path) in [
+        ("unknown_option", json!(true), "$.unknown_option"),
         (
             "experimental",
-            json!({"v2ray_api":{"listen":"127.0.0.1:10085"}}),
+            json!({"unknown_option":true}),
+            "$.experimental.unknown_option",
         ),
-        ("dns", json!({"servers":"system"})),
+        ("dns", json!({"servers":"system"}), "$.dns.servers"),
     ] {
         let mut config = generated();
         config[field] = value;
-        assert!(
-            normalize_json(&config.to_string(), Some(31)).is_err(),
-            "obsolete configuration accepted: {field}"
+        assert_eq!(
+            normalize_json(&config.to_string(), Some(31))
+                .unwrap_err()
+                .path,
+            expected_path
         );
     }
 }
@@ -107,5 +109,16 @@ fn urltest_document_accepts_no_inbounds_and_preserves_named_resolvers() {
     let mut config = generated();
     config["inbounds"] = json!([]);
     config.as_object_mut().unwrap().remove("experimental");
-    assert!(normalize_json(&config.to_string(), None).is_ok());
+    let output: Vec<Value> =
+        serde_json::from_str(&normalize_json(&config.to_string(), None).unwrap()).unwrap();
+    assert!(output.iter().all(|entry| entry.get("name").is_none()));
+    let named = |key: &str, value: &str| output.iter().find(|entry| entry[key] == value).unwrap();
+    assert_eq!(
+        named("client_group", "proxy")["client_chains"][0]["chain"][0]["domain_resolver"],
+        json!({"server":"dns-direct","ip_strategy":"ipv4_then_ipv6"})
+    );
+    assert_eq!(
+        named("dns_group", "dns-direct")["dns_servers"][0]["bootstrap_url"],
+        "dns-local"
+    );
 }

@@ -41,7 +41,7 @@ Android的`flow="xtls-rprx-vision"`属于外层TLS/REALITY的legacy Vision路径
 四个实际 group 为 X25519MLKEM768、X25519、P256、P384，初始两个 share 使用独立私钥。
 REALITY 按固定 sing-box wrapper 移除 MLKEM group/share，使用独立 X25519 和客户端版本1.8.1。
 
-ALPN 缺省为 h2/http1.1；显式列表替换该列表。ALPS 保留 h2、编号17613和空客户端设置。
+ALPN 缺省为 h2/http1.1；显式列表替换该列表。ALPS 使用 h2、编号17613和空客户端设置；仅实际 ALPN 包含 h2 时发送，显式 HTTP/1.1 或其他协议列表会省略 ALPS。
 CA、SPKI pin、客户端证书、校验名称和 SNI 开关继续通过原认证路径执行。关闭 SNI
 不会关闭名称校验。TLS packet/record fragmentation 在同一 stream 包装上继续工作。
 

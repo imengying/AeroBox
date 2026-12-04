@@ -46,7 +46,7 @@ fn client_builder(port: Option<NonZeroU16>) -> Result<reqwest::blocking::ClientB
     let mut builder = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent(concat!("AeroBox/", env!("CARGO_PKG_VERSION")));
+        .user_agent(concat!("AeroBox/", env!("AEROBOX_VERSION")));
     if let Some(port) = port {
         builder = builder.proxy(local_proxy(port)?);
     }

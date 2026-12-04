@@ -34,6 +34,7 @@ require(rustAbis.isNotEmpty() && rustAbis.all { it in setOf("arm64-v8a", "armeab
     "AEROBOX_ABIS must contain supported Android ABIs separated by commas"
 }
 val rustProfile = providers.gradleProperty("AEROBOX_RUST_PROFILE").orElse("release")
+val prebuiltJni = providers.gradleProperty("AEROBOX_PREBUILT_JNI_DIR")
 require(rustProfile.get() in setOf("release", "dev")) { "AEROBOX_RUST_PROFILE must be release or dev" }
 val rustJniDirectory = layout.buildDirectory.dir("generated/rust/jniLibs")
 abstract class RustNativeBuild : Exec() {
@@ -59,7 +60,13 @@ val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
     environment("AEROBOX_JNI_DIR", rustJniDirectory.get().asFile.absolutePath)
     environment("AEROBOX_BUILD_PROFILE", rustProfile.get())
     environment("ANDROID_API_LEVEL", "31")
-    commandLine("bash", "android/build.sh", *rustAbis.toTypedArray())
+    if (prebuiltJni.isPresent) {
+        val source = rootProject.file(prebuiltJni.get())
+        inputs.dir(source)
+        commandLine("bash", "android/import.sh", source.absolutePath, *rustAbis.toTypedArray())
+    } else {
+        commandLine("bash", "android/build.sh", *rustAbis.toTypedArray())
+    }
 }
 
 android {
@@ -164,6 +171,12 @@ androidComponents {
 
 tasks.withType<Test>().configureEach {
     systemProperty("aerobox.schemaDirectory", layout.projectDirectory.dir("schemas").asFile.absolutePath)
+    systemProperty("aerobox.rustFixtures", rootProject.file("rust/crates/aerobox-crypto/tests/fixtures").absolutePath)
+    systemProperty("aerobox.ruleSetFixtures", rootProject.file("rust/vendor/shoes/tests/fixtures/rule_sets").absolutePath)
+    providers.environmentVariable("AEROBOX_CONFIG_CHECKER").orNull?.let { checker ->
+        inputs.file(checker)
+        systemProperty("aerobox.nativeConfigChecker", checker)
+    }
     maxHeapSize = "512m"
     maxParallelForks = 1
     jvmArgs("-XX:ActiveProcessorCount=3")

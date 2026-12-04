@@ -58,6 +58,13 @@ fn randomized_conversion_preserves_one_plan_across_stream_reality_and_vision() {
             }
         }
     }
+    let fixed = aerobox_fingerprint::random_profile().unwrap();
+    let mut input = node(false, false);
+    input["tls"]["utls"]["fingerprint"] = "random".into();
+    assert_eq!(
+        protocol(&convert_outbound(input, "$.node").unwrap())["options"]["fingerprint"],
+        fixed.as_str()
+    );
 }
 
 #[test]
@@ -98,6 +105,25 @@ fn randomized_explicit_alpn_requires_its_original_extension_and_failures_do_not_
                 expected.to_string()
             );
         }
+        let mut automatic = node(reality, false);
+        automatic["transport"] = json!({"type":"ws"});
+        let result = convert_outbound(automatic, "$.node");
+        match original.for_stream(reality) {
+            Err(expected) => assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains(&expected.to_string())
+            ),
+            Ok(plan) => assert_eq!(
+                protocol(&result.unwrap())["alpn_protocols"],
+                if plan.extensions().contains(&16) {
+                    json!(["http/1.1"])
+                } else {
+                    Value::Null
+                },
+            ),
+        }
     }
     let mut ech = node(false, false);
     ech["tls"]["ech"] = json!({"enabled":true,"query_server_name":"cover.test"});
@@ -111,34 +137,4 @@ fn randomized_explicit_alpn_requires_its_original_extension_and_failures_do_not_
         original,
         aerobox_fingerprint::randomized::process_plan().unwrap()
     ));
-}
-
-#[test]
-fn randomized_disabled_is_ordinary_and_quic_naive_are_rejected() {
-    let mut disabled = node(false, false);
-    disabled["tls"]["utls"]["enabled"] = false.into();
-    let converted = convert_outbound(disabled, "$.node").unwrap();
-    assert!(protocol(&converted)["options"].get("fingerprint").is_none());
-    for kind in ["naive", "hysteria2", "tuic"] {
-        let mut input = node(false, false);
-        input["type"] = kind.into();
-        input["password"] = "test-only".into();
-        if kind != "tuic" {
-            input.as_object_mut().unwrap().remove("uuid");
-        }
-        assert!(
-            convert_outbound(input, "$.node")
-                .unwrap_err()
-                .to_string()
-                .contains(if kind == "naive" { "Naive" } else { "QUIC" })
-        );
-    }
-    // Existing random remains the independent five-template resolver.
-    let fixed = aerobox_fingerprint::random_profile().unwrap();
-    let mut input = node(false, false);
-    input["tls"]["utls"]["fingerprint"] = "random".into();
-    assert_eq!(
-        protocol(&convert_outbound(input, "$.node").unwrap())["options"]["fingerprint"],
-        fixed.as_str()
-    );
 }

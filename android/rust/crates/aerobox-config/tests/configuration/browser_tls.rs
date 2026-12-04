@@ -3,6 +3,29 @@ use serde_json::{Value, json};
 fn node() -> Value {
     json!({"type":"vless","tag":"proxy","server":"127.0.0.1","server_port":443,"uuid":"01010101-0101-0101-0101-010101010101","tls":{"enabled":true,"server_name":"cover.test"}})
 }
+
+#[test]
+fn named_curves_map_to_runtime_groups_without_changing_order() {
+    for (input, expected) in [
+        (json!("P256"), json!(["SecP256r1"])),
+        (
+            json!(["P384", "X25519", "P521"]),
+            json!(["SecP384r1", "X25519", "SecP521r1"]),
+        ),
+        (
+            json!(["SecP256r1", "X25519MLKEM768"]),
+            json!(["SecP256r1", "X25519MLKEM768"]),
+        ),
+    ] {
+        let mut value = node();
+        value["tls"]["curve_preferences"] = input;
+        let output = convert_outbound(value, "$.node").unwrap();
+        assert_eq!(
+            output["client_chains"][0]["chain"][0]["protocol"]["key_exchange_groups"],
+            expected
+        );
+    }
+}
 #[test]
 fn browser_aliases_reach_tls_reality_and_vision_without_losing_other_options() {
     for (alias, expected) in [
@@ -55,6 +78,8 @@ fn absent_or_disabled_profile_does_not_enable_browser_tls() {
     for utls in [
         None,
         Some(json!({"enabled":false,"fingerprint":"chrome"})),
+        Some(json!({"enabled":false,"fingerprint":"random"})),
+        Some(json!({"enabled":false,"fingerprint":"randomized"})),
         Some(json!({"fingerprint":"firefox"})),
     ] {
         let mut input = node();
@@ -70,10 +95,11 @@ fn absent_or_disabled_profile_does_not_enable_browser_tls() {
     }
 }
 #[test]
-fn unsupported_profiles_quic_naive_and_malformed_fields_are_explicit_errors() {
+fn unsupported_profiles_and_malformed_fields_are_explicit_errors() {
     for value in [
         json!({"enabled":true,"fingerprint":"unimplemented"}),
         json!({"enabled":true,"fingerprint":"randomized_unknown"}),
+        json!({"enabled":true,"fingerprint":"360_11"}),
         json!({"enabled":true,"fingerprint":3}),
         json!({"enabled":true,"fingerprint":"chrome","typo":true}),
     ] {
@@ -82,34 +108,26 @@ fn unsupported_profiles_quic_naive_and_malformed_fields_are_explicit_errors() {
         let error = convert_outbound(input, "$.node").unwrap_err();
         assert!(error.path.starts_with("$.node.tls.utls"));
     }
-    for kind in ["naive", "hysteria2", "tuic"] {
-        let mut input = node();
-        input["type"] = kind.into();
-        input["password"] = "test-only".into();
-        if kind != "tuic" {
-            input.as_object_mut().unwrap().remove("uuid");
-        }
-        input["tls"]["utls"] = json!({"enabled":true,"fingerprint":"chrome"});
-        let error = convert_outbound(input, "$.node").unwrap_err();
-        assert!(error.path.starts_with("$.node.tls.utls"), "{error}");
-        assert!(
-            error.to_string().contains(if kind == "naive" {
-                "Naive"
-            } else {
-                "Chrome133"
-            }),
-            "{error}"
-        );
-    }
 }
 
 #[test]
-fn fixed_profiles_reject_non_stream_transports_and_ech_without_silent_substitution() {
+fn browser_profiles_reject_unsupported_transports_and_ech() {
     for alias in ["edge", "qq", "safari", "ios", "firefox"] {
         let mut input = node();
         input["tls"]["utls"] = json!({"enabled":true,"fingerprint":alias});
         input["tls"]["ech"] = json!({"enabled":true,"query_server_name":"cover.test"});
         assert!(convert_outbound(input, "$.node").is_err());
+    }
+    for alias in [
+        "chrome",
+        "edge",
+        "qq",
+        "safari",
+        "ios",
+        "firefox",
+        "random",
+        "randomized",
+    ] {
         for kind in ["naive", "hysteria2", "tuic"] {
             let mut input = node();
             input["type"] = kind.into();
@@ -118,7 +136,14 @@ fn fixed_profiles_reject_non_stream_transports_and_ech_without_silent_substituti
                 input.as_object_mut().unwrap().remove("uuid");
             }
             input["tls"]["utls"] = json!({"enabled":true,"fingerprint":alias});
-            assert!(convert_outbound(input, "$.node").is_err());
+            let error = convert_outbound(input, "$.node").unwrap_err();
+            assert!(error.path.starts_with("$.node.tls.utls"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains(if kind == "naive" { "Naive" } else { "QUIC" }),
+                "{error}"
+            );
         }
     }
 }

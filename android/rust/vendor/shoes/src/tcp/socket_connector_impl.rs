@@ -35,7 +35,6 @@ mod naive;
 const MAX_QUIC_ENDPOINTS: usize = 32;
 const TCP_FALLBACK_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
 const TCP_ATTEMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const NATIVE_QUIC_ATTEMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_TCP_ATTEMPTS: usize = 2;
 
 fn interleave_tcp_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
@@ -145,11 +144,11 @@ enum TransportConfig {
         no_delay: bool,
     },
     Quic {
+        handshake_timeout: std::time::Duration,
         sni_hostname: Option<String>,
         endpoints: Vec<Arc<QuicEndpoint>>,
         next_endpoint_index: AtomicU8,
         hopping: Option<Box<HoppingEndpoint>>,
-        native: bool,
         ech: Option<QuicEch>,
         network_endpoints: Option<NetworkQuicEndpoints>,
         naive: Option<Box<naive::Endpoints>>,
@@ -309,12 +308,7 @@ fn wrap_quic_socket(
 ) -> std::io::Result<Arc<dyn quinn::AsyncUdpSocket>> {
     crate::socket_util::set_udp_socket_buffers(socket2::SockRef::from(&socket), buffer_size);
     let socket = options.wrap_quic_socket(socket)?;
-    Ok(match obfs {
-        Some(obfs) => {
-            crate::quic_client::salamander::Salamander::wrap(socket, obfs.password().clone())
-        }
-        None => socket,
-    })
+    crate::quic_client::obfs::wrap(socket, obfs)
 }
 
 /// Implementation of SocketConnector for TCP and QUIC transports.
@@ -459,7 +453,10 @@ impl SocketConnectorImpl {
                 };
                 let mut rustls_client_config = if is_naive {
                     crate::rustls_config_util::naive::create_config(
-                        &options, true, verify, &server_fingerprints.into_vec(),
+                        &options,
+                        true,
+                        verify,
+                        &server_fingerprints.into_vec(),
                     )?
                 } else {
                     try_create_client_config_with_options(
@@ -545,7 +542,7 @@ impl SocketConnectorImpl {
                 }
                 if obfs.is_some() {
                     let mut mtu = quinn::MtuDiscoveryConfig::default();
-                    mtu.upper_bound(1452 - crate::quic_client::salamander::OVERHEAD);
+                    mtu.upper_bound(crate::quic_client::obfs::MAX_QUIC_MTU);
                     transport_config.mtu_discovery_config(Some(mtu));
                 }
 
@@ -594,6 +591,9 @@ impl SocketConnectorImpl {
                         cache: Default::default(),
                     });
                 TransportConfig::Quic {
+                    handshake_timeout: crate::config::tls::handshake_timeout(
+                        options.handshake_timeout_ms,
+                    ),
                     naive: is_naive.then(|| {
                         Box::new(naive::Endpoints::new(
                             quinn_client_config.clone(),
@@ -617,7 +617,6 @@ impl SocketConnectorImpl {
                             dial_options: dial_options.clone(),
                         })
                     }),
-                    native: is_native,
                 }
             }
         };
@@ -666,7 +665,7 @@ impl SocketConnectorImpl {
     ) -> std::io::Result<T> {
         let TransportConfig::Quic {
             sni_hostname,
-            native,
+            handshake_timeout,
             ech,
             naive,
             ..
@@ -696,8 +695,13 @@ impl SocketConnectorImpl {
                     continue;
                 }
             };
+            let deadline = tokio::time::Instant::now() + *handshake_timeout;
             let mut prepared = match ech {
-                Some(ech) => Some(ech.policy.prepare(&ech.base, resolver).await?),
+                Some(ech) => Some(
+                    tokio::time::timeout_at(deadline, ech.policy.prepare(&ech.base, resolver))
+                        .await
+                        .map_err(std::io::Error::from)??,
+                ),
                 None => None,
             };
             let original = prepared.as_ref().map(|prepared| prepared.mode.clone());
@@ -710,13 +714,10 @@ impl SocketConnectorImpl {
                     _ => endpoint.connect(address, domain),
                 };
                 let result = match connecting {
-                    Ok(connecting) if *native => {
-                        tokio::time::timeout(NATIVE_QUIC_ATTEMPT_TIMEOUT, connecting)
-                            .await
-                            .map_err(std::io::Error::from)
-                            .and_then(|r| r.map_err(std::io::Error::other))
-                    }
-                    Ok(connecting) => connecting.await.map_err(std::io::Error::other),
+                    Ok(connecting) => tokio::time::timeout_at(deadline, connecting)
+                        .await
+                        .map_err(std::io::Error::from)
+                        .and_then(|r| r.map_err(std::io::Error::other)),
                     Err(error) => Err(error),
                 };
                 if result.is_err() && attempt == 0 {
@@ -1110,9 +1111,7 @@ mod tests {
             NoneOrOne::None,
             false,
             true,
-            &[
-                "{type: socks}",
-            ],
+            &["{type: socks}"],
         )
         .await;
     }
