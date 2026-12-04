@@ -61,7 +61,7 @@ async fn production_naive_tls_h2_matches_independent_reference_observer() {
             root_certificates: vec![std::fs::read_to_string(ca).unwrap()],
             ..TlsClientOptions::default()
         };
-        let config = crate::rustls_config_util::naive::create_config(&options, false).unwrap();
+        let config = crate::rustls_config_util::naive::create_config(&options, false, true, &[]).unwrap();
         let socket = tokio::net::TcpStream::connect((
             std::net::Ipv4Addr::LOCALHOST,
             u16::try_from(ready["port"].as_u64().unwrap()).unwrap(),

@@ -10,10 +10,12 @@ it must never be shipped as a production TLS server.
 Status: source prepared and gofmt/static patch/hash checks only. No Go build,
 self-test, capture or Rust interoperability result is claimed here.
 
-Build and self-test under the shared memory/serialization lock:
+Build and self-test under the shared memory/serialization lock. From the
+repository root, enter `android/` and run all subsequent commands there:
 
 ```sh
-python3 scripts/run-bounded-build.py -- python3 tests/reference/legacy-renegotiation-peer/build.py --test
+cd android
+python3 rust/scripts/run-bounded-build.py -- python3 rust/tests/reference/legacy-renegotiation-peer/build.py --test
 ```
 
 `build.py --root /absolute/source-root` also works when this module is still in
@@ -34,7 +36,7 @@ planned cases, not passing results.
 Run a single independent peer:
 
 ```sh
-target/reference-peers/legacy-renegotiation --fixtures crates/aerobox-crypto/tests/fixtures --version 1.0 --suite 0xc013 --mutual --mode valid --hellos /tmp/legacy-client-hellos.json
+rust/target/reference-peers/legacy-renegotiation --fixtures rust/crates/aerobox-crypto/tests/fixtures --version 1.0 --suite 0xc013 --mutual --mode valid --hellos /tmp/legacy-client-hellos.json
 ```
 
 `--version` is `1.0`, `1.1` or `1.2`; default1.2. Default cipher is c013 for old

@@ -14,8 +14,9 @@ Independent VMess, Shadowsocks-plugin, TUIC/UoT and ECH fixtures in `tests/netwo
 
 Vendored dependency trees omit upstream Docker environments, cross-compilation
 configuration, standalone C builds, release automation and website tooling.
-Rust libraries and protocol fixtures remain; AeroBox's checks and packaging use
-`cargo xtask` and the root workflows.
+Rust libraries and protocol fixtures remain; AeroBox's Linux checks and packaging
+use `cargo xtask` from `linux/` and the repository-root
+`.github/workflows/linux-*.yml` workflows.
 
 Licenses are retained with the dependencies, or in `docs/network-origin` for networking code merged into `src/net`. Release archives contain the application, icon and installation scripts; license texts and documentation stay in this repository:
 

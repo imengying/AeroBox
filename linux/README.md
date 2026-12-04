@@ -2,9 +2,11 @@
 
 面向 **GNOME 51 及以上 / Wayland** 的 Linux 代理客户端，使用 Rust、GTK4、libadwaita 和 GtkSourceView 5。所有连接、分流、DNS 和虚拟网卡功能直接集成在 AeroBox 中，统一构建和发布。
 
+本目录是 AeroBox 仓库的 `linux/`，与 `android/` 独立构建。本文的源码路径和开发命令均以 `linux/` 为起点。
+
 ## 安装
 
-从 [Releases](https://github.com/imengying/AeroBoxForLinux/releases) 下载 `AeroBoxForLinux-linux-amd64.tar.gz`，适用于 Intel / AMD 的 x86_64 电脑。目前仅构建和发布此架构的安装包。
+从 [Releases](https://github.com/imengying/AeroBox/releases) 的 `linux-v*` 版本下载 `AeroBoxForLinux-linux-amd64.tar.gz`；`linux-beta` 提供 main 分支和手动构建的预发布包。安装包适用于 Intel / AMD 的 x86_64 电脑，目前仅构建和发布此架构。
 
 Arch Linux：
 
@@ -50,7 +52,7 @@ TUN 的路由与防回环由引擎统一管理，停止时清理。默认网络�
 
 自定义域名规则同时控制 DNS 分流和拦截，并优先于内置的大陆分流规则；拦截规则仍优先。带 IP、端口等条件的规则仅在域名本身足以确定匹配时影响 DNS，其余条件在连接时判断。关闭 IPv6 后，接管的 AAAA 查询返回空结果，不查询上游。
 
-内置与 AeroBoxForAndroid 同来源的中国大陆 IP、中国大陆域名、广告拦截规则，安装包附带初始 SRS 数据，运行时在线更新并缓存，默认每 1440 分钟更新。中国大陆规则默认直连，广告拦截默认关闭。规则支持直连、代理和拦截，以及域名、域名后缀、域名关键字、IP 网段和端口条件；全局模式忽略普通分流和广告规则，“绕过局域网”开关与 IPv6 等网络限制仍生效，TUN 和本机代理入口一致。
+内置与 AeroBox Android 客户端同来源的中国大陆 IP、中国大陆域名、广告拦截规则，安装包附带初始 SRS 数据，运行时在线更新并缓存，默认每 1440 分钟更新。中国大陆规则默认直连，广告拦截默认关闭。规则支持直连、代理和拦截，以及域名、域名后缀、域名关键字、IP 网段和端口条件；全局模式忽略普通分流和广告规则，“绕过局域网”开关与 IPv6 等网络限制仍生效，TUN 和本机代理入口一致。
 
 可添加在线 JSON / SRS 规则或编辑本地规则。更换已有规则的来源或格式时先读取并校验新数据，失败保留原规则。格式有效的空规则集合表示清空匹配项；空响应或损坏数据不会替换已缓存的规则。SRS 由 Rust 直接读取，编辑后保存为 JSON，无需外部编译器。规则来源及许可见 [resources/rules/README.md](resources/rules/README.md)。
 
@@ -66,7 +68,7 @@ TUN 的路由与防回环由引擎统一管理，停止时清理。默认网络�
 
 ## 开发
 
-使用 Rust 1.100、GTK ≥ 4.10、libadwaita ≥ 1.5 和 GtkSourceView ≥ 5.6。执行 `cargo xtask test` 检查代码，`cargo xtask package` 生成安装包。依赖安装、文件布局和验证方式见[开发说明](docs/development.md)。
+使用 Rust 1.100、GTK ≥ 4.10、libadwaita ≥ 1.5 和 GtkSourceView ≥ 5.6。从仓库根目录先执行 `cd linux`，再执行 `cargo xtask test` 检查代码，`cargo xtask package` 生成安装包。依赖安装、文件布局和验证方式见[开发说明](docs/development.md)。
 
 ## 来源与许可
 

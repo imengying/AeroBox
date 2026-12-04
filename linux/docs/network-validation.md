@@ -2,6 +2,8 @@
 
 参考 [Concord](https://github.com/chen08209/concord/tree/b3fab9e0fb81330c65bf62dea47caef845468747) 的分阶段诊断、协议状态机验证、任务归属检查和性能测量思路，以下工具直接检查 AeroBox 的现有实现。应用仍作为一个整体构建和运行；这些工具只用于开发。
 
+以下命令和输出路径均相对于仓库的 `linux/` 目录；先在仓库根目录执行 `cd linux`。
+
 ## 连接诊断
 
 连接失败日志包含目标、错误类别和失败阶段，例如：
@@ -67,7 +69,7 @@ scripts/fuzz-vision.sh 60
 
 脚本在固定 Rust 工具链上启用 LLVM 覆盖率插桩与 libFuzzer，不启用内存 sanitizer。范围是 Vision 去填充状态机；真实异步 TLS、身份校验与流关闭语义由组件及互通测试验证。不能将状态机测试通过理解为全部协议已接受模糊测试。
 
-输入语料和崩溃输入分别位于 `target/protocol-fuzz/corpus/`、`artifacts/`。每周及手动 GitHub Actions 运行 120 秒并保留这两个目录。复现单个输入：
+输入语料和崩溃输入分别位于 `target/protocol-fuzz/corpus/`、`artifacts/`。仓库根目录的 `.github/workflows/linux-protocol-fuzz.yml` 每周及手动运行 120 秒，以 `linux-vision-fuzz-inputs` artifact 保留这两个目录。复现单个输入：
 
 ```sh
 target/protocol-fuzz/x86_64-unknown-linux-gnu/release/vision /path/to/crash-input

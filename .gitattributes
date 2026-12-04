@@ -1,0 +1,7 @@
+/android/gradlew text eol=lf
+/android/gradlew.bat text eol=crlf
+/android/rust/vendor/hickory-dns/crates/proto/tests/test-data/**/*.key binary
+/android/rust/vendor/nix/CHANGELOG.md merge=union
+/android/rust/vendor/shoes/licenses/dependencies.txt -text -whitespace
+/linux/vendor/hickory-dns/crates/proto/tests/test-data/**/*.key binary
+/linux/vendor/nix/CHANGELOG.md merge=union

@@ -3,11 +3,12 @@
 这个独立工程验证 vendored Quinn 和 Hickory 的 RustCrypto 功能开关，
 不引入上游测试中的 rcgen/ring 开发依赖。Cargo.lock 锁定验证使用的完整依赖图。
 
-从仓库根目录运行：
+从仓库根目录先进入 Android 工程：
 
 ```sh
-cargo test --offline --manifest-path crates/aerobox-crypto/validation/transport/Cargo.toml
-cargo tree --offline --manifest-path crates/aerobox-crypto/validation/transport/Cargo.toml --edges normal,build
+cd android
+cargo test --offline --manifest-path rust/crates/aerobox-crypto/validation/transport/Cargo.toml
+cargo tree --offline --manifest-path rust/crates/aerobox-crypto/validation/transport/Cargo.toml --edges normal,build
 ```
 
 测试覆盖默认 QUIC/DNS TLS 配置构建、握手 token 和 reset HMAC 篡改拒绝、

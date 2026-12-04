@@ -1643,7 +1643,10 @@ pub(super) fn resolve_client_config(
             embed_pem_from_map(root, named_pems);
         }
         if matches!(client_config.protocol, ClientProxyConfig::Naiveproxy { .. }) {
-            crate::rustls_config_util::naive::create_config(&quic_config.options, true)?;
+            crate::rustls_config_util::naive::create_config(
+                &quic_config.options, true, quic_config.verify,
+                &quic_config.server_fingerprints.clone().into_vec(),
+            )?;
         } else {
             crate::rustls_config_util::try_create_client_config_with_options(
                 false,
@@ -1840,7 +1843,10 @@ fn validate_client_proxy_config(
                 tls_config.protocol.as_ref(),
                 ClientProxyConfig::Naiveproxy { .. }
             ) {
-                crate::rustls_config_util::naive::create_config(&tls_config.options, false)?;
+                crate::rustls_config_util::naive::create_config(
+                    &tls_config.options, false, tls_config.verify,
+                    &tls_config.server_fingerprints.clone().into_vec(),
+                )?;
             } else {
                 crate::rustls_config_util::try_create_client_config_with_options(
                     false,

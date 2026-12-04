@@ -137,7 +137,7 @@ fun NodeEditScreen(
             }
         } else {
             val visible = remember(node, advanced, errors) {
-                NodeEditFields.all.filter { it.visible(node) && (!it.advanced || advanced || it.key in errors) }
+                NodeEditFields.all.filter { (it.visible(node) || it.key in errors) && (!it.advanced || advanced || it.key in errors) }
                     .groupBy { it.section }
             }
             LazyColumn(
@@ -221,12 +221,14 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
                 Switch(checked = realityTls || value == "true", onCheckedChange = { onChange(it.toString()) }, enabled = enabled && !realityTls)
             }
             if (realityTls) EditorHint(R.string.node_edit_reality_tls_hint)
+            if (error != null) Text(stringResource(error), color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
         }
         return
     }
     val choices = field.choices(node)
     if (field.input == EditorInput.OPTIONAL_BOOLEAN || choices.isNotEmpty()) {
-        val options = if (field.input == EditorInput.OPTIONAL_BOOLEAN) listOf("", "true", "false") else choices
+        val options = if (field.input == EditorInput.OPTIONAL_BOOLEAN && choices.isEmpty()) listOf("", "true", "false") else choices
         val labels = (options + value).distinct().associateWith { option ->
             when {
                 field.input == EditorInput.OPTIONAL_BOOLEAN && option == "true" -> stringResource(R.string.node_edit_on)
@@ -236,8 +238,7 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
                 else -> option
             }
         }
-        EditorChoice(label, value, labels, error, enabled,
-            editable = field.key in setOf("method", "fingerprint", "security"), onChange = onChange)
+        EditorChoice(label, value, labels, options, error, enabled, onChange = onChange)
         return
     }
     var revealed by remember(field.key) { mutableStateOf(false) }
@@ -255,10 +256,17 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
             "alpn" -> { { Text("h2,http/1.1") } }
             "hopInterval", "heartbeat", "connectTimeout", "transportIdleTimeout", "transportPingTimeout",
             "fallbackDelay", "tlsFragmentFallbackDelay", "tcpKeepAlive", "tcpKeepAliveInterval" -> { { Text("5s") } }
+            "anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout" -> { { Text("30s") } }
             else -> null
         },
         isError = error != null,
-        supportingText = error?.let { { Text(stringResource(it)) } },
+        supportingText = when {
+            error != null -> { { Text(stringResource(error)) } }
+            field.key in setOf("anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout") -> {
+                { Text(stringResource(R.string.node_edit_anytls_duration_hint)) }
+            }
+            else -> null
+        },
         visualTransformation = if (secret && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
         trailingIcon = if (secret) {
             { TextButton(onClick = { revealed = !revealed }) { Text(stringResource(if (revealed) R.string.node_edit_hide else R.string.node_edit_show)) } }
@@ -273,22 +281,19 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditorChoice(label: String, value: String, labels: Map<String, String>, error: Int?, enabled: Boolean, editable: Boolean, onChange: (String) -> Unit) {
+private fun EditorChoice(label: String, value: String, labels: Map<String, String>, options: List<String>, error: Int?, enabled: Boolean, onChange: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = expanded && enabled, onExpandedChange = { if (enabled) expanded = it }) {
         OutlinedTextField(
-            value = if (editable) value else labels.getValue(value), onValueChange = onChange, readOnly = !editable, enabled = enabled,
-            textStyle = if (editable) LocalTextStyle.current.copy(
-                textDirection = TextDirection.Ltr, textAlign = TextAlign.Left
-            ) else LocalTextStyle.current,
-            modifier = Modifier.fillMaxWidth().menuAnchor(if (editable) ExposedDropdownMenuAnchorType.PrimaryEditable else ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
+            value = labels.getValue(value), onValueChange = onChange, readOnly = true, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
             label = { Text(label) }, singleLine = true, isError = error != null,
             supportingText = error?.let { { Text(stringResource(it)) } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
         )
         ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
-            labels.forEach { (key, title) ->
-                DropdownMenuItem(text = { Text(title) }, onClick = { onChange(key); expanded = false })
+            options.forEach { key ->
+                DropdownMenuItem(text = { Text(labels.getValue(key)) }, onClick = { onChange(key); expanded = false })
             }
         }
     }

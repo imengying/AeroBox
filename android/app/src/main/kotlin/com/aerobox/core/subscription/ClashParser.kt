@@ -14,6 +14,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
  */
 object ClashParser {
 
+    private val bandwidthPattern = Regex("""^(\d+)(?:\s*([KMGT]?)([Bb])ps)?$""")
+
     data class ClashParseResult(
         val nodes: List<ProxyNode>,
         val diagnostics: ParseDiagnostics = ParseDiagnostics()
@@ -147,11 +149,11 @@ object ClashParser {
         }
         val wsOpts = value(map, "ws-opts")
         val smux = value(map, "smux")
-        val echOptions = firstNonNullValue(
+        val clashEchOptions = firstNonNullValue(
             value(map, "ech-opts"),
-            value(map, "ech_opts"),
-            value(map, "tls", "ech")
+            value(map, "ech_opts")
         )
+        val echOptions = clashEchOptions ?: value(map, "tls", "ech")
         val udpOverTcp = parseUdpOverTcpValue(
             firstNonNullValue(
                 value(map, "udp-over-tcp"),
@@ -159,6 +161,32 @@ object ClashParser {
                 value(map, "uot")
             )
         )
+        val udpOverTcpVersion = value(map, "udp-over-tcp-version")?.let {
+            it.toString().toIntOrNull()?.takeIf { version -> version in 1..2 }
+                ?: return ProxyParseResult.Ignored("invalid_clash_udp_over_tcp_version")
+        } ?: udpOverTcp.second
+        val upMbps = if (type == ProxyType.HYSTERIA2) firstNonNullValue(
+            value(map, "up"), value(map, "up-mbps"), value(map, "up_mbps")
+        )?.let {
+            bandwidthMbps(it) ?: return ProxyParseResult.Ignored("unrepresentable_clash_up_bandwidth")
+        } else null
+        val downMbps = if (type == ProxyType.HYSTERIA2) firstNonNullValue(
+            value(map, "down"), value(map, "down-mbps"), value(map, "down_mbps")
+        )?.let {
+            bandwidthMbps(it) ?: return ProxyParseResult.Ignored("unrepresentable_clash_down_bandwidth")
+        } else null
+        val anytlsCheckInterval = if (type == ProxyType.ANYTLS) value(map, "idle-session-check-interval")?.let {
+            secondsValue(it) ?: return ProxyParseResult.Ignored("invalid_clash_idle_session_check_interval")
+        } else null
+        val anytlsTimeout = if (type == ProxyType.ANYTLS) value(map, "idle-session-timeout")?.let {
+            secondsValue(it) ?: return ProxyParseResult.Ignored("invalid_clash_idle_session_timeout")
+        } else null
+        val anytlsMinIdle = if (type == ProxyType.ANYTLS) value(map, "min-idle-session")?.let {
+            it.toString().toIntOrNull()?.takeIf { count -> count >= 0 }
+                ?: return ProxyParseResult.Ignored("invalid_clash_min_idle_session")
+        } else null
+        val clientCertificate = multiLineValue(map, "certificate")
+        val clientKey = multiLineValue(map, "private-key")
         val transportPath = firstNonBlank(
             stringValue(map, "ws-opts", "path"),
             stringValue(map, "ws-path"),
@@ -191,7 +219,6 @@ object ClashParser {
         val insecure = insecureEnabled(map)
 
         val fingerprint = firstNonBlank(
-            stringValue(map, "fingerprint"),
             stringValue(map, "client-fingerprint"),
             stringValue(map, "global-client-fingerprint")
         )
@@ -370,7 +397,7 @@ object ClashParser {
                 pluginOptionsValue(value(map, "plugin_opts"))
             ),
             udpOverTcpEnabled = udpOverTcp.first,
-            udpOverTcpVersion = udpOverTcp.second,
+            udpOverTcpVersion = udpOverTcpVersion,
             obfsType = stringValue(map, "obfs"),
             obfsPassword = firstNonBlank(
                 stringValue(map, "obfs-password"),
@@ -381,8 +408,8 @@ object ClashParser {
                 stringValue(map, "hop-interval"),
                 stringValue(map, "hop_interval")
             ),
-            upMbps = intValue(map, "up-mbps") ?: intValue(map, "up_mbps"),
-            downMbps = intValue(map, "down-mbps") ?: intValue(map, "down_mbps"),
+            upMbps = upMbps,
+            downMbps = downMbps,
             brutalDebug = booleanValue(map, "brutal-debug") ?: booleanValue(map, "brutal_debug"),
             muxEnabled = booleanValue(smux, "enabled"),
             muxProtocol = firstNonBlank(
@@ -425,8 +452,11 @@ object ClashParser {
                 stringValue(map, "tuic-heartbeat"),
                 stringValue(map, "tuic_heartbeat")
             ),
+            anytlsIdleSessionCheckInterval = anytlsCheckInterval,
+            anytlsIdleSessionTimeout = anytlsTimeout,
+            anytlsMinIdleSession = anytlsMinIdle,
             naiveProtocol = naiveProtocol,
-            naiveExtraHeaders = naiveExtraHeadersValue(
+            naiveExtraHeaders = headersValue(
                 firstNonNullValue(
                     value(map, "extra-headers"),
                     value(map, "extra_headers")
@@ -444,7 +474,6 @@ object ClashParser {
             ),
             tlsCertificate = firstNonBlank(
                 multiLineValue(map, "cert"),
-                multiLineValue(map, "certificate"),
                 multiLineValue(map, "tls", "cert"),
                 multiLineValue(map, "tls", "certificate")
             ),
@@ -462,25 +491,30 @@ object ClashParser {
                 joinedValue(map, "tls", "certificate-public-key-sha256"),
                 joinedValue(map, "tls", "certificate_public_key_sha256")
             ),
+            tlsCertificateSha256 = stringValue(map, "fingerprint"),
             tlsClientCertificate = firstNonBlank(
+                clientCertificate?.takeIf { it.startsWith("-----BEGIN ") },
                 multiLineValue(map, "client-certificate"),
                 multiLineValue(map, "client_certificate"),
                 multiLineValue(map, "tls", "client-certificate"),
                 multiLineValue(map, "tls", "client_certificate")
             ),
             tlsClientCertificatePath = firstNonBlank(
+                clientCertificate?.takeUnless { it.startsWith("-----BEGIN ") },
                 stringValue(map, "client-certificate-path"),
                 stringValue(map, "client_certificate_path"),
                 stringValue(map, "tls", "client-certificate-path"),
                 stringValue(map, "tls", "client_certificate_path")
             ),
             tlsClientKey = firstNonBlank(
+                clientKey?.takeIf { it.startsWith("-----BEGIN ") },
                 multiLineValue(map, "client-key"),
                 multiLineValue(map, "client_key"),
                 multiLineValue(map, "tls", "client-key"),
                 multiLineValue(map, "tls", "client_key")
             ),
             tlsClientKeyPath = firstNonBlank(
+                clientKey?.takeUnless { it.startsWith("-----BEGIN ") },
                 stringValue(map, "client-key-path"),
                 stringValue(map, "client_key_path"),
                 stringValue(map, "tls", "client-key-path"),
@@ -508,12 +542,17 @@ object ClashParser {
                 ?: booleanValue(map, "tls", "kernel_rx")
                 ?: booleanValue(map, "kernel-rx")
                 ?: booleanValue(map, "kernel_rx"),
-            echEnabled = booleanValue(echOptions, "enabled")
+            echEnabled = booleanValue(echOptions, "enable")
+                ?: booleanValue(echOptions, "enabled")
+                ?: (if (clashEchOptions != null) false else null)
                 ?: booleanValue(map, "ech")
                 ?: booleanValue(map, "ech-enabled")
                 ?: booleanValue(map, "ech_enabled"),
             echConfig = firstNonBlank(
-                multiLineValue(echOptions, "config"),
+                multiLineValue(clashEchOptions, "config")?.let { config ->
+                    "-----BEGIN ECH CONFIGS-----\n$config\n-----END ECH CONFIGS-----"
+                },
+                multiLineValue(map, "tls", "ech", "config"),
                 multiLineValue(map, "ech-config"),
                 multiLineValue(map, "ech_config")
             ),
@@ -596,6 +635,27 @@ object ClashParser {
         }
     }
 
+    // Mihomo rates are decimal bits/bytes per second; the model stores whole Mbps.
+    private fun bandwidthMbps(value: Any): Int? {
+        val match = bandwidthPattern.matchEntire(value.toString().trim()) ?: return null
+        val amount = match.groupValues[1].toLongOrNull() ?: return null
+        if (match.groupValues[3].isEmpty()) return amount.takeIf { it <= Int.MAX_VALUE }?.toInt()
+        val scale = when (match.groupValues[2]) {
+            "K" -> 1_000L
+            "M" -> 1_000_000L
+            "G" -> 1_000_000_000L
+            "T" -> 1_000_000_000_000L
+            else -> 1L
+        } * if (match.groupValues[3] == "B") 8 else 1
+        if (amount > Long.MAX_VALUE / scale) return null
+        val bitsPerSecond = amount * scale
+        if (bitsPerSecond % 1_000_000 != 0L) return null
+        return (bitsPerSecond / 1_000_000).takeIf { it <= Int.MAX_VALUE }?.toInt()
+    }
+
+    private fun secondsValue(value: Any): String? =
+        value.toString().toLongOrNull()?.takeIf { it >= 0 }?.let { "${it}s" }
+
     private fun booleanValue(source: Any?, vararg path: String): Boolean? {
         val resolved = value(source, *path) ?: return null
         return when (resolved) {
@@ -626,23 +686,6 @@ object ClashParser {
     // values can safely fall back to the default HTTPS transport.
     private fun resolveNaiveProtocol(type: String, protocol: String?, proto: String?, quic: Boolean?): String {
         return UriNodeParser.resolveNaiveProtocol(type, protocol, proto, quic) ?: "https"
-    }
-
-    private fun naiveExtraHeadersValue(value: Any?): String? {
-        return when (value) {
-            null -> null
-            is String -> value.trim().takeIf { it.isNotEmpty() }
-            is Map<*, *> -> {
-                val headers = JSONObject()
-                value.forEach { (key, raw) ->
-                    val headerKey = key?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
-                    val headerValue = raw?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
-                    headers.put(headerKey, headerValue)
-                }
-                headers.takeIf { it.length() > 0 }?.toString()
-            }
-            else -> value.toString().trim().takeIf { it.isNotEmpty() }
-        }
     }
 
     private fun headersValue(value: Any?): String? {

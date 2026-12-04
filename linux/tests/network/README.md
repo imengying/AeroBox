@@ -1,12 +1,12 @@
 # Test Suites
 
-Tests are grouped by runtime prerequisites, not just protocol. Nested network targets are explicitly registered in the root `Cargo.toml`.
+Tests are grouped by runtime prerequisites, not just protocol. Nested network targets are explicitly registered in `linux/Cargo.toml`.
 Register new targets there, and add case modules to their target's `.rs` file.
 An unreferenced file under `tests/network/cases/` is not compiled or run.
 
 ## Local Checks
 
-Run from the repository root. Limit Rust build concurrency on small machines:
+Run from the repository's `linux/` directory. Limit Rust build concurrency on small machines:
 
 ```sh
 export CARGO_BUILD_JOBS=1
@@ -144,7 +144,7 @@ peers must deliver server-first data and clean EOF after the acknowledged exchan
 
 ## Bounded Rule Properties
 
-`network_rule_properties` is explicitly registered in the root manifest. It uses
+`network_rule_properties` is explicitly registered in `linux/Cargo.toml`. It uses
 the public `load_source` and compiler budget APIs without exposing private
 protocol parsers or adding dependencies. Three existing JSON/SRS/text fixtures
 seed 288 deterministic truncation/bit-flip/insertion/trailing-byte mutations.
@@ -171,7 +171,8 @@ libFuzzer toolchain is required for this first surface.
 
 ## AeroBox checks
 
-The application maintains its checks in the root `.github/workflows/` and
+The application maintains its Linux checks in the repository-root
+`.github/workflows/linux-*.yml` workflows and
 [`tools/xtask`](../../tools/xtask/). See the
 [development guide](../../docs/development.md) for the selected protocol,
 application, Wayland and independent-peer checks. Upstream mobile, cross-target,

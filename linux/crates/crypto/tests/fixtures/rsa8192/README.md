@@ -18,8 +18,8 @@ There is no final newline in the message. The PKCS#1 v1.5 and RSA-PSS signatures
 each use SHA-256, SHA-384 or SHA-512 as named by their files. PSS uses a salt the
 same length as its digest. Generation also verifies all six signatures in Go.
 
-Regenerate from the repository root (fresh keys and signatures will differ):
+Regenerate from the repository's `linux/` directory (fresh keys and signatures will differ):
 
 ```sh
-CGO_ENABLED=0 GOMAXPROCS=2 go run crates/aerobox-crypto/tests/fixtures/rsa8192/generate.go crates/aerobox-crypto/tests/fixtures/rsa8192
+CGO_ENABLED=0 GOMAXPROCS=2 go run crates/crypto/tests/fixtures/rsa8192/generate.go crates/crypto/tests/fixtures/rsa8192
 ```

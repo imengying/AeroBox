@@ -25,10 +25,12 @@ Suites: TLS1.2 `c023/c024/c027/c028/003c/003d`, and TLS1.0/1.1/1.2
 data for all 15 version/suite combinations. The Rust interop tests exercise
 client-auth combinations and the full reference protocol separately.
 
-Build only through the shared bounded build wrapper:
+Build only through the shared bounded build wrapper. From the repository root,
+enter the Android project first:
 
 ```sh
-python3 scripts/run-bounded-build.py -- python3 tests/reference/apple-cbc-peer/build.py --root . --test
+cd android
+python3 rust/scripts/run-bounded-build.py -- python3 rust/tests/reference/apple-cbc-peer/build.py --root rust --test
 ```
 
 Test names and source are not a claim that the tests have run. The parent

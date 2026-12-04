@@ -1,5 +1,7 @@
 # Rust + Kotlin 同仓库整合（2026-11-26）
 
+本文为历史整合记录，旧仓库、临时目录及产物路径保留用于溯源。当前 Android 工程位于 AeroBox 的 `android/`，开发入口见 [rust.md](rust.md)，构建入口见 [building.md](building.md)。
+
 ## 来源与范围
 
 Rust 来源为独立 core 的 `4c312077739ec7e2e94ac9cef1e29437f1ce017e`。导入前工作区干净，3,946 个受版本控制文件逐文件复制并校验；源码、锁文件、第三方许可及必要测试均纳入当前仓库 `rust/`。9 个 Kotlin 平台桥接文件从 Rust 工程移至 App 原生接口目录。没有复制原仓库的构建缓存和重复安装包。

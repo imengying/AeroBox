@@ -104,10 +104,28 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 ("idle_session_timeout", "idle_session_timeout_secs"),
             ] {
                 if let Some(v) = f.take(src) {
-                    p[dst] = seconds(v, &format!("{path}.{src}"))?.into();
+                    let interval = seconds(v, &format!("{path}.{src}"))?;
+                    if !(6..=u32::MAX as u64).contains(&interval) {
+                        return Err(error(
+                            format!("{path}.{src}"),
+                            "expected a whole-second duration between 6s and 4294967295s",
+                        ));
+                    }
+                    p[dst] = interval.into();
                 }
             }
-            f.copy("min_idle_session", &mut p, "min_idle_session");
+            if let Some(value) = f.take("min_idle_session") {
+                let count = value
+                    .as_u64()
+                    .filter(|value| *value <= i32::MAX as u64)
+                    .ok_or_else(|| {
+                        error(
+                            format!("{path}.min_idle_session"),
+                            "expected an integer in 0..2147483647",
+                        )
+                    })?;
+                p["min_idle_session"] = count.into();
+            }
             p
         }
         "hysteria2" => {
@@ -409,7 +427,6 @@ fn tls_config(
     if kind == "naive" {
         for key in [
             "disable_sni",
-            "insecure",
             "fragment",
             "record_fragment",
             "kernel_tx",
@@ -431,7 +448,6 @@ fn tls_config(
             "curve_preferences",
             "client_certificate",
             "client_key",
-            "certificate_public_key_sha256",
         ] {
             f.default_only(key, &[json!([]), json!("")])?;
         }
@@ -444,7 +460,7 @@ fn tls_config(
             {
                 return Err(error(
                     format!("{path}.tls.{key}"),
-                    "not supported by the original Naive outbound",
+                    "Naive uses its own TLS handshake profile",
                 ));
             }
         }
@@ -452,6 +468,34 @@ fn tls_config(
     let mut out =
         json!({"type":"tls", "protocol":protocol, "verify":!f.boolean("insecure", false)?});
     f.copy("server_name", &mut out, "sni_hostname");
+    if let Some(pins) = f.take("certificate_sha256") {
+        let pins = if pins.is_string() {
+            vec![pins]
+        } else {
+            pins.as_array().cloned().ok_or_else(|| {
+                error(
+                    format!("{}.certificate_sha256", f.path),
+                    "expected a SHA256 fingerprint or list",
+                )
+            })?
+        };
+        for pin in &pins {
+            let valid = pin.as_str().is_some_and(|value| {
+                let hex = value.replace([':', ' '], "");
+                hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+            if !valid {
+                return Err(error(
+                    format!("{}.certificate_sha256", f.path),
+                    "expected a 32-byte SHA256 fingerprint in hexadecimal",
+                ));
+            }
+        }
+        if !pins.is_empty() {
+            out["server_fingerprints"] = pins.into();
+            out["verify"] = false.into();
+        }
+    }
     let mut options = json!({});
     for key in [
         "disable_sni",
@@ -482,10 +526,11 @@ fn tls_config(
         }
         options["root_certificates"] = json!([v]);
     }
-    if options
-        .get("certificate_public_key_sha256")
-        .and_then(Value::as_array)
-        .is_some_and(|pins| !pins.is_empty())
+    if out.get("server_fingerprints").is_some()
+        || options
+            .get("certificate_public_key_sha256")
+            .and_then(Value::as_array)
+            .is_some_and(|pins| !pins.is_empty())
     {
         if options
             .get("root_certificates")
@@ -494,7 +539,7 @@ fn tls_config(
         {
             return Err(error(
                 &f.path,
-                "certificate_public_key_sha256 conflicts with certificate or certificate_path",
+                "certificate pins conflict with certificate or certificate_path",
             ));
         }
         // Match the App's pin-only trust mode. The runtime still checks the pin
@@ -546,7 +591,10 @@ fn tls_config(
                     "REALITY does not support explicit curve_preferences",
                 ));
             }
-            if out.get("options").is_some() || out.get("cert").is_some() || out.get("key").is_some()
+            if out.get("options").is_some()
+                || out.get("cert").is_some()
+                || out.get("key").is_some()
+                || out.get("server_fingerprints").is_some()
             {
                 return Err(error(
                     &f.path,
@@ -743,33 +791,23 @@ fn tls_config(
     }
 }
 
-// sing-box v1.14.4 protocol/naive/outbound.go converts Build() to a
-// map[string]string using values[0]. Native HeaderValues::Many is separate.
 fn naive_extra_headers(value: Value, path: &str) -> Result<Value> {
-    let Value::Object(headers) = value else {
+    let Value::Object(ref headers) = value else {
         return Err(error(path, "expected an object"));
     };
-    let mut converted = serde_json::Map::new();
     for (name, value) in headers {
         let field = format!("{path}.{name}");
         match value {
-            Value::String(value) => {
-                converted.insert(name, Value::String(value));
-            }
+            Value::String(_) => {}
             Value::Array(values) => {
-                // Go decodes every element before selecting the first; an
-                // invalid later element must not disappear during conversion.
                 for (index, value) in values.iter().enumerate() {
                     if !value.is_string() {
                         return Err(error(format!("{field}[{index}]"), "expected a string"));
                     }
                 }
-                if let Some(value) = values.into_iter().next() {
-                    converted.insert(name, value);
-                }
             }
             _ => return Err(error(field, "expected a string or array of strings")),
         }
     }
-    Ok(Value::Object(converted))
+    Ok(value)
 }

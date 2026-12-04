@@ -16,20 +16,20 @@ fn headers(quic: bool, value: Value) -> Value {
 }
 
 #[test]
-fn naive_android_first_value_and_empty_array_match_fixed_sing_box() {
+fn naive_preserves_all_header_values_and_empty_arrays() {
     for quic in [false, true] {
         assert_eq!(
             headers(
                 quic,
                 json!({"x-one":"one","x-many":["first","second"],"x-empty":[],"x-empty-value":[""]})
             ),
-            json!({"x-one":"one","x-many":"first","x-empty-value":""})
+            json!({"x-one":"one","x-many":["first","second"],"x-empty":[],"x-empty-value":[""]})
         );
     }
 }
 
 #[test]
-fn naive_android_invalid_later_values_are_not_hidden_by_first_value_selection() {
+fn naive_rejects_non_string_header_values() {
     for (input, suffix) in [
         (json!([]), ""),
         (json!({"x":23}), ".x"),
@@ -42,10 +42,9 @@ fn naive_android_invalid_later_values_are_not_hidden_by_first_value_selection() 
     }
 }
 #[test]
-fn naive_does_not_accept_tls_options_rejected_by_the_original_outbound() {
+fn naive_rejects_options_that_conflict_with_its_handshake_profile() {
     for quic in [false, true] {
         for (key, value) in [
-            ("insecure", json!(true)),
             ("disable_sni", json!(true)),
             ("min_version", json!("1.2")),
             ("max_version", json!("1.3")),
@@ -58,6 +57,31 @@ fn naive_does_not_accept_tls_options_rejected_by_the_original_outbound() {
             let mut input = node(quic, json!({}));
             input["tls"][key] = value;
             assert!(convert_outbound(input, "$.outbounds[2]").is_err(), "{key}");
+        }
+    }
+}
+
+#[test]
+fn naive_preserves_certificate_verification_and_public_key_pins() {
+    for quic in [false, true] {
+        for insecure in [false, true] {
+            let mut input = node(quic, json!({}));
+            input["tls"]["insecure"] = insecure.into();
+            let converted = convert_outbound(input.clone(), "$.outbounds[0]").unwrap();
+            let client = &converted["client_chains"][0]["chain"][0];
+            let tls = &client[if quic { "quic_settings" } else { "protocol" }];
+            assert_eq!(tls["verify"], !insecure);
+
+            let pin = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+            input["tls"]["certificate_public_key_sha256"] = pin.into();
+            let converted = convert_outbound(input, "$.outbounds[0]").unwrap();
+            let client = &converted["client_chains"][0]["chain"][0];
+            let tls = &client[if quic { "quic_settings" } else { "protocol" }];
+            assert_eq!(tls["verify"], false);
+            assert_eq!(
+                tls["options"]["certificate_public_key_sha256"],
+                json!([pin])
+            );
         }
     }
 }

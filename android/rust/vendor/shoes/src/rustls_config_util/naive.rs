@@ -1,4 +1,4 @@
-//! TLS policy for the fixed Android Naive/Cronet transport.
+//! Naive handshake profile with the node's certificate verification policy.
 use crate::config::tls::TlsClientOptions;
 use rustls::{
     ClientConfig, NamedGroup, SignatureScheme,
@@ -69,7 +69,12 @@ fn provider(quic: bool) -> rustls::crypto::CryptoProvider {
     provider
 }
 
-pub(crate) fn create_config(options: &TlsClientOptions, quic: bool) -> io::Result<ClientConfig> {
+pub(crate) fn create_config(
+    options: &TlsClientOptions,
+    quic: bool,
+    verify: bool,
+    server_fingerprints: &[String],
+) -> io::Result<ClientConfig> {
     if options.disable_sni
         || options.min_version.is_some()
         || options.max_version.is_some()
@@ -83,11 +88,28 @@ pub(crate) fn create_config(options: &TlsClientOptions, quic: bool) -> io::Resul
     }
     let provider = Arc::new(provider(quic));
     let roots = super::tls_options::roots(options)?;
-    let verifier =
+    let public_verifier =
         rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider.clone())
             .build()
             .map_err(io::Error::other)?;
-    let verifier = super::tls_options::ech_verifier(verifier.clone(), Some(verifier));
+    let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> =
+        if !server_fingerprints.is_empty() {
+            Arc::new(super::ServerFingerprintVerifier {
+                supported_algs: provider.signature_verification_algorithms,
+                server_fingerprints: super::process_fingerprints(server_fingerprints)?,
+                webpki_verifier: verify.then(|| public_verifier.clone()),
+            })
+        } else if verify {
+            public_verifier.clone()
+        } else {
+            Arc::new(super::DisabledVerifier {
+                supported_algs: provider.signature_verification_algorithms,
+            })
+        };
+    let verifier = super::tls_options::pin_verifier(verifier, options)?;
+    // ECH retries still authenticate the public name, even when the node opts
+    // out of ordinary PKI validation or pins its inner certificate.
+    let verifier = super::tls_options::ech_verifier(verifier, Some(public_verifier));
     let versions: &[&rustls::SupportedProtocolVersion] = if quic || options.ech.is_some() {
         &[&rustls::version::TLS13]
     } else {
@@ -135,3 +157,6 @@ pub(crate) fn create_config(options: &TlsClientOptions, quic: bool) -> io::Resul
     }
     Ok(config)
 }
+
+#[cfg(test)]
+mod tests;

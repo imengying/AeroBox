@@ -20,8 +20,8 @@ wrapped-zero record whose unmasked header and ciphertext derive the next key.
 To regenerate from a checkout at the pinned Xray revision:
 
 ```sh
-GOMAXPROCS=1 go run -p 1 /path/to/AeroBoxForLinux/tests/network/fixtures/vless_encryption/generate.go \
-  /path/to/AeroBoxForLinux/tests/network/fixtures/vless_encryption/vectors.json
+GOMAXPROCS=1 go run -p 1 /path/to/AeroBox/linux/tests/network/fixtures/vless_encryption/generate.go \
+  /path/to/AeroBox/linux/tests/network/fixtures/vless_encryption/vectors.json
 ```
 
 ML-KEM encapsulation is randomized on regeneration. Other fields are deterministic.
@@ -29,11 +29,11 @@ Rust consumes the committed bytes in ordinary library tests; no Go toolchain is
 needed for those tests. To verify the opposite encapsulation direction:
 
 ```sh
-# In Shoes:
+# In AeroBox/linux:
 VLESS_RUST_VECTORS="$HOME/vless-rust-vectors.json" CARGO_BUILD_JOBS=1 \
   cargo test --locked --lib export_rust_encapsulations -- --ignored
 # In the pinned Xray checkout:
-GOMAXPROCS=1 go run -p 1 /path/to/AeroBoxForLinux/tests/network/fixtures/vless_encryption/generate.go \
+GOMAXPROCS=1 go run -p 1 /path/to/AeroBox/linux/tests/network/fixtures/vless_encryption/generate.go \
   --verify-rust "$HOME/vless-rust-vectors.json"
 ```
 

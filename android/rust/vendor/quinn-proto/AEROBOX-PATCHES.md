@@ -11,9 +11,9 @@ supplies Retry AES-GCM, handshake-token HKDF/AEAD and stateless-reset HMAC.
 The default endpoint/server constructors are enabled for this backend.
 
 Independent validation that avoids upstream native crypto development
-dependencies is in `crates/aerobox-crypto/validation/transport` at the
-repository root. The provider's experimental status and limitations are
-documented in `crates/aerobox-crypto/README.md`.
+dependencies is in `android/rust/crates/aerobox-crypto/validation/transport`
+in the AeroBox repository. The provider's experimental status and limitations
+are documented in `android/rust/crates/aerobox-crypto/README.md`.
 
 ## Application-negotiated congestion control
 

@@ -9,6 +9,7 @@ literal non-Huffman `:method`, conditional Huffman strings, dynamic indexing,
 explicit header order and Chromium's stream-priority fields. It is disabled by
 default, so ordinary HTTP/gRPC transports retain the upstream path.
 
-The normal h2 unit suite and actual Naive carrier tests run in
-`.github/scripts/run-regression-tests.sh`. Independent reference instructions are
-in `rust/tests/reference/naive-profile-peer/README.md`.
+The default App regression entry is `android/scripts/ci/run-regression-tests.sh`,
+relative to the AeroBox repository root. Run the h2 unit suite and Naive carrier
+tests separately when changing those implementations. Independent reference instructions are in
+`android/rust/tests/reference/naive-profile-peer/README.md`.

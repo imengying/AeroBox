@@ -9,9 +9,11 @@ The wrapper is pinned to `0d28acc44093df24b2526dea3d6ffefd6b0a54f0`; its
 pins [Chromium 150.0.7871.63](https://github.com/SagerNet/naiveproxy/tree/72a06c9fca0e2d228588c7f3074bf7efff3ff686).
 `go.mod` and `go.sum` keep these reference versions fixed.
 
-Run builds from the repository root under the shared resource limit:
+From the repository root, enter the Android project and use the shared resource
+limit. Run all subsequent commands from `android/`:
 
 ```sh
+cd android
 python3 rust/scripts/run-bounded-build.py -- go build \
   -C rust/tests/reference/naive-profile-peer -tags with_purego -p 1 \
   -o /tmp/aerobox-naive-profile-peer .

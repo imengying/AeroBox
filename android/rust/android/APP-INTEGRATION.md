@@ -1,6 +1,6 @@
 # AeroBox Android 的 Rust + Kotlin 接入
 
-Android 开发目录为 `/home/Code/AeroBoxForAndroid`，直接在原仓库的 `rust` 分支开发。使用当前 Rust 接口；旧 `SingBoxNative`、V2Ray 统计门面、Go/libbox 构建及数据库/备份迁移代码已移除。
+Android 开发目录为 AeroBox 仓库中的 `android/`；从仓库根目录先执行 `cd android`。使用当前 Rust 接口；旧 `SingBoxNative`、V2Ray 统计门面、Go/libbox 构建及数据库/备份迁移代码已移除。
 
 ## 调用边界
 
@@ -58,6 +58,6 @@ FakeIP 和远程规则缓存使用应用私有目录。默认目录在进入 Rus
 
 ## 构建与验收
 
-Android Gradle 自动从本仓库 `rust/` 编译 JNI 库，平台 Kotlin 代码直接在 App 中编译；没有 AAR 依赖。构建说明见 [开发文档](../../docs/rust.md)。
+在 `android/` 中调用 Gradle，自动从其下的 `rust/` 编译 JNI 库，平台 Kotlin 代码直接在 App 中编译；没有 AAR 依赖。构建说明见 [开发文档](../../docs/rust.md)。
 
 已有模拟器 TUN、TCP/UDP、DNS、FakeIP、分应用、启停、HTTP/SOCKS 公网页面与短暂 Wi-Fi 中断结果，见 [DNS 与分应用](../docs/android-network-validation.md)、[网络切换](../docs/android-network-handover.md)。未验收协议、高级选项、真实蜂窝切换和 arm64 真机仍需逐项验证。

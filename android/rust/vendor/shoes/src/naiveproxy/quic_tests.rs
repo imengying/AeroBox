@@ -159,8 +159,8 @@ async fn naive_http2_and_http3_with_independent_go_peer() {
             root_certificates:vec![format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",base64::engine::general_purpose::STANDARD.encode(der))],
             ..Default::default()
         };
-        let config=crate::rustls_config_util::naive::create_config(&tls_options,false).unwrap();
-        let h3_config=crate::rustls_config_util::naive::create_config(&tls_options,true).unwrap();
+        let config=crate::rustls_config_util::naive::create_config(&tls_options,false,true,&[]).unwrap();
+        let h3_config=crate::rustls_config_util::naive::create_config(&tls_options,true,true,&[]).unwrap();
         let mut endpoint=QuicEndpoint::new(None,std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),1).unwrap();
         endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(h3_config).unwrap())));
         let dialer=Arc::new(Dialer{endpoint:Arc::new(endpoint),address:([127,0,0,1],settings["h3"].as_u64().unwrap() as u16).into(),opens:AtomicUsize::new(0),key:RouteKey(vec![72])});

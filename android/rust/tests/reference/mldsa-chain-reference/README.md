@@ -10,12 +10,14 @@ chain. It also creates wrong-EKU leaves, independently re-signed AlgorithmIdenti
 NULL cases, and independent TLS 1.3 CertificateVerify messages and signatures.
 All private keys are disposable test fixtures. Output must be a new directory.
 
-Run from the repository root with the project's bounded build wrapper:
+From the repository root, enter the Android project and use its bounded build
+wrapper. Run all subsequent commands from `android/`:
 
 ```sh
-python3 scripts/run-bounded-build.py -- sh -c '
+cd android
+python3 rust/scripts/run-bounded-build.py -- sh -c '
   set -eu
-  cd tests/reference/mldsa-chain-reference
+  cd rust/tests/reference/mldsa-chain-reference
   CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOPROXY=off go build -mod=readonly -p=1 -trimpath -o ../../../target/mldsa-chain-reference .
   ../../../target/mldsa-chain-reference -output ../../../target/mldsa-chain-fixtures
 '
@@ -25,8 +27,8 @@ Set `AEROBOX_MLDSA_FIXTURES` to the absolute generated directory and
 `AEROBOX_OPENSSL_REFERENCE` to the reference `openssl` executable. Then run:
 
 ```sh
-python3 scripts/run-bounded-build.py -- cargo test --offline --locked \
-  --manifest-path crates/aerobox-crypto/Cargo.toml --test mldsa_chain \
+python3 rust/scripts/run-bounded-build.py -- cargo test --offline --locked \
+  --manifest-path rust/crates/aerobox-crypto/Cargo.toml --test mldsa_chain \
   -- --include-ignored --test-threads=1 --nocapture
 ```
 

@@ -1,0 +1,132 @@
+# Shared local tools and build output.
+.DS_Store
+.idea/
+.vscode/
+.codex/
+.claude/
+**/__pycache__/
+**/target/
+
+# android
+/android/**/*.iml
+/android/**/.gradle
+/android/.kotlin/
+/android/local.properties
+/android/build
+/android/captures
+/android/**/.externalNativeBuild
+/android/**/.cxx
+/android/app/build
+/android/**/.codex
+/android/**/.claude
+/android/build-logs/
+/android/app/src/main/assets/rules/
+
+# android/rust
+/android/rust/**/*.log
+
+# android/rust/android
+/android/rust/android/src/main/jniLibs/
+
+# Shared vendored dependency outputs.
+**/vendor/blake3/**/Cargo.lock
+**/vendor/blake3/**/target
+**/vendor/h3/**/debug/
+**/vendor/h3/**/*.rs.bk
+**/vendor/h3/**/.idea
+**/vendor/h3/**/.vscode
+**/vendor/h3/**/._*
+**/vendor/h3/**/localhost-key.pem
+**/vendor/h3/**/localhost.crt
+**/vendor/h3/**/localhost.key
+**/vendor/h3/**/localhost.pem
+**/vendor/h3/fuzz/**/target
+**/vendor/h3/fuzz/**/artifacts
+**/vendor/hickory-dns/**/*.swp
+**/vendor/hickory-dns/**/*.o
+**/vendor/hickory-dns/**/*.so
+**/vendor/hickory-dns/**/*.rlib
+**/vendor/hickory-dns/**/*.dll
+**/vendor/hickory-dns/**/*.exe
+**/vendor/hickory-dns/**/target
+**/vendor/hickory-dns/**/*.rs.bk
+**/vendor/hickory-dns/**/.rls.toml
+**/vendor/hickory-dns/rls/**
+**/vendor/hickory-dns/fuzz/artifacts/**
+**/vendor/hickory-dns/fuzz/corpus/**
+**/vendor/hickory-dns/**/*~
+**/vendor/hickory-dns/coverage
+**/vendor/nix/**/Cargo.lock
+**/vendor/nix/**/target
+**/vendor/nix/**/.idea
+**/vendor/nix/**/*.diff
+**/vendor/nix/**/*.rej
+**/vendor/nix/**/*.orig
+**/vendor/nix/**/.*.swn
+**/vendor/nix/**/.*.swo
+**/vendor/nix/**/.*.swp
+**/vendor/nix/**/*.a
+**/vendor/rustls/**/*.gcda
+**/vendor/rustls/**/*.gcno
+**/vendor/rustls/**/*.info
+**/vendor/rustls/**/sslkeylogfile.txt
+**/vendor/rustls/admin/rustfmt
+**/vendor/rustls/**/._.DS_Store
+**/vendor/rustls/.idea
+**/vendor/rustls/default.profraw
+**/vendor/rustls/fuzz/**/target
+**/vendor/rustls/fuzz/**/artifacts
+**/vendor/smoltcp/target
+**/vendor/smoltcp/**/Cargo.lock
+**/vendor/smoltcp/**/*.pcap
+**/vendor/smoltcp/fuzz/**/target
+**/vendor/smoltcp/fuzz/**/corpus
+**/vendor/smoltcp/fuzz/**/artifacts
+
+# android/rust/vendor/blake3/b3sum
+!/android/rust/vendor/blake3/b3sum/**/Cargo.lock
+
+# android/rust/vendor/blake3/c
+/android/rust/vendor/blake3/c/**/blake3
+/android/rust/vendor/blake3/c/**/example
+/android/rust/vendor/blake3/c/**/example_tbb
+/android/rust/vendor/blake3/c/**/build/
+/android/rust/vendor/blake3/c/**/*.o
+/android/rust/vendor/blake3/c/**/CMakeUserPresets.json
+
+# android/rust/vendor/h2
+/android/rust/vendor/h2/**/target
+/android/rust/vendor/h2/**/h2spec
+/android/rust/vendor/h2/**/*.rs.bk
+/android/rust/vendor/h2/**/hfuzz_target
+/android/rust/vendor/h2/**/hfuzz_workspace
+
+# android/rust/vendor/h3/.duvet
+/android/rust/vendor/h3/.duvet/**/reports/
+/android/rust/vendor/h3/.duvet/**/requirements/
+
+# android/rust/vendor/rustls/bogo
+/android/rust/vendor/rustls/bogo/**/runner.tar.gz
+/android/rust/vendor/rustls/bogo/**/testresult.tar.gz
+/android/rust/vendor/rustls/bogo/**/bogo/
+/android/rust/vendor/rustls/bogo/**/config.json
+
+# android/rust/vendor/shoes
+/android/rust/vendor/shoes/target
+/android/rust/vendor/shoes/benches/results/
+/android/rust/vendor/shoes/.workstream-evidence/
+/android/rust/vendor/shoes/*.yaml
+/android/rust/vendor/shoes/**/*.pem
+
+# android/rust/vendor/shoes/docs
+/android/rust/vendor/shoes/docs/**/node_modules/
+/android/rust/vendor/shoes/docs/**/dist/
+/android/rust/vendor/shoes/docs/**/.astro/
+
+# linux/tools/xtask/fuzz
+/linux/tools/xtask/fuzz/artifacts/
+/linux/tools/xtask/fuzz/corpus/
+/linux/tools/xtask/fuzz/coverage/
+
+# linux/vendor/h3
+/linux/vendor/h3/**/Cargo.lock

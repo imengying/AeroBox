@@ -1,6 +1,6 @@
 # Rust + Kotlin 开发
 
-在原 Android 仓库的 `rust` 分支开发。Rust 源码位于 `rust/`，Kotlin 平台桥接位于 `app/src/main/kotlin/com/aerobox/core/native/`，由同一次提交维护。工程不再依赖相邻 `core` 仓库、外部 AAR 或单独的内核仓库变量。
+Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工程目录：Rust 源码位于 `rust/`，Kotlin 平台桥接位于 `app/src/main/kotlin/com/aerobox/core/native/`，由同一次提交维护。工程不再依赖相邻 `core` 仓库、外部 AAR 或单独的内核仓库变量。
 
 ## 功能范围
 
@@ -14,13 +14,26 @@ Kotlin 负责界面、订阅、配置、VpnService、TUN 建立和系统网络�
 
 Android 配置在 Rust 侧只经过一次 JSON 解析，再直接转换为运行时结构。App 不接受原型 `schema_version`、原生配置数组、混入的 `native` 配置或已废弃的 `experimental.v2ray_api`；启动、切换节点与测速只保留实际使用的 JNI 入口。TUN 由 Android VpnService 创建并传入文件描述符，配置层不再提供按 Linux 设备名创建 TUN 的旁路。
 
+## 节点字段
+
+AnyTLS 的空闲检查间隔、空闲超时和最小保留会话数已贯通 Clash/JSON 导入、Room、编辑器、导出与原生会话池。Clash 间隔使用秒数，JSON 使用带单位的时长；当前内核的显式间隔和超时范围为 6 到 4294967295 个整秒，留空使用 30 秒。最小会话数允许显式为 0。
+
+TLS 的 ClientHello 指纹、整证书 SHA-256（十六进制）与 SPKI SHA-256（Base64）分别存储。整证书指纹通过 AeroBox 的 `tls.certificate_sha256` 映射到原生 `server_fingerprints`，两种固定校验均可替代公共 CA 验证，与自定义 CA 同时配置时报告冲突。`insecure` 不会绕过已指定的指纹。Clash 的 `certificate`/`private-key` 按 mTLS 客户端凭据导入，`ech-opts.config` 的 Base64 按 ECH CONFIGS PEM 传给内核。
+
+Naive HTTPS 与 QUIC 共用节点的证书验证策略，保留自身的握手特征；任意 ClientHello 配置和 mTLS 仍不属于 Naive 支持范围。额外请求头保留所有值。编辑器根据当前协议和传输显示生效字段，冲突字段仍可修改或清除，保存前继续执行原生配置检查。
+
+Hysteria 2 带宽当前使用整数 Mbps，Clash 的 K/M/G/T 单位和字节单位只做无损换算；无法表示的值会产生导入诊断，不做取整。Hy2/AnyTLS URI 支持省略端口时默认 443，Hy2 还支持地址中的跳跃端口及 `pinSHA256`。
+
 ## 构建
 
-使用 JDK 25、Android SDK 37.2 / Build Tools 37.0.0、NDK 30.0.16248370 和 Gradle Wrapper 9.8.2。Rust 版本固定在 `rust/rust-toolchain.toml`。首次安装所需 Rust Android targets，并按 `.github/scripts/prepare-geo-assets.sh` 准备规则集。
+使用系统默认 JDK 25、Android SDK 37.2 / Build Tools 37.0.0、NDK 30.0.16248370 和 Gradle Wrapper 9.8.2。Rust 版本固定在 `rust/rust-toolchain.toml`。首次安装所需 Rust Android targets，并准备规则集。
 
-在仓库根目录执行：
+从仓库根目录先进入 Android 工程，再执行后续命令：
 
 ```sh
+cd android
+bash scripts/ci/prepare-geo-assets.sh
+
 # JVM 回归只编译 Kotlin，不构建 Rust。
 python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 :app:testDebugUnitTest
 
@@ -38,7 +51,7 @@ python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers
 
 `buildRustNative` 自动调用 Cargo、检查纯 Rust 依赖和动态链接库，并把原生库交给 AGP。Cargo 缓存位于 `rust/target/android-cargo/`，生成的 JNI 库位于 `app/build/generated/rust/jniLibs/`。Kotlin 桥接直接参与 App 编译和 R8，不再打包、解包 AAR。`AEROBOX_ABIS` 可用逗号指定 ABI；Rust 默认 `release`，本地调试可用 `-PAEROBOX_RUST_PROFILE=dev`。
 
-Linux 构建入口串行执行并限制内存为 5 GiB、swap 为 1 GiB；需要 systemd scope 权限。构建和模拟器错开运行。CI 使用同一 Gradle 任务，不需要 `AEROBOX_CORE_REPOSITORY`、`AEROBOX_CORE_REF` 或内核访问 token；详见 [BUILDING.md](../.github/BUILDING.md)。
+Linux 构建入口串行执行并限制内存为 5 GiB、swap 为 1 GiB；需要 systemd scope 权限。构建脚本按自身位置定位 `android/`，构建锁与资源日志位于 `android/rust/target/build-control/`（相对仓库根目录），不使用 Git 顶层目录作为 Android 工程根目录。构建和模拟器错开运行。CI 使用同一 Gradle 任务，不需要 `AEROBOX_CORE_REPOSITORY`、`AEROBOX_CORE_REF` 或内核访问 token；详见 [building.md](building.md)。
 
 ## 验证范围
 

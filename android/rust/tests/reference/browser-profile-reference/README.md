@@ -9,10 +9,12 @@ Status: source prepared; Go build/capture/Go self-tests have not run. Python
 normalization tests can be checked independently against the28 existing
 Chrome/Android captures; that is not evidence for the new six profiles.
 
-After the parent schedules the shared build lock:
+After the parent schedules the shared build lock, start at the repository root
+and enter the Android project:
 
 ```sh
-python3 scripts/run-bounded-build.py -- python3 tests/reference/browser-profile-reference/capture.py --test
+cd android
+python3 rust/scripts/run-bounded-build.py -- python3 rust/tests/reference/browser-profile-reference/capture.py --test
 ```
 
 The script also supports `--root /absolute/source-or-overlay-root` while staged,

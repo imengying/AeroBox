@@ -80,6 +80,8 @@ fn endpoints(max_streams: u32) -> (quinn::Endpoint, Arc<Dialer>) {
             ..Default::default()
         },
         true,
+        true,
+        &[],
     )
     .unwrap();
     let mut endpoint =

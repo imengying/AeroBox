@@ -55,11 +55,13 @@ provider refusals and 2 profiles × 3 server curves × (wrong name, wrong root,
 SHA1-signed leaf).
 
 Build and run only under the shared bounded build wrapper, after overlaying the
-browser provider/fixture stage and this stage into the validation root:
+browser provider/fixture stage and this stage into the validation root.
+For the integrated source, start at the repository root and enter `android/`:
 
 ```sh
-python3 scripts/run-bounded-build.py -- python3 tests/reference/android-browser-sha1-peer/build.py --root . --test
-AEROBOX_ANDROID_BROWSER_SHA1_PEER=/absolute/validation/root/target/reference-peers/android-browser-sha1 python3 scripts/run-bounded-build.py -- cargo test --offline --locked --manifest-path crates/aerobox-crypto/Cargo.toml --test android_browser_sha1 -- --ignored --test-threads=1 --nocapture
+cd android
+python3 rust/scripts/run-bounded-build.py -- python3 rust/tests/reference/android-browser-sha1-peer/build.py --root rust --test
+AEROBOX_ANDROID_BROWSER_SHA1_PEER="$PWD/rust/target/reference-peers/android-browser-sha1" python3 rust/scripts/run-bounded-build.py -- cargo test --offline --locked --manifest-path rust/crates/aerobox-crypto/Cargo.toml --test android_browser_sha1 -- --ignored --test-threads=1 --nocapture
 ```
 
 Source or test names do not assert execution. Parent validation logs must record

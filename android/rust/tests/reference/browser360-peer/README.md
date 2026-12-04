@@ -27,11 +27,15 @@ an authenticated TLS close_notify counts as io.EOF.
 Run builds/tests only under the parent's shared memory/serialization wrapper.
 Use the project-private GOPATH/GOMODCACHE/GOCACHE configured by the parent;
 never depend on the externally cleared global module cache. The go.sum pins
-all downloads. Example commands from the composed source root (after setting
-AEROBOX_TLS_FIXTURES to its absolute crates/aerobox-crypto/tests/fixtures path):
+all downloads. From the repository root, enter the Android project and set
+`AEROBOX_TLS_FIXTURES` to its absolute fixture path:
 
-  python3 scripts/run-bounded-build.py -- env CGO_ENABLED=0 GOMAXPROCS=1 GOMEMLIMIT=256MiB GOTOOLCHAIN=local go -C tests/reference/browser360-peer test -mod=readonly -p=1 -parallel=1 -count=1 -timeout=5m -v .
-  python3 scripts/run-bounded-build.py -- env CGO_ENABLED=0 GOMAXPROCS=1 GOMEMLIMIT=256MiB GOTOOLCHAIN=local go -C tests/reference/browser360-peer build -mod=readonly -p=1 -trimpath -o /absolute/output/browser360 .
+```sh
+cd android
+export AEROBOX_TLS_FIXTURES="$PWD/rust/crates/aerobox-crypto/tests/fixtures"
+python3 rust/scripts/run-bounded-build.py -- env CGO_ENABLED=0 GOMAXPROCS=1 GOMEMLIMIT=256MiB GOTOOLCHAIN=local go -C rust/tests/reference/browser360-peer test -mod=readonly -p=1 -parallel=1 -count=1 -timeout=5m -v .
+python3 rust/scripts/run-bounded-build.py -- env CGO_ENABLED=0 GOMAXPROCS=1 GOMEMLIMIT=256MiB GOTOOLCHAIN=local go -C rust/tests/reference/browser360-peer build -mod=readonly -p=1 -trimpath -o /absolute/output/browser360 .
+```
 
 CLI (one connection, then exit):
 

@@ -1,5 +1,15 @@
 # Maintaining cfal/rustls
 
+These procedures apply to a separate checkout of the upstream `cfal/rustls`
+fork. AeroBox retains this directory for reference; its vendored snapshot has
+no independent Git history or GitHub Actions workflows.
+The standalone Git maintenance scripts are not used by AeroBox and are omitted.
+Their upstream sources are pinned to the revision in [AEROBOX-UPSTREAM.json](../AEROBOX-UPSTREAM.json):
+
+- [check.sh](https://github.com/cfal/rustls/blob/f1a23c187330386e9e7f14a21dbae368034dc430/.fork/check.sh)
+- [rebase.sh](https://github.com/cfal/rustls/blob/f1a23c187330386e9e7f14a21dbae368034dc430/.fork/rebase.sh)
+- [test-rebase.sh](https://github.com/cfal/rustls/blob/f1a23c187330386e9e7f14a21dbae368034dc430/.fork/test-rebase.sh)
+
 Each upstream stable release has a branch named
 `reality/<version>-<upstream-commit-prefix>`, for example
 `reality/0.23.46-f04804fa1334`. The branch starts at the exact upstream release
@@ -47,7 +57,8 @@ upstream paths. Record padding is supported by the AWS-LC provider only.
    maintenance documentation and scheduled workflow follow the deployed series.
    Remove the local candidate worktree after promotion; retain published refs.
 
-The scheduled workflow fetches stable releases, validates a candidate, and
+The [upstream scheduled workflow](https://github.com/cfal/rustls/blob/f1a23c187330386e9e7f14a21dbae368034dc430/.github/workflows/reality-rebase.yml)
+fetches stable releases, validates a candidate, and
 uploads a bundle and range-diff for review. If there is no newer release, it
 validates the current branch. It never publishes refs, changes the default
 branch or consumer pins, or includes unreleased `rel-0.23` commits. Fork Actions

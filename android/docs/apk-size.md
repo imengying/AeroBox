@@ -1,4 +1,6 @@
-# APK 体积与裁剪
+# APK 体积与裁剪记录
+
+本文保留原 `rust` 分支一次裁剪的测量结果，仅对应当时的源码和产物。下列临时文件路径不是当前下载入口，相关文件未纳入仓库；当前构建方式见 [building.md](building.md)。
 
 本轮在原仓库的 `rust` 分支完成裁剪，并构建单个 `arm64-v8a` unsigned Release APK。两版都经过 R8 和资源压缩，应用 ID、版本号、target SDK 和 ABI 一致；三个内置 SRS 规则集解压后的 SHA-256 完全一致。
 
@@ -8,7 +10,7 @@
 | 此前 Rust 版，内核使用 dev profile | 19.65 MiB（20,602,636 字节） | 55.76 MiB |
 | 本次 Rust 版，裁剪并启用 release 优化 | **14.12 MiB（14,807,884 字节）** | **23.03 MiB** |
 
-当前 APK 比原版减少 **7.12 MiB，33.5%**，比此前 Rust 包减少 5.53 MiB。当前包内原生库压缩后约 9.83 MiB，DEX 约 3.91 MiB，其余主要为资源、规则和 ZIP 元数据。
+该次 APK 比原版减少 **7.12 MiB，33.5%**，比此前 Rust 包减少 5.53 MiB。该包内原生库压缩后约 9.83 MiB，DEX 约 3.91 MiB，其余主要为资源、规则和 ZIP 元数据。
 
 这是实际构建产物的对比，不是单一变量实验：原版和当前版的内核、构建工具不同；此前 Rust 包还没有启用原生 release 优化。因此差值不能全部归因于本轮代码删除。测试本身不进入 APK，删测试主要减少维护与验证负担。库文件体积也不等于运行内存。
 
@@ -31,14 +33,16 @@ Naive 所需的 HTTP/3 适配和 Vision/REALITY 所需的 TLS Hello 解析已提
 
 本轮只更新 arm64 Release，其他 ABI 的旧产物不代表本次源码；没有启动模拟器或进行真机 VPN、运行内存实测。
 
-## 产物与依据
+## 当时的产物与依据
 
-- [当前 arm64 APK（未签名）](../app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk)
-- [逐项体积、规则及 SHA-256 对比](../build/size-review/comparison.json)
-- [删除清单](../build/size-review/shoes-cleanup.json)、[依赖变化](../build/size-review/dependency-changes.json)
-- [构建日志](../build/size-review/arm64-release.log)、[Android 边界回归](../build/size-review/android-boundary-tests.log)
-- [JNI 检查](../build/size-review/apk-jni.json)、[原生库与对齐检查](../build/size-review/apk-native-audit.json)
+以下路径相对当时的 Android 工程目录，仅用于核对记录：
 
-原版来自 `main` 的 `b332fe831821147962e6ab869f08e92e9b159b9b`，使用保留在 `.codex/rust-return-20261127/main-app-build/` 的 sing-box 1.14.5 产物。此前 Rust 包已保存至 `build/size-review/apks/`，当前源码哈希保存在 `build/size-review/final-source-hashes.json`。
+- arm64 APK（未签名）：`app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`
+- 逐项体积、规则及 SHA-256 对比：`build/size-review/comparison.json`
+- 删除清单：`build/size-review/shoes-cleanup.json`；依赖变化：`build/size-review/dependency-changes.json`
+- 构建日志：`build/size-review/arm64-release.log`；Android 边界回归：`build/size-review/android-boundary-tests.log`
+- JNI 检查：`build/size-review/apk-jni.json`；原生库与对齐检查：`build/size-review/apk-native-audit.json`
 
-当前 APK SHA-256：`332c0daca8d7d0742fc9be5d2425e0065e8bc71b07b7c4b9218032afcd7740e4`。
+原版来自 `main` 的 `b332fe831821147962e6ab869f08e92e9b159b9b`，当时使用 `.codex/rust-return-20261127/main-app-build/` 的 sing-box 1.14.5 产物。此前 Rust 包当时位于 `build/size-review/apks/`，受测源码哈希记录在 `build/size-review/final-source-hashes.json`。
+
+该次 APK SHA-256：`332c0daca8d7d0742fc9be5d2425e0065e8bc71b07b7c4b9218032afcd7740e4`。

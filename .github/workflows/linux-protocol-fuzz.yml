@@ -1,0 +1,45 @@
+name: Linux protocol state fuzz
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: linux
+
+concurrency:
+  group: linux-protocol-fuzz
+  cancel-in-progress: false
+
+jobs:
+  vision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux/tools/xtask/fuzz -> ../../../target/protocol-fuzz
+      - name: Fuzz Vision framing
+        run: |
+          mkdir -p target
+          scripts/fuzz-vision.sh 120 2>&1 | tee target/protocol-fuzz.log
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: linux-vision-fuzz-inputs
+          path: |
+            linux/target/protocol-fuzz.log
+            linux/target/protocol-fuzz/artifacts/
+            linux/target/protocol-fuzz/corpus/
+          if-no-files-found: ignore
+          retention-days: 3

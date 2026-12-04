@@ -11,14 +11,16 @@ The driver pins disposable public client certificate fixtures (their EKU is for
 server authentication); the existing TLS CertificateVerify still proves key
 possession. A test-only exporter bypasses Go's API prohibition on exporters
 when renegotiation is enabled to compare the independent key schedules.
+From the repository root, enter the Android project:
 
 ```sh
-python3 scripts/run-bounded-build.py -- python3 tests/reference/tls12-renegotiation-peer/build.py
-AEROBOX_TLS_FIXTURES="$PWD/crates/aerobox-crypto/tests/fixtures" CGO_ENABLED=0 \
-  python3 scripts/run-bounded-build.py -- go -C tests/reference/tls12-renegotiation-peer test -mod=readonly -p=1 -count=1 -v .
-AEROBOX_TLS12_RENEGOTIATION_PEER="$PWD/target/reference-peers/tls12-renegotiation" \
-  python3 scripts/run-bounded-build.py -- cargo test --offline --locked \
-  --manifest-path crates/aerobox-crypto/Cargo.toml --test tls12_renegotiation -- --include-ignored --test-threads=1
+cd android
+python3 rust/scripts/run-bounded-build.py -- python3 rust/tests/reference/tls12-renegotiation-peer/build.py
+AEROBOX_TLS_FIXTURES="$PWD/rust/crates/aerobox-crypto/tests/fixtures" CGO_ENABLED=0 \
+  python3 rust/scripts/run-bounded-build.py -- go -C rust/tests/reference/tls12-renegotiation-peer test -mod=readonly -p=1 -count=1 -v .
+AEROBOX_TLS12_RENEGOTIATION_PEER="$PWD/rust/target/reference-peers/tls12-renegotiation" \
+  python3 rust/scripts/run-bounded-build.py -- cargo test --offline --locked \
+  --manifest-path rust/crates/aerobox-crypto/Cargo.toml --test tls12_renegotiation -- --include-ignored --test-threads=1
 ```
 
 The reference self-test covers 90 combinations of standard/preset Chrome133

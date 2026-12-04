@@ -1,9 +1,11 @@
 # 开发
 
+Linux 应用位于 AeroBox 仓库的 `linux/`，拥有自己的 Cargo 工作区、锁文件和工具链配置；Android 在 `android/` 独立构建。以下命令及相对源码路径均以 `linux/` 为起点。
+
 ```sh
 sudo pacman -S --needed rust gcc cmake pkgconf gtk4 libadwaita gtksourceview5 librsvg
-git clone https://github.com/imengying/AeroBoxForLinux.git
-cd AeroBoxForLinux
+git clone https://github.com/imengying/AeroBox.git
+cd AeroBox/linux
 cargo build --release --locked
 ./target/release/AeroBox
 ```
@@ -19,14 +21,18 @@ cargo clean
 
 应用的本机代理入口固定为 `127.0.0.1:2080`，设置中不保存监听端口或局域网开关。普通集成测试通过独立服务实例使用临时目录、回环地址和临时端口，验证实际流量、节点与模式切换、回滚、下载、测速和启停，不依赖外部内核，不启动特权 TUN。慢规则下载测试同时持续查询状态，验证在线更新不会被首页轮询打断；传输测试检查分享链接缺省路径、Host 和免认证 SOCKS 的实际请求。
 
-应用与 `src/net/` 共用根 Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承根目录 `[workspace.package]`，构建与测试共用根 `Cargo.lock`。`cargo xtask test` 和 GitHub Actions 执行工作区格式、Clippy 和全部默认测试；`cargo test --workspace --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
+应用与 `src/net/` 共用 Linux Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承 `linux/Cargo.toml` 的 `[workspace.package]`，构建与测试共用 `linux/Cargo.lock`。`cargo xtask test` 和 GitHub Actions 执行工作区格式、Clippy 和全部默认测试；`cargo test --workspace --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
 
 `cargo xtask network` 检查网络任务的归属和独立 fuzz 工作区的格式。开发工具的格式、Clippy、Vision 状态机及基准工具测试统一由工作区检查执行一次。CI 另行启用 `network-fixtures`，执行该 feature 下的进程重载、恢复及进程契约测试；默认工作区测试不会包含这些用例。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。`tools/xtask/fuzz` 保持 cargo-fuzz 所需的独立测试工作区和锁文件，引用根工作区的 xtask 状态机库；它不属于应用构建或发布产物。
 
 测试精简依据见 [2026-12-03 维护检查](maintenance-review-2026-12-03.md)；后续实现、TUN 基线入口和上游能力边界见 [2026-12-04 维护改进](maintenance-followup-2026-12-04.md)。
 
 
-`Protocol interoperability` 是独立工作流，在 main 推送、pull request、每周及手动触发时运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.7、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。标签发布执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的两条工作流。kTLS 和特权 TUN 环境测试仍单独运行。
+Linux 工作流位于仓库根目录的 `.github/workflows/linux-*.yml`。`linux-release.yml` 和 `linux-protocol-interop.yml` 在 main 推送或 pull request 时，只匹配 `linux/**` 与各自的工作流文件；单独修改 Android、根 README 或 LICENSE 不触发 Linux 构建。手动运行各工作流也只执行 Linux 任务。`run` 步骤从 `linux/` 执行，缓存和上传等 action 的路径则从仓库根目录解析。
+
+`Linux protocol interoperability` 是独立工作流，除上述路径触发外还支持每周及手动运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.7、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。发布工作流执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的发布和互通工作流。kTLS 和特权 TUN 环境测试仍单独运行。
+
+推送 `linux-v*` 标签发布对应 Linux 版本；main 推送及手动运行更新 `linux-beta` 预发布。PR 只验证，不发布。构建 job 直接将 `AeroBoxForLinux-linux-amd64.tar.gz` 上传到对应 Release，安装包不存入 Actions artifact；构建日志、Wayland 截图与日志、协议互通日志及 fuzz 语料以 artifact 保留 3 天。发布任务用 `scripts/ci-log.sh` 将 shell 输出同步写入 `target/build-logs/build.log`，保留原命令的失败状态。发布说明从最近的 `linux-v*` 标签之后、只涉及 `linux/` 或 Linux 工作流的非 merge 提交标题生成，首次发布使用该路径的全部历史；正式标签发布不把当前标签用作比较起点。
 
 额外测试按需显式运行，测试服务端不属于应用运行依赖：
 
@@ -68,7 +74,7 @@ kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / Cha
 
 本机中文桌面回归先执行 `cargo build --bin AeroBox --features ui-smoke --locked`，再运行 `scripts/test-wayland-desktop.sh`。额外依赖 `gjs`、`ibus`、`ibus-libpinyin` 和 HarmonyOS Sans SC 字体。脚本使用私有 Wayland、D-Bus、IBus 和 XDG 目录，验证 10 pt 中文字体、125% 文字缩放、GTK IBus/libpinyin 的预编辑与“你好”提交、完整页面流程和关闭弹窗后的控件释放；也检查静止页面不会持续请求动画帧。设置 `AEROBOX_TEST_PORTAL=1` 可额外通过安装的 `xdg-desktop-portal-gtk` 验证 GUI 自身读取 Portal 设置。此路径验证 GTK IBus 模块，不代替 GNOME 合成器的 text-input-v3 键盘端到端测试。
 
-`src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过合并通知唤醒 GTK；会话退出主动触发清理，旧会话的通知不能停止新会话。界面仍按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 为 GTK 界面。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64，推送 `v*` 标签后发布安装包。
+`src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过合并通知唤醒 GTK；会话退出主动触发清理，旧会话的通知不能停止新会话。界面仍按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 为 GTK 界面。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64。
 
 应用自身的 DNS、入口、路由和选择组由 `src/runtime/configuration.rs` 直接构造。纯节点选择复用已验证配置；普通重载由 Session 完成一次检查和编译，必须停止旧入口的拓扑变更先预检。规则文件回收只发生在成功提交后，保留当前设置、活动会话及离线待用配置引用的文件，并检查缓存租约和逐文件更新锁。
 
@@ -80,11 +86,13 @@ CI 额外执行私有命名空间下的权限助手、带作用域 IPv6 DNS 和�
 
 ## 文件布局
 
+下列路径均位于 `linux/` 内，Git 元数据和 GitHub Actions 工作流属于仓库根目录。
+
 - `src/`：AeroBox 的数据、连接管理、协议转换与桌面界面。
 - `src/ui/`：页面与共用组件；`smoke.rs` 负责 Wayland 界面回归。
 - `resources/icons/`、`resources/styles/`：图标与 Material 3 样式。桌面入口由 `platform.rs` 按实际安装路径生成。
 - `resources/rules/`：初始规则数据及来源说明。
-- `build.rs`：构建时将资源清单编译到 Cargo 输出目录，不在源码中保存生成的资源包。需要 `glib-compile-resources`（GLib 开发工具）。
+- `build.rs`：构建时将资源清单编译到 Cargo 输出目录，不在源码中保存生成的资源包。需要 `glib-compile-resources`（GLib 开发工具）。通过 Git 查询实际元数据路径，构建修订只匹配 `linux-v*` 标签。
 - `tests/`：应用的集成测试；`network/` 保存协议回归、测试服务端、配置样例和测试辅助库。
 - `src/net/`：与应用一起编译的网络实现。来源、版权和依赖说明见 `docs/network-origin/`。
 - `tools/xtask/`：统一的 Rust 开发工具：打包、桌面检查、网络基准、任务检查与 Vision 模糊测试。

@@ -1,6 +1,6 @@
 # AeroBox Android Rust sources
 
-This directory is part of the AeroBox Android repository. The scope is the
+This directory is `android/rust/` in the AeroBox repository. The scope is the
 features exposed by the original Android sing-box application. Rust 2024 owns
 protocols, packet processing and cryptography; Kotlin owns the Android platform
 and UI. Product TLS/QUIC uses the explicit Rust crypto provider.
@@ -12,8 +12,10 @@ and UI. Product TLS/QUIC uses the explicit Rust crypto provider.
 - `crates/aerobox-fingerprint`: the Android app's TLS fingerprint options.
 
 Kotlin platform sources live in `../app/src/main/kotlin/com/aerobox/core/native/`.
-Build the app with Gradle from the repository root; it builds the Rust JNI
-libraries automatically. See [development instructions](../docs/rust.md) and
+From the repository root, run `cd android` before invoking Gradle; it builds the
+Rust JNI libraries automatically. The bounded build wrapper always runs commands
+from `android/` and stores its shared lock in `rust/target/build-control/` there.
+See [development instructions](../docs/rust.md) and
 [integration status](../docs/rust-integration.md).
 
 The standalone core was imported from commit

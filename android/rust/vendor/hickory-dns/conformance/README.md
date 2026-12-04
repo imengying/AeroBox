@@ -1,5 +1,11 @@
 # Conformance tests
 
+These are upstream standalone-workspace instructions. The Hickory and test-server
+Docker images clone a complete Hickory Git repository; the AeroBox vendored
+snapshot has no independent Git history and cannot be used as that clone source.
+Run these Git-based recipes in a separate Hickory checkout. AeroBox transport
+validation is documented in [its validation workspace](../../../crates/aerobox-crypto/validation/transport/README.md).
+
 This workspace contains two packages:
 
 - `dns-test`. This is a test framework (library) for testing DNS implementations.

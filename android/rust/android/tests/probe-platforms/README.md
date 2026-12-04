@@ -1,7 +1,8 @@
 # Standalone probe platforms
 
-Run `:app:testRustProbePlatforms` or `bash rust/scripts/test-kotlin-probe-platforms.sh`
-from the repository root. The actual `StandaloneProbePlatforms` and
+From the repository root, run `cd android`, then invoke the Gradle task
+`:app:testRustProbePlatforms` or `bash rust/scripts/test-kotlin-probe-platforms.sh`.
+The actual `StandaloneProbePlatforms` and
 `PhysicalNetworkCallbacks` classes run against Android/JNI boundary doubles.
 
 Five cases cover overlapping probes sharing one monitor, a new probe selecting

@@ -85,6 +85,7 @@ data class ProxyNode(
     val tlsMaxVersion: String? = null,
     val tlsCipherSuites: String? = null,
     val tlsCurvePreferences: String? = null,
+    val tlsCertificateSha256: String? = null,
     val tlsCertificatePublicKeySha256: String? = null,
     val tlsClientCertificate: String? = null,
     val tlsClientCertificatePath: String? = null,
@@ -111,6 +112,10 @@ data class ProxyNode(
     val pluginOpts: String? = null,
     val udpOverTcpEnabled: Boolean? = null,
     val udpOverTcpVersion: Int? = null,
+    // AnyTLS session pool
+    val anytlsIdleSessionCheckInterval: String? = null,
+    val anytlsIdleSessionTimeout: String? = null,
+    val anytlsMinIdleSession: Int? = null,
     // Hysteria2
     val obfsType: String? = null,
     val obfsPassword: String? = null,
@@ -182,4 +187,38 @@ fun ProxyNode.effectiveTransportType(): String? {
     return transportType
         .normalizedProxyField()
         ?.takeIf { it in supportedProxyTransports }
+}
+
+fun ProxyNode.usesQuicTransport(): Boolean = when (type) {
+    ProxyType.HYSTERIA2, ProxyType.TUIC -> true
+    ProxyType.NAIVE -> naiveProtocol.equals("quic", true) || transportType.equals("quic", true)
+    ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN -> effectiveTransportType() == "quic"
+    ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022 ->
+        plugin == "v2ray-plugin" && pluginOption(pluginOpts, "mode") == "quic"
+    else -> false
+}
+
+/** SIP003 escapes delimiters; the first occurrence of an option wins. */
+private fun pluginOption(raw: String?, name: String): String? {
+    val key = StringBuilder()
+    val value = StringBuilder()
+    var inValue = false
+    var escaped = false
+    for (character in raw.orEmpty() + ";") {
+        if (escaped) {
+            (if (inValue) value else key).append(character)
+            escaped = false
+        } else when (character) {
+            '\\' -> escaped = true
+            ';' -> {
+                if (key.toString() == name) return if (inValue) value.toString() else "1"
+                key.clear()
+                value.clear()
+                inValue = false
+            }
+            '=' -> if (inValue) value.append(character) else inValue = true
+            else -> (if (inValue) value else key).append(character)
+        }
+    }
+    return null
 }

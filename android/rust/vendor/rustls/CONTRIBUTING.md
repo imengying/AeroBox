@@ -30,7 +30,7 @@ Some ideas and guidelines for contributions:
   for feedback or to hand-over.
 - Prefer not to reference github issue or PR numbers in commits.
 - Try to keep code formatting commits separate from functional commits.
-- See [`.github/workflows/build.yml`](.github/workflows/build.yml) for
+- See the [upstream build workflow](https://github.com/cfal/rustls/blob/f1a23c187330386e9e7f14a21dbae368034dc430/.github/workflows/build.yml) for
   how to run the various test suites, and how to make coverage measurements.
 - I run `cargo outdated` prior to major releases; but PRs to update specific
   dependencies are welcome.

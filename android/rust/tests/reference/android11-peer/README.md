@@ -3,24 +3,26 @@
 Test-only Go **1.26** standard-library `crypto/tls` server. It is not linked into
 the Rust kernel, AAR or APK. No third-party modules, downloaded keys or runtime
 dependencies are needed. Existing project RSA/P-256 public test fixtures are
-loaded from `crates/aerobox-crypto/tests/fixtures`; validation time is fixed to
+loaded from `rust/crates/aerobox-crypto/tests/fixtures` relative to `android/`; validation time is fixed to
 2030-01-01, as in the existing protocol fixtures. For mTLS the peer issues an
 explicit clientAuth certificate using the existing test private key and returns
 that certificate in its initial JSON. The original RSA/P-256 certificates have
 only serverAuth EKU and cannot pass normal client-certificate verification.
 
 Source is prepared but **has not been compiled or executed**. Build only through
-the parent's common bounded build lock; reuse its Go cache and target directory:
+the parent's common bounded build lock; reuse its Go cache and target directory.
+From the repository root, enter the Android project:
 
 ```sh
-python3 scripts/run-bounded-build.py -- bash -c \
-  'cd tests/reference/android11-peer && go build -o ../../../target/android11-peer .'
+cd android
+python3 rust/scripts/run-bounded-build.py -- bash -c \
+  'cd rust/tests/reference/android11-peer && go build -o ../../../target/android11-peer .'
 ```
 
-Invoke from the project root, for example:
+Invoke from the same `android/` directory, for example:
 
 ```sh
-target/android11-peer --version 1.0 --suite 0xc013 --mutual rsa --bytes 65537
+rust/target/android11-peer --fixtures rust/crates/aerobox-crypto/tests/fixtures --version 1.0 --suite 0xc013 --mutual rsa --bytes 65537
 ```
 
 The flags are:

@@ -230,7 +230,9 @@ pub(crate) fn create_with_hop_context(
                     protocol.as_ref(),
                     ResolvedClientProxyConfig::Naiveproxy { .. }
                 ) {
-                    crate::rustls_config_util::naive::create_config(&options, false)?
+                    crate::rustls_config_util::naive::create_config(
+                        &options, false, verify, &server_fingerprints.into_vec(),
+                    )?
                 } else {
                     try_create_client_config_with_options(
                         verify,

@@ -31,9 +31,8 @@ data class NodeEditDraft(
                 val raw = value(field)
                 val value = raw.trim()
                 val required = when (field.key) {
-                    "name", "server", "port", "uuid", "method", "alterId" -> true
-                    "username" -> node.type == ProxyType.NAIVE
-                    "password" -> node.type !in setOf(ProxyType.SOCKS, ProxyType.HTTP)
+                    "name", "server", "port", "uuid", "alterId" -> true
+                    "password" -> node.type !in setOf(ProxyType.SOCKS, ProxyType.HTTP, ProxyType.NAIVE)
                     "obfsPassword" -> !node.obfsType.isNullOrBlank()
                     else -> false
                 }
@@ -52,17 +51,19 @@ data class NodeEditDraft(
                     field.key == "sni" && !node.publicKey.isNullOrBlank() && value.isBlank() &&
                         ConfigGenerator.isIpLiteral(node.server.trim()) -> R.string.error_reality_requires_sni
                     field.key == "serverPorts" && !validPorts(value) -> R.string.node_edit_invalid_ports
-                    else -> null
+                    else -> NodeEditValidation.fieldError(field, value, node)
                 }
                 if (error != null) put(field.key, error)
+            }
+            NodeEditValidation.combinationErrors(node).forEach { (key, error) ->
+                if (key !in this) put(key, error)
             }
         }
     }
 
     private fun validUuid(value: String) = runCatching {
-        val uuid = value.removePrefix("urn:uuid:").removeSurrounding("{", "}")
-        (uuid.length == 32 && uuid.all { it in "0123456789abcdefABCDEF" }) ||
-            UUID.fromString(uuid).toString().equals(uuid, ignoreCase = true)
+        (value.length == 32 && value.all { it in "0123456789abcdefABCDEF" }) ||
+            (value.length == 36 && UUID.fromString(value).toString().equals(value, ignoreCase = true))
     }.getOrDefault(false)
 
     private fun validRealityKey(value: String) = runCatching {
@@ -75,15 +76,18 @@ data class NodeEditDraft(
             val headers = JSONObject(value)
             headers.keys().asSequence().all { key ->
                 val v = headers.get(key)
-                validHeaderName(key) && (v is String || (v is JSONArray && (0 until v.length()).all { v.get(it) is String }))
+                validHeaderName(key) && (v is String && validHeaderValue(v) ||
+                    (v is JSONArray && (0 until v.length()).all { v.get(it) is String && validHeaderValue(v.getString(it)) }))
             }
         }.getOrDefault(false)
         return value.replace("\r\n", "\n").replace('\r', '\n').split('\n', ';').filter(String::isNotBlank).all { line ->
             val separator = line.indexOfFirst { it == ':' || it == '=' }
             separator > 0 && validHeaderName(line.substring(0, separator).trim()) &&
-                line.substring(separator + 1).isNotBlank()
+                line.substring(separator + 1).isNotBlank() && validHeaderValue(line.substring(separator + 1))
         }
     }
+
+    private fun validHeaderValue(value: String) = value.none { it < ' ' && it != '\t' || it == '\u007f' }
 
     private fun validHeaderName(value: String) = value.isNotEmpty() && value.all {
         it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "!#$%&'*+-.^_`|~"

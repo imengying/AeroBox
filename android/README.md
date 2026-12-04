@@ -1,13 +1,14 @@
 # AeroBox for Android
-[![API](https://img.shields.io/badge/API-31%2B-brightgreen.svg?style=flat)](https://android-arsenal.com/api?level=31) [![ci](https://github.com/imengying/AeroBoxForAndroid/actions/workflows/ci.yml/badge.svg)](https://github.com/imengying/AeroBoxForAndroid/actions/workflows/ci.yml) [![Releases](https://img.shields.io/github/v/release/imengying/AeroBoxForAndroid)](https://github.com/imengying/AeroBoxForAndroid/releases) [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](./LICENSE)
+[![API](https://img.shields.io/badge/API-31%2B-brightgreen.svg?style=flat)](https://android-arsenal.com/api?level=31) [![Android CI](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml) [Releases](https://github.com/imengying/AeroBox/releases) [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](./LICENSE)
 
 AeroBox for Android combines a Rust 2024 proxy core with a native Kotlin Android app.
 
-一款采用 Rust 2024 内核和 Kotlin 原生界面的 Android 通用代理软件。当前 `rust` 分支以原 sing-box 版本已有功能为整合范围，进度见 [Rust 开发说明](docs/rust.md)。
+一款采用 Rust 2024 内核和 Kotlin 原生界面的 Android 通用代理软件。Android 工程位于 AeroBox 仓库的 `android/`，内核、配置与节点编辑在此同目录维护，支持范围见 [Rust 开发说明](docs/rust.md)。
 
 ## 下载 / Downloads
 
-- [GitHub Releases](https://github.com/imengying/AeroBoxForAndroid/releases)
+- [GitHub Releases](https://github.com/imengying/AeroBox/releases)：Android 正式版本使用 `android-v*` 标签
+- [Android 测试版本](https://github.com/imengying/AeroBox/releases/tag/android-beta)
 
 ## 功能 / Features
 
@@ -37,6 +38,8 @@ AeroBox for Android combines a Rust 2024 proxy core with a native Kotlin Android
 - HTTP Proxy
 - Naive
 
+节点高级设置包含 AnyTLS 空闲会话池、Hysteria 2 跳跃端口、TUIC/Naive QUIC 拥塞控制、传输层与 TLS 参数。TLS 节点支持跳过证书验证、整证书 SHA-256 和 SPKI 公钥固定校验；Naive 的 HTTPS、QUIC 模式均支持这些验证策略。具体可编辑字段随协议及传输方式变化。
+
 ## 支持的订阅格式 / Supported Subscription Formats
 
 - Clash / Clash.Meta YAML
@@ -48,6 +51,8 @@ AeroBox for Android combines a Rust 2024 proxy core with a native Kotlin Android
 说明：
 
 - 当前主要是导入节点信息
+- Clash 的证书指纹、ClientHello 指纹和客户端证书/私钥分别导入；JSON 导出保留对应字段。整证书固定校验使用 AeroBox 的 `tls.certificate_sha256` 字段
+- Hysteria 2 带宽按整数 Mbps 存储；带单位的 Clash 带宽会精确换算，无法精确表示的值会报告导入错误
 - 订阅中的分流规则等信息不会直接照搬进应用配置
 - 远程订阅更新会覆盖节点编辑；需要保留的节点可复制到本地分组
 - 备份包含明文凭据；恢复保留现有节点并添加备份中的副本，设置按备份恢复
@@ -63,15 +68,19 @@ AeroBox for Android combines a Rust 2024 proxy core with a native Kotlin Android
 Gradle 9.8.2 由仓库中的 Wrapper 固定，并校验下载包 SHA-256。
 Rust 源码与 Kotlin 桥接同仓库维护，Gradle 自动构建 JNI 库。
 
-先安装 Rust Android targets，并按 `.github/scripts/prepare-geo-assets.sh` 准备规则资源，再运行：
+先安装 Rust Android targets。从仓库根目录进入 Android 工程，准备规则资源后构建：
 
 ```sh
+cd android
+bash scripts/ci/prepare-geo-assets.sh
 python3 rust/scripts/run-bounded-build.py -- ./gradlew :app:testDebugUnitTest :app:lintRelease
 python3 rust/scripts/run-bounded-build.py -- ./gradlew -PAEROBOX_ABIS=arm64-v8a :app:assembleDebug
 ```
 
 统一构建入口限制进程组内存为 5 GiB，串行执行 Rust 和 Kotlin 构建。
-详细约定与验证范围见 [docs/rust.md](docs/rust.md)。
+本节的工具链文件及命令路径均相对 `android/`；Java 使用系统默认 JDK。
+Android CI 与正式发布位于根目录的 [android-ci.yml](../.github/workflows/android-ci.yml) 和 [android-release.yml](../.github/workflows/android-release.yml)，辅助脚本位于 `android/scripts/ci/`。
+完整构建约定见 [docs/building.md](docs/building.md)，开发与验证范围见 [docs/rust.md](docs/rust.md)。
 
 ## Credits
 

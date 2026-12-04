@@ -53,7 +53,7 @@ Rust 的 `libc` 绑定仍用于操作系统随机数及 CPU 能力查询。
 参考：[RustCrypto 提供者](https://github.com/RustCrypto/rustls-rustcrypto)、
 [rustls 密码接口](https://docs.rs/rustls/latest/rustls/crypto/index.html)。
 
-从仓库根目录执行：
+从仓库的 `linux/` 目录执行：
 
 ```sh
 cargo test --offline --locked -p aerobox-crypto
@@ -73,4 +73,4 @@ AES-GCM 与 ChaCha20 完整包的预期字节来自
 其它浏览器组合分别使用 `AEROBOX_TLS_PROFILE_PEER`、`AEROBOX_ECH_PEER`、
 `AEROBOX_TLS12_RENEGOTIATION_PEER`；运行对应测试目标并传入 `-- --ignored --test-threads=1`。
 
-实际 Quinn Retry、流、数据报与密钥更新，以及 Hickory TLS 提供者的联动回归位于根目录 `tests/crypto_transport.rs`，执行 `cargo test --locked --test crypto_transport`。这些集成测试位于依赖方，避免共享密码库与使用它的传输库形成依赖环。
+实际 Quinn Retry、流、数据报与密钥更新，以及 Hickory TLS 提供者的联动回归位于仓库的 `linux/tests/crypto_transport.rs`，从 `linux/` 执行 `cargo test --locked --test crypto_transport`。这些集成测试位于依赖方，避免共享密码库与使用它的传输库形成依赖环。

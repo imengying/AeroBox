@@ -1,18 +1,27 @@
 use std::{env, path::PathBuf, process::Command};
 
-fn main() {
-    let revision = Command::new("git")
-        .args(["describe", "--always", "--dirty"])
+fn git_output(args: &[&str]) -> Option<String> {
+    Command::new("git")
+        .args(args)
         .output()
         .ok()
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .map(|value| value.trim().to_owned())
-        .unwrap_or_else(|| "source-archive".into());
+}
+
+fn main() {
+    let revision = git_output(&[
+        "describe", "--always", "--dirty", "--tags", "--match", "linux-v*",
+    ])
+    .unwrap_or_else(|| "source-archive".into());
     println!("cargo:rustc-env=AEROBOX_REVISION={revision}");
-    println!("cargo:rerun-if-changed=.git/HEAD");
-    println!("cargo:rerun-if-changed=.git/refs/heads");
-    println!("cargo:rerun-if-changed=.git/index");
+    // Git metadata belongs to the repository root, or to the active worktree.
+    for name in ["HEAD", "refs/heads", "refs/tags", "packed-refs", "index"] {
+        if let Some(path) = git_output(&["rev-parse", "--git-path", name]) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
     println!("cargo:rerun-if-changed=src");
     println!(
         "cargo:rustc-env=AEROBOX_VERSION={}",

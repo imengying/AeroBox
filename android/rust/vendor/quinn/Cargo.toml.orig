@@ -13,8 +13,8 @@ rust-version.workspace = true
 
 
 [features]
-# NOTE: Please keep this in sync with the feature list in `.github/workflows/codecov.yml`, see
-# comment in that file for more information.
+# NOTE: Keep this in sync with the upstream feature list and its explanatory comment:
+# https://github.com/quinn-rs/quinn/blob/eaec0db4bcb698f76df736d89938743c88a2ad5f/.github/workflows/codecov.yml
 default = ["log", "platform-verifier", "runtime-tokio", "rustls-ring", "bloom"]
 # Enables `Endpoint::client` and `Endpoint::server` conveniences
 aws-lc-rs = ["proto/aws-lc-rs"]

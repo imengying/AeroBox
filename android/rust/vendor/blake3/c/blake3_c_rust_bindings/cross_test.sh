@@ -14,7 +14,10 @@ project_root="$(realpath "$(dirname "$BASH_SOURCE")/../..")"
 tmpdir="$(mktemp -d)"
 echo "Running cross tests in $tmpdir"
 cd "$tmpdir"
-git clone "$project_root" blake3
+# Copy the working snapshot; vendored sources have no independent Git repository.
+mkdir blake3
+tar -C "$project_root" --exclude=.git --exclude=target --exclude=build -cf - . |
+    tar -C blake3 -xf -
 mv blake3/c/blake3_c_rust_bindings .
 mv blake3/reference_impl blake3_c_rust_bindings
 mv blake3/c blake3_c_rust_bindings

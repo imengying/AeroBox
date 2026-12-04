@@ -1,0 +1,267 @@
+name: Android CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-ci.yml'
+      - '.github/workflows/android-release.yml'
+  push:
+    branches:
+      - "**"
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-ci.yml'
+      - '.github/workflows/android-release.yml'
+
+defaults:
+  run:
+    shell: bash
+    working-directory: android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')) && 'beta' || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: write
+    env:
+      ANDROID_NDK_VERSION: 30.0.16248370
+      BASH_ENV: ${{ github.workspace }}/android/scripts/ci/ci-log.sh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6.4.1
+        with:
+          gradle-version: "9.8.2"
+
+      - name: Set up Android SDK
+        run: bash scripts/ci/setup-android-sdk.sh
+
+      - name: Install required Android SDK packages
+        run: bash scripts/ci/install-android-packages.sh
+
+      - name: Install Rust build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ripgrep binutils
+          command -v rustup
+
+      - name: Build Rust JNI libraries (four ABIs, sequential)
+        run: |
+          set -euo pipefail
+          bash scripts/ci/build-rust-core.sh
+
+      - name: Prepare bundled routing rule-set assets
+        run: bash scripts/ci/prepare-geo-assets.sh
+
+      - name: Run regression tests
+        run: |
+          set -euo pipefail
+          sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- bash scripts/ci/run-regression-tests.sh
+
+      - name: Build unsigned release APK
+        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 --stacktrace --warning-mode all :app:assembleRelease
+
+      - name: Run Android lint
+        id: lint
+        run: |
+          set -euo pipefail
+          REPORT="app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt"
+          if ! sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 --stacktrace --warning-mode all :app:lintRelease; then
+            if [ -f "${REPORT}" ]; then
+              cat "${REPORT}"
+            else
+              echo "::warning::Android lint text report was not generated"
+            fi
+            exit 1
+          fi
+
+      - name: Upload Android lint report
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aerobox-android-ci-lint-report
+          path: android/app/build/reports/lint-results-release.*
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Build installable beta APK
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 --stacktrace --warning-mode all :app:assembleBeta
+
+      - name: Verify packaged JNI after R8
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APKS=(app/build/outputs/apk/{release,beta}/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No APK files found for JNI validation"
+            exit 1
+          fi
+          for apk in "${APKS[@]}"; do
+            python3 rust/scripts/audit-android-dex.py "$apk"
+          done
+
+      - name: Sign beta APKs (v3 only)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          SRC_DIR="${GITHUB_WORKSPACE}/android/app/build/outputs/apk/beta"
+          APKSIGNER="${ANDROID_SDK_ROOT}/build-tools/37.0.0/apksigner"
+          KEYSTORE_PATH="${RUNNER_TEMP}/beta-debug.jks"
+
+          if [ ! -x "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found at ${APKSIGNER}"
+            exit 1
+          fi
+
+          keytool -genkeypair \
+            -keystore "${KEYSTORE_PATH}" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          shopt -s nullglob
+          APKS=("${SRC_DIR}"/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No beta APK files found in ${SRC_DIR}"
+            exit 1
+          fi
+
+          for apk in "${APKS[@]}"; do
+            signed_apk="${apk%.apk}-signed.apk"
+            "${APKSIGNER}" -J-enable-native-access=ALL-UNNAMED sign \
+              --ks "${KEYSTORE_PATH}" \
+              --ks-key-alias androiddebugkey \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --v1-signing-enabled false \
+              --v2-signing-enabled false \
+              --v3-signing-enabled true \
+              --v4-signing-enabled false \
+              --out "${signed_apk}" \
+              "${apk}"
+
+            mv -f "${signed_apk}" "${apk}"
+            "${APKSIGNER}" -J-enable-native-access=ALL-UNNAMED \
+              verify --min-sdk-version 31 --verbose "${apk}"
+          done
+
+      - name: Prepare beta APKs
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          SRC_DIR="${GITHUB_WORKSPACE}/android/app/build/outputs/apk/beta"
+          DIST_DIR="${SRC_DIR}/dist"
+          mkdir -p "${DIST_DIR}"
+
+          shopt -s nullglob
+          APKS=("${SRC_DIR}"/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No beta APK files found in ${SRC_DIR}"
+            exit 1
+          fi
+
+          for apk in "${APKS[@]}"; do
+            filename="$(basename "${apk}")"
+            abi="universal"
+            case "${filename}" in
+              *arm64-v8a*) abi="arm64-v8a" ;;
+              *armeabi-v7a*) abi="armeabi-v7a" ;;
+              *x86_64*) abi="x86_64" ;;
+              *x86*) abi="x86" ;;
+            esac
+            cp -f "${apk}" "${DIST_DIR}/AeroBox-${abi}.apk"
+          done
+
+          echo "Prepared beta APK outputs:"
+          ls -la "${DIST_DIR}"
+
+      - name: Publish Android Beta Release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APKS=(app/build/outputs/apk/beta/dist/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No APK files found for beta release upload"
+            exit 1
+          fi
+
+          NOTES_FILE="${RUNNER_TEMP}/android-beta-notes.md"
+          echo '## Android 最近更新' > "${NOTES_FILE}"
+          while IFS=$'\t' read -r sha short_sha subject; do
+            printf -- '- %s ([`%s`](https://github.com/%s/commit/%s))\n' \
+              "${subject}" "${short_sha}" "${GITHUB_REPOSITORY}" "${sha}" >> "${NOTES_FILE}"
+          done < <(git log -20 --no-merges --format='%H%x09%h%x09%s' -- . '../.github/workflows/android-*.yml')
+          if gh release view android-beta >/dev/null 2>&1; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/android-beta" \
+              -f sha="${GITHUB_SHA}" -F force=true
+            gh release edit android-beta --title 'Android beta' --notes-file "${NOTES_FILE}" --prerelease
+            gh release upload android-beta "${APKS[@]}" --clobber
+          else
+            gh release create android-beta "${APKS[@]}" \
+              --target "${GITHUB_SHA}" \
+              --title 'Android beta' \
+              --notes-file "${NOTES_FILE}" \
+              --prerelease
+          fi
+
+      - name: Debug logs on failure
+        if: failure()
+        run: |
+          set +e
+          {
+            echo "========== Rust Android JNI libraries =========="
+            ls -la "${GITHUB_WORKSPACE}/android/app/build/generated/rust/jniLibs/" || true
+            echo "========== app/build/outputs =========="
+            if [ -d "${GITHUB_WORKSPACE}/android/app/build/outputs" ]; then
+              find "${GITHUB_WORKSPACE}/android/app/build/outputs" -maxdepth 5 -print | sort
+            fi
+          }
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aerobox-android-ci-build-logs-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            android/build-logs/*.log
+            android/rust/target/build-control/*.json
+            android/rust/target/build-control/*.jsonl
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 3

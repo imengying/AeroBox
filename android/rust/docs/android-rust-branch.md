@@ -1,6 +1,8 @@
 # Android 原仓库 rust 分支（2026-11-26）
 
-当前开发位置是原项目 `/home/Code/AeroBoxForAndroid`，分支为 `rust`。之前的额外 worktree 已移除；适配改动迁回原目录前后逐文件核对，原目录已有的 README 修改原样保留，未纳入本轮提交。原 `main` 分支没有推进。
+本文为历史记录，旧路径及构建产物只用于溯源。当前工程位于 AeroBox 的 `android/`，入口见 [构建说明](../../docs/building.md)。
+
+当时开发位置是原项目 `/home/Code/AeroBoxForAndroid`，分支为 `rust`。之前的额外 worktree 已移除；适配改动迁回原目录前后逐文件核对，原目录已有的 README 修改原样保留，未纳入本轮提交。原 `main` 分支没有推进。
 
 ## 本轮适配
 

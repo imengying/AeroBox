@@ -8,10 +8,11 @@ Capture JSON retains the complete first/second handshake bytes, each flight's ac
 
 ## Run after the parent schedules the shared lock
 
-From the main workspace, while this tool is still staged:
+For the integrated source, start at the repository root and enter the Android project:
 
 ```sh
-python3 scripts/run-bounded-build.py -- python3 target/browser-hrr-reference-stage/files/tests/reference/browser-hrr-reference/capture.py --root /home/Code/core --test --output-dir target/browser-hrr-reference-stage/evidence/captures
+cd android
+python3 rust/scripts/run-bounded-build.py -- python3 rust/tests/reference/browser-hrr-reference/capture.py --root rust --test --output-dir rust/target/browser-hrr-reference-evidence/captures
 ```
 
 The runner uses `CGO_ENABLED=0`, `GOMAXPROCS=1`, `GOMEMLIMIT=256MiB`, `-p=1`, `-mod=readonly` and `GOPROXY=off`. It does not manage the lock itself: always invoke it through the shared runner. Compiled output goes to `target/reference-peers/browser-hrr-reference`; raw and validated JSON go to the explicitly supplied evidence directory. Environment HOME/GOPATH and the existing Go module cache must be available inside the bounded job, as for the other reference tools. Do not start a second build while another job owns the lock.

@@ -1,7 +1,8 @@
 # Runtime tests retained for AeroBox Android
 
-The default application checks live in `.github/scripts/run-regression-tests.sh`
-at the Android repository root. They cover configuration, the JNI/runtime
+The default application checks live in `android/scripts/ci/run-regression-tests.sh`
+relative to the AeroBox repository root. Run `cd android` before invoking these
+checks with the shared build wrapper. They cover configuration, the JNI/runtime
 boundary and Kotlin behavior. Run protocol tests only when changing that code.
 
 This directory retains routing/allocation checks, protocol interoperability

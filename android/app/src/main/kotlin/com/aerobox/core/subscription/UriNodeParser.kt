@@ -286,21 +286,18 @@ internal object UriNodeParser {
     }
 
     internal fun parseHysteria2Uri(uri: String): ProxyNode? {
-        val normalized = if (uri.startsWith("hy2://", ignoreCase = true)) {
-            uri.replaceFirst("hy2://", "hysteria2://")
-        } else {
-            uri
-        }
-        val parsed = normalized.toUri()
-        val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
+        val parsed = uri.toUri()
+        val endpoint = parseTlsUriEndpoint(
+            decodeName(parsed.encodedAuthority?.substringAfterLast('@') ?: return null),
+            allowPortHopping = true
+        ) ?: return null
         val params = parseUriParams(parsed.encodedQuery)
 
         return ProxyNode(
             name = parsed.fragment ?: "Hysteria2",
             type = ProxyType.HYSTERIA2,
-            server = server,
-            port = port,
+            server = endpoint.server,
+            port = endpoint.port,
             password = extractUserInfo(parsed),
             network = normalizeEnabledNetwork(params["network"]),
             tls = true,
@@ -309,6 +306,7 @@ internal object UriNodeParser {
             obfsType = params["obfs"],
             obfsPassword = firstNonBlank(params["obfs-password"], params["obfs_password"]),
             serverPorts = firstNonBlank(
+                endpoint.serverPorts,
                 params["mport"],
                 params["server_ports"],
                 params["server-ports"],
@@ -318,6 +316,7 @@ internal object UriNodeParser {
             upMbps = parseIntField(params["up_mbps"], params["upmbps"]),
             downMbps = parseIntField(params["down_mbps"], params["downmbps"]),
             brutalDebug = parseBooleanOrNull(params["brutal_debug"], params["brutal-debug"]),
+            tlsCertificateSha256 = params["pinSHA256"],
             allowInsecure = parseBooleanField(
                 params["allowInsecure"],
                 params["insecure"]
@@ -329,16 +328,18 @@ internal object UriNodeParser {
 
     internal fun parseAnyTlsUri(uri: String): ProxyNode? {
         val parsed = uri.toUri()
-        val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
+        val endpoint = parseTlsUriEndpoint(
+            decodeName(parsed.encodedAuthority?.substringAfterLast('@') ?: return null),
+            allowPortHopping = false
+        ) ?: return null
         val password = extractUserInfo(parsed)?.takeIf { it.isNotBlank() } ?: return null
         val params = parseUriParams(parsed.encodedQuery)
 
         return ProxyNode(
             name = parsed.fragment ?: "AnyTLS",
             type = ProxyType.ANYTLS,
-            server = server,
-            port = port,
+            server = endpoint.server,
+            port = endpoint.port,
             password = password,
             tls = true,
             sni = firstNonBlank(
@@ -742,6 +743,40 @@ internal object UriNodeParser {
         return host to port
     }
 
+    internal data class TlsUriEndpoint(val server: String, val port: Int, val serverPorts: String? = null)
+
+    // Hy2 and AnyTLS both specify 443 when the authority omits a port.
+    internal fun parseTlsUriEndpoint(endpoint: String, allowPortHopping: Boolean): TlsUriEndpoint? {
+        val server: String
+        val ports: String?
+        if (endpoint.startsWith('[')) {
+            val closingBracket = endpoint.indexOf(']')
+            if (closingBracket <= 1) return null
+            server = endpoint.substring(1, closingBracket)
+            val suffix = endpoint.substring(closingBracket + 1)
+            if (suffix.isNotEmpty() && !suffix.startsWith(':')) return null
+            ports = suffix.takeIf { it.isNotEmpty() }?.substring(1)
+        } else {
+            if (endpoint.count { it == ':' } > 1) return null
+            server = endpoint.substringBefore(':')
+            ports = if (endpoint.contains(':')) endpoint.substringAfter(':') else null
+        }
+        if (server.isBlank() || server.any { it.isWhitespace() || it in "[]/@" }) return null
+        if (ports == null) return TlsUriEndpoint(server, 443)
+        val port = ports.toIntOrNull()
+        if (port != null) return port.takeIf { it in 1..65535 }?.let { TlsUriEndpoint(server, it) }
+        if (!allowPortHopping) return null
+        val entries = ports.split(',')
+        for (entry in entries) {
+            val bounds = entry.split('-')
+            if (bounds.size !in 1..2 || bounds.any { !portPattern.matches(it) }) return null
+            val start = bounds.first().toInt()
+            val end = bounds.last().toInt()
+            if (start !in 1..65535 || end !in start..65535) return null
+        }
+        return TlsUriEndpoint(server, entries.first().substringBefore('-').toInt(), ports)
+    }
+
     internal fun firstNonBlank(vararg values: String?): String? {
         return values.firstOrNull { !it.isNullOrBlank() }?.trim()?.takeIf { it.isNotEmpty() }
     }
@@ -759,9 +794,14 @@ internal object UriNodeParser {
 
     internal fun extractHostHeader(headers: JSONObject?): String? {
         return firstNonBlank(
-            headers?.optString("Host", "")?.ifBlank { null },
-            headers?.optString("host", "")?.ifBlank { null }
+            jsonCommaSeparatedString(headers?.opt("Host")),
+            jsonCommaSeparatedString(headers?.opt("host"))
         )
+    }
+
+    internal fun jsonCommaSeparatedString(value: Any?): String? = when (value) {
+        is JSONArray -> value.toCommaSeparatedString()
+        else -> jsonScalarString(value)
     }
 
     internal fun jsonScalarString(value: Any?): String? {

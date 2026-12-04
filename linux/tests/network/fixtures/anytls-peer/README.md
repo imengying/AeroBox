@@ -14,7 +14,7 @@ From this directory:
 GOMAXPROCS=1 go build -mod=readonly -p 1 -o "$HOME/tmp/shoes-anytls-peer" .
 ```
 
-From the repository root:
+From the repository's `linux/` directory:
 
 ```sh
 ANYTLS_REFERENCE_PEER="$HOME/tmp/shoes-anytls-peer" CARGO_BUILD_JOBS=1 \

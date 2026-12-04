@@ -18,8 +18,10 @@ There is no final newline in the message. The PKCS#1 v1.5 and RSA-PSS signatures
 each use SHA-256, SHA-384 or SHA-512 as named by their files. PSS uses a salt the
 same length as its digest. Generation also verifies all six signatures in Go.
 
-Regenerate from the repository root (fresh keys and signatures will differ):
+From the repository root, enter the Android project before regenerating
+(fresh keys and signatures will differ):
 
 ```sh
-CGO_ENABLED=0 GOMAXPROCS=2 go run crates/aerobox-crypto/tests/fixtures/rsa8192/generate.go crates/aerobox-crypto/tests/fixtures/rsa8192
+cd android
+CGO_ENABLED=0 GOMAXPROCS=2 go run rust/crates/aerobox-crypto/tests/fixtures/rsa8192/generate.go rust/crates/aerobox-crypto/tests/fixtures/rsa8192
 ```

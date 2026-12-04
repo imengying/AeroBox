@@ -137,6 +137,36 @@ internal object JsonNodeParser {
                 continue
             }
 
+            val anytlsMinIdleSession = UriNodeParser.jsonScalarString(obj.opt("min_idle_session"))?.toIntOrNull()
+            if (type == ProxyType.ANYTLS && !obj.isNull("min_idle_session") &&
+                (anytlsMinIdleSession == null || anytlsMinIdleSession < 0)
+            ) {
+                diagnostics = diagnostics.withIgnored("invalid_json_min_idle_session")
+                continue
+            }
+            if (type == ProxyType.ANYTLS) {
+                val invalidDuration = listOf("idle_session_check_interval", "idle_session_timeout")
+                    .firstOrNull { key ->
+                        !obj.isNull(key) && (obj.opt(key) !is String || obj.getString(key).isBlank())
+                    }
+                if (invalidDuration != null) {
+                    diagnostics = diagnostics.withIgnored("invalid_json_$invalidDuration")
+                    continue
+                }
+            }
+            val upMbps = UriNodeParser.jsonScalarString(obj.opt("up_mbps"))?.toIntOrNull()?.takeIf { it >= 0 }
+            val downMbps = UriNodeParser.jsonScalarString(obj.opt("down_mbps"))?.toIntOrNull()?.takeIf { it >= 0 }
+            if (type == ProxyType.HYSTERIA2) {
+                if (!obj.isNull("up_mbps") && upMbps == null) {
+                    diagnostics = diagnostics.withIgnored("unrepresentable_json_up_bandwidth")
+                    continue
+                }
+                if (!obj.isNull("down_mbps") && downMbps == null) {
+                    diagnostics = diagnostics.withIgnored("unrepresentable_json_down_bandwidth")
+                    continue
+                }
+            }
+
             result += ProxyNode(
                 name = listOf("name", "ps", "tag")
                     .map { obj.optString(it, "") }
@@ -192,11 +222,10 @@ internal object JsonNodeParser {
                     tlsObject?.optString("sni", "")?.ifBlank { null }
                 ),
                 transportHost = UriNodeParser.firstNonBlank(
-                    obj.optString("host", "").ifBlank { null },
-                    transport?.optString("host", "")?.ifBlank { null },
+                    UriNodeParser.jsonCommaSeparatedString(obj.opt("host")),
+                    UriNodeParser.jsonCommaSeparatedString(transport?.opt("host")),
                     UriNodeParser.extractHostHeader(headersObject),
-                    transport?.optJSONObject("headers")?.optString("Host", "")?.ifBlank { null },
-                    transport?.optJSONArray("host")?.toCommaSeparatedString()
+                    UriNodeParser.extractHostHeader(transport?.optJSONObject("headers"))
                 ),
                 transportPath = UriNodeParser.firstNonBlank(
                     obj.optString("path", "").ifBlank { null },
@@ -238,9 +267,8 @@ internal object JsonNodeParser {
                 wsMaxEarlyData = transport?.optInt("max_early_data", -1)?.takeIf { it >= 0 },
                 wsEarlyDataHeaderName = transport?.optString("early_data_header_name", "")?.ifBlank { null },
                 alpn = UriNodeParser.firstNonBlank(
-                    obj.optString("alpn", "").ifBlank { null },
-                    tlsObject?.optJSONArray("alpn")?.toCommaSeparatedString(),
-                    tlsObject?.optString("alpn", "")?.ifBlank { null }
+                    UriNodeParser.jsonCommaSeparatedString(obj.opt("alpn")),
+                    UriNodeParser.jsonCommaSeparatedString(tlsObject?.opt("alpn"))
                 ),
                 tlsDisableSni = UriNodeParser.optBooleanField(tlsObject, "disable_sni", "disable-sni")
                     ?: UriNodeParser.optBooleanField(obj, "disable_sni", "disable-sni"),
@@ -264,11 +292,11 @@ internal object JsonNodeParser {
                     UriNodeParser.jsonListOrScalarString(tlsObject?.opt("curve-preferences")),
                     UriNodeParser.jsonListOrScalarString(obj.opt("tls_curve_preferences"))
                 ),
-                fingerprint = UriNodeParser.firstNonBlank(
+                fingerprint = if (utlsObject?.optBoolean("enabled", false) == false) null else UriNodeParser.firstNonBlank(
                     obj.optString("fingerprint", obj.optString("fp", "")).ifBlank { null },
                     utlsObject?.optString("fingerprint", "")?.ifBlank { null }
                 ),
-                publicKey = if (type == ProxyType.NAIVE) {
+                publicKey = if (type == ProxyType.NAIVE || realityObject?.optBoolean("enabled", false) == false) {
                     null
                 } else {
                     UriNodeParser.firstNonBlank(
@@ -276,7 +304,7 @@ internal object JsonNodeParser {
                         realityObject?.optString("public_key", "")?.ifBlank { null }
                     )
                 },
-                shortId = if (type == ProxyType.NAIVE) {
+                shortId = if (type == ProxyType.NAIVE || realityObject?.optBoolean("enabled", false) == false) {
                     null
                 } else {
                     UriNodeParser.firstNonBlank(
@@ -303,10 +331,10 @@ internal object JsonNodeParser {
                 allowInsecure = UriNodeParser.jsonInsecureEnabled(obj, tlsObject),
                 plugin = obj.optString("plugin", "").ifBlank { null },
                 pluginOpts = UriNodeParser.firstNonBlank(
-                    obj.optString("plugin_opts", "").ifBlank { null },
-                    obj.optString("plugin-opts", "").ifBlank { null },
                     UriNodeParser.pluginOptionsValue(obj.optJSONObject("plugin_opts")),
-                    UriNodeParser.pluginOptionsValue(obj.optJSONObject("plugin-opts"))
+                    UriNodeParser.pluginOptionsValue(obj.optJSONObject("plugin-opts")),
+                    UriNodeParser.jsonScalarString(obj.opt("plugin_opts")),
+                    UriNodeParser.jsonScalarString(obj.opt("plugin-opts"))
                 ),
                 udpOverTcpEnabled = udpOverTcp.first,
                 udpOverTcpVersion = udpOverTcp.second,
@@ -324,8 +352,8 @@ internal object JsonNodeParser {
                     obj.optString("hop_interval", "").ifBlank { null },
                     obj.optString("hop-interval", "").ifBlank { null }
                 ),
-                upMbps = obj.optInt("up_mbps", -1).takeIf { it > 0 },
-                downMbps = obj.optInt("down_mbps", -1).takeIf { it > 0 },
+                upMbps = upMbps,
+                downMbps = downMbps,
                 brutalDebug = UriNodeParser.optBooleanField(obj, "brutal_debug", "brutal-debug"),
                 muxEnabled = UriNodeParser.optBooleanField(multiplex, "enabled"),
                 muxProtocol = multiplex?.optString("protocol", "")?.ifBlank { null },
@@ -361,6 +389,9 @@ internal object JsonNodeParser {
                     obj.optString("heartbeat", "").ifBlank { null },
                     obj.optString("tuic_heartbeat", "").ifBlank { null }
                 ),
+                anytlsIdleSessionCheckInterval = UriNodeParser.jsonScalarString(obj.opt("idle_session_check_interval")),
+                anytlsIdleSessionTimeout = UriNodeParser.jsonScalarString(obj.opt("idle_session_timeout")),
+                anytlsMinIdleSession = anytlsMinIdleSession,
                 naiveProtocol = naiveProtocol,
                 naiveExtraHeaders = UriNodeParser.firstNonBlank(
                     UriNodeParser.jsonObjectString(obj.optJSONObject("extra_headers")),
@@ -394,6 +425,7 @@ internal object JsonNodeParser {
                     UriNodeParser.jsonListOrScalarString(tlsObject?.opt("certificate-public-key-sha256")),
                     UriNodeParser.jsonListOrScalarString(obj.opt("certificate_public_key_sha256"))
                 ),
+                tlsCertificateSha256 = UriNodeParser.jsonCommaSeparatedString(tlsObject?.opt("certificate_sha256")),
                 tlsClientCertificate = UriNodeParser.firstNonBlank(
                     UriNodeParser.jsonListOrScalarString(tlsObject?.opt("client_certificate")),
                     UriNodeParser.jsonListOrScalarString(tlsObject?.opt("client-certificate"))

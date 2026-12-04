@@ -41,11 +41,12 @@ Rust 的 `libc` 绑定仍用于操作系统随机数及 CPU 能力查询。
 参考：[RustCrypto 提供者](https://github.com/RustCrypto/rustls-rustcrypto)、
 [rustls 密码接口](https://docs.rs/rustls/latest/rustls/crypto/index.html)。
 
-从仓库根目录执行：
+从仓库根目录先进入 Android 工程：
 
 ```sh
-cargo test --offline --manifest-path crates/aerobox-crypto/Cargo.toml
-cargo clippy --offline --manifest-path crates/aerobox-crypto/Cargo.toml --all-targets -- -D warnings
+cd android
+cargo test --offline --manifest-path rust/crates/aerobox-crypto/Cargo.toml
+cargo clippy --offline --manifest-path rust/crates/aerobox-crypto/Cargo.toml --all-targets -- -D warnings
 ```
 
 测试在内存中完成，不依赖网络、OpenSSL 可执行文件或系统证书目录。

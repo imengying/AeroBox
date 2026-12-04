@@ -15,7 +15,7 @@ class NodeEditDraftTest {
 
     @Test fun renamingPreservesHiddenOptionsAndMetadata() {
         val original = node.copy(subscriptionId = 7, latency = 30, createdAt = 123,
-            tls = true, tlsClientKey = "  private\nkey  ", echConfig = "imported ECH",
+            tls = true, tlsClientKey = "  private\nkey  ", tlsClientCertificate = "client certificate", echConfig = "imported ECH",
             muxEnabled = true, muxMaxStreams = 8, transportType = "ws", transportHeaders = "X-Test: value",
             wsMaxEarlyData = 1024, tcpKeepAlive = "30s", fallbackNetworkType = "cellular")
         val draft = NodeEditDraft(original).change("name", " Renamed ")
@@ -173,10 +173,13 @@ class NodeEditDraftTest {
         fun keys(n: ProxyNode) = NodeEditFields.all.filter { it.visible(n) }.map { it.key }
         assertFalse("tcpFastOpen" in keys(node.copy(type = ProxyType.ANYTLS)))
         assertFalse("fingerprint" in keys(node.copy(type = ProxyType.NAIVE)))
-        assertFalse("allowInsecure" in keys(node.copy(type = ProxyType.NAIVE)))
+        assertTrue("allowInsecure" in keys(node.copy(type = ProxyType.NAIVE)))
+        assertTrue("tlsCertificatePublicKeySha256" in keys(node.copy(type = ProxyType.NAIVE)))
+        assertTrue("tlsCertificateSha256" in keys(node.copy(type = ProxyType.NAIVE)))
         assertFalse("tlsClientKey" in keys(node.copy(type = ProxyType.NAIVE)))
         assertTrue("tlsCertificate" in keys(node.copy(type = ProxyType.NAIVE)))
-        assertFalse("muxEnabled" in keys(node.copy(type = ProxyType.SHADOWSOCKS, udpOverTcpEnabled = true)))
+        // Keep the switch reachable so a conflicting imported configuration can be corrected.
+        assertTrue("muxEnabled" in keys(node.copy(type = ProxyType.SHADOWSOCKS, udpOverTcpEnabled = true)))
         assertFalse("sni" in keys(node.copy(type = ProxyType.HTTP, tls = false)))
         assertTrue("publicKey" in keys(node.copy(tls = false)))
     }

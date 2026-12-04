@@ -6,11 +6,12 @@ import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.effectiveEnabledNetwork
 import com.aerobox.data.model.effectiveTransportType
+import com.aerobox.data.model.usesQuicTransport
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Builds the proxy outbound JSON for a sing-box configuration.
+ * Builds the proxy outbound JSON consumed by the Rust configuration layer.
  *
  * Extracted from [ConfigGenerator] for readability — all methods are
  * package-private and called exclusively by the generator.
@@ -85,6 +86,13 @@ internal object OutboundConfigBuilder {
             ProxyType.ANYTLS -> {
                 outbound.put("type", "anytls")
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
+                node.anytlsIdleSessionCheckInterval?.takeIf { it.isNotBlank() }?.let {
+                    outbound.put("idle_session_check_interval", it)
+                }
+                node.anytlsIdleSessionTimeout?.takeIf { it.isNotBlank() }?.let {
+                    outbound.put("idle_session_timeout", it)
+                }
+                node.anytlsMinIdleSession?.let { outbound.put("min_idle_session", it) }
                 outbound.put("tls", buildTlsObject(node))
             }
 
@@ -189,7 +197,7 @@ internal object OutboundConfigBuilder {
         }?.let {
             outbound.put("transport", buildTransport(node, it))
         }
-        if (supportsMultiplex(node) && !outbound.has("udp_over_tcp")) {
+        if (supportsMultiplex(node)) {
             applyMultiplex(outbound, node)
         }
         if (!outbound.has("domain_resolver") &&
@@ -236,7 +244,7 @@ internal object OutboundConfigBuilder {
         node.fallbackDelay?.takeIf { it.isNotBlank() }?.let { outbound.put("fallback_delay", it) }
         // QUIC opens only UDP sockets. Retained TCP settings are used again
         // when the user switches this node back to a stream transport.
-        if (usesQuicTransport(node)) return
+        if (node.usesQuicTransport()) return
         // AnyTLS needs an established connection before its handshake.
         if (node.type != ProxyType.ANYTLS) {
             node.tcpFastOpen?.let { outbound.put("tcp_fast_open", it) }
@@ -250,40 +258,6 @@ internal object OutboundConfigBuilder {
         node.tcpKeepAliveInterval
             ?.takeIf { it.isNotBlank() }
             ?.let { outbound.put("tcp_keep_alive_interval", it) }
-    }
-
-    private fun usesQuicTransport(node: ProxyNode): Boolean = when (node.type) {
-        ProxyType.HYSTERIA2, ProxyType.TUIC -> true
-        ProxyType.NAIVE -> node.naiveProtocol.equals("quic", true) || node.transportType.equals("quic", true)
-        ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN -> node.effectiveTransportType() == "quic"
-        ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022 ->
-            node.plugin == "v2ray-plugin" && pluginOption(node.pluginOpts, "mode") == "quic"
-        else -> false
-    }
-
-    /** SIP003 escapes delimiters; the first occurrence of an option wins. */
-    private fun pluginOption(raw: String?, name: String): String? {
-        val key = StringBuilder()
-        val value = StringBuilder()
-        var inValue = false
-        var escaped = false
-        for (character in raw.orEmpty() + ";") {
-            if (escaped) {
-                (if (inValue) value else key).append(character)
-                escaped = false
-            } else when (character) {
-                '\\' -> escaped = true
-                ';' -> {
-                    if (key.toString() == name) return if (inValue) value.toString() else "1"
-                    key.clear()
-                    value.clear()
-                    inValue = false
-                }
-                '=' -> if (inValue) value.append(character) else inValue = true
-                else -> (if (inValue) value else key).append(character)
-            }
-        }
-        return null
     }
 
     private fun applyMultiplex(outbound: JSONObject, node: ProxyNode) {
@@ -453,6 +427,7 @@ internal object OutboundConfigBuilder {
         putStringOrArray(tls, "cipher_suites", node.tlsCipherSuites)
         putStringOrArray(tls, "curve_preferences", node.tlsCurvePreferences)
         putCredential(tls, "certificate", node.tlsCertificate, node.tlsCertificatePath)
+        putStringOrArray(tls, "certificate_sha256", node.tlsCertificateSha256)
         putStringOrArray(tls, "certificate_public_key_sha256", node.tlsCertificatePublicKeySha256)
         putCredential(tls, "client_certificate", node.tlsClientCertificate, node.tlsClientCertificatePath)
         putCredential(tls, "client_key", node.tlsClientKey, node.tlsClientKeyPath)

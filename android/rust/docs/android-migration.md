@@ -1,10 +1,12 @@
 # AeroBox Android → Rust 内核设计
 
+本文保留最初的设计与迁移记录。当前工程入口和支持范围见 [Android 开发说明](../../docs/rust.md)，下文旧仓库路径及阶段进度仅对应记录当时的状态。
+
 基准：本地 `/home/Code/AeroBoxForAndroid`，HEAD `7206146effd0ac3602eb5b96ad5986e5af5ced5e`；检查日期 2026-11-20。Android 固定的 sing-box 版本为 `v1.14.4`。本文区分“Android 现有配置能力”“Rust 当前实现”和“后续目标”，不把解析字段或编译成功等同于协议互通。
 
-当前进度：2026-11-26 已完成模拟器上的 SOCKS/TUN TCP/UDP、DNS、IPv4/IPv6 FakeIP、分应用、启停与短暂 Wi-Fi 中断恢复验证，见 [设备记录](android-network-validation.md)。运行时代码已扩展至全部协议家族，但高级选项和互操作验收尚未全部完成。最新工程入口见根 README；以下协议矩阵与阶段表用于跟踪完整目标，不代表所有阶段已交付。
+当时进度：2026-11-26 已完成模拟器上的 SOCKS/TUN TCP/UDP、DNS、IPv4/IPv6 FakeIP、分应用、启停与短暂 Wi-Fi 中断恢复验证，见 [设备记录](android-network-validation.md)。运行时代码已扩展至全部协议家族，但高级选项和互操作验收尚未全部完成。以下协议矩阵与阶段表记录当时的完整目标，不代表所有阶段已交付。
 
-用户选择的推进方式：先完成基础内核，再按 Android 的全部协议分阶段实现。项目创建阶段直接使用当前接口，不维护旧版本兼容层。当前直接在原 Android 工程 `/home/Code/AeroBoxForAndroid` 的 `rust` 分支开发。
+用户选择的推进方式：先完成基础内核，再按 Android 的全部协议分阶段实现。项目创建阶段直接使用当时接口，不维护旧版本兼容层。当时直接在原 Android 工程 `/home/Code/AeroBoxForAndroid` 的 `rust` 分支开发。
 
 ## 结论与纯 Rust 边界
 

@@ -458,7 +458,9 @@ impl SocketConnectorImpl {
                     alpn_protocols.into_vec()
                 };
                 let mut rustls_client_config = if is_naive {
-                    crate::rustls_config_util::naive::create_config(&options, true)?
+                    crate::rustls_config_util::naive::create_config(
+                        &options, true, verify, &server_fingerprints.into_vec(),
+                    )?
                 } else {
                     try_create_client_config_with_options(
                         verify,
