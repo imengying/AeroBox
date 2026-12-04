@@ -1,0 +1,94 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/.."
+project_dir=$(pwd)
+mode=${1:-interop}
+case "$mode" in
+    --unit|--crypto|--ktls|interop) ;;
+    *) printf 'Usage: %s [--unit|--crypto|--ktls]\n' "$0" >&2; exit 2 ;;
+esac
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$project_dir/target"}
+mkdir -p "$CARGO_TARGET_DIR"
+export CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd)
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+
+if [ "$mode" = --crypto ]; then
+    cargo test --locked -p aerobox-crypto -- --test-threads=1
+    exit 0
+fi
+
+run_unit_tests() {
+    cargo test --locked -p aerobox-crypto -- --test-threads=1
+    cargo test --locked --lib -- \
+        diagnostics:: control::flows:: copy_bidirectional:: network_tasks:: resolver::tests:: vless::vless_response_stream:: vmess:: packet_encoding:: xudp::client_stream:: tls_client_handler:: anytls:: ss_plugin:: \
+        quic_client::tuic_uot_tests quic_client::hop:: quic_client::hysteria2:: quic_client::gecko:: \
+        quic_client::early_tests ech:: tls_fragment:: tcp::fast_open:: dial_options:: crypto:: \
+        config:: uuid_util:: client_proxy_chain:: tcp::chain_builder:: http_handler:: xhttp:: \
+        dns::builder::tests dns::composite_resolver:: dns::parsed:: dns::routing:: dns::exchange:: dns::keepalive_tests:: dns::recovery_tests:: vless::encryption:: vless::vision_unpad:: vless::vision_stream:: rustls_config_util:: reality:: \
+        tcp::socket_connector_impl::tests::configured_quic_handshake_timeout --test-threads=1
+}
+if [ "$mode" = --unit ]; then
+    run_unit_tests
+    exit 0
+fi
+if [ "$mode" = --ktls ]; then
+    # Explicit environment test: Linux 6.14+ with kTLS and cipher modules.
+    # Keep failures fatal when requested; ordinary CI does not assume support.
+    cargo test --locked --lib crypto::ktls::tests:: \
+        -- --ignored --nocapture --test-threads=1
+    exit 0
+fi
+
+test_output=$CARGO_TARGET_DIR/protocol-peers
+mkdir -p "$test_output"
+test_output=$(cd "$test_output" && pwd)
+
+for peer in vmess obfs tuic ech tls-profile naive; do
+    (cd "tests/network/fixtures/$peer-peer" &&
+        CGO_ENABLED=0 GOMAXPROCS=1 go build -mod=readonly -p 1 -o "$test_output/$peer-peer" .)
+done
+export AEROBOX_VMESS_PEER="$test_output/vmess-peer"
+export AEROBOX_OBFS_PEER="$test_output/obfs-peer"
+export AEROBOX_TUIC_PEER="$test_output/tuic-peer"
+export AEROBOX_ECH_PEER="$test_output/ech-peer"
+export AEROBOX_TLS_PROFILE_PEER="$test_output/tls-profile-peer"
+export AEROBOX_NAIVE_PEER="$test_output/naive-peer"
+cargo xtask tls12-peer
+export AEROBOX_TLS12_RENEGOTIATION_PEER="$test_output/tls12-renegotiation-peer"
+(cd crates/crypto/tests/fixtures/cbc-peer &&
+    CGO_ENABLED=0 GOMAXPROCS=1 go build -p 1 -o "$test_output/cbc-peer" main.go)
+export AEROBOX_CBC_PEER="$test_output/cbc-peer"
+(cd tests/network/fixtures/tls-fragment-peer &&
+    CGO_ENABLED=0 GOMAXPROCS=1 go build -trimpath -p 1 -o "$test_output/tls-fragment-peer" main.go)
+export AEROBOX_TLS_FRAGMENT_PEER="$test_output/tls-fragment-peer"
+cargo test --locked -p aerobox-crypto -- --ignored --test-threads=1
+cargo test --locked --lib -- \
+    vmess::interop_tests ss_plugin:: quic_client::tuic_uot_tests \
+    quic_client::early_tests ech:: tls_fragment:: tcp::socket_connector_impl::early_tests rustls_config_util::browser:: \
+    --ignored --nocapture --test-threads=1
+# P-384 forces HelloRetryRequest for the default and both browser profiles.
+AEROBOX_ECH_CURVE=24 AEROBOX_ECH_TICKETS=1 \
+    cargo test --locked --lib \
+    ech::tests::interop::tcp_and_quic_ech_accept_rotation_rejection_and_public_auth_with_go \
+    -- --ignored --nocapture
+if [ "${AEROBOX_TEST_KTLS_REKEY:-0}" = 1 ]; then
+    # Requires Linux 6.14+ with TLS and the tested cipher modules enabled.
+    cargo test --locked --lib \
+        crypto::ktls::tests::linux_tls13_key_updates -- --ignored --nocapture
+fi
+cargo test --locked --test ss_plugin_interop -- --ignored --nocapture
+cargo test --locked --test naive_interop -- --ignored --nocapture
+if [ -n "${AEROBOX_TEST_PEER:-}" ]; then
+    AEROBOX_TEST_SING_BOX_BIN="$AEROBOX_TEST_PEER" \
+    cargo test --locked --features optional-peer-tests --lib \
+        net::quic_client::interop:: -- --nocapture --test-threads=1
+    cargo test --locked --lib \
+        net::dns::recovery_tests::proxy::recursive_doh_over_reality_with_and_without_vision_uses_inner_tls \
+        -- --ignored --exact --nocapture
+    cargo test --locked --test interop -- --ignored --nocapture --test-threads=1 \
+        --skip xhttp_subscriptions
+fi
+if [ -n "${AEROBOX_TEST_XRAY:-}" ]; then
+    cargo test --locked --test interop xhttp_subscriptions -- --ignored --nocapture
+fi

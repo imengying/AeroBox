@@ -1,0 +1,123 @@
+/* Material 3 color roles, adapted to GTK's native font and scale settings. */
+@define-color accent_bg_color #245ea9;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #245ea9;
+@define-color app_primary_container #d8e7ff;
+@define-color app_on_primary_container #12315b;
+@define-color dark_primary_container #294567;
+@define-color dark_on_primary_container #d8e7ff;
+@define-color app_bg #f7f9fc;
+@define-color app_card_bg #eef2f8;
+@define-color app_sidebar_bg #e8eef6;
+@define-color app_muted #555f6e;
+@define-color app_outline #c3cbd7;
+@define-color dark_app_bg #11161e;
+@define-color dark_card_bg #222a35;
+@define-color dark_sidebar_bg #1a222d;
+@define-color dark_muted #bdc6d5;
+@define-color dark_outline #454d5b;
+@define-color app_disabled_bg #e0e5ec;
+@define-color app_disabled_fg #727c8b;
+@define-color dark_disabled_bg #303946;
+@define-color dark_disabled_fg #8d99a9;
+@define-color home_stop_icon #ff8a80;
+@define-color latency_good #237a45;
+@define-color latency_medium #8a5a00;
+@define-color latency_bad #b3261e;
+
+.aerobox-window { background: @app_bg; color: #1a202a; }
+.aerobox-window headerbar { background: @app_bg; box-shadow: none; border: none; }
+.aerobox-window .app-sidebar,
+.aerobox-window .sidebar-scroll { background: @app_sidebar_bg; border: none; }
+.aerobox-window.dark { background: @dark_app_bg; color: #e2e7f0; }
+.aerobox-window.dark headerbar { background: @dark_app_bg; box-shadow: none; border: none; }
+.aerobox-window.dark .app-sidebar,
+.aerobox-window.dark .sidebar-scroll { background: @dark_sidebar_bg; border: none; }
+
+/* Tonal navigation selection; no selection-dependent border or padding. */
+.nav-list { background: transparent; }
+.nav-list row { border-radius: 999px; margin: 0.12em 0; padding: 0; color: @app_muted; }
+.nav-list row:hover { background: alpha(@accent_bg_color, .06); }
+.nav-list row:selected { background: @app_primary_container; color: @app_on_primary_container; box-shadow: none; }
+.nav-list row:selected:hover { background: shade(@app_primary_container, .97); }
+.dark .nav-list row { color: @dark_muted; }
+.dark .nav-list row:hover { background: alpha(@dark_on_primary_container, .06); }
+.dark .nav-list row:selected { background: @dark_primary_container; color: @dark_on_primary_container; }
+.dark .nav-list row:selected:hover { background: shade(@dark_primary_container, 1.08); }
+.nav-item { min-height: 3em; font-weight: normal; }
+.nav-list row:selected .nav-item { font-weight: 600; }
+.brand-mark { -gtk-icon-size: 1.5em; }
+.header-brand { margin-left: 0.35em; }
+.header-brand .brand { font-size: 0.95em; font-weight: 600; }
+.nav-icon { -gtk-icon-size: 1.4em; }
+
+/* Title, body and supporting text keep one hierarchy at every font setting. */
+.muted { color: @app_muted; }
+.dark .muted { color: @dark_muted; }
+.brand { font-size: 1.22em; font-weight: 600; }
+.section-title { font-size: 1.02em; font-weight: 600; }
+.resource-name { font-size: 1em; font-weight: 600; }
+.empty-title { font-size: 1.08em; font-weight: 600; }
+.small { font-size: 0.92em; }
+.surface-card { border-radius: 16px; background: @app_card_bg; border: 1px solid transparent; box-shadow: none; }
+.dark .surface-card { background: @dark_card_bg; }
+
+/* Geometry and color roles are independent, including in dialogs. */
+.primary-action { border-radius: 999px; padding: 0.55em 1.18em; font-weight: 600; }
+.compact-action { border-radius: 999px; min-height: 2.36em; }
+.aerobox-window button.compact-action:not(.flat),
+.editor-root button.compact-action:not(.flat) { padding: 0.25em 0.82em; font-weight: normal; }
+.aerobox-window .compact-action box,
+.editor-root .compact-action box { margin: 0; }
+.aerobox-window button.secondary-action,
+.editor-root button.secondary-action { background: @app_primary_container; color: @app_on_primary_container; }
+.aerobox-window button.secondary-action:hover,
+.editor-root button.secondary-action:hover { background: shade(@app_primary_container, .96); }
+.aerobox-window button.secondary-action:active,
+.editor-root button.secondary-action:active { background: shade(@app_primary_container, .90); }
+.dark.aerobox-window button.secondary-action,
+.dark .editor-root button.secondary-action { background: @dark_primary_container; color: @dark_on_primary_container; }
+.dark.aerobox-window button.secondary-action:hover,
+.dark .editor-root button.secondary-action:hover { background: shade(@dark_primary_container, 1.16); }
+.dark.aerobox-window button.secondary-action:active,
+.dark .editor-root button.secondary-action:active { background: shade(@dark_primary_container, 1.28); }
+.aerobox-window button.suggested-action,
+.editor-root button.suggested-action { background: @accent_bg_color; color: @accent_fg_color; }
+.aerobox-window button.suggested-action:hover,
+.editor-root button.suggested-action:hover { background: shade(@accent_bg_color, 1.09); }
+.aerobox-window button.suggested-action:active,
+.editor-root button.suggested-action:active { background: shade(@accent_bg_color, .92); }
+.aerobox-window button.destructive-action,
+.editor-root button.destructive-action { background: @error_color; color: white; }
+.aerobox-window button.destructive-action:hover,
+.editor-root button.destructive-action:hover { background: shade(@error_color, 1.08); }
+.aerobox-window button.destructive-action:active,
+.editor-root button.destructive-action:active { background: shade(@error_color, .92); }
+.aerobox-window button:disabled,
+.editor-root button:disabled { opacity: 1; filter: none; }
+.aerobox-window button.suggested-action:disabled,
+.editor-root button.suggested-action:disabled,
+.aerobox-window button.secondary-action:disabled,
+.editor-root button.secondary-action:disabled,
+.aerobox-window button.destructive-action:disabled,
+.editor-root button.destructive-action:disabled { background: @app_disabled_bg; color: @app_disabled_fg; box-shadow: none; }
+.dark.aerobox-window button.suggested-action:disabled,
+.dark .editor-root button.suggested-action:disabled,
+.dark.aerobox-window button.secondary-action:disabled,
+.dark .editor-root button.secondary-action:disabled,
+.dark.aerobox-window button.destructive-action:disabled,
+.dark .editor-root button.destructive-action:disabled { background: @dark_disabled_bg; color: @dark_disabled_fg; }
+.aerobox-window button:disabled image,
+.editor-root button:disabled image { color: inherit; opacity: 1; filter: none; -gtk-icon-filter: none; }
+.aerobox-window button.flat:not(:disabled),
+.editor-root button.flat:not(:disabled) { color: inherit; }
+.aerobox-window button.flat:not(:disabled):hover,
+.editor-root button.flat:not(:disabled):hover { background: alpha(@window_fg_color, .07); }
+.aerobox-window button.flat:not(:disabled):active,
+.editor-root button.flat:not(:disabled):active { background: alpha(@window_fg_color, .12); }
+.aerobox-window button:focus-visible,
+.editor-root button:focus-visible { outline: 2px solid @accent_color; outline-offset: 3px; }
+.aerobox-window .floating-save { border-radius: 16px; padding: 0.58em 1.1em; margin: 0; min-height: 0; box-shadow: 0 3px 8px alpha(#1a202a,.16); }
+.dark .floating-save { box-shadow: 0 3px 8px alpha(#000000,.30); }
+.row-icon { background: @app_primary_container; color: @app_on_primary_container; border-radius: 12px; -gtk-icon-size: 1.55em; min-width: 3em; min-height: 3em; }
+.dark .row-icon { background: @dark_primary_container; color: @dark_on_primary_container; }

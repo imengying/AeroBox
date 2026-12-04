@@ -1,0 +1,133 @@
+.log-view, .log-view text { background: transparent; }
+.log-view { font-size: 0.95em; }
+.editor-root { background: @app_bg; color: #1a202a; }
+.dark .editor-root { background: @dark_app_bg; color: #e2e7f0; }
+.editor-root .dialog-header { background: @app_bg; border: none; box-shadow: none; min-height: 3.27em; }
+.dark .editor-root .dialog-header { background: @dark_app_bg; }
+.dialog-fields .labeled-entry { margin-top: 0.35em; margin-bottom: 0.85em; }
+.dialog-fields .labeled-entry:first-child { margin-top: 0; }
+.dialog-fields .labeled-entry:last-child { margin-bottom: 0; }
+.dialog-fields .labeled-entry + .labeled-entry { margin-top: 0.55em; }
+.source-field { margin-top: 0.85em; margin-bottom: 0.15em; }
+.editor-root .import-source { border-radius: 8px; border: 1px solid @app_outline; background: @app_card_bg; color: #1a202a; box-shadow: none; }
+.dark .editor-root .import-source { background: @dark_card_bg; border-color: @dark_outline; color: #e2e7f0; }
+.import-dialog .import-source textview,
+.import-dialog .import-source text { background: transparent; color: inherit; }
+.dark .import-dialog .import-source textview,
+.dark .import-dialog .import-source text { background: transparent; color: inherit; }
+.editor-root preferencesgroup row { min-height: 3.3em; }
+.editor-root preferencesgroup .boxed-list { border: none; box-shadow: none; background: @app_card_bg; }
+.dark .editor-root preferencesgroup .boxed-list { background: @dark_card_bg; }
+.editor-root preferencesgroup .boxed-list > row + row { border-top: 1px solid alpha(#728292,.13); }
+.editor-root .dialog-error { padding: 0.65em 0.8em; border-radius: 8px; background: alpha(@error_color,.08); }
+.editor-root scrolledwindow.card { border: 1px solid @app_outline; background: @app_card_bg; box-shadow: none; }
+.dark .editor-root scrolledwindow.card { border-color: @dark_outline; background: @dark_card_bg; }
+.page-content > preferencesgroup { margin-top: 0.27em; }
+/* Keep each field with its title; retain clear whitespace before the next
+ * field, rather than making the title/input pair itself look disconnected. */
+.settings-page .labeled-entry {
+  margin-top: 0.9em;
+  margin-bottom: 1.1em;
+  padding-left: 0.55em;
+  padding-right: 0.55em;
+}
+.settings-page .labeled-entry-title { margin-bottom: 0; }
+.settings-page > box { padding-top: 0.35em; padding-bottom: 1.5em; }
+.transparent-header { background: transparent; box-shadow: none; border-bottom: none; }
+separator { background: alpha(#728292,.13); min-height: 0.09em; }
+
+.download { color: @accent_color; }
+.upload { color: @app_muted; }
+.dark .download { color: #8cbaff; }
+.dark .upload { color: #b3bcd5; }
+.aerobox-window preferencesgroup .heading, .editor-root preferencesgroup .heading { font-size: 1.04em; font-weight: 600; }
+.editor-root preferencesgroup > .heading { margin-top: 0; margin-bottom: 0.4em; }
+.editor-root .dialog-form > preferencesgroup + preferencesgroup { margin-top: 0.35em; }
+.aerobox-window row .title, .editor-root row .title { font-size: 1em; font-weight: normal; }
+.aerobox-window row .subtitle, .editor-root row .subtitle { font-size: 0.92em; color: alpha(@window_fg_color, .70); opacity: 1; }
+.aerobox-window preferencesgroup .description, .editor-root preferencesgroup .description { font-size: 0.92em; color: alpha(@window_fg_color, .70); opacity: 1; }
+
+.settings-page entry { font-size: 1em; }
+.editor-tabs { border-radius: 999px; background: @app_sidebar_bg; padding: 0.27em; }
+.dark .editor-tabs { background: @dark_sidebar_bg; }
+.editor-tabs button { border: none; border-radius: 999px; box-shadow: none; background: transparent; padding: 0.45em 1.09em; }
+.editor-tabs button:checked { background: @app_primary_container; color: @app_on_primary_container; }
+.dark .editor-tabs button:checked { background: @dark_primary_container; color: @dark_on_primary_container; }
+
+.settings-page row { min-height: 3.9em; }
+.aerobox-window .boxed-list { border-radius: 16px; border: 1px solid transparent; box-shadow: none; background: @app_card_bg; }
+.aerobox-window.dark .boxed-list { border-color: transparent; background: @dark_card_bg; }
+.aerobox-window .dim-label, .editor-root .dim-label { opacity: 1; color: alpha(@window_fg_color, .70); }
+
+.dashboard-grid > flowboxchild { padding: 0; }
+/* Cards in the same row stretch to the tallest one so their bottom edges line
+ * up; inner spacing stays on the card class, not on the flow child. */
+.dashboard-grid > flowboxchild > .surface-card { margin: 0; }
+.aerobox-window button.home-network { padding: 0.8em 1em; min-width: 18em; font-weight: normal; }
+.home-network:hover { background: shade(@app_card_bg, .98); }
+.dark .home-network:hover { background: shade(@dark_card_bg, 1.12); }
+.home-network:active { background: @app_sidebar_bg; }
+.dark .home-network:active { background: @dark_sidebar_bg; }
+.home-network .exit-ip { font-size: 1.10em; font-weight: 600; font-feature-settings: "tnum"; }
+.speed-card { padding: 0.8em 1em; min-width: 8em; }
+.speed-value { font-size: 1.34em; font-weight: 600; font-feature-settings: "tnum"; }
+.home-mode { padding: 0.9em 1em; min-width: 18em; }
+.mode-selector { border-radius: 999px; background: @app_sidebar_bg; padding: 0.27em; }
+.mode-selector button { border-radius: 999px; border: none; box-shadow: none; background: transparent; padding: 0.36em 0.91em; font-weight: 500; }
+.mode-selector button:checked { background: @app_primary_container; color: @app_on_primary_container; }
+.dark .mode-selector button:checked { background: @dark_primary_container; color: @dark_on_primary_container; }
+.dark .mode-selector { background: @dark_sidebar_bg; }
+.home-takeover { padding: 0.18em 1em; min-width: 19em; }
+.home-switch { min-height: 3.09em; }
+.home-switch + .home-switch { border-top: 1px solid alpha(#728292,.16); }
+.home-stat { padding: 0.9em 1em; min-width: 9em; }
+.home-stat-value { font-size: 1.18em; font-weight: 600; font-feature-settings: "tnum"; }
+/* Compact icon targets keep the same geometry while busy. */
+.aerobox-window button.floating-action { border-radius: 12px; padding: 0; min-width: 3em; min-height: 3em; box-shadow: 0 2px 6px alpha(#1a202a,.12); }
+.floating-action image { -gtk-icon-size: 1.65em; margin: 0; padding: 0; }
+.aerobox-window button.home-connect image { color: @accent_fg_color; filter: none; -gtk-icon-filter: none; }
+.dark.aerobox-window button.home-connect image { color: @accent_fg_color; filter: none; -gtk-icon-filter: none; }
+.aerobox-window button.home-connect.home-running image,
+.dark.aerobox-window button.home-connect.home-running image { color: @home_stop_icon; }
+.aerobox-window button.home-connect:disabled image,
+.dark.aerobox-window button.home-connect:disabled image { color: inherit; }
+/* The floating surface itself only follows the theme; running state is
+ * communicated by the stop glyph, so the action never changes hierarchy. */
+.aerobox-window button.home-connect { background: @accent_bg_color; }
+.dark.aerobox-window button.home-connect { background: @dark_primary_container; }
+.aerobox-window button.home-connect:hover { background: shade(@accent_bg_color, 1.09); }
+.dark.aerobox-window button.home-connect:hover { background: shade(@dark_primary_container, 1.16); }
+.aerobox-window button.home-connect:active { background: shade(@accent_bg_color, .92); }
+.dark.aerobox-window button.home-connect:active { background: shade(@dark_primary_container, 1.28); }
+.aerobox-window button.home-connect:disabled { background: @app_disabled_bg; }
+.dark.aerobox-window button.home-connect:disabled { background: @dark_disabled_bg; }
+.aerobox-window button.floating-action:hover { opacity: 1; }
+.dark.aerobox-window button.floating-action { box-shadow: 0 2px 6px alpha(#000000,.22); }
+
+/* Keep one compact control density across the main pages and dialogs. These
+ * selectors override libadwaita's generous touch-sized defaults, not the
+ * user's font size: every metric still follows the discrete font setting. */
+.aerobox-window headerbar,
+.editor-root headerbar { min-height: 3.27em; }
+.aerobox-window button,
+.editor-root button { min-height: 2.36em; padding-top: 0.27em; padding-bottom: 0.27em; }
+.aerobox-window button.compact-action,
+.editor-root button.compact-action { min-height: 2.36em; }
+.aerobox-window button.primary-action { min-height: 2.73em; padding-top: 0.45em; padding-bottom: 0.45em; }
+.aerobox-window entry,
+.editor-root entry { min-height: 2.55em; }
+/* GTK's default recessed entry fill is too heavy on these white form cards.
+ * Use a quiet solid surface, but retain the native blue focus indicator. */
+.aerobox-window entry,
+.editor-root entry { background: @app_card_bg; border: 1px solid @app_outline; box-shadow: none; }
+.dark.aerobox-window entry,
+.dark .editor-root entry { background: @dark_card_bg; border-color: @dark_outline; }
+.aerobox-window spinbutton,
+.editor-root spinbutton { min-height: 2.36em; }
+.aerobox-window spinbutton text,
+.editor-root spinbutton text { min-height: 0; }
+.aerobox-window dropdown > button,
+.editor-root dropdown > button { min-height: 2.36em; }
+.aerobox-window .settings-page row { min-height: 3.9em; }
+.editor-root row { min-height: 3.55em; }
+.editor-root preferencesgroup .boxed-list > row { min-height: 3.55em; }

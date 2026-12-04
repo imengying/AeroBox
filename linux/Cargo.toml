@@ -1,0 +1,246 @@
+[workspace]
+members = ["crates/crypto", "tests/network/support", "tools/xtask"]
+default-members = ["."]
+exclude = ["vendor", "tools/xtask/fuzz"]
+resolver = "3"
+
+[workspace.package]
+version = "2.2.1"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+
+[package]
+name = "aerobox-for-linux"
+version.workspace = true
+default-run = "AeroBox"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A native Rust proxy application for GNOME 51+ and Wayland"
+
+[[bin]]
+name = "AeroBox"
+path = "src/main.rs"
+
+[features]
+# Isolated Wayland fixtures and screenshot checks, excluded from release packages.
+ui-smoke = []
+# Development-only protocol process fixtures; never enabled for release packages.
+network-fixtures = []
+integration-tests = ["network-fixtures"]
+optional-peer-tests = ["integration-tests"]
+external-network-tests = ["integration-tests"]
+privileged-tests = ["integration-tests"]
+stress-tests = ["integration-tests"]
+
+[dependencies]
+anyhow = "1.0.104"
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_10"] }
+adw = { package = "libadwaita", version = "0.9.2", features = ["v1_5"] }
+sourceview = { package = "sourceview5", version = "0.11.3", features = ["v5_6"] }
+serde = { version = "1.0.229", features = ["derive", "std"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "socks"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+base64 = "0.23.1"
+url = "2.5.8"
+percent-encoding = "2.3.2"
+sha2 = "0.11.1"
+libc = "0.2.191"
+tempfile = "3.27.0"
+
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+log = { version = "0.4.32", features = ["std"] }
+thiserror = "2.0.21"
+
+aho-corasick = "1"
+async-trait = "*"
+aes = "0.8.4"
+aerobox-crypto = { path = "crates/crypto" }
+blake2 = "0.11"
+blake3 = { version = "*", features = ["pure"] }
+bytes = "*"
+chrono = "*"
+dashmap = "*"
+digest = "*"
+etherparse = "*"
+futures = "*"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ruzstd = "0.9.1"
+prost = "0.14.4"
+yamux = "=0.14.1"
+yaml-rust2 = { version = "0.13", default-features = false }
+h2 = "*"
+h3 = { version = "*", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+h3-quinn = "*"
+hickory-resolver = { version = "*", default-features = false, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto"] }
+http = "*"
+httpdate = "1"
+http-body-util = "*"
+httparse = "*"
+hyper = { version = "*", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "*", features = ["tokio", "server"] }
+hyper-tungstenite = "0.30.0"
+memory-stats = "1.2.0"
+indexmap = "*"
+ipnetwork = { version = "0.21", features = ["serde"] }
+lru = "*"
+md-5 = "*"
+memchr = "*"
+mime_guess = "*"
+ml-kem = { version = "0.3.4", features = ["zeroize"] }
+notify = "*"
+parking_lot = "0.12.5"
+quinn = { version = "*", default-features = false, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
+quinn-proto = { version = "0.11", default-features = false }
+rand = "0.10"
+rand_core = "0.10"
+rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem"] }
+rust-argon2 = "*"
+rustc-hash = "*"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
+shake = "*"
+smoltcp = { version = "*", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
+socket2 = { version = "*", features = ["all"] }
+sntpc = { version = "=0.11.0", default-features = false }
+subtle = "*"
+tendns = { version = "0.2", default-features = false }
+tokio-util = { version = "*", features = ["time", "io", "rt", "compat"] }
+tracing = { version = "0.1", default-features = false }
+tun = { version = "*", features = ["async"] }
+webpki-roots = { version = "*" }
+x509-parser = { version = "*", default-features = false, features = [] }
+zeroize = "*"
+chacha20poly1305 = { version = "=0.10.1", default-features = false }
+
+
+[dev-dependencies]
+hickory-net = { version = "*", default-features = false, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }
+tokio = { version = "1.54.1", features = ["test-util"] }
+rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem", "x509-parser"] }
+tokio-rustls = { version = "*", default-features = false, features = ["tls12"] }
+aerobox-test-support = { path = "tests/network/support" }
+
+[lints.cargo]
+unused_dependencies = "deny"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 8
+
+[patch.crates-io]
+tendns = { path = "vendor/tendns" }
+rustls = { path = "vendor/rustls/rustls" }
+blake3 = { path = "vendor/blake3" }
+h3 = { path = "vendor/h3/h3" }
+h3-quinn = { path = "vendor/h3/h3-quinn" }
+hickory-net = { path = "vendor/hickory-dns/crates/net" }
+hickory-proto = { path = "vendor/hickory-dns/crates/proto" }
+hickory-resolver = { path = "vendor/hickory-dns/crates/resolver" }
+nix = { path = "vendor/nix" }
+smoltcp = { path = "vendor/smoltcp" }
+quinn = { path = "vendor/quinn" }
+quinn-proto = { path = "vendor/quinn-proto" }
+rcgen = { path = "vendor/rcgen" }
+gotatun = { path = "vendor/gotatun" }
+
+[target.'cfg(unix)'.dependencies]
+gotatun = { version = "*", default-features = false, features = ["device", "rustcrypto"] }
+
+[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
+portable-atomic = { version = "1", features = ["fallback"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rtnetlink = "0.24"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nftables = "0.6.3"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+hickory-resolver = { version = "*", default-features = false, features = ["system-config"] }
+
+
+[[bin]]
+name = "aerobox-network-fixture"
+path = "tests/network/driver.rs"
+required-features = ["network-fixtures"]
+
+[[test]]
+name = "network_process_contract"
+path = "tests/network/process_contract.rs"
+required-features = ["network-fixtures"]
+
+[[test]]
+name = "network_rule_allocation"
+path = "tests/network/rule_allocation.rs"
+
+[[test]]
+name = "network_retention_allocation"
+path = "tests/network/retention_allocation.rs"
+
+[[test]]
+name = "network_matcher_invariants"
+path = "tests/network/matcher_invariants.rs"
+
+[[test]]
+name = "network_rule_properties"
+path = "tests/network/rule_properties.rs"
+
+[[test]]
+name = "network_integration"
+path = "tests/network/integration.rs"
+required-features = ["integration-tests"]
+
+[[test]]
+name = "network_external_network"
+path = "tests/network/external_network.rs"
+required-features = ["external-network-tests"]
+
+[[test]]
+name = "network_optional_peer"
+path = "tests/network/optional_peer.rs"
+required-features = ["optional-peer-tests"]
+
+[[test]]
+name = "network_xhttp_interop"
+path = "tests/network/xhttp_interop.rs"
+required-features = ["integration-tests"]
+
+[[test]]
+name = "network_ws_early_data"
+path = "tests/network/ws_early_data.rs"
+required-features = ["integration-tests"]
+
+[[test]]
+name = "network_reality_interop"
+path = "tests/network/reality_interop.rs"
+required-features = ["optional-peer-tests"]
+
+[[test]]
+name = "network_vless_encryption_interop"
+path = "tests/network/vless_encryption_interop.rs"
+required-features = ["optional-peer-tests"]
+
+[[test]]
+name = "network_privileged"
+path = "tests/network/privileged.rs"
+required-features = ["privileged-tests"]
+
+[[test]]
+name = "desktop_privileges"
+path = "tests/desktop_privileges.rs"
+harness = false
+required-features = ["network-fixtures"]
+
+[[test]]
+name = "network_stress"
+path = "tests/network/stress.rs"
+required-features = ["stress-tests"]
