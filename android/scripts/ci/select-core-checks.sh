@@ -7,7 +7,7 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 run_tls=1
 if [[ -n "${BASE_COMMIT:-}" ]] && git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev/null &&
   git diff --quiet "$BASE_COMMIT" HEAD -- \
-    rust/crates/aerobox-crypto rust/crates/aerobox-fingerprint rust/crates/aerobox-primitives \
+    rust/crates/aerobox-crypto rust/crates/aerobox-primitives \
     rust/vendor/rustls rust/vendor/shoes/src/rustls_config_util \
     rust/vendor/shoes/src/rustls_config_util.rs rust/tests/tls-options \
     rust/vendor/shoes/src/tls_client_handler.rs rust/vendor/shoes/src/reality \

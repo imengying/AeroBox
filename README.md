@@ -28,6 +28,8 @@ Android 的 CI 与发布包目前均使用临时测试签名。安装不同签�
 
 支持 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria 2、TUIC、Naive、SOCKS5 和 HTTP Proxy。具体传输方式、可编辑字段和验证限制见 [Android 字段支持](docs/android/field-support.md) 与 [Linux 协议与订阅](docs/linux/protocols.md)。
 
+两端浏览器 TLS 指纹统一提供 Chrome 与 Firefox，具体行为见 [TLS 策略](docs/tls-fingerprints.md)。
+
 订阅可导入常见 Clash / Clash.Meta YAML、sing-box outbound JSON 和节点分享链接。导入以节点信息为主，订阅中的分流规则不会直接替换应用规则。订阅和备份含有连接凭据，请妥善保管。
 
 ## Android 使用
@@ -97,7 +99,7 @@ TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开�
 
 规则支持直连、代理、拦截，以及域名、域名后缀、域名关键字、IP 网段和端口条件。自定义域名规则同时控制 DNS 分流和拦截，优先于内置大陆规则，拦截规则仍优先。IP、端口等条件仅在域名本身足以确定匹配时影响 DNS，其余条件在连接时判断。全局模式忽略普通分流和广告规则，「绕过局域网」与 IPv6 等网络限制仍生效，TUN 与本机代理入口一致。
 
-可添加在线 JSON / SRS 规则或编辑本地规则。更换来源或格式时先校验新数据，失败保留原规则；格式有效的空集合表示清空匹配项，空响应或损坏数据不会替换缓存。SRS 由 Rust 直接读取，编辑后保存为 JSON，无需外部编译器。规则来源及许可见 [规则资源说明](docs/linux/resources/rules.md)。
+可添加在线 JSON / SRS 规则或编辑本地规则。更换来源或格式时先校验新数据，失败保留原规则；格式有效的空集合表示清空匹配项，空响应或损坏数据不会替换缓存。SRS 由 Rust 直接读取，编辑后保存为 JSON，无需外部编译器。规则来源及许可见 [规则资源说明](docs/routing-assets.md)。
 
 订阅、规则下载和出口 IP 检测在连接运行时使用当前代理，停止后直连；代理失败时不会为下载自动改走直连。
 
@@ -121,7 +123,6 @@ TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开�
 
 ```sh
 cd android
-bash scripts/ci/prepare-geo-assets.sh
 python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 \
   :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
@@ -156,6 +157,8 @@ cargo xtask package
 日常检查由 [Android CI](.github/workflows/android-ci.yml) 和 [Linux CI](.github/workflows/linux-ci.yml) 执行。`main` 提交、PR 与手动 CI 验证代码并上传测试产物，不更新 GitHub Release。其他分支通过 PR 或手动验证，避免分支推送和 PR 重复构建；Linux 互操作与模糊测试另有定时任务。
 
 唯一发布入口是 [Release](.github/workflows/release.yml)。标签采用 `vMAJOR.MINOR.PATCH`，可带 `-rc.1` 等预发布后缀；Android 版本号映射要求 MINOR、PATCH 不超过 99。两端显示相同的标签版本，APK 与 Linux 安装包全部就绪后才公开同一个 Release。
+
+Linux CI 的单元、进程、命名空间和界面检查共用一组开发 features，避免分别重编内核测试程序；协议互通工作流不再由纯界面、样式或图标修改触发。
 
 日常功能回归留在 CI，发布检查版本、打包、安装及 JNI 接口。Android CI 使用 Beta 变体，发布使用 Release 变体，各自编译与 lint 一次；原生源码未变时复用精确匹配的 JNI 缓存，变化时复用 Rust 依赖缓存。打包前检查 JNI 库的提交、构建类型和 SHA-256，打包后审计 R8/JNI 接口。
 

@@ -49,7 +49,7 @@ val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
     inputs.files(rootProject.fileTree("rust") {
         exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md")
         // Host tests and fixtures do not participate in the Android library.
-        exclude("docs/**", "tests/**", "android/tests/**", "scripts/test-*.sh")
+        exclude("tests/**", "android/tests/**", "scripts/test-*.sh")
         exclude("crates/*/tests/**", "crates/*/validation/**")
         exclude("vendor/shoes/tests/**", "vendor/shoes/benches/**", "vendor/shoes/examples/**", "vendor/shoes/scripts/**")
     })
@@ -165,6 +165,11 @@ androidComponents {
     }
 }
 
+// Core includes the KTX APIs; Navigation still requests an older jar with duplicate classes.
+configurations.configureEach {
+    exclude(group = "androidx.core", module = "core-ktx")
+}
+
 tasks.withType<Test>().configureEach {
     systemProperty("aerobox.schemaDirectory", layout.projectDirectory.dir("schemas").asFile.absolutePath)
     systemProperty("aerobox.rustFixtures", rootProject.file("rust/crates/aerobox-crypto/tests/fixtures").absolutePath)
@@ -187,23 +192,22 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("org.json:json:20260814")
 
-    implementation("androidx.core:core-ktx:1.19.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.core:core:1.19.1")
+    implementation("androidx.lifecycle:lifecycle-runtime:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.activity:activity-compose:1.13.0")
 
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     // material-icons-extended remains removed to avoid pulling the full icon set
 
     implementation("androidx.navigation:navigation-compose:2.10.2")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
-    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.work:work-runtime:2.12.0")
 
     implementation("androidx.room:room-runtime:2.8.5")
-    implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
 
     implementation("androidx.datastore:datastore-preferences:1.3.0")

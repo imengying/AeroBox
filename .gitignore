@@ -20,7 +20,6 @@
 /android/**/.codex
 /android/**/.claude
 /android/build-logs/
-/android/app/src/main/assets/rules/
 
 # android/rust
 /android/rust/**/*.log

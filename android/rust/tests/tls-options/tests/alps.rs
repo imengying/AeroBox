@@ -5,11 +5,8 @@ use aerobox_tls_options_check::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustls::{
-    ClientConfig, ClientConnection, NamedGroup, RootCertStore, ServerConfig, ServerConnection,
-    client::{
-        ApplicationSettings, ApplicationSettingsCodepoint as Codepoint, ClientHelloLayout,
-        RandomizedClientHello, Resumption,
-    },
+    ClientConfig, ClientConnection, ServerConfig, ServerConnection,
+    client::{ApplicationSettings, ApplicationSettingsCodepoint as Codepoint},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -134,8 +131,7 @@ fn complete_handshake(mut client: ClientConnection, first_flight: &[u8], selecte
 #[test]
 fn browser_alps_follows_the_actual_alpn_offer() {
     for fingerprint in [
-        Some(TlsClientFingerprint::Chrome133),
-        Some(TlsClientFingerprint::Qq11_1),
+        Some(TlsClientFingerprint::Chrome),
         None, // Naive's dedicated production constructor.
     ] {
         for alpn in [
@@ -166,11 +162,7 @@ fn browser_alps_follows_the_actual_alpn_offer() {
             let offers_h2 = expected.iter().any(|name| name == b"h2");
             let (client, wire, fields) = first_flight(config);
             assert_eq!(names(&fields[&16]), expected);
-            let codepoint = if fingerprint == Some(TlsClientFingerprint::Qq11_1) {
-                17513
-            } else {
-                17613
-            };
+            let codepoint = 17613;
             assert_eq!(
                 fields.get(&codepoint).map(|value| names(value)),
                 offers_h2.then(|| vec![b"h2".to_vec()]),
@@ -213,57 +205,72 @@ fn both_alps_codepoints_filter_protocols_and_omit_empty_offers() {
 }
 
 #[test]
-fn randomized_alps_can_be_omitted_without_changing_its_plan() {
-    let plan = RandomizedClientHello::new(
-        0x0303,
-        0x0304,
-        &[0x1301, 0xc02b],
-        &[0x0403, 0x0401, 0x0503, 0x0501, 0x0201, 0x0601, 0x0804],
-        &[29, 23, 24],
-        &[29],
-        &[0, 35, 13, 11, 10, 21, 51, 45, 43, 16, 17513],
-    )
-    .unwrap();
-    let mut provider = aerobox_crypto::randomized::provider(&[0x1301, 0xc02b]).unwrap();
-    provider.kx_groups = [
-        NamedGroup::X25519,
-        NamedGroup::secp256r1,
-        NamedGroup::secp384r1,
-    ]
-    .into_iter()
-    .map(|name| {
-        provider
-            .kx_groups
-            .iter()
-            .copied()
-            .find(|group| group.name() == name)
-            .unwrap()
-    })
-    .collect();
-    let mut base = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(RootCertStore::empty())
-        .with_no_client_auth();
-    base.application_settings =
-        Some(ApplicationSettings::new(Codepoint::Legacy, vec![(b"h2".to_vec(), vec![])]).unwrap());
-    base.client_hello_layout = Some(ClientHelloLayout::Randomized);
-    base.randomized_client_hello = Some(Arc::new(plan));
-    base.initial_key_share_groups = vec![NamedGroup::X25519];
-    base.require_ems = false;
-    base.cert_compressors.clear();
-    base.cert_decompressors.clear();
-    base.resumption = Resumption::disabled();
-    for alpn in [&["h2"][..], &["http/1.1"][..]] {
-        let mut config = base.clone();
-        config.alpn_protocols = alpn.iter().map(|p| p.as_bytes().to_vec()).collect();
-        let expected = config.alpn_protocols.clone();
-        let (_, _, fields) = first_flight(config);
-        assert_eq!(names(&fields[&16]), expected);
-        assert_eq!(
-            fields.get(&17513).map(|value| names(value)),
-            alpn.contains(&"h2").then(|| vec![b"h2".to_vec()])
-        );
-        assert!(!fields.contains_key(&17613));
+fn browser_retry_rejects_already_sent_groups_even_with_a_cookie() {
+    fn retry(first: &[u8], selected: u16, cookie: bool) -> Vec<u8> {
+        let session_len = usize::from(first[43]);
+        let session = &first[44..44 + session_len];
+        let mut body = vec![3, 3];
+        body.extend_from_slice(&[
+            0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65,
+            0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2,
+            0xc8, 0xa8, 0x33, 0x9c,
+        ]);
+        body.push(session_len as u8);
+        body.extend_from_slice(session);
+        body.extend_from_slice(&[0x13, 0x01, 0]);
+        let mut extensions = vec![0, 43, 0, 2, 3, 4, 0, 51, 0, 2];
+        extensions.extend_from_slice(&selected.to_be_bytes());
+        if cookie {
+            extensions.extend_from_slice(&[0, 44, 0, 3, 0, 1, 42]);
+        }
+        body.extend_from_slice(&(extensions.len() as u16).to_be_bytes());
+        body.extend_from_slice(&extensions);
+        let mut message = vec![2, 0, (body.len() >> 8) as u8, body.len() as u8];
+        message.extend_from_slice(&body);
+        let mut record = vec![22, 3, 3];
+        record.extend_from_slice(&(message.len() as u16).to_be_bytes());
+        record.extend_from_slice(&message);
+        record
+    }
+    for fingerprint in [TlsClientFingerprint::Chrome, TlsClientFingerprint::Firefox] {
+        let (_, _, initial) = first_flight(config(Some(fingerprint), &["h2"]));
+        let mut encoded = initial[&51].as_slice();
+        let mut shares = vector(&mut encoded, 2);
+        let mut groups = vec![];
+        while !shares.is_empty() {
+            let group = u16::from_be_bytes(take(&mut shares, 2).try_into().unwrap());
+            vector(&mut shares, 2);
+            if group & 0x0f0f != 0x0a0a {
+                groups.push(group);
+            }
+        }
+        assert!(groups.contains(&29));
+        if fingerprint == TlsClientFingerprint::Firefox {
+            assert!(groups.contains(&23));
+        }
+        for cookie in [false, true] {
+            for &group in &groups {
+                let (mut client, first, _) = first_flight(config(Some(fingerprint), &["h2"]));
+                client
+                    .read_tls(&mut retry(&first, group, cookie).as_slice())
+                    .unwrap();
+                assert_eq!(
+                    client.process_new_packets().unwrap_err(),
+                    rustls::Error::PeerMisbehaved(
+                        rustls::PeerMisbehaved::IllegalHelloRetryRequestWithOfferedGroup
+                    )
+                );
+            }
+            let (mut client, first, _) = first_flight(config(Some(fingerprint), &["h2"]));
+            client
+                .read_tls(&mut retry(&first, 24, cookie).as_slice())
+                .unwrap();
+            client
+                .process_new_packets()
+                .expect("P384 is supported but was not already offered");
+            let mut second = vec![];
+            client.write_tls(&mut second).unwrap();
+            assert!(!second.is_empty());
+        }
     }
 }

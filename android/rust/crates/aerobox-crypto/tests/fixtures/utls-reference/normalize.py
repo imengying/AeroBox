@@ -40,7 +40,7 @@ def normalize(result):
         "hello_version", "session_id_len", "compression",
     ) if key in wire}
     normalized["ciphers"] = [number(int(value, 16)) for value in wire.get("ciphers", [])]
-    normalized["extension_order_is_shuffled"] = result["profile"] == "Chrome-133"
+    normalized["extension_order_is_shuffled"] = result["profile"] == "Chrome-155"
     normalized["extensions"] = extensions = []
     grease_count = 0
     groups = []

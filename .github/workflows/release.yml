@@ -80,8 +80,6 @@ jobs:
         with:
           name: android-jni-arm64-v8a
           path: android/rust/target/ci-jni
-      - name: Prepare bundled routing rules
-        run: bash scripts/ci/prepare-geo-assets.sh
       - name: Build and lint release APK
         id: build
         run: |

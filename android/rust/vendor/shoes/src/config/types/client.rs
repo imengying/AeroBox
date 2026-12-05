@@ -499,11 +499,7 @@ pub enum ClientProxyConfig {
     Reality {
         #[serde(default, skip_serializing_if = "super::tls::is_zero_timeout")]
         handshake_timeout_ms: u32,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "super::tls::deserialize_fingerprint"
-        )]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         fingerprint: Option<super::tls::TlsClientFingerprint>,
         #[serde(
             default,

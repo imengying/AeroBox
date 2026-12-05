@@ -3,8 +3,8 @@
 # Independent ML-DSA certificate and TLS fixtures
 
 This test-only generator uses Go's `crypto/mldsa` and `crypto/x509`; no Go or
-OpenSSL code is linked into the Android core. The accepted run used Go 1.27.3
-and OpenSSL 3.5.7. The Rust implementation uses the vendored RustCrypto ML-DSA.
+OpenSSL code is linked into the Android core. The accepted run used Go 1.27.4
+and OpenSSL 4.1.1. The Rust implementation uses the vendored RustCrypto ML-DSA.
 
 The generator creates nine CA/intermediate/leaf chains: each of ML-DSA-44,
 ML-DSA-65 and ML-DSA-87 with a classical issuer, a classical leaf, or an all-PQ
@@ -30,16 +30,17 @@ Set `AEROBOX_MLDSA_FIXTURES` to the absolute generated directory and
 
 ```sh
 python3 rust/scripts/run-bounded-build.py -- cargo test --offline --locked \
-  --manifest-path rust/crates/aerobox-crypto/Cargo.toml --test mldsa_chain \
+  --manifest-path rust/tests/tls-options/Cargo.toml --test mldsa_chain \
   -- --include-ignored --test-threads=1 --nocapture
 ```
 
-Repeat with `--release` before `--test`. The four external tests check full
-certificate authentication, default-provider isolation, strict DER, and eleven
-real TLS 1.3 connections per mode. Each connection transfers 65,537 application
-bytes in each direction and verifies authenticated closure. The test uses a
+Repeat with `--release` before `--test`. The three external tests check full
+certificate authentication with the production provider, strict DER, and eleven
+real TLS 1.3 connections for each ordinary and Chrome client configuration.
+Both configurations use the production TLS factory. Each connection transfers
+65,537 application bytes in each direction and verifies authenticated closure. The test uses a
 fixed validation time inside the fixture validity interval. Native reference
 server logs are written into the fixture directory.
 
-These tests do not establish a Chromium ClientHello, H2/H3 wire match, Android
+These tests do not establish a byte-exact Chromium ClientHello, H2/H3 wire match, Android
 device behavior, or an ML-DSA client signing-key implementation.

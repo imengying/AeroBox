@@ -1,8 +1,8 @@
 mod brutal;
 mod early_stream;
-pub(crate) mod gecko;
 #[cfg(test)]
 mod early_tests;
+pub(crate) mod gecko;
 pub(crate) mod hop;
 mod hysteria2;
 #[cfg(all(test, feature = "optional-peer-tests"))]
@@ -73,10 +73,14 @@ pub(crate) fn validate_resolved(config: &ResolvedClientConfig, first: bool) -> i
     }
 }
 
-fn reject_browser_profile(options: Option<&crate::config::tls::TlsClientOptions>) -> io::Result<()> {
+fn reject_browser_profile(
+    options: Option<&crate::config::tls::TlsClientOptions>,
+) -> io::Result<()> {
     if options.is_some_and(|options| options.fingerprint.is_some()) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput,
-            "Chrome133 stream fingerprint cannot be used with QUIC"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Browser stream fingerprint cannot be used with QUIC",
+        ));
     }
     Ok(())
 }

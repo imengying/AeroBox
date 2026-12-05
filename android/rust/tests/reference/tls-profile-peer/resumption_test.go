@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strings"
 	"testing"
 	"time"
 
-	utls "github.com/metacubex/utls"
+	utls "github.com/refraction-networking/utls"
 )
 
 func TestReferenceResumption(t *testing.T) {
@@ -31,7 +30,7 @@ func TestReferenceResumption(t *testing.T) {
 		for _, browser := range []bool{false, true} {
 			name := "standard_go"
 			if browser {
-				name = "chrome133_custom_psk"
+				name = "chrome155_custom_psk"
 			}
 			t.Run(fmt.Sprintf("%s_group_%d", name, group), func(t *testing.T) {
 				options := peerOptions{Tickets: &ticketStore{}, Mutual: true, Group: group}
@@ -73,7 +72,7 @@ func TestReferenceResumption(t *testing.T) {
 					var resumed func() bool
 					if browser {
 						uc := utls.UClient(socket, uConfig, utls.HelloCustom)
-						spec, err := utls.UTLSIdToSpec(utls.HelloChrome_133)
+						spec, err := utls.UTLSIdToSpec(utls.HelloChrome_155)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -91,16 +90,7 @@ func TestReferenceResumption(t *testing.T) {
 					if err = client.Handshake(); err != nil {
 						socket.Close()
 						server := <-done
-						if browser && group == 24 && iteration == 1 && server.err != nil &&
-							strings.Contains(err.Error(), "uTLS does not support reprocessing of PSK key triggered by HelloRetryRequest") {
-							t.Log("confirmed pinned uTLS limitation: PSK + HelloRetryRequest is unsupported")
-							return
-						}
 						t.Fatalf("iteration %d handshake: %v; server %v", iteration, err, server.err)
-					}
-					if browser && group == 24 && iteration == 1 {
-						client.Close()
-						t.Fatal("pinned uTLS PSK + HRR behavior changed; reassess this expected limitation")
 					}
 					payload := bytes.Repeat([]byte{31}, 65537)
 					if err = writeAll(client, payload); err != nil {

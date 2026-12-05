@@ -20,7 +20,7 @@ RSA premaster/padding 和 RSA/P-256/P-384/P-521 签名前，先用可失败的�
 
 最终 42 项密码测试通过，包含 Go 8192 位证书及六种签名向量、TLS1.2/1.3 双向认证，以及静态 RSA 的错误 Finished、提前业务数据、意外 ServerKeyExchange。错误 Finished 测试使用认证有效的 CBC/GCM record，确认进入 Finished 校验后拒绝错误 verify_data；认证失败后的连接永久关闭业务输出。三组独立 Go 网络矩阵另行运行且全部通过，包括 8192 位 RSA 的六个静态 RSA/ECDHE 套件及恢复。Clippy 默认检查通过但保留代码风格提示，`-D warnings` 检查未通过，不将其报告为零警告。
 
-CBC 的恒定工作量验证路径优先保证可审查性，额外哈希开销明显；它只在显式选择时启用。本轮封存基线不含 TLS1.0/1.1、完整浏览器 ClientHello 模板与 ALPS；后续 ALPS 实现单独记录在 [浏览器 TLS 基础](browser-tls-foundations.md)，不能将这些套件互通等同于 uTLS 指纹完成。
+CBC 的恒定工作量验证路径优先保证可审查性，额外哈希开销明显；它只在显式选择时启用。本轮封存基线不含 TLS1.0/1.1、完整浏览器 ClientHello 模板与 ALPS；后续 ALPS 实现单独记录在 [当前浏览器 TLS 策略](../../tls-fingerprints.md)，不能将这些套件互通等同于 uTLS 指纹完成。
 
 ## Naive
 

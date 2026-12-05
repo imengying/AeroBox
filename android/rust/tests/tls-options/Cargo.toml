@@ -12,7 +12,6 @@ doctest = false
 
 [dependencies]
 aerobox-crypto = { path = "../../crates/aerobox-crypto" }
-aerobox-fingerprint = { path = "../../crates/aerobox-fingerprint" }
 aerobox-primitives = { path = "../../crates/aerobox-primitives" }
 base64 = "=0.23.1"
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli", "zlib-custom"] }

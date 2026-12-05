@@ -664,6 +664,198 @@
   },
   {
     "build_error": "",
+    "case": "alpn_h2",
+    "config_alpn_after": [
+      "h2"
+    ],
+    "config_ciphers_after": null,
+    "config_curves_after": [
+      29,
+      23,
+      24
+    ],
+    "handshake_error": "EOF",
+    "has_ecdhe_keyshare": false,
+    "max_after": 771,
+    "max_before": 0,
+    "min_after": 769,
+    "min_before": 0,
+    "profile": "Android-11",
+    "wire": {
+      "ciphers": [
+        "c02b",
+        "c02c",
+        "cca9",
+        "c02f",
+        "c030",
+        "cca8",
+        "c013",
+        "c014",
+        "009c",
+        "009d",
+        "002f",
+        "0035"
+      ],
+      "compression": "00",
+      "extension_order_is_shuffled": false,
+      "extensions": [
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "id": 10,
+          "length": 8,
+          "values": [
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "id": 13,
+          "length": 20,
+          "values": [
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601",
+            "0201"
+          ]
+        }
+      ],
+      "handshake_type": 1,
+      "hello_version": "0303",
+      "random_and_session_id_zeroed_hex": "16030100bb010000b7030300000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000018c02bc02ccca9c02fc030cca8c013c014009c009d002f003501000056000000160014000011616e64726f696431312e6578616d706c6500170000ff01000100000a00080006001d00170018000b00020100000500050100000000000d00140012040308040401050308050501080606010201",
+      "record_length": 187,
+      "record_type": 22,
+      "record_version": "0301",
+      "session_id_len": 32
+    }
+  },
+  {
+    "build_error": "",
+    "case": "alpn_h1",
+    "config_alpn_after": [
+      "http/1.1"
+    ],
+    "config_ciphers_after": null,
+    "config_curves_after": [
+      29,
+      23,
+      24
+    ],
+    "handshake_error": "EOF",
+    "has_ecdhe_keyshare": false,
+    "max_after": 771,
+    "max_before": 0,
+    "min_after": 769,
+    "min_before": 0,
+    "profile": "Android-11",
+    "wire": {
+      "ciphers": [
+        "c02b",
+        "c02c",
+        "cca9",
+        "c02f",
+        "c030",
+        "cca8",
+        "c013",
+        "c014",
+        "009c",
+        "009d",
+        "002f",
+        "0035"
+      ],
+      "compression": "00",
+      "extension_order_is_shuffled": false,
+      "extensions": [
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "id": 10,
+          "length": 8,
+          "values": [
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "id": 13,
+          "length": 20,
+          "values": [
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601",
+            "0201"
+          ]
+        }
+      ],
+      "handshake_type": 1,
+      "hello_version": "0303",
+      "random_and_session_id_zeroed_hex": "16030100bb010000b7030300000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000018c02bc02ccca9c02fc030cca8c013c014009c009d002f003501000056000000160014000011616e64726f696431312e6578616d706c6500170000ff01000100000a00080006001d00170018000b00020100000500050100000000000d00140012040308040401050308050501080606010201",
+      "record_length": 187,
+      "record_type": 22,
+      "record_version": "0301",
+      "session_id_len": 32
+    }
+  },
+  {
+    "build_error": "",
     "case": "alpn_custom",
     "config_alpn_after": [
       "audit-custom"
@@ -1031,7 +1223,7 @@
     }
   },
   {
-    "build_error": "",
+    "build_error": "extension satisfying EncryptedClientHelloExtension not present",
     "case": "ech_default",
     "config_alpn_after": null,
     "config_ciphers_after": null,
@@ -1040,104 +1232,14 @@
       23,
       24
     ],
-    "handshake_error": "EOF",
-    "has_ecdhe_keyshare": false,
     "max_after": 0,
     "max_before": 0,
     "min_after": 0,
     "min_before": 0,
-    "profile": "Android-11",
-    "wire": {
-      "ciphers": [
-        "c02b",
-        "c02c",
-        "cca9",
-        "c02f",
-        "c030",
-        "cca8",
-        "c013",
-        "c014",
-        "009c",
-        "009d",
-        "002f",
-        "0035"
-      ],
-      "compression": "00",
-      "extension_order_is_shuffled": false,
-      "extensions": [
-        {
-          "hex": "000e00000b7075626c69632e74657374",
-          "id": 0,
-          "length": 16
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "hex": "01",
-          "id": 65037,
-          "length": 1
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "id": 10,
-          "length": 8,
-          "values": [
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
-          "id": 13,
-          "length": 20,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601",
-            "0201"
-          ]
-        },
-        {
-          "id": 43,
-          "length": 3,
-          "versions": [
-            "0304"
-          ]
-        }
-      ],
-      "handshake_type": 1,
-      "hello_version": "0303",
-      "random_and_session_id_zeroed_hex": "16030100c0010000bc030300000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000018c02bc02ccca9c02fc030cca8c013c014009c009d002f00350100005b00000010000e00000b7075626c69632e74657374000b000201000017000000120000fe0d000101000500050100000000000a00080006001d00170018000d00140012040308040401050308050501080606010201002b0003020304",
-      "record_length": 192,
-      "record_type": 22,
-      "record_version": "0301",
-      "session_id_len": 32
-    }
+    "profile": "Android-11"
   },
   {
-    "build_error": "",
+    "build_error": "extension satisfying EncryptedClientHelloExtension not present",
     "case": "ech_min13_max13",
     "config_alpn_after": null,
     "config_ciphers_after": null,
@@ -1146,101 +1248,11 @@
       23,
       24
     ],
-    "handshake_error": "EOF",
-    "has_ecdhe_keyshare": false,
     "max_after": 772,
     "max_before": 772,
     "min_after": 772,
     "min_before": 772,
-    "profile": "Android-11",
-    "wire": {
-      "ciphers": [
-        "c02b",
-        "c02c",
-        "cca9",
-        "c02f",
-        "c030",
-        "cca8",
-        "c013",
-        "c014",
-        "009c",
-        "009d",
-        "002f",
-        "0035"
-      ],
-      "compression": "00",
-      "extension_order_is_shuffled": false,
-      "extensions": [
-        {
-          "hex": "000e00000b7075626c69632e74657374",
-          "id": 0,
-          "length": 16
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "hex": "01",
-          "id": 65037,
-          "length": 1
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "id": 10,
-          "length": 8,
-          "values": [
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
-          "id": 13,
-          "length": 20,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601",
-            "0201"
-          ]
-        },
-        {
-          "id": 43,
-          "length": 3,
-          "versions": [
-            "0304"
-          ]
-        }
-      ],
-      "handshake_type": 1,
-      "hello_version": "0303",
-      "random_and_session_id_zeroed_hex": "16030100c0010000bc030300000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000018c02bc02ccca9c02fc030cca8c013c014009c009d002f00350100005b00000010000e00000b7075626c69632e74657374000b000201000017000000120000fe0d000101000500050100000000000a00080006001d00170018000d00140012040308040401050308050501080606010201002b0003020304",
-      "record_length": 192,
-      "record_type": 22,
-      "record_version": "0301",
-      "session_id_len": 32
-    }
+    "profile": "Android-11"
   },
   {
     "build_error": "tls: no supported versions satisfy MinVersion and MaxVersion",
@@ -1263,7 +1275,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      35466,
+      60138,
       4588,
       29,
       23,
@@ -1275,7 +1287,7 @@
     "max_before": 0,
     "min_after": 771,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -1304,65 +1316,6 @@
           "length": 0
         },
         {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 208,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 250,
-          "type": 0
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "id": 13,
-          "length": 18,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601"
-          ]
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
-        },
-        {
           "id": 51,
           "length": 1263,
           "shares": [
@@ -1384,6 +1337,33 @@
           ]
         },
         {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 144,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 186,
+          "type": 0
+        },
+        {
           "id": 10,
           "length": 12,
           "values": [
@@ -1395,9 +1375,66 @@
           ]
         },
         {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
           "hex": "",
-          "id": 18,
+          "id": 35,
           "length": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
         },
         {
           "id": 16,
@@ -1408,25 +1445,9 @@
           ]
         },
         {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
-          ]
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
+          "hex": "00",
+          "id": 65281,
+          "length": 1
         },
         {
           "hex": "00",
@@ -1438,7 +1459,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1786,
+      "record_length": 1920,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -1453,7 +1474,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      23130,
+      56026,
       4588,
       29,
       23,
@@ -1465,7 +1486,7 @@
     "max_before": 771,
     "min_after": 771,
     "min_before": 771,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -1494,35 +1515,14 @@
           "length": 0
         },
         {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
-          ]
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
           "hex": "",
           "id": 18,
           "length": 0
         },
         {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
         },
         {
           "id": 51,
@@ -1546,14 +1546,9 @@
           ]
         },
         {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "020002",
+          "id": 27,
+          "length": 3
         },
         {
           "hex": "",
@@ -1561,42 +1556,13 @@
           "length": 0
         },
         {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
-        },
-        {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 176,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 218,
-          "type": 0
-        },
-        {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
-        },
-        {
           "id": 13,
-          "length": 18,
+          "length": 26,
           "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -1606,6 +1572,16 @@
             "0806",
             "0601"
           ]
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 240,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 282,
+          "type": 0
         },
         {
           "id": 10,
@@ -1619,6 +1595,60 @@
           ]
         },
         {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
+          ]
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
           "hex": "00",
           "id": "GREASE_EXTENSION_1",
           "length": 1
@@ -1628,7 +1658,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1754,
+      "record_length": 2016,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -1643,7 +1673,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      51914,
+      47802,
       4588,
       29,
       23,
@@ -1655,7 +1685,7 @@
     "max_before": 772,
     "min_after": 771,
     "min_before": 772,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -1684,6 +1714,34 @@
           "length": 0
         },
         {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
           "id": 16,
           "length": 14,
           "protocols": [
@@ -1692,14 +1750,33 @@
           ]
         },
         {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
           "hex": "",
-          "id": 35,
+          "id": 18,
           "length": 0
         },
         {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
         },
         {
           "id": 10,
@@ -1713,33 +1790,9 @@
           ]
         },
         {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "id": 13,
-          "length": 18,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601"
-          ]
-        },
-        {
           "hex": "",
-          "id": 23,
+          "id": 35,
           "length": 0
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
         },
         {
           "id": 17613,
@@ -1747,11 +1800,6 @@
           "protocols": [
             "h2"
           ]
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
         },
         {
           "id": 51,
@@ -1775,38 +1823,29 @@
           ]
         },
         {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "020002",
+          "id": 27,
+          "length": 3
         },
         {
           "aead": "0001",
           "config_id": "VARIABLE",
           "encapsulated_key_length": 32,
-          "encrypted_payload_length": 240,
+          "encrypted_payload_length": 208,
           "id": 65037,
           "kdf": "0001",
-          "length": 282,
+          "length": 250,
           "type": 0
         },
         {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
         },
         {
           "hex": "00",
@@ -1818,7 +1857,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1818,
+      "record_length": 1984,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -1833,7 +1872,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      14906,
+      27242,
       4588,
       29,
       23,
@@ -1845,7 +1884,7 @@
     "max_before": 770,
     "min_after": 771,
     "min_before": 770,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -1874,9 +1913,32 @@
           "length": 0
         },
         {
-          "hex": "",
-          "id": 35,
-          "length": 0
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
         },
         {
           "hex": "",
@@ -1891,60 +1953,6 @@
             "0304",
             "0303"
           ]
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "id": 13,
-          "length": 18,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 144,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 186,
-          "type": 0
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
         },
         {
           "id": 51,
@@ -1968,26 +1976,6 @@
           ]
         },
         {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
-          ]
-        },
-        {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
           "id": 10,
           "length": 12,
           "values": [
@@ -1996,6 +1984,66 @@
             "001d",
             "0017",
             "0018"
+          ]
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 144,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 186,
+          "type": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
           ]
         },
         {
@@ -2008,7 +2056,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1722,
+      "record_length": 1920,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -2025,7 +2073,7 @@
       49199
     ],
     "config_curves_after": [
-      31354,
+      2570,
       4588,
       29,
       23,
@@ -2037,7 +2085,7 @@
     "max_before": 0,
     "min_after": 771,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -2066,57 +2114,12 @@
           "length": 0
         },
         {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
           "id": 16,
           "length": 14,
           "protocols": [
             "h2",
             "http/1.1"
           ]
-        },
-        {
-          "id": 10,
-          "length": 12,
-          "values": [
-            "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
-          "id": 13,
-          "length": 18,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
         },
         {
           "id": 43,
@@ -2128,25 +2131,64 @@
           ]
         },
         {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 176,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 218,
-          "type": 0
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
         },
         {
-          "hex": "",
-          "id": 18,
-          "length": 0
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
         },
         {
           "id": 17613,
           "length": 5,
           "protocols": [
             "h2"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
           ]
         },
         {
@@ -2171,9 +2213,24 @@
           ]
         },
         {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 144,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 186,
+          "type": 0
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
         },
         {
           "hex": "00",
@@ -2186,9 +2243,9 @@
           "length": 0
         },
         {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
         },
         {
           "hex": "00",
@@ -2200,7 +2257,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1754,
+      "record_length": 1920,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -2215,7 +2272,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      43690,
+      6682,
       4588,
       29,
       23,
@@ -2227,7 +2284,7 @@
     "max_before": 0,
     "min_after": 771,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -2257,13 +2314,13 @@
         },
         {
           "hex": "",
-          "id": 35,
+          "id": 18,
           "length": 0
         },
         {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
         },
         {
           "id": 16,
@@ -2272,269 +2329,6 @@
             "h2",
             "http/1.1"
           ]
-        },
-        {
-          "id": 10,
-          "length": 12,
-          "values": [
-            "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
-          ]
-        },
-        {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 176,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 218,
-          "type": 0
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "id": 13,
-          "length": 18,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "id": 51,
-          "length": 1263,
-          "shares": [
-            {
-              "data": "00",
-              "group": "GREASE",
-              "length": 1
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "11ec",
-              "length": 1216
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "001d",
-              "length": 32
-            }
-          ]
-        },
-        {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
-        },
-        {
-          "hex": "00",
-          "id": "GREASE_EXTENSION_1",
-          "length": 1
-        }
-      ],
-      "grease_group_equals_keyshare": true,
-      "handshake_type": 1,
-      "hello_version": "0303",
-      "hybrid_x25519_equals_standalone": false,
-      "record_length": 1754,
-      "record_type": 22,
-      "record_version": "0301",
-      "session_id_len": 32
-    }
-  },
-  {
-    "build_error": "",
-    "case": "alpn_h2_h1",
-    "config_alpn_after": [
-      "h2",
-      "http/1.1"
-    ],
-    "config_ciphers_after": null,
-    "config_curves_after": [
-      56026,
-      4588,
-      29,
-      23,
-      24
-    ],
-    "handshake_error": "EOF",
-    "has_ecdhe_keyshare": true,
-    "max_after": 772,
-    "max_before": 0,
-    "min_after": 771,
-    "min_before": 0,
-    "profile": "Chrome-133",
-    "wire": {
-      "ciphers": [
-        "GREASE",
-        "1301",
-        "1302",
-        "1303",
-        "c02b",
-        "c02f",
-        "c02c",
-        "c030",
-        "cca9",
-        "cca8",
-        "c013",
-        "c014",
-        "009c",
-        "009d",
-        "002f",
-        "0035"
-      ],
-      "compression": "00",
-      "extension_order_is_shuffled": true,
-      "extensions": [
-        {
-          "hex": "",
-          "id": "GREASE_EXTENSION_0",
-          "length": 0
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "id": 51,
-          "length": 1263,
-          "shares": [
-            {
-              "data": "00",
-              "group": "GREASE",
-              "length": 1
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "11ec",
-              "length": 1216
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "001d",
-              "length": 32
-            }
-          ]
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
-          ]
-        },
-        {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
-        },
-        {
-          "id": 10,
-          "length": 12,
-          "values": [
-            "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
         },
         {
           "aead": "0001",
@@ -2547,14 +2341,65 @@
           "type": 0
         },
         {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
+          ]
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
           "hex": "0101",
           "id": 45,
           "length": 2
         },
         {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
           "id": 13,
-          "length": 18,
+          "length": 26,
           "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -2566,9 +2411,40 @@
           ]
         },
         {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "id": 51,
+          "length": 1263,
+          "shares": [
+            {
+              "data": "00",
+              "group": "GREASE",
+              "length": 1
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "11ec",
+              "length": 1216
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "001d",
+              "length": 32
+            }
+          ]
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
         },
         {
           "hex": "00",
@@ -2580,7 +2456,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1786,
+      "record_length": 1984,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -2588,9 +2464,10 @@
   },
   {
     "build_error": "",
-    "case": "alpn_custom",
+    "case": "alpn_h2_h1",
     "config_alpn_after": [
-      "audit-custom"
+      "h2",
+      "http/1.1"
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
@@ -2606,7 +2483,7 @@
     "max_before": 0,
     "min_after": 771,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -2635,6 +2512,89 @@
           "length": 0
         },
         {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
+          ]
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 240,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 282,
+          "type": 0
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
           "id": 51,
           "length": 1263,
           "shares": [
@@ -2656,31 +2616,19 @@
           ]
         },
         {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
           "hex": "0014000011616e64726f696431312e6578616d706c65",
           "id": 0,
           "length": 22
         },
         {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
-          ]
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
           "hex": "",
-          "id": 35,
+          "id": 18,
           "length": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
         },
         {
           "hex": "00",
@@ -2688,19 +2636,96 @@
           "length": 1
         },
         {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
+          "hex": "",
+          "id": 23,
+          "length": 0
         },
         {
-          "id": 10,
-          "length": 12,
-          "values": [
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "00",
+          "id": "GREASE_EXTENSION_1",
+          "length": 1
+        }
+      ],
+      "grease_group_equals_keyshare": true,
+      "handshake_type": 1,
+      "hello_version": "0303",
+      "hybrid_x25519_equals_standalone": false,
+      "record_length": 2016,
+      "record_type": 22,
+      "record_version": "0301",
+      "session_id_len": 32
+    }
+  },
+  {
+    "build_error": "",
+    "case": "alpn_h2",
+    "config_alpn_after": [
+      "h2"
+    ],
+    "config_ciphers_after": null,
+    "config_curves_after": [
+      43690,
+      4588,
+      29,
+      23,
+      24
+    ],
+    "handshake_error": "EOF",
+    "has_ecdhe_keyshare": true,
+    "max_after": 772,
+    "max_before": 0,
+    "min_after": 771,
+    "min_before": 0,
+    "profile": "Chrome-155",
+    "wire": {
+      "ciphers": [
+        "GREASE",
+        "1301",
+        "1302",
+        "1303",
+        "c02b",
+        "c02f",
+        "c02c",
+        "c030",
+        "cca9",
+        "cca8",
+        "c013",
+        "c014",
+        "009c",
+        "009d",
+        "002f",
+        "0035"
+      ],
+      "compression": "00",
+      "extension_order_is_shuffled": true,
+      "extensions": [
+        {
+          "hex": "",
+          "id": "GREASE_EXTENSION_0",
+          "length": 0
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
             "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
+            "0304",
+            "0303"
           ]
         },
         {
@@ -2714,9 +2739,20 @@
           "type": 0
         },
         {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
+          ]
+        },
+        {
           "id": 13,
-          "length": 18,
+          "length": 26,
           "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -2728,10 +2764,227 @@
           ]
         },
         {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
           "id": 16,
-          "length": 15,
+          "length": 5,
           "protocols": [
-            "audit-custom"
+            "h2"
+          ]
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "id": 51,
+          "length": 1263,
+          "shares": [
+            {
+              "data": "00",
+              "group": "GREASE",
+              "length": 1
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "11ec",
+              "length": 1216
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "001d",
+              "length": 32
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "00",
+          "id": "GREASE_EXTENSION_1",
+          "length": 1
+        }
+      ],
+      "grease_group_equals_keyshare": true,
+      "handshake_type": 1,
+      "hello_version": "0303",
+      "hybrid_x25519_equals_standalone": false,
+      "record_length": 2007,
+      "record_type": 22,
+      "record_version": "0301",
+      "session_id_len": 32
+    }
+  },
+  {
+    "build_error": "",
+    "case": "alpn_h1",
+    "config_alpn_after": [
+      "http/1.1"
+    ],
+    "config_ciphers_after": null,
+    "config_curves_after": [
+      14906,
+      4588,
+      29,
+      23,
+      24
+    ],
+    "handshake_error": "EOF",
+    "has_ecdhe_keyshare": true,
+    "max_after": 772,
+    "max_before": 0,
+    "min_after": 771,
+    "min_before": 0,
+    "profile": "Chrome-155",
+    "wire": {
+      "ciphers": [
+        "GREASE",
+        "1301",
+        "1302",
+        "1303",
+        "c02b",
+        "c02f",
+        "c02c",
+        "c030",
+        "cca9",
+        "cca8",
+        "c013",
+        "c014",
+        "009c",
+        "009d",
+        "002f",
+        "0035"
+      ],
+      "compression": "00",
+      "extension_order_is_shuffled": true,
+      "extensions": [
+        {
+          "hex": "",
+          "id": "GREASE_EXTENSION_0",
+          "length": 0
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "id": 51,
+          "length": 1263,
+          "shares": [
+            {
+              "data": "00",
+              "group": "GREASE",
+              "length": 1
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "11ec",
+              "length": 1216
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "001d",
+              "length": 32
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "id": 16,
+          "length": 11,
+          "protocols": [
+            "http/1.1"
+          ]
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
           ]
         },
         {
@@ -2741,7 +2994,7 @@
         },
         {
           "hex": "",
-          "id": 18,
+          "id": 35,
           "length": 0
         },
         {
@@ -2750,12 +3003,223 @@
           "length": 2
         },
         {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 176,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 218,
+          "type": 0
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "00",
+          "id": "GREASE_EXTENSION_1",
+          "length": 1
+        }
+      ],
+      "grease_group_equals_keyshare": true,
+      "handshake_type": 1,
+      "hello_version": "0303",
+      "hybrid_x25519_equals_standalone": false,
+      "record_length": 1940,
+      "record_type": 22,
+      "record_version": "0301",
+      "session_id_len": 32
+    }
+  },
+  {
+    "build_error": "",
+    "case": "alpn_custom",
+    "config_alpn_after": [
+      "audit-custom"
+    ],
+    "config_ciphers_after": null,
+    "config_curves_after": [
+      56026,
+      4588,
+      29,
+      23,
+      24
+    ],
+    "handshake_error": "EOF",
+    "has_ecdhe_keyshare": true,
+    "max_after": 772,
+    "max_before": 0,
+    "min_after": 771,
+    "min_before": 0,
+    "profile": "Chrome-155",
+    "wire": {
+      "ciphers": [
+        "GREASE",
+        "1301",
+        "1302",
+        "1303",
+        "c02b",
+        "c02f",
+        "c02c",
+        "c030",
+        "cca9",
+        "cca8",
+        "c013",
+        "c014",
+        "009c",
+        "009d",
+        "002f",
+        "0035"
+      ],
+      "compression": "00",
+      "extension_order_is_shuffled": true,
+      "extensions": [
+        {
+          "hex": "",
+          "id": "GREASE_EXTENSION_0",
+          "length": 0
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
           "id": 43,
           "length": 7,
           "versions": [
             "GREASE",
             "0304",
             "0303"
+          ]
+        },
+        {
+          "id": 16,
+          "length": 15,
+          "protocols": [
+            "audit-custom"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 240,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 282,
+          "type": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "id": 51,
+          "length": 1263,
+          "shares": [
+            {
+              "data": "00",
+              "group": "GREASE",
+              "length": 1
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "11ec",
+              "length": 1216
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "001d",
+              "length": 32
+            }
           ]
         },
         {
@@ -2768,7 +3232,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1819,
+      "record_length": 2008,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -2783,7 +3247,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      35466,
+      64250,
       4588,
       29,
       23,
@@ -2795,7 +3259,7 @@
     "max_before": 0,
     "min_after": 771,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -2824,38 +3288,9 @@
           "length": 0
         },
         {
-          "hex": "",
-          "id": 35,
-          "length": 0
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "00",
+          "id": 65281,
+          "length": 1
         },
         {
           "hex": "0101",
@@ -2863,14 +3298,39 @@
           "length": 2
         },
         {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
         },
         {
           "id": 13,
-          "length": 18,
+          "length": 26,
           "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -2880,6 +3340,34 @@
             "0806",
             "0601"
           ]
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 176,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 218,
+          "type": 0
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
         },
         {
           "id": 51,
@@ -2903,33 +3391,23 @@
           ]
         },
         {
-          "id": 10,
-          "length": 12,
-          "values": [
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
             "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
+            "0304",
+            "0303"
           ]
         },
         {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
-        },
-        {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 208,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 250,
-          "type": 0
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
         },
         {
           "id": 17613,
@@ -2937,11 +3415,6 @@
           "protocols": [
             "h2"
           ]
-        },
-        {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
         },
         {
           "hex": "00",
@@ -2953,7 +3426,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1760,
+      "record_length": 1926,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -2968,7 +3441,7 @@
     ],
     "config_ciphers_after": null,
     "config_curves_after": [
-      39578,
+      6682,
       4588,
       29,
       23,
@@ -2980,7 +3453,7 @@
     "max_before": 0,
     "min_after": 771,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -3009,25 +3482,24 @@
           "length": 0
         },
         {
-          "id": 13,
-          "length": 18,
-          "values": [
-            "0403",
-            "0804",
-            "0401",
-            "0503",
-            "0805",
-            "0501",
-            "0806",
-            "0601"
-          ]
-        },
-        {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
+          "id": 51,
+          "length": 1263,
+          "shares": [
+            {
+              "data": "00",
+              "group": "GREASE",
+              "length": 1
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "11ec",
+              "length": 1216
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "001d",
+              "length": 32
+            }
           ]
         },
         {
@@ -3038,29 +3510,8 @@
           ]
         },
         {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
-        },
-        {
-          "id": 10,
-          "length": 12,
-          "values": [
-            "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
           "hex": "",
           "id": 23,
-          "length": 0
-        },
-        {
-          "hex": "",
-          "id": 35,
           "length": 0
         },
         {
@@ -3069,207 +3520,18 @@
           "length": 2
         },
         {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "id": 51,
-          "length": 1263,
-          "shares": [
-            {
-              "data": "00",
-              "group": "GREASE",
-              "length": 1
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "11ec",
-              "length": 1216
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "001d",
-              "length": 32
-            }
-          ]
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 240,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 282,
-          "type": 0
-        },
-        {
-          "hex": "00",
-          "id": "GREASE_EXTENSION_1",
-          "length": 1
-        }
-      ],
-      "grease_group_equals_keyshare": true,
-      "handshake_type": 1,
-      "hello_version": "0303",
-      "hybrid_x25519_equals_standalone": false,
-      "record_length": 1792,
-      "record_type": 22,
-      "record_version": "0301",
-      "session_id_len": 32
-    }
-  },
-  {
-    "build_error": "",
-    "case": "session_cache_enabled",
-    "config_alpn_after": [
-      "h2",
-      "http/1.1"
-    ],
-    "config_ciphers_after": null,
-    "config_curves_after": [
-      47802,
-      4588,
-      29,
-      23,
-      24
-    ],
-    "handshake_error": "EOF",
-    "has_ecdhe_keyshare": true,
-    "max_after": 772,
-    "max_before": 0,
-    "min_after": 771,
-    "min_before": 0,
-    "profile": "Chrome-133",
-    "wire": {
-      "ciphers": [
-        "GREASE",
-        "1301",
-        "1302",
-        "1303",
-        "c02b",
-        "c02f",
-        "c02c",
-        "c030",
-        "cca9",
-        "cca8",
-        "c013",
-        "c014",
-        "009c",
-        "009d",
-        "002f",
-        "0035"
-      ],
-      "compression": "00",
-      "extension_order_is_shuffled": true,
-      "extensions": [
-        {
-          "hex": "",
-          "id": "GREASE_EXTENSION_0",
-          "length": 0
-        },
-        {
           "hex": "0100000000",
           "id": 5,
           "length": 5
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "0101",
-          "id": 45,
-          "length": 2
-        },
-        {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "id": 51,
-          "length": 1263,
-          "shares": [
-            {
-              "data": "00",
-              "group": "GREASE",
-              "length": 1
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "11ec",
-              "length": 1216
-            },
-            {
-              "data": "EPHEMERAL_PUBLIC_KEY",
-              "group": "001d",
-              "length": 32
-            }
-          ]
-        },
-        {
-          "hex": "0014000011616e64726f696431312e6578616d706c65",
-          "id": 0,
-          "length": 22
         },
         {
           "id": 13,
-          "length": 18,
+          "length": 26,
           "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -3291,21 +3553,26 @@
           "type": 0
         },
         {
-          "id": 17613,
-          "length": 5,
-          "protocols": [
-            "h2"
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
           ]
         },
         {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "00",
+          "id": 65281,
+          "length": 1
         },
         {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
         },
         {
           "id": 10,
@@ -3319,6 +3586,31 @@
           ]
         },
         {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
           "hex": "00",
           "id": "GREASE_EXTENSION_1",
           "length": 1
@@ -3328,7 +3620,206 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1722,
+      "record_length": 1894,
+      "record_type": 22,
+      "record_version": "0301",
+      "session_id_len": 32
+    }
+  },
+  {
+    "build_error": "",
+    "case": "session_cache_enabled",
+    "config_alpn_after": [
+      "h2",
+      "http/1.1"
+    ],
+    "config_ciphers_after": null,
+    "config_curves_after": [
+      14906,
+      4588,
+      29,
+      23,
+      24
+    ],
+    "handshake_error": "EOF",
+    "has_ecdhe_keyshare": true,
+    "max_after": 772,
+    "max_before": 0,
+    "min_after": 771,
+    "min_before": 0,
+    "profile": "Chrome-155",
+    "wire": {
+      "ciphers": [
+        "GREASE",
+        "1301",
+        "1302",
+        "1303",
+        "c02b",
+        "c02f",
+        "c02c",
+        "c030",
+        "cca9",
+        "cca8",
+        "c013",
+        "c014",
+        "009c",
+        "009d",
+        "002f",
+        "0035"
+      ],
+      "compression": "00",
+      "extension_order_is_shuffled": true,
+      "extensions": [
+        {
+          "hex": "",
+          "id": "GREASE_EXTENSION_0",
+          "length": 0
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
+          "id": 10,
+          "length": 12,
+          "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
+            "0403",
+            "0804",
+            "0401",
+            "0503",
+            "0805",
+            "0501",
+            "0806",
+            "0601"
+          ]
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "id": 51,
+          "length": 1263,
+          "shares": [
+            {
+              "data": "00",
+              "group": "GREASE",
+              "length": 1
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "11ec",
+              "length": 1216
+            },
+            {
+              "data": "EPHEMERAL_PUBLIC_KEY",
+              "group": "001d",
+              "length": 32
+            }
+          ]
+        },
+        {
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "0014000011616e64726f696431312e6578616d706c65",
+          "id": 0,
+          "length": 22
+        },
+        {
+          "hex": "0100",
+          "id": 11,
+          "length": 2
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "id": 17613,
+          "length": 5,
+          "protocols": [
+            "h2"
+          ]
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 240,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 282,
+          "type": 0
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "hex": "00",
+          "id": "GREASE_EXTENSION_1",
+          "length": 1
+        }
+      ],
+      "grease_group_equals_keyshare": true,
+      "handshake_type": 1,
+      "hello_version": "0303",
+      "hybrid_x25519_equals_standalone": false,
+      "record_length": 2016,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -3340,7 +3831,7 @@
     "config_alpn_after": null,
     "config_ciphers_after": null,
     "config_curves_after": [
-      23130,
+      19018,
       4588,
       29,
       23,
@@ -3352,7 +3843,7 @@
     "max_before": 0,
     "min_after": 0,
     "min_before": 0,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -3381,24 +3872,29 @@
           "length": 0
         },
         {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "hex": "020002",
-          "id": 27,
-          "length": 3
-        },
-        {
-          "hex": "0101",
-          "id": 45,
+          "hex": "0100",
+          "id": 11,
           "length": 2
         },
         {
-          "id": 13,
-          "length": 18,
+          "id": 10,
+          "length": 12,
           "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -3408,6 +3904,58 @@
             "0806",
             "0601"
           ]
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
+        },
+        {
+          "id": 43,
+          "length": 7,
+          "versions": [
+            "GREASE",
+            "0304",
+            "0303"
+          ]
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 144,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 186,
+          "type": 0
+        },
+        {
+          "hex": "020002",
+          "id": 27,
+          "length": 3
+        },
+        {
+          "hex": "",
+          "id": 35,
+          "length": 0
+        },
+        {
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
+          "hex": "0101",
+          "id": 45,
+          "length": 2
         },
         {
           "id": 51,
@@ -3431,48 +3979,19 @@
           ]
         },
         {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
-        },
-        {
           "hex": "000e00000b7075626c69632e74657374",
           "id": 0,
           "length": 16
         },
         {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 129,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 171,
-          "type": 0
+          "hex": "00",
+          "id": 65281,
+          "length": 1
         },
         {
           "hex": "0100000000",
           "id": 5,
           "length": 5
-        },
-        {
-          "id": 10,
-          "length": 12,
-          "values": [
-            "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
-          ]
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
         },
         {
           "id": 17613,
@@ -3482,28 +4001,9 @@
           ]
         },
         {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "id": 43,
-          "length": 7,
-          "versions": [
-            "GREASE",
-            "0304",
-            "0303"
-          ]
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
-        },
-        {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
         },
         {
           "hex": "00",
@@ -3515,7 +4015,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1701,
+      "record_length": 1914,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -3527,7 +4027,7 @@
     "config_alpn_after": null,
     "config_ciphers_after": null,
     "config_curves_after": [
-      47802,
+      23130,
       4588,
       29,
       23,
@@ -3539,7 +4039,7 @@
     "max_before": 772,
     "min_after": 772,
     "min_before": 772,
-    "profile": "Chrome-133",
+    "profile": "Chrome-155",
     "wire": {
       "ciphers": [
         "GREASE",
@@ -3568,44 +4068,9 @@
           "length": 0
         },
         {
-          "hex": "",
-          "id": 23,
-          "length": 0
-        },
-        {
-          "hex": "",
-          "id": 35,
-          "length": 0
-        },
-        {
-          "hex": "0101",
-          "id": 45,
+          "hex": "0100",
+          "id": 11,
           "length": 2
-        },
-        {
-          "hex": "",
-          "id": 18,
-          "length": 0
-        },
-        {
-          "aead": "0001",
-          "config_id": "VARIABLE",
-          "encapsulated_key_length": 32,
-          "encrypted_payload_length": 129,
-          "id": 65037,
-          "kdf": "0001",
-          "length": 171,
-          "type": 0
-        },
-        {
-          "hex": "000e00000b7075626c69632e74657374",
-          "id": 0,
-          "length": 16
-        },
-        {
-          "hex": "00",
-          "id": 65281,
-          "length": 1
         },
         {
           "id": 17613,
@@ -3615,9 +4080,42 @@
           ]
         },
         {
-          "id": 13,
-          "length": 18,
+          "hex": "00",
+          "id": 65281,
+          "length": 1
+        },
+        {
+          "id": 10,
+          "length": 12,
           "values": [
+            "GREASE",
+            "11ec",
+            "001d",
+            "0017",
+            "0018"
+          ]
+        },
+        {
+          "id": 16,
+          "length": 14,
+          "protocols": [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        {
+          "hex": "00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f",
+          "id": 51764,
+          "length": 186
+        },
+        {
+          "id": 13,
+          "length": 26,
+          "values": [
+            "GREASE",
+            "0904",
+            "0905",
+            "0906",
             "0403",
             "0804",
             "0401",
@@ -3629,12 +4127,9 @@
           ]
         },
         {
-          "id": 16,
-          "length": 14,
-          "protocols": [
-            "h2",
-            "http/1.1"
-          ]
+          "hex": "",
+          "id": 35,
+          "length": 0
         },
         {
           "id": 51,
@@ -3658,9 +4153,9 @@
           ]
         },
         {
-          "hex": "0100",
-          "id": 11,
-          "length": 2
+          "hex": "0100000000",
+          "id": 5,
+          "length": 5
         },
         {
           "id": 43,
@@ -3672,25 +4167,39 @@
           ]
         },
         {
-          "hex": "0100000000",
-          "id": 5,
-          "length": 5
+          "hex": "0101",
+          "id": 45,
+          "length": 2
         },
         {
-          "id": 10,
-          "length": 12,
-          "values": [
-            "GREASE",
-            "11ec",
-            "001d",
-            "0017",
-            "0018"
-          ]
+          "hex": "",
+          "id": 18,
+          "length": 0
+        },
+        {
+          "hex": "",
+          "id": 23,
+          "length": 0
         },
         {
           "hex": "020002",
           "id": 27,
           "length": 3
+        },
+        {
+          "hex": "000e00000b7075626c69632e74657374",
+          "id": 0,
+          "length": 16
+        },
+        {
+          "aead": "0001",
+          "config_id": "VARIABLE",
+          "encapsulated_key_length": 32,
+          "encrypted_payload_length": 144,
+          "id": 65037,
+          "kdf": "0001",
+          "length": 186,
+          "type": 0
         },
         {
           "hex": "00",
@@ -3702,7 +4211,7 @@
       "handshake_type": 1,
       "hello_version": "0303",
       "hybrid_x25519_equals_standalone": false,
-      "record_length": 1701,
+      "record_length": 1914,
       "record_type": 22,
       "record_version": "0301",
       "session_id_len": 32
@@ -3718,6 +4227,6 @@
     "max_before": 771,
     "min_after": 771,
     "min_before": 771,
-    "profile": "Chrome-133"
+    "profile": "Chrome-155"
   }
 ]

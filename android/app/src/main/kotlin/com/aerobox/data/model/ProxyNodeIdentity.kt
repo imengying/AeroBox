@@ -90,7 +90,7 @@ fun ProxyNode.connectionFingerprint(includeName: Boolean = true): String {
         add(tlsRecordFragment?.toString().identityValue())
         add(tlsKernelTx?.toString().identityValue())
         add(tlsKernelRx?.toString().identityValue())
-        add(fingerprint.normalizedTokenValue())
+        add(effectiveTlsFingerprint().normalizedTokenValue())
         add(publicKey.identityValue())
         add(shortId.identityValue())
         add(packetEncoding.normalizedTokenValue())

@@ -2,6 +2,7 @@ package com.aerobox.core.subscription
 
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
+import com.aerobox.data.model.normalizeTlsFingerprint
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -318,10 +319,15 @@ internal object JsonNodeParser {
                     UriNodeParser.jsonListOrScalarString(tlsObject?.opt("curve-preferences")),
                     UriNodeParser.jsonListOrScalarString(obj.opt("tls_curve_preferences"))
                 ),
-                fingerprint = if (utlsObject?.optBoolean("enabled", false) == false) null else UriNodeParser.firstNonBlank(
-                    obj.optString("fingerprint", obj.optString("fp", "")).ifBlank { null },
-                    utlsObject?.optString("fingerprint", "")?.ifBlank { null }
-                ),
+                fingerprint =
+                    if (utlsObject != null && !utlsObject.optBoolean("enabled", true)) {
+                        ""
+                    } else {
+                        normalizeTlsFingerprint(UriNodeParser.firstNonBlank(
+                            obj.optString("fingerprint", obj.optString("fp", "")).ifBlank { null },
+                            utlsObject?.optString("fingerprint", "")?.ifBlank { null }
+                        ) ?: utlsObject?.let { "" })
+                    },
                 publicKey = if (type == ProxyType.NAIVE || realityObject?.optBoolean("enabled", false) == false) {
                     null
                 } else {

@@ -45,7 +45,7 @@
     }
   },
   {
-    "case": "chrome133_plain",
+    "case": "chrome155_plain",
     "completed": true,
     "result": {
       "group": 29,
@@ -60,7 +60,7 @@
     }
   },
   {
-    "case": "chrome133_hybrid_brotli_alps",
+    "case": "chrome155_hybrid_brotli_alps",
     "completed": true,
     "result": {
       "group": 4588,
@@ -75,7 +75,7 @@
     }
   },
   {
-    "case": "chrome133_p256_hrr_brotli_alps",
+    "case": "chrome155_p256_hrr_brotli_alps",
     "completed": true,
     "result": {
       "group": 23,
@@ -90,7 +90,7 @@
     }
   },
   {
-    "case": "chrome133_p384_hrr_brotli_alps",
+    "case": "chrome155_p384_hrr_brotli_alps",
     "completed": true,
     "result": {
       "group": 24,
@@ -105,7 +105,7 @@
     }
   },
   {
-    "case": "chrome133_cookie_hrr_brotli_alps",
+    "case": "chrome155_cookie_hrr_brotli_alps",
     "completed": true,
     "result": {
       "group": 29,
@@ -120,7 +120,7 @@
     }
   },
   {
-    "case": "chrome133_brotli",
+    "case": "chrome155_brotli",
     "completed": true,
     "result": {
       "group": 29,
@@ -135,7 +135,7 @@
     }
   },
   {
-    "case": "chrome133_alps17613_empty",
+    "case": "chrome155_alps17613_empty",
     "completed": true,
     "result": {
       "group": 29,
@@ -150,7 +150,7 @@
     }
   },
   {
-    "case": "chrome133_alps17613_brotli",
+    "case": "chrome155_alps17613_brotli",
     "completed": true,
     "result": {
       "group": 29,
@@ -165,7 +165,7 @@
     }
   },
   {
-    "case": "chrome133_configured_h2_settings_ignored",
+    "case": "chrome155_configured_h2_settings_ignored",
     "completed": true,
     "result": {
       "group": 29,

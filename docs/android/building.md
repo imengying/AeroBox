@@ -30,6 +30,24 @@ save the dependency cache. Test sources and documentation do not invalidate the
 finished-library cache. Kotlin-only edits therefore do not recompile Rust. Each
 fresh native build runs the normal/build dependency and shared-library audits.
 
+Android UI dependencies use Compose BOM `2026.12.00` (Compose `1.13.1`,
+Material 3 `1.5.0`) and Lifecycle `2.11.1`. The shared app theme uses
+`MaterialExpressiveTheme`; dynamic colors and the app typography are supplied by
+AeroBox. Build plugins are Kotlin / Compose compiler `2.5.0`, KSP `2.3.15` and
+AGP `9.5.3`. Password fields use `OutlinedSecureTextField`; hidden PEM keys use the same
+secure control and switch to multiline editing when revealed, sharing the original
+text state without changing pasted newlines. Saving and navigating back flush
+text state into the durable draft before checking changes. Core, Lifecycle and Work
+use their main artifacts; Room no longer declares its empty KTX artifact.
+The app excludes Navigation's transitive `core-ktx`: its older classes are already
+included in Core and otherwise cause duplicate-class failures during packaging.
+See the [Android KTX migration table](https://developer.android.com/kotlin/ktx).
+Versions are pinned in the Gradle scripts. Dependency changes require
+Kotlin/Room compilation, unit/platform checks and lint before release packaging.
+Sources: [Material 3 release notes](https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0),
+[Compose BOM mapping](https://developer.android.com/develop/ui/compose/bom/bom-mapping),
+[Kotlin 2.5](https://kotlinlang.org/docs/whatsnew25.html).
+
 The native job transfers its arm64 library through an artifact retained for one day.
 `:app:buildRustNative -PAEROBOX_PREBUILT_JNI_DIR=rust/target/ci-jni` verifies the
 checkout revision, profile and SHA-256 before importing them. Without this property,
@@ -93,7 +111,7 @@ the repository commit, library hashes and memory logs are retained with build
 logs. Cached Rust libraries must match the native sources of the Kotlin checkout.
 
 Android CI and tagged builds capture shell stdout and stderr with
-`scripts/ci/ci-log.sh`, including SDK setup, asset preparation and signing.
+`scripts/ci/ci-log.sh`, including SDK setup and signing.
 The combined log is `build-logs/build.log`; the native job records its revision and
 library hash and retains resource-limit reports after failures. Build logs and
 lint report artifacts are retained for three days. CI uploads its single APK as
@@ -120,9 +138,11 @@ Rust defaults to the optimized release profile; `AEROBOX_RUST_PROFILE=dev` is
 available as a Gradle property for local debugging. Native changes invalidate the Gradle task and are rebuilt by Cargo;
 Kotlin-only edits reuse its generated libraries.
 
-Routing assets remain SRS files prepared by `scripts/ci/prepare-geo-assets.sh`.
-The script locates `app/src/main/assets/rules/` relative to itself; it works from
-any current directory without `GITHUB_WORKSPACE`. Day-to-day main pushes and PRs
+Pinned SRS assets, version markers and upstream licenses are checked into
+`app/src/main/assets/rules/`. Builds use these verified files without calling
+GitHub APIs or downloading rule branches; the app can still update its runtime
+cache. See [routing assets](../routing-assets.md) for provenance and refresh steps.
+Day-to-day main pushes and PRs
 run Android CI only for Android sources or its CI/native workflow changes; manual CI runs are also
 available. Feature branch pushes are not built a second time in addition to their PR.
 The single Release workflow handles `v*` tags together with Linux. The app update

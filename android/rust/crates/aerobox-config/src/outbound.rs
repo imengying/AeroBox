@@ -903,79 +903,31 @@ fn tls_config(
     {
         return Err(error(&f.path, "kTLS cannot use TLS fragmentation"));
     }
-    if let Some(utls) = f.take("utls") {
+    if let Some(utls) = f
+        .take("utls")
+        .or_else(|| (!quic && kind != "naive").then(|| json!({})))
+    {
         let mut u = Fields::new(utls, &format!("{}.utls", f.path))?;
-        let enabled = u.boolean("enabled", false)?;
+        let enabled = u.boolean("enabled", true)?;
         let fingerprint = u.string("fingerprint")?;
         if enabled {
             if quic || kind == "naive" {
                 return Err(error(
                     &u.path,
-                    "Chrome133 requires ordinary stream TLS or REALITY; QUIC and Naive browser profiles are not implemented",
+                    "Browser fingerprints require ordinary stream TLS or REALITY; QUIC and Naive use their own TLS policy",
                 ));
             }
-            let profile = match fingerprint.as_deref().unwrap_or("") {
-                ""
-                | "chrome"
-                | "chrome_psk"
-                | "chrome_psk_shuffle"
-                | "chrome_padding_psk_shuffle"
-                | "chrome_pq"
-                | "chrome_pq_psk" => "chrome133",
-                "android" => "android11",
-                "edge" => "edge85",
-                "qq" => "qq11_1",
-                "safari" => "safari16",
-                "ios" => "ios14",
-                "firefox" => "firefox120",
-                "360" => "360_7_5",
-                "randomized" => "randomized",
-                "random" => aerobox_fingerprint::random_profile()
-                    .map_err(|error| crate::error(&u.path, error.to_string()))?
-                    .as_str(),
-                _ => {
-                    return Err(error(
-                        &u.path,
-                        "this browser TLS fingerprint is not implemented",
-                    ));
-                }
-            };
-            if profile == "randomized" {
-                let plan = aerobox_fingerprint::randomized::process_plan()
-                    .and_then(|p| p.for_stream(out["type"] == "reality"))
-                    .map_err(|cause| error(&u.path, cause.to_string()))?;
-                if vision && plan.maximum() != 0x0304 {
-                    return Err(error(&u.path, "randomized plan has no TLS1.3 for Vision"));
-                }
-                if !plan.extensions().contains(&16)
-                    && out["alpn_protocols"]
-                        .as_array()
-                        .is_some_and(|p| !p.is_empty())
-                {
-                    if default_alpn && out["alpn_protocols"] == json!(["http/1.1"]) {
-                        out.as_object_mut().unwrap().remove("alpn_protocols");
-                    } else {
-                        return Err(error(
-                            &u.path,
-                            "randomized plan did not select ALPN but this transport explicitly requires it",
-                        ));
-                    }
-                }
-            }
-            if matches!(profile, "android11" | "360_7_5") && (out["type"] == "reality" || vision) {
-                return Err(error(
-                    &u.path,
-                    "this legacy browser profile is incompatible with REALITY or Vision",
-                ));
-            }
-            if profile == "android11"
-                && default_alpn
-                && out["alpn_protocols"] == json!(["http/1.1"])
+            // Match the application import policy used on Linux. Only an
+            // explicit Chrome name selects Chrome; all other enabled names use
+            // Firefox. Internal configuration stores only these two values.
+            let profile = if fingerprint
+                .as_deref()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("chrome"))
             {
-                // This TLS profile omits ALPN; HTTP/1 works without negotiation.
-                // Explicit ALPN and HTTP/2 transports still fail its native policy.
-                out.as_object_mut().unwrap().remove("alpn_protocols");
-            }
+                "chrome"
+            } else {
+                "firefox"
+            };
             if out["type"] == "reality" {
                 out["fingerprint"] = profile.into();
             } else {
@@ -983,6 +935,9 @@ fn tls_config(
                     out["options"] = json!({});
                 }
                 out["options"]["fingerprint"] = profile.into();
+            }
+            if out.get("alpn_protocols").is_none() || out["alpn_protocols"] == json!([]) {
+                out["alpn_protocols"] = json!(["h2", "http/1.1"]);
             }
         }
         u.finish()?;
@@ -992,21 +947,6 @@ fn tls_config(
         if e.boolean("enabled", false)? {
             if out["type"] == "reality" {
                 return Err(error(&e.path, "ECH cannot be combined with REALITY"));
-            }
-            if matches!(
-                out["options"]["fingerprint"].as_str(),
-                Some(
-                    "android11"
-                        | "edge85"
-                        | "qq11_1"
-                        | "safari16"
-                        | "ios14"
-                        | "firefox120"
-                        | "360_7_5"
-                        | "randomized"
-                )
-            ) {
-                return Err(error(&e.path, "this browser profile cannot negotiate ECH"));
             }
             let mut ech = json!({});
             if let Some(config) = e.take("config") {

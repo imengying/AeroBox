@@ -87,6 +87,7 @@ async fn line(
     reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
     expected: &str,
 ) -> io::Result<()> {
+    let mut observed = String::new();
     tokio::time::timeout(Duration::from_secs(15), async {
         let mut line = String::new();
         loop {
@@ -94,12 +95,18 @@ async fn line(
             if reader.read_line(&mut line).await? == 0 {
                 return Err(io::Error::other(format!("child exited before {expected}")));
             }
+            observed.push_str(&line);
             if line.contains(expected) {
                 return Ok(());
             }
         }
     })
-    .await?
+    .await
+    .map_err(|error| {
+        io::Error::other(format!(
+            "waiting for {expected:?}: {error}; observed {observed:?}"
+        ))
+    })?
 }
 
 async fn payload(sources: [&str; 2]) -> io::Result<()> {
@@ -275,8 +282,10 @@ pub(super) async fn handover(redirect: bool) -> io::Result<()> {
         unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) },
         0
     );
-    line(&mut stdout, "Network reconnected").await?;
+    // Activating the accepted repair publishes its configuration before the
+    // recovery transition reports that networking is available again.
     line(&mut stdout, "Servers ready").await?;
+    line(&mut stdout, "Network reconnected").await?;
     assert!(std::path::Path::new(unix_path).is_dir());
     std::fs::remove_dir(unix_path)?;
     let mut socks = tokio::net::TcpStream::connect("127.0.0.1:19124").await?;

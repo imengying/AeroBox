@@ -210,9 +210,9 @@ fn tls_alpn_defaults_match_the_protocol_carried_by_the_transport() {
         ("vmess", Some("grpc"), Some("h2"), "chrome"),
         ("vmess", Some("http"), Some("h2"), "chrome"),
         ("http", None, Some("http/1.1"), "chrome"),
-        ("vmess", Some("ws"), None, "android"),
-        ("vmess", Some("httpupgrade"), None, "android"),
-        ("http", None, None, "android"),
+        ("vmess", Some("ws"), Some("http/1.1"), "firefox"),
+        ("vmess", Some("httpupgrade"), Some("http/1.1"), "firefox"),
+        ("http", None, Some("http/1.1"), "firefox"),
     ] {
         for empty_alpn in [false, true] {
             let mut node = json!({"type":kind,"tag":"proxy","server":"proxy.test","server_port":443,
@@ -238,9 +238,9 @@ fn tls_alpn_defaults_match_the_protocol_carried_by_the_transport() {
             assert_eq!(
                 tls["options"]["fingerprint"],
                 if fingerprint == "chrome" {
-                    "chrome133"
+                    "chrome"
                 } else {
-                    "android11"
+                    "firefox"
                 }
             );
         }

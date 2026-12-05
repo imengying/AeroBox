@@ -94,9 +94,6 @@ jobs:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/ci/select-core-checks.sh
 
-      - name: Prepare bundled routing rule-set assets
-        run: bash scripts/ci/prepare-geo-assets.sh
-
       - name: Build, test and lint Android
         id: checks
         run: |

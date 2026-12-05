@@ -15,20 +15,23 @@ data class NodeEditDraft(
     val edits: Map<String, String> = emptyMap(),
     val sourceFingerprint: String = NodeDraftStore.fingerprint(original)
 ) {
-    fun value(field: NodeEditField): String = edits[field.key] ?: field.read(original)
+    fun value(field: NodeEditField): String = edits[field.key] ?:
+        field.read(if (field.key == "fingerprint") node() else original)
     fun change(key: String, value: String): NodeEditDraft {
         val field = requireNotNull(NodeEditFields.byKey[key])
         if (this.value(field) == value) return this
         var next = edits
         fun set(fieldKey: String, fieldValue: String) {
             val field = requireNotNull(NodeEditFields.byKey[fieldKey])
-            next = if (fieldValue == field.read(original)) next - fieldKey else next + (fieldKey to fieldValue)
+            val explicitTlsDisable = fieldKey == "fingerprint" && fieldValue.isEmpty() && original.fingerprint == null
+            next = if (fieldValue == field.read(original) && !explicitTlsDisable) next - fieldKey
+                else next + (fieldKey to fieldValue)
         }
         set(key, value)
         val current = node()
         if (current.type == ProxyType.HTTP || current.effectiveTransportType() == "ws") {
             if (key == "transportHost") {
-                runCatching {
+                try {
                     val headers = NodeHeaders.parse(current.transportHeaders) ?: JSONObject()
                     val originalHeaders = NodeHeaders.parse(original.transportHeaders)
                     if (NodeHeaders.host(headers) != null || NodeHeaders.host(originalHeaders) != null) {
@@ -46,12 +49,16 @@ data class NodeEditDraft(
                             original.transportHeaders.orEmpty()
                         } else if (headers.length() == 0) "" else headers.toString())
                     }
+                } catch (_: Exception) {
+                    // Keep malformed header text in the draft for field validation.
                 }
             } else if (key == "transportHeaders") {
-                runCatching {
+                try {
                     val previousHost = runCatching { NodeHeaders.host(NodeHeaders.parse(current.transportHeaders)) }.getOrNull()
                     val nextHost = NodeHeaders.host(NodeHeaders.parse(value))
                     if (previousHost != null || nextHost != null) set("transportHost", nextHost.orEmpty())
+                } catch (_: Exception) {
+                    // Do not replace Host while the header field is incomplete.
                 }
             }
         }

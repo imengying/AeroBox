@@ -6,7 +6,7 @@ use rustls::{
     CertificateError, DigitallySignedStruct, Error, PeerMisbehaved, SignatureScheme,
     crypto::{verify_tls12_signature, verify_tls13_signature_with_raw_key},
     internal::msgs::codec::Codec,
-    pki_types::{CertificateDer, SignatureVerificationAlgorithm, SubjectPublicKeyInfoDer, alg_id},
+    pki_types::{CertificateDer, SignatureVerificationAlgorithm, SubjectPublicKeyInfoDer},
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -176,7 +176,7 @@ fn dss(scheme: SignatureScheme, signature: &[u8]) -> DigitallySignedStruct {
 }
 
 #[test]
-fn three_parameter_sets_verify_through_real_tls13_spki_entry_point() {
+fn production_provider_verifies_all_three_parameter_sets_through_tls13_spki() {
     for parameter in PARAMETERS {
         let sample = sample(parameter);
         assert_eq!(
@@ -187,9 +187,9 @@ fn three_parameter_sets_verify_through_real_tls13_spki_entry_point() {
             &sample.message,
             &SubjectPublicKeyInfoDer::from(sample.spki),
             &dss(parameter.scheme(), &sample.signature),
-            &mldsa::ALGORITHMS,
+            &aerobox_crypto::provider().signature_verification_algorithms,
         )
-        .expect("public vector through rustls/WebPKI");
+        .expect("public vector through the production provider and rustls/WebPKI");
     }
 }
 
@@ -385,7 +385,7 @@ fn spki_requires_exact_oid_and_absent_parameters() {
 }
 
 #[test]
-fn tls12_rejects_mldsa_before_certificate_parsing_even_with_explicit_mapping() {
+fn tls12_rejects_mldsa_before_certificate_parsing_with_production_mapping() {
     for parameter in PARAMETERS {
         let sample = sample(parameter);
         assert_eq!(
@@ -393,7 +393,7 @@ fn tls12_rejects_mldsa_before_certificate_parsing_even_with_explicit_mapping() {
                 &sample.message,
                 &CertificateDer::from(Vec::new()),
                 &dss(parameter.scheme(), &sample.signature),
-                &mldsa::ALGORITHMS,
+                &aerobox_crypto::provider().signature_verification_algorithms,
             )
             .unwrap_err(),
             Error::PeerMisbehaved(PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme)
@@ -402,37 +402,25 @@ fn tls12_rejects_mldsa_before_certificate_parsing_even_with_explicit_mapping() {
 }
 
 #[test]
-fn explicit_collection_leaves_default_and_fixed_profiles_without_mldsa() {
-    assert_eq!(
-        mldsa::ALGORITHMS.supported_schemes(),
-        [
-            SignatureScheme::ML_DSA_44,
-            SignatureScheme::ML_DSA_65,
-            SignatureScheme::ML_DSA_87,
-        ]
-    );
-    assert_eq!(mldsa::ALGORITHMS.all.len(), 3);
-    for provider in [
-        aerobox_crypto::provider(),
-        aerobox_crypto::firefox::provider(),
-        aerobox_crypto::browser360::provider(),
-        aerobox_crypto::android_browser::provider(
-            aerobox_crypto::android_browser::Profile::Safari16,
-        ),
-        aerobox_crypto::android_browser::provider(aerobox_crypto::android_browser::Profile::Ios14),
-    ] {
-        for (scheme, _) in provider.signature_verification_algorithms.mapping {
-            assert!(
-                !PARAMETERS
-                    .into_iter()
-                    .any(|parameter| parameter.scheme() == *scheme)
-            );
-        }
-        for algorithm in provider.signature_verification_algorithms.all {
-            assert!(
-                ![alg_id::ML_DSA_44, alg_id::ML_DSA_65, alg_id::ML_DSA_87]
-                    .contains(&algorithm.signature_alg_id())
-            );
-        }
+fn production_provider_has_unique_mldsa_chain_and_tls13_algorithms() {
+    let algorithms = aerobox_crypto::provider().signature_verification_algorithms;
+    for parameter in PARAMETERS {
+        assert_eq!(
+            algorithms
+                .mapping
+                .iter()
+                .filter(|(scheme, _)| *scheme == parameter.scheme())
+                .count(),
+            1
+        );
+        let identifier = parameter.algorithm().signature_alg_id();
+        assert_eq!(
+            algorithms
+                .all
+                .iter()
+                .filter(|algorithm| algorithm.signature_alg_id() == identifier)
+                .count(),
+            1
+        );
     }
 }

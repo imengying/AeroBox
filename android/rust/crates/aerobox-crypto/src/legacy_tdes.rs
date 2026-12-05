@@ -116,7 +116,7 @@ macro_rules! old_suites {
 static TLS10_SUITES: [Tls12CipherSuite; 3] = old_suites!(ProtocolVersion::TLSv1_0);
 static TLS11_SUITES: [Tls12CipherSuite; 3] = old_suites!(ProtocolVersion::TLSv1_1);
 
-/// Separate opt-in provider: the Android11 legacy provider remains unchanged.
+/// Separate opt-in provider: the ordinary legacy provider remains unchanged.
 #[derive(Debug)]
 pub struct LegacyWithTdes;
 pub static LEGACY_TLS_WITH_TDES: LegacyWithTdes = LegacyWithTdes;

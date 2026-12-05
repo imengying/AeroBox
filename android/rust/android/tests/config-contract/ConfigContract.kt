@@ -110,7 +110,7 @@ fun main(args: Array<String>) {
     val https = nodes.single { it.type == ProxyType.HTTP }
     for (version in listOf("1.0", "1.1", "1.2")) {
         validate("ordinary TLS $version without fingerprint", ConfigGenerator.generateVpnConfig(https.copy(
-            tlsMinVersion = version, tlsMaxVersion = version,
+            fingerprint = "", tlsMinVersion = version, tlsMaxVersion = version,
             tlsCipherSuites = "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA")))
     }
     validate("TLS 1.3 with TLS 1.2 cipher selection", ConfigGenerator.generateUrlTestConfig(https.copy(

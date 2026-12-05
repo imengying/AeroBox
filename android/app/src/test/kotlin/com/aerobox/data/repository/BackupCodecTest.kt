@@ -14,7 +14,7 @@ class BackupCodecTest {
         .put("tlsHandshakeTimeout", "1.5s").put("tlsCertificateChainSha256", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
         .put("hysteria2DisableLossCompensation", 0).put("hopIntervalMax", "30s")
         .put("vlessEncryption", "mlkem768x25519plus.native.0rtt.AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE")
-        .put("obfsMinPacketSize", 0).put("obfsMaxPacketSize", 2048).put("tlsKernelTx", 1).put("tlsKernelRx", 0)
+        .put("fingerprint", "").put("obfsMinPacketSize", 0).put("obfsMaxPacketSize", 2048).put("tlsKernelTx", 1).put("tlsKernelRx", 0)
 
     private fun encode(codec: BackupCodec, groups: Int = 1, nodes: Int = 1): ByteArray =
         codec.encode(3, "test", settings, (1..groups).asSequence().map { group }, (1..nodes).asSequence().map { node })

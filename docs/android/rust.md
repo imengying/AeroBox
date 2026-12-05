@@ -8,13 +8,15 @@ Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工�
 
 以原 sing-box App 的 `ProxyNode`、节点编辑器及 `ConfigGenerator`、`OutboundConfigBuilder`、`DnsConfigBuilder`、`RouteConfigBuilder` 为准。保留其 11 种节点类型、已有传输与 TLS 选项、普通 DNS、SRS 与自定义规则、分应用、测速、连接管理、日志、流量、备份和订阅。Android 只通过系统 VPN 提供代理，不开放 SOCKS/HTTP 入站或局域网代理，不生成 FakeIP 配置。界面与通知固定使用简体中文，没有语言选择或系统应用语言入口。SOCKS/HTTP 出站节点继续支持。原 App 拒绝的 ShadowTLS、不提供的协议和服务器功能不作为新增目标。
 
-按全新项目维护，只使用当前接口与配置。实现以简洁、高效为准，不增加旧版本兼容、历史数据迁移、版本升级流程或无关的依赖升级。
+按全新项目维护，只使用当前接口与配置。实现以简洁、高效为准，不增加旧版本兼容、历史数据迁移或旧内核接口。依赖升级须同步检查编译器、插件和实际调用的 API。
 
 Kotlin 负责界面、订阅、配置、VpnService、TUN 建立和系统网络回调；Rust 2024 负责协议、TUN 数据处理及密码运算。`RustCore` 管理初始化、配置检查和测速，`AeroBoxVpnService` 持有 `RustVpnSession`。会话直接提供流量、连接和日志，平台回调通过 JNI 接入。原生函数及回调的 R8 保留规则在 `app/proguard-rules.pro`。
 
 外部节点 URI、Clash/sing-box JSON 和 SRS 仍是支持的数据格式。Rust 配置转换会拒绝未知字段；订阅导入对已确认但未接入的 Linux 字段给出诊断，不声称会拒绝任意未知订阅字段。不能通过忽略字段来声称实现功能。数据库和备份仍使用当前 schema；旧内核 API 和版本迁移层不属于此开发分支。
 
 Android 配置在 Rust 侧只经过一次 JSON 解析，再直接转换为运行时结构。App 不接受原型 `schema_version`、原生配置数组、混入的 `native` 配置或已废弃的 `experimental.v2ray_api`；启动、切换节点与测速只保留实际使用的 JNI 入口。TUN 由 Android VpnService 创建并传入文件描述符，配置层不再提供按 Linux 设备名创建 TUN 的旁路。
+
+浏览器指纹只提供 Chrome 与 Firefox，配置导入、编辑和内核运行统一使用 [两端 TLS 策略](../tls-fingerprints.md)。
 
 ## 节点字段
 
@@ -32,13 +34,12 @@ Hysteria 2 带宽当前使用整数 Mbps，Clash 的 K/M/G/T 单位和字节单�
 
 ## 构建
 
-使用系统默认 JDK 25、Android SDK 37.2 / Build Tools 37.0.0、NDK 30.0.16248370 和 Gradle Wrapper 9.8.2。Rust 版本固定在 `rust/rust-toolchain.toml`。仅构建 `arm64-v8a`，首次安装 `aarch64-linux-android` Rust target，并准备规则集。当前默认应用版本为 `0.1.0`／versionCode `100`，统一发布从 `v0.1.0` 开始。
+使用系统默认 JDK 25、Android SDK 37.2 / Build Tools 37.0.0、NDK 30.0.16248370 和 Gradle Wrapper 9.8.2。Rust 版本固定在 `rust/rust-toolchain.toml`。仅构建 `arm64-v8a`，首次安装 `aarch64-linux-android` Rust target。规则初始数据已随源码保存，见 [资源说明](../routing-assets.md)。当前默认应用版本为 `0.1.0`／versionCode `100`，统一发布从 `v0.1.0` 开始。
 
 从仓库根目录先进入 Android 工程，再执行后续命令：
 
 ```sh
 cd android
-bash scripts/ci/prepare-geo-assets.sh
 
 # JVM 回归只编译 Kotlin，不构建 Rust。
 python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 :app:testDebugUnitTest
@@ -69,7 +70,7 @@ CI 对 TLS/密码/指纹路径变更额外执行轻量 `tls-options`，覆盖 AL
 
 已清除重复的宿主 CLI、桌面进程管理/特权网络测试、外网冒烟测试、压力与吞吐基准，以及 App 不支持的协议集成用例。保留 App 边界、实际协议、路由和内存释放检查。底层 `shoes` 可执行程序仍供协议互通用例充当测试对端；Android 只使用嵌入式库。测试目录、构建清单和锁文件同步维护，清理不升级依赖。
 
-WireGuard、Snell、Sudoku、XHTTP 和 ShadowTLS 的协议实现、配置分支、专属测试及 WireGuard 依赖已从内核移除。Naive 使用的 HTTP/3 流适配、Vision 使用的 TLS Hello 解析已移至共享模块；VPN 的 IP/TCP 栈、原有 TLS 指纹和 Shadowsocks 插件继续保留。独立测试及夹具不触发 Gradle 的 Android 原生库重建。
+WireGuard、Snell、Sudoku、XHTTP 和 ShadowTLS 的协议实现、配置分支、专属测试及 WireGuard 依赖已从内核移除。Naive 使用的 HTTP/3 流适配、Vision 使用的 TLS Hello 解析已移至共享模块；VPN 的 IP/TCP 栈、Chrome/Firefox TLS 策略和 Shadowsocks 插件继续保留。独立测试及夹具不触发 Gradle 的 Android 原生库重建。
 
 裁剪后 arm64 Release APK 为 14.12 MiB，原 sing-box 版为 21.24 MiB；对比口径、实际清理范围和验证边界见 [APK 体积与裁剪](apk-size.md)。
 

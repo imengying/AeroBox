@@ -1,7 +1,9 @@
 package com.aerobox.core.subscription
 
 import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.data.model.effectiveTlsFingerprint
 import com.aerobox.data.model.ProxyNode
+import com.aerobox.data.model.ProxyType
 import java.util.Base64
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -302,11 +304,11 @@ class SubscriptionFieldParsingTest {
               "reality": {"enabled": false, "public_key": "inactive-key", "short_id": "1234"}}
         """).nodes.single()
         assertEquals("$pin,$otherPin", node.tlsCertificateSha256)
-        assertNull(node.fingerprint)
+        assertEquals("", node.fingerprint)
         assertNull(node.publicKey)
         assertNull(node.shortId)
         val tls = outbound(node).getJSONObject("tls")
-        assertFalse(tls.has("utls"))
+        assertFalse(tls.getJSONObject("utls").getBoolean("enabled"))
         assertFalse(tls.has("reality"))
         assertEquals(otherPin, tls.getJSONArray("certificate_sha256").getString(1))
     }
@@ -346,6 +348,47 @@ class SubscriptionFieldParsingTest {
         assertNull(UriNodeParser.parseTlsUriEndpoint("proxy.example:443,8443", false))
         for (invalid in listOf("8443-443", "443,", "443,0", "443,65536", "x443-8443")) {
             assertNull(invalid, UriNodeParser.parseTlsUriEndpoint("proxy.example:$invalid", true))
+        }
+    }
+
+    @Test fun importedBrowserNamesNormalizeToTheSameTwoProfilesAsLinux() {
+        val uriNode = ProxyNode(name = "uri", type = ProxyType.TROJAN,
+            server = "proxy.example", port = 443, password = "fixture", tls = true)
+        for ((source, expected) in listOf(
+            "chrome" to "chrome", " CHROME " to "chrome", "firefox" to "firefox",
+            "edge" to "firefox", "safari" to "firefox", "ios" to "firefox",
+            "android" to "firefox", "360" to "firefox", "random" to "firefox",
+            "randomized" to "firefox", "chrome_pq" to "firefox", "unknown" to "firefox"
+        )) {
+            val fromClash = clash("trojan", "client-fingerprint: '$source'").nodes.single()
+            val fromJson = json("trojan", """"tls":{"enabled":true,"utls":{"enabled":true,"fingerprint":"$source"}}""").nodes.single()
+            val fromUri = with(UriNodeParser) { uriNode.withUriTlsOptions(mapOf("fp" to source)) }
+            for (node in listOf(fromClash, fromJson, fromUri)) {
+                assertEquals(source, expected, node.fingerprint)
+                assertEquals(expected, outbound(node).getJSONObject("tls").getJSONObject("utls").getString("fingerprint"))
+            }
+        }
+        for ((utls, expected) in listOf(
+            "" to "firefox", ",\"utls\":{}" to "firefox",
+            ",\"utls\":{\"enabled\":true}" to "firefox",
+            ",\"utls\":{\"fingerprint\":\"chrome\"}" to "chrome",
+            ",\"utls\":{\"enabled\":false,\"fingerprint\":\"edge\"}" to null
+        )) {
+            val imported = json("trojan", "\"tls\":{\"enabled\":true$utls}").nodes.single()
+            assertEquals(expected, imported.effectiveTlsFingerprint())
+            val exported = outbound(imported).getJSONObject("tls").getJSONObject("utls")
+            assertEquals(expected != null, exported.getBoolean("enabled"))
+            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(imported))).nodes.single()
+            assertEquals(expected, restored.effectiveTlsFingerprint())
+            if (expected == null) assertEquals("", restored.fingerprint)
+        }
+        assertEquals("firefox", clash("trojan", "").nodes.single().effectiveTlsFingerprint())
+        assertEquals("firefox", with(UriNodeParser) { uriNode.withUriTlsOptions(emptyMap()) }.effectiveTlsFingerprint())
+        assertEquals("", with(UriNodeParser) { uriNode.copy(fingerprint = "").withUriTlsOptions(emptyMap()) }.fingerprint)
+        for (type in listOf("hysteria2", "tuic", "naive")) {
+            val imported = json(type, "\"tls\":{\"enabled\":true}").nodes.single()
+            assertNull(imported.effectiveTlsFingerprint())
+            assertFalse(outbound(imported).getJSONObject("tls").has("utls"))
         }
     }
 

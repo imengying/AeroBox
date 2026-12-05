@@ -949,11 +949,6 @@ extension_struct! {
             pub(crate) sct_request: Option<()>,
 
         /// Offered ALPN protocols (RFC6066)
-        // Fixed legacy browser advertisements; no NPN/ChannelID negotiation.
-        ExtensionType::NextProtocolNegotiation =>
-            pub(crate) npn_advertisement: Option<()>,
-        ExtensionType::ChannelId =>
-            pub(crate) channel_id_advertisement: Option<()>,
         ExtensionType::ALProtocolNegotiation =>
             pub(crate) protocols: Option<Vec<ProtocolName>>,
 
@@ -1043,6 +1038,8 @@ extension_struct! {
 
         /// Extensions that must appear contiguously.
         pub(crate) contiguous_extensions: Vec<ExtensionType>,
+        /// Client-only profile; parsing never enables a profile.
+        pub(crate) hello_profile: Option<crate::client::ClientHelloProfile>,
     }
 }
 
@@ -1050,7 +1047,10 @@ impl ClientExtensions<'_> {
     /// Validate nested client-controlled length fields before serializing;
     /// individually valid extensions can still overflow the combined vector.
     pub(crate) fn check_application_settings_size(&self) -> Result<(), crate::Error> {
-        if self.cookie.as_ref().is_some_and(|v| v.0.len() > 65533)
+        if self
+            .cookie
+            .as_ref()
+            .is_some_and(|v| v.0.len() > 65533)
             || self
                 .transport_parameters
                 .as_ref()
@@ -1080,9 +1080,11 @@ impl ClientExtensions<'_> {
                         "TLS application protocol name must contain 1..255 bytes".into(),
                     ));
                 }
-                length = length.checked_add(1 + name.len()).ok_or_else(|| {
-                    crate::Error::General("TLS application protocol list is too large".into())
-                })?;
+                length = length
+                    .checked_add(1 + name.len())
+                    .ok_or_else(|| {
+                        crate::Error::General("TLS application protocol list is too large".into())
+                    })?;
                 if length > 65533 {
                     return Err(crate::Error::General(
                         "TLS application protocol list is too large".into(),
@@ -1128,14 +1130,24 @@ impl ClientExtensions<'_> {
             if value == layout.grease[2] || value == layout.grease[3] {
                 typ.encode(bytes);
                 let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
-                if value == layout.grease[3] { 0u8.encode(body.buf); }
+                if value == layout.grease[3] {
+                    0u8.encode(body.buf);
+                }
+                return;
+            }
+            if value == 0xca34 {
+                typ.encode(bytes);
+                let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
+                body.buf
+                    .extend_from_slice(crate::client::hello_layout::TRUST_ANCHORS);
                 return;
             }
             if typ == ExtensionType::SupportedVersions {
                 if let Some(versions) = self.supported_versions {
                     typ.encode(bytes);
                     let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
-                    let versions_body = LengthPrefixedBuffer::new(SupportedProtocolVersions::LIST_LENGTH, body.buf);
+                    let versions_body =
+                        LengthPrefixedBuffer::new(SupportedProtocolVersions::LIST_LENGTH, body.buf);
                     layout.grease[4].encode(versions_body.buf);
                     if versions.tls13 {
                         ProtocolVersion::TLSv1_3.encode(versions_body.buf);
@@ -1153,7 +1165,7 @@ impl ClientExtensions<'_> {
                 return;
             }
         }
-        self.encode_one(typ,bytes);
+        self.encode_one(typ, bytes);
     }
 
     pub(crate) fn into_owned(self) -> ClientExtensions<'static> {
@@ -1165,8 +1177,6 @@ impl ClientExtensions<'_> {
             record_size_limit,
             signature_schemes,
             delegated_credential_schemes,
-            npn_advertisement,
-            channel_id_advertisement,
             protocols,
             application_settings_legacy,
             application_settings,
@@ -1190,6 +1200,7 @@ impl ClientExtensions<'_> {
             encrypted_client_hello_outer,
             order_seed,
             contiguous_extensions,
+            hello_profile,
             wire_encoding,
             sct_request,
         } = self;
@@ -1201,8 +1212,6 @@ impl ClientExtensions<'_> {
             record_size_limit,
             signature_schemes,
             delegated_credential_schemes,
-            npn_advertisement,
-            channel_id_advertisement,
             protocols,
             application_settings_legacy,
             application_settings,
@@ -1226,6 +1235,7 @@ impl ClientExtensions<'_> {
             encrypted_client_hello_outer,
             order_seed,
             contiguous_extensions,
+            hello_profile,
             wire_encoding,
             sct_request,
         }
@@ -1234,27 +1244,6 @@ impl ClientExtensions<'_> {
     pub(crate) fn used_extensions_in_encoding_order(&self) -> Vec<ExtensionType> {
         if let Some(layout) = &self.wire_encoding {
             let used = self.collect_used();
-            if let Some(index) = layout.cookie_index {
-                let mut objects = Vec::with_capacity(layout.extensions.len() + 4);
-                if layout.has_grease {
-                    objects.push(ExtensionType::from(layout.grease[2]));
-                }
-                objects.extend(layout.extensions.iter().copied());
-                if layout.has_grease {
-                    objects.push(ExtensionType::from(layout.grease[3]));
-                }
-                if layout.boring_padding && !layout.extensions.contains(&ExtensionType::Padding) {
-                    objects.push(ExtensionType::Padding);
-                }
-                objects.insert(index, ExtensionType::Cookie);
-                objects.retain(|typ| {
-                    used.contains(typ)
-                        || (layout.has_grease && (*typ == ExtensionType::from(layout.grease[2])
-                            || *typ == ExtensionType::from(layout.grease[3])))
-                        || (*typ == ExtensionType::Padding && layout.padding_len.is_some())
-                });
-                return objects;
-            }
             let mut order = Vec::new();
             if layout.has_grease {
                 order.push(ExtensionType::from(layout.grease[2]));
@@ -1264,15 +1253,25 @@ impl ClientExtensions<'_> {
                     .extensions
                     .iter()
                     .copied()
-                    .filter(|t| used.contains(t) || (*t == ExtensionType::Padding && layout.padding_len.is_some())),
+                    .filter(|t| {
+                        u16::from(*t) == 0xca34
+                            || used.contains(t)
+                            || (*t == ExtensionType::Padding && layout.padding_len.is_some())
+                    }),
             );
             for typ in [ExtensionType::Cookie, ExtensionType::EarlyData] {
-                if used.contains(&typ) && !layout.extensions.contains(&typ) { order.push(typ); }
+                if used.contains(&typ) && !layout.extensions.contains(&typ) {
+                    order.push(typ);
+                }
             }
             if layout.has_grease {
                 order.push(ExtensionType::from(layout.grease[3]));
             }
-            if layout.padding_len.is_some() && !layout.extensions.contains(&ExtensionType::Padding) {
+            if layout.padding_len.is_some()
+                && !layout
+                    .extensions
+                    .contains(&ExtensionType::Padding)
+            {
                 order.push(ExtensionType::Padding);
             }
             if self.preshared_key_offer.is_some() {
@@ -1328,6 +1327,10 @@ impl ClientExtensions<'_> {
             let seed = ((self.order_seed as u32) << 16) | (u16::from(*new_ext) as u32);
             low_quality_integer_hash(seed)
         });
+
+        if let Some(profile) = self.hello_profile {
+            profile.order_extensions(&mut order);
+        }
 
         order
     }
@@ -1596,7 +1599,11 @@ impl ClientHelloPayload {
     /// four-byte handshake header, but excludes the five-byte record header.
     /// Recompute after HRR or renegotiation changes the encoded fields.
     pub(crate) fn update_boring_padding(&mut self) -> Result<(), crate::Error> {
-        let Some(layout) = self.wire_encoding.as_mut().filter(|w| w.boring_padding) else {
+        let Some(layout) = self
+            .wire_encoding
+            .as_mut()
+            .filter(|w| w.boring_padding)
+        else {
             return Ok(());
         };
         layout.padding_len = None;
@@ -1605,7 +1612,10 @@ impl ClientHelloPayload {
         if (256..512).contains(&unpadded) {
             let remaining = 512 - unpadded;
             let length = if remaining >= 5 { remaining - 4 } else { 1 };
-            self.wire_encoding.as_mut().unwrap().padding_len = Some(length as u16);
+            self.wire_encoding
+                .as_mut()
+                .unwrap()
+                .padding_len = Some(length as u16);
         }
         Ok(())
     }
@@ -1655,7 +1665,11 @@ impl ClientHelloPayload {
         self.key_shares
             .as_ref()
             .map(|entries| {
-                has_duplicates::<_, _, u16>(entries.iter().map(|kse| u16::from(kse.group)))
+                has_duplicates::<_, _, u16>(
+                    entries
+                        .iter()
+                        .map(|kse| u16::from(kse.group)),
+                )
             })
             .unwrap_or_default()
     }
@@ -1958,7 +1972,12 @@ pub(crate) struct CertificateChain<'a>(pub(crate) Vec<CertificateDer<'a>>);
 
 impl CertificateChain<'_> {
     pub(crate) fn into_owned(self) -> CertificateChain<'static> {
-        CertificateChain(self.0.into_iter().map(|c| c.into_owned()).collect())
+        CertificateChain(
+            self.0
+                .into_iter()
+                .map(|c| c.into_owned())
+                .collect(),
+        )
     }
 }
 
@@ -1999,10 +2018,12 @@ pub(crate) const CERTIFICATE_MAX_SIZE_LIMIT: usize = 0x1_0000;
 pub(crate) struct SignedCertificateTimestamps(Vec<PayloadU16<NonEmpty>>);
 impl Codec<'_> for SignedCertificateTimestamps {
     fn encode(&self, bytes: &mut Vec<u8>) {
-        let body = LengthPrefixedBuffer::new(ListLength::U16,bytes);
-        for item in &self.0 { item.encode(body.buf); }
+        let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
+        for item in &self.0 {
+            item.encode(body.buf);
+        }
     }
-    fn read(reader: &mut Reader<'_>) -> Result<Self,InvalidMessage> {
+    fn read(reader: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
         let size = usize::from(u16::read(reader)?);
         let mut body = reader.sub(size)?;
         if !body.any_left() {
@@ -2173,12 +2194,23 @@ impl<'a> CertificatePayloadTls13<'a> {
             .extensions
             .status
             .as_ref()
-            .map(|status| status.ocsp_response.0.clone().into_vec())
+            .map(|status| {
+                status
+                    .ocsp_response
+                    .0
+                    .clone()
+                    .into_vec()
+            })
             .unwrap_or_default()
     }
 
     pub(crate) fn into_certificate_chain(self) -> CertificateChain<'a> {
-        CertificateChain(self.entries.into_iter().map(|e| e.cert).collect())
+        CertificateChain(
+            self.entries
+                .into_iter()
+                .map(|e| e.cert)
+                .collect(),
+        )
     }
 }
 
@@ -2519,7 +2551,9 @@ impl ServerKeyExchangePayload {
                     };
                     DigitallySignedStruct::new(
                         scheme,
-                        PayloadU16::<MaybeEmpty>::read(&mut rd).ok()?.0,
+                        PayloadU16::<MaybeEmpty>::read(&mut rd)
+                            .ok()?
+                            .0,
                     )
                 } else {
                     DigitallySignedStruct::read(&mut rd).ok()?
@@ -3263,7 +3297,11 @@ impl EchConfigContents {
     /// Returns true if there is more than one extension of a given
     /// type.
     pub(crate) fn has_duplicate_extension(&self) -> bool {
-        has_duplicates::<_, _, u16>(self.extensions.iter().map(|ext| ext.ext_type()))
+        has_duplicates::<_, _, u16>(
+            self.extensions
+                .iter()
+                .map(|ext| ext.ext_type()),
+        )
     }
 
     /// Returns true if there is at least one mandatory unsupported extension.
@@ -3292,9 +3330,13 @@ impl Codec<'_> for EchConfigContents {
             key_config: HpkeKeyConfig::read(r)?,
             maximum_name_length: u8::read(r)?,
             public_name: {
-                DnsName::try_from(PayloadU8::<MaybeEmpty>::read(r)?.0.as_slice())
-                    .map_err(|_| InvalidMessage::InvalidServerName)?
-                    .to_owned()
+                DnsName::try_from(
+                    PayloadU8::<MaybeEmpty>::read(r)?
+                        .0
+                        .as_slice(),
+                )
+                .map_err(|_| InvalidMessage::InvalidServerName)?
+                .to_owned()
             },
             extensions: Vec::read(r)?,
         })

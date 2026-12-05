@@ -75,10 +75,20 @@ mod ech {
     }
 }
 mod reality {
-    pub enum CipherSuite {}
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[allow(non_camel_case_types)]
+    pub enum CipherSuite {
+        AES_128_GCM_SHA256,
+        AES_256_GCM_SHA384,
+        CHACHA20_POLY1305_SHA256,
+    }
     impl CipherSuite {
         pub fn id(&self) -> u16 {
-            match *self {}
+            match self {
+                Self::AES_128_GCM_SHA256 => 0x1301,
+                Self::AES_256_GCM_SHA384 => 0x1302,
+                Self::CHACHA20_POLY1305_SHA256 => 0x1303,
+            }
         }
     }
 }

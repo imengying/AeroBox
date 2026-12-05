@@ -99,6 +99,7 @@ data class ProxyNode(
     val tlsRecordFragment: Boolean? = null,
     val tlsKernelTx: Boolean? = null,
     val tlsKernelRx: Boolean? = null,
+    // null uses the protocol default; an empty string explicitly disables browser TLS.
     val fingerprint: String? = null,
     val publicKey: String? = null,
     val shortId: String? = null,

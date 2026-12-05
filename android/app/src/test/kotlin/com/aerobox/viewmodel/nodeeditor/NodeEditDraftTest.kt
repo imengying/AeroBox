@@ -14,6 +14,18 @@ class NodeEditDraftTest {
     private val node = ProxyNode(id = 42, name = "Example", type = ProxyType.VLESS,
         server = "example.invalid", port = 443, uuid = "11111111-2222-3333-4444-555555555555")
 
+    @Test fun browserDefaultAndExplicitDisableSurviveEditingAndExport() {
+        val field = NodeEditFields.byKey.getValue("fingerprint")
+        val draft = NodeEditDraft(node).change("tls", "true")
+        assertEquals("firefox", draft.value(field))
+        val disabled = draft.change("fingerprint", "")
+        assertEquals("", disabled.node().fingerprint)
+        val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(disabled.node()))).nodes.single()
+        assertEquals("", restored.fingerprint)
+        assertEquals("", NodeEditDraft(restored).value(field))
+        assertEquals("firefox", disabled.change("fingerprint", "firefox").node().fingerprint)
+    }
+
     @Test fun renamingPreservesHiddenOptionsAndMetadata() {
         val original = node.copy(subscriptionId = 7, latency = 30, createdAt = 123,
             tls = true, tlsClientKey = "  private\nkey  ", tlsClientCertificate = "client certificate", echConfig = "imported ECH",

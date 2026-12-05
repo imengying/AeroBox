@@ -420,7 +420,7 @@ fn opt_in_requires_capable_verifier_and_rejects_conflicting_configuration() {
     early.enable_early_data = true;
     assert!(ClientConnection::new(Arc::new(early), "localhost".try_into().unwrap()).is_err());
     let mut layout = base.clone();
-    layout.client_hello_layout = Some(ClientHelloLayout::Chrome133);
+    layout.client_hello_layout = Some(ClientHelloLayout::Chrome155);
     assert!(ClientConnection::new(Arc::new(layout), "localhost".try_into().unwrap()).is_err());
     assert!(
         rustls::quic::ClientConnection::new(

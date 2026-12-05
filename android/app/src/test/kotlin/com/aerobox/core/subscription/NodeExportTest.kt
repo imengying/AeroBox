@@ -22,6 +22,18 @@ class NodeExportTest {
         assertEquals(original.map { it.connectionFingerprint() }, restored.map { it.connectionFingerprint() })
     }
 
+    @Test fun defaultFirefoxAndExplicitDisableHaveDistinctStableConnectionIdentities() {
+        val tcp = node.copy(type = ProxyType.TROJAN, method = null, tls = true, sni = node.server)
+        val explicit = tcp.copy(fingerprint = "firefox")
+        val disabled = tcp.copy(fingerprint = "")
+        assertEquals(tcp.connectionFingerprint(), explicit.connectionFingerprint())
+        assertNotEquals(tcp.connectionFingerprint(), disabled.connectionFingerprint())
+        for (original in listOf(tcp, explicit, disabled)) {
+            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(original))).nodes.single()
+            assertEquals(original.connectionFingerprint(), restored.connectionFingerprint())
+        }
+    }
+
     @Test fun existingNameAndPsFieldsTakePrecedenceOverTag() {
         val outbound = JSONObject(ConfigGenerator.exportNodes(listOf(node))).getJSONArray("outbounds").getJSONObject(0)
         outbound.put("name", "Explicit name").put("ps", "VMess name")

@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import sys
 
-parser_path = Path(__file__).resolve().parent.parent / "browser-profile-reference/normalize.py"
+parser_path = Path(__file__).resolve().parent / "normalize.py"
 spec = importlib.util.spec_from_file_location("tls_normalize", parser_path)
 parser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parser)

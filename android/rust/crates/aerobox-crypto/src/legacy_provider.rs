@@ -1,4 +1,4 @@
-//! Explicit Android 11 TLS provider. Selecting this provider is separate from
+//! Opt-in legacy TLS provider. Selecting this provider is separate from
 //! enabling old protocol versions through `ClientConfig::enable_legacy_tls`.
 //! The normal provider retains its current version, cipher and signature policy.
 use rustls::{
@@ -10,11 +10,11 @@ use rustls::{
 };
 
 /// The implementation selected only by the explicit legacy client builder.
-pub static LEGACY_TLS: Android11LegacyTls = Android11LegacyTls;
+pub static LEGACY_TLS: LegacyTls = LegacyTls;
 
-/// Pure Rust pre-TLS-1.2 handshake cryptography for Android11 compatibility.
+/// Pure Rust pre-TLS-1.2 handshake cryptography.
 #[derive(Debug)]
-pub struct Android11LegacyTls;
+pub struct LegacyTls;
 
 const RSA_TLS12_SIGNATURES: &[SignatureScheme] = &[
     SignatureScheme::RSA_PSS_SHA256,
@@ -30,11 +30,11 @@ const ECDSA_TLS12_SIGNATURES: &[SignatureScheme] = &[
     SignatureScheme::ECDSA_NISTP384_SHA384,
 ];
 
-/// Construct the exact Android11 cipher/signature/group choices from fixed
-/// uTLS v1.8.7. This does not install a process-global default provider.
+/// Construct the opt-in TLS 1.2 provider with CBC, RSA key exchange and RSA/SHA-1
+/// handshake support. This does not install a process-global default provider.
 pub fn provider() -> CryptoProvider {
     let mut provider = crate::provider();
-    provider.cipher_suites = ANDROID11_TLS12
+    provider.cipher_suites = LEGACY_TLS12
         .iter()
         .map(SupportedCipherSuite::Tls12)
         .collect();
@@ -44,7 +44,7 @@ pub fn provider() -> CryptoProvider {
             NamedGroup::X25519 | NamedGroup::secp256r1 | NamedGroup::secp384r1
         )
     });
-    provider.signature_verification_algorithms = crate::verify::android11_algorithms();
+    provider.signature_verification_algorithms = crate::verify::legacy_algorithms();
     provider.key_provider = &crate::signing::LegacyProvider;
     provider
 }
@@ -70,7 +70,7 @@ const fn tls12_suite(base: &'static Tls12CipherSuite, rsa: bool) -> Tls12CipherS
 // The provider's TLS 1.2 records deliberately remain separate from old-version
 // records. In particular, the same CBC suite ID changes its PRF and IV shape
 // only after the explicitly enabled legacy client negotiates TLS 1.0/1.1.
-static ANDROID11_TLS12: [Tls12CipherSuite; 12] = [
+static LEGACY_TLS12: [Tls12CipherSuite; 12] = [
     tls12_suite(&crate::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, false),
     tls12_suite(&crate::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, false),
     tls12_suite(&crate::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, false),
@@ -156,7 +156,7 @@ macro_rules! legacy_suites {
 static TLS10: [Tls12CipherSuite; 6] = legacy_suites!(ProtocolVersion::TLSv1_0);
 static TLS11: [Tls12CipherSuite; 6] = legacy_suites!(ProtocolVersion::TLSv1_1);
 
-impl LegacyTlsProvider for Android11LegacyTls {
+impl LegacyTlsProvider for LegacyTls {
     fn cipher_suite(
         &self,
         suite: CipherSuite,

@@ -13,15 +13,8 @@ pub struct TlsClientOptions {
     /// Zero selects the default 15-second handshake deadline.
     #[serde(skip_serializing_if = "is_zero_timeout")]
     pub handshake_timeout_ms: u32,
-    /// Explicit browser wire policy. `random` is resolved once per process at
-    /// deserialization; serialization records the selected fixed profile.
-    /// `randomized` keeps its token and uses a separate process-fixed structural
-    /// plan when compiling or constructing a connection; it never resamples.
-    /// Default TLS has no browser fingerprint.
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_fingerprint"
-    )]
+    /// Explicit Chrome or Firefox wire policy. Ordinary TLS has no browser profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<TlsClientFingerprint>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub root_certificates: Vec<String>,
@@ -67,74 +60,10 @@ impl TlsClientOptions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TlsClientFingerprint {
-    #[serde(rename = "chrome133")]
-    Chrome133,
-    #[serde(rename = "android11")]
-    Android11,
-    #[serde(rename = "edge85")]
-    Edge85,
-    #[serde(rename = "qq11_1")]
-    Qq11_1,
-    /// Android's Safari16 TLS fingerprint, not an Apple platform target.
-    #[serde(rename = "safari16")]
-    Safari16,
-    /// Android's iOS14 TLS fingerprint, not an Apple platform target.
-    #[serde(rename = "ios14")]
-    Ios14,
-    #[serde(rename = "firefox120")]
-    Firefox120,
-    /// Android's pinned legacy 360 7.5 template; TLS1.0..1.2, no REALITY.
-    #[serde(rename = "360_7_5")]
-    Browser360_7_5,
-    /// One process-fixed randomized structure from the original Android weights.
-    /// Invalid generated structures fail without filtering or choosing again.
-    #[serde(rename = "randomized")]
-    Randomized,
-}
-
-impl From<aerobox_fingerprint::Profile> for TlsClientFingerprint {
-    fn from(profile: aerobox_fingerprint::Profile) -> Self {
-        match profile {
-            aerobox_fingerprint::Profile::Chrome133 => Self::Chrome133,
-            aerobox_fingerprint::Profile::Firefox120 => Self::Firefox120,
-            aerobox_fingerprint::Profile::Edge85 => Self::Edge85,
-            aerobox_fingerprint::Profile::Safari16 => Self::Safari16,
-            aerobox_fingerprint::Profile::Ios14 => Self::Ios14,
-        }
-    }
-}
-
-/// Resolve only the explicit `random` token. The public fixed-profile enum and
-/// its existing serde names remain unchanged; no unresolved Random can reach
-/// provider or policy code. This may run before a later field is rejected, so
-/// all parsing and configuration failures must retain the process selection.
-pub(super) fn deserialize_fingerprint<'de, D>(
-    deserializer: D,
-) -> Result<Option<TlsClientFingerprint>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    deserialize_fingerprint_with(deserializer, aerobox_fingerprint::random_profile)
-}
-
-fn deserialize_fingerprint_with<'de, D>(
-    deserializer: D,
-    random: impl FnOnce() -> Result<aerobox_fingerprint::Profile, aerobox_fingerprint::InitError>,
-) -> Result<Option<TlsClientFingerprint>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::de::{Error, value::StringDeserializer};
-    Option::<String>::deserialize(deserializer)?
-        .map(|name| {
-            if name == "random" {
-                random().map(Into::into).map_err(D::Error::custom)
-            } else {
-                TlsClientFingerprint::deserialize(StringDeserializer::<D::Error>::new(name))
-            }
-        })
-        .transpose()
+    Chrome,
+    Firefox,
 }
 
 #[cfg(test)]

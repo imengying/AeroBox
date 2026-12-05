@@ -82,7 +82,7 @@ fn opt_in_refuses_early_data_secret_extraction_and_existing_fixed_layouts() {
         match policy {
             0 => config.enable_early_data = true,
             1 => config.enable_secret_extraction = true,
-            _ => config.client_hello_layout = Some(rustls::client::ClientHelloLayout::Chrome133),
+            _ => config.client_hello_layout = Some(rustls::client::ClientHelloLayout::Chrome155),
         }
         assert!(ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).is_err());
     }

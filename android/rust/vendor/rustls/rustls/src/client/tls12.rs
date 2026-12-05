@@ -9,18 +9,19 @@ use subtle::ConstantTimeEq;
 
 use super::client_conn::ClientConnectionData;
 use super::hs::ClientContext;
+use crate::ConnectionTrafficSecrets;
 use crate::check::{inappropriate_handshake_message, inappropriate_message};
 use crate::client::common::{ClientAuthDetails, ServerCertDetails};
-use crate::client::{hs, ClientConfig};
+use crate::client::{ClientConfig, hs};
 use crate::common_state::{CommonState, HandshakeKind, KxState, Side, State};
-use crate::conn::kernel::{Direction, KernelContext, KernelState};
 use crate::conn::ConnectionRandoms;
+use crate::conn::kernel::{Direction, KernelContext, KernelState};
 use crate::crypto::KeyExchangeAlgorithm;
 use crate::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
 use crate::error::{Error, InvalidMessage, PeerIncompatible, PeerMisbehaved};
 use crate::hash_hs::HandshakeHash;
 use crate::log::{debug, trace, warn};
-use crate::msgs::base::{Payload, PayloadU16, PayloadU8};
+use crate::msgs::base::{Payload, PayloadU8, PayloadU16};
 use crate::msgs::ccs::ChangeCipherSpecPayload;
 use crate::msgs::handshake::{
     CertificateChain, ClientDhParams, ClientEcdhParams, ClientKeyExchangeParams,
@@ -34,7 +35,6 @@ use crate::suites::{PartiallyExtractedSecrets, SupportedCipherSuite};
 use crate::sync::Arc;
 use crate::tls12::{self, ConnectionSecrets, Tls12CipherSuite};
 use crate::verify::{self, DigitallySignedStruct};
-use crate::ConnectionTrafficSecrets;
 
 // Allocated only for opt-in pre-TLS1.3 connections able to renegotiate; freed
 // after the single renegotiation. TLS 1.3 connections retain no such state.
@@ -245,10 +245,17 @@ mod server_hello {
                         .start_encryption_tls12(&secrets, Side::Client);
 
                     let cert_verified = hs::verify_resumed_certificate_chain(
-                        &config, cx, resuming.server_cert_chain(), &server_name,
+                        &config,
+                        cx,
+                        resuming.server_cert_chain(),
+                        &server_name,
                     )?;
-                    cx.common.peer_certificates =
-                        Some(resuming.server_cert_chain().clone().into_owned());
+                    cx.common.peer_certificates = Some(
+                        resuming
+                            .server_cert_chain()
+                            .clone()
+                            .into_owned(),
+                    );
                     cx.common.handshake_kind = Some(HandshakeKind::Resumed);
                     let sig_verified = verify::HandshakeSignatureValid::assertion();
 
@@ -950,7 +957,9 @@ impl State<ClientConnectionData> for ExpectCertificateRequest<'_> {
             }
         } else {
             ClientAuthDetails::resolve(
-                self.config.client_auth_cert_resolver.as_ref(),
+                self.config
+                    .client_auth_cert_resolver
+                    .as_ref(),
                 Some(&certreq.canames),
                 &signature_schemes,
                 NO_CONTEXT,
@@ -1083,7 +1092,10 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
                 &st.server_cert.ocsp_response,
                 now,
             )
-            .map_err(|err| cx.common.send_cert_verify_error_alert(err))?;
+            .map_err(|err| {
+                cx.common
+                    .send_cert_verify_error_alert(err)
+            })?;
 
         // 2.
         // Build up the contents of the signed message.
@@ -1103,8 +1115,11 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
                 ));
             }
             if !crate::client::legacy::is_legacy(cx.common.record_version())
-                && matches!(st.config.client_hello_layout, Some(super::ClientHelloLayout::Browser360_7_5 | super::ClientHelloLayout::Randomized))
-                && !cx.data.sent_signature_schemes.contains(&sig.scheme)
+                && st.config.client_hello_layout.is_some()
+                && !cx
+                    .data
+                    .sent_signature_schemes
+                    .contains(&sig.scheme)
             {
                 return Err(cx.common.send_fatal_alert(
                     AlertDescription::IllegalParameter,
@@ -1142,12 +1157,18 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
                     .ok_or_else(crate::client::legacy::invalid_config)?
                     .provider
                     .verify_signature(&message, end_entity, sig_alg, sig.signature())
-                    .map_err(|err| cx.common.send_cert_verify_error_alert(err))?
+                    .map_err(|err| {
+                        cx.common
+                            .send_cert_verify_error_alert(err)
+                    })?
             } else {
                 st.config
                     .verifier
                     .verify_tls12_signature(&message, end_entity, sig)
-                    .map_err(|err| cx.common.send_cert_verify_error_alert(err))?
+                    .map_err(|err| {
+                        cx.common
+                            .send_cert_verify_error_alert(err)
+                    })?
             }
         } else if suite.kx == KeyExchangeAlgorithm::RSA {
             // Static RSA has no SKE signature. Authentication is completed by
@@ -1212,7 +1233,10 @@ impl State<ClientConnectionData> for ExpectServerDone<'_> {
                         ProtocolVersion::TLSv1_2
                     },
                 )
-                .map_err(|err| cx.common.send_cert_verify_error_alert(err))?;
+                .map_err(|err| {
+                    cx.common
+                        .send_cert_verify_error_alert(err)
+                })?;
             // The TLS 1.3 offer may have prepared a share. It did not become
             // the negotiated key exchange when the server selected RSA.
             cx.common.kx_state = KxState::None;

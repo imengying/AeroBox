@@ -2257,6 +2257,14 @@ async fn redirect_counts(session: &Session) -> io::Result<[Option<u64>; 2]> {
             continue;
         }
         let expressions = rule["expr"].as_array().unwrap();
+        // The same chain also contains link-local DNS DNAT rules. Their
+        // counters must not replace the TCP REDIRECT counts for either family.
+        if !expressions
+            .iter()
+            .any(|expr| expr.get("redirect").is_some())
+        {
+            continue;
+        }
         let ipv6 = expressions
             .iter()
             .any(|expr| expr["match"]["left"]["rt"]["family"] == "ip6");
@@ -2293,6 +2301,7 @@ async fn process_recovery(port: u16, redirect: bool) -> io::Result<()> {
         reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
         expected: &str,
     ) -> io::Result<()> {
+        let mut observed = String::new();
         tokio::time::timeout(Duration::from_secs(15), async {
             let mut line = String::new();
             loop {
@@ -2302,12 +2311,18 @@ async fn process_recovery(port: u16, redirect: bool) -> io::Result<()> {
                         "process exited before {expected}"
                     )));
                 }
+                observed.push_str(&line);
                 if line.contains(expected) {
                     return Ok(());
                 }
             }
         })
-        .await?
+        .await
+        .map_err(|error| {
+            io::Error::other(format!(
+                "waiting for {expected:?}: {error}; observed {observed:?}"
+            ))
+        })?
     }
     async fn captured(port: u16, expected: &[u8; 7]) -> io::Result<()> {
         for destination in ["198.51.100.2", "fd00:2::2"] {
@@ -2399,12 +2414,14 @@ async fn process_recovery(port: u16, redirect: bool) -> io::Result<()> {
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
         let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap());
         if let Err(error) = line(&mut stdout, "Servers ready").await {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
             let mut diagnostic = String::new();
-            tokio::time::timeout(
+            let _ = tokio::time::timeout(
                 Duration::from_secs(1),
                 stderr.read_to_string(&mut diagnostic),
             )
-            .await??;
+            .await;
             return Err(io::Error::other(format!("{error}: {diagnostic}")));
         }
         let index = routes::link(&handle, "aerobox0")
@@ -2422,12 +2439,14 @@ async fn process_recovery(port: u16, redirect: bool) -> io::Result<()> {
         captured(port, b"process").await?;
         let mut candidate = config.clone();
         candidate["rules"][0]["override_address"] = json!(marker_address.to_string());
-        // The invalid descriptor fails only after the managed candidate has started.
+        // Descriptor validation happens before changing the live generation.
+        // A missing Unix socket directory instead fails during activation,
+        // after the managed candidate has started and must be rolled back.
         std::fs::write(
             path,
             serde_yaml::to_string(&[
                 candidate.clone(),
-                json!({"device_fd": -1, "rules": "allow-all-direct"}),
+                json!({"path": "/run/missing/listener.sock", "protocol": {"type": "http"}}),
             ])
             .map_err(io::Error::other)?,
         )?;

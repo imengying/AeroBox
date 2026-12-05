@@ -53,8 +53,7 @@ pub fn new_client(browser: bool) -> rustls::ClientConnection {
         rustls::NamedGroup::X25519,
     ];
     if browser {
-        config.initial_key_share_groups = vec![rustls::NamedGroup::X25519];
-        config.client_hello_layout = Some(rustls::client::ClientHelloLayout::Chrome133);
+        config.client_hello_layout = Some(rustls::client::ClientHelloLayout::Chrome155);
     }
     rustls::ClientConnection::new_reality(Arc::new(config), "cover.test".try_into().unwrap(), hooks)
         .unwrap()

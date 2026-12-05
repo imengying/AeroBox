@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 
 spec = importlib.util.spec_from_file_location(
-    "tls_parser", Path(__file__).resolve().parent.parent / "browser-profile-reference/normalize.py")
+    "tls_parser", Path(__file__).resolve().parent / "normalize.py")
 parser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parser)
 

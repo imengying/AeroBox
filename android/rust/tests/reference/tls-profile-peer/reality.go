@@ -23,7 +23,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-func realityCredential(ch []byte, hello clientHello, mode string, browser bool, profile string) ([]byte, ed25519.PrivateKey, error) {
+func realityCredential(ch []byte, hello clientHello, mode string, browser bool) ([]byte, ed25519.PrivateKey, error) {
 	switch mode {
 	case "valid", "bad-hmac", "bad-signature", "bad-short-id":
 	default:
@@ -34,8 +34,12 @@ func realityCredential(ch []byte, hello clientHello, mode string, browser bool, 
 		return nil, nil, errors.New("REALITY requires X25519, optional independent hybrid share and 32-byte session ID")
 	}
 	if browser {
-		if err := checkRealityBrowserLayout(hello, profile); err != nil {
-			return nil, nil, err
+		isGrease := func(x uint16) bool { return x&0x0f0f == 0x0a0a && x>>8 == x&255 }
+		groupsReader := reader{p: hello.extensions[10]}
+		groups := reader{p: groupsReader.vector(2)}
+		grease := uint16(groups.uint(2))
+		if !isGrease(grease) || groups.uint(2) != 4588 || groups.uint(2) != 29 || groups.uint(2) != 23 || groups.uint(2) != 24 || groups.done() != nil || groupsReader.done() != nil || len(hello.shareOrder) != 3 || hello.shareOrder[0] != grease || hello.shareOrder[1] != 4588 || hello.shareOrder[2] != 29 || !bytes.Equal(hello.shares[grease], []byte{0}) || len(hybrid) != 1216 {
+			return nil, nil, errors.New("wrong Chrome155 REALITY groups or shares")
 		}
 	}
 	private, err := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{42}, 32))
@@ -99,41 +103,6 @@ func realityCredential(ch []byte, hello clientHello, mode string, browser bool, 
 		der[len(der)-1] ^= 1
 	}
 	return der, signingPrivate, nil
-}
-
-// Keep the pre-existing Chrome/Edge/QQ check strict. Android's Safari and iOS
-// fingerprints additionally advertise P-521; select that layout explicitly.
-func checkRealityBrowserLayout(hello clientHello, profile string) error {
-	if profile == "randomized" {
-		return checkRandomizedRealityLayout(hello)
-	}
-	if profile == "firefox" {
-		return checkFirefoxRealityLayout(hello)
-	}
-	want := []uint16{29, 23, 24}
-	switch profile {
-	case "", "chrome", "edge", "qq":
-	case "safari", "ios":
-		want = append(want, 25)
-	default:
-		return errors.New("unknown REALITY browser profile")
-	}
-	isGrease := func(x uint16) bool { return x&0x0f0f == 0x0a0a && x>>8 == x&255 }
-	groupsReader := reader{p: hello.extensions[10]}
-	groups := reader{p: groupsReader.vector(2)}
-	grease := uint16(groups.uint(2))
-	if !isGrease(grease) {
-		return errors.New("REALITY browser requires leading GREASE group")
-	}
-	for _, group := range want {
-		if groups.uint(2) != int(group) {
-			return errors.New("wrong REALITY browser supported group order")
-		}
-	}
-	if groups.done() != nil || groupsReader.done() != nil || len(hello.shareOrder) != 2 || hello.shareOrder[0] != grease || hello.shareOrder[1] != 29 || !bytes.Equal(hello.shares[grease], []byte{0}) || len(hello.shares[29]) != 32 || len(hello.shares[4588]) != 0 {
-		return errors.New("wrong REALITY browser groups or shares")
-	}
-	return nil
 }
 
 // This leaf is fully CA-authenticated. Only its chosen handshake signature is

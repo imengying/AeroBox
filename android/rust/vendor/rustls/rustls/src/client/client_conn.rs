@@ -7,6 +7,8 @@ use pki_types::{ServerName, UnixTime};
 
 use super::handy::NoClientSessionStorage;
 use super::hs::{self, ClientHelloInput};
+#[cfg(feature = "std")]
+use crate::WantsVerifier;
 use crate::builder::ConfigBuilder;
 use crate::client::{EchMode, EchStatus};
 use crate::common_state::{CommonState, Protocol, Side};
@@ -25,11 +27,9 @@ use crate::sync::Arc;
 use crate::time_provider::DefaultTimeProvider;
 use crate::time_provider::TimeProvider;
 use crate::unbuffered::{EncryptError, TransmitTlsData};
-#[cfg(feature = "std")]
-use crate::WantsVerifier;
-use crate::{compress, sign, verify, versions, KeyLog, WantsVersions};
 #[cfg(doc)]
-use crate::{crypto, DistinguishedName};
+use crate::{DistinguishedName, crypto};
+use crate::{KeyLog, WantsVersions, compress, sign, verify, versions};
 
 /// A trait for the ability to store client session data, so that sessions
 /// can be resumed in future connections.
@@ -179,8 +179,9 @@ pub struct ClientConfig {
     /// Optional validated ClientHello wire construction policy.
     pub client_hello_layout: Option<super::ClientHelloLayout>,
 
-    /// Immutable bounded structure used exclusively by the Randomized layout.
-    pub randomized_client_hello: Option<Arc<super::RandomizedClientHello>>,
+    /// Browser preferences constrained to configured capabilities.
+    /// Mutually exclusive with a fixed ClientHello layout.
+    pub client_hello_profile: Option<super::ClientHelloProfile>,
 
     /// Permit at most one server-initiated TLS 1.2 renegotiation. Defaults to false.
     /// Requires secure renegotiation, preserves the peer leaf certificate and
@@ -250,10 +251,8 @@ pub struct ClientConfig {
     ///
     /// This opt-in always performs a full handshake: existing session tickets
     /// are not retrieved and new TLS 1.3 tickets are not stored. It rejects
-    /// early data, real ECH, QUIC, raw public keys, and fixed ClientHello layouts
-    /// other than Firefox120. GREASE ECH is permitted. Firefox120 can retain its
-    /// DC advertisement as REALITY cover; a REALITY server must still use its
-    /// original authenticated certificate key and cannot send a DC. Disabling
+    /// early data, real ECH, QUIC, raw public keys, REALITY, and fixed ClientHello
+    /// layouts. GREASE ECH is permitted. Disabling
     /// resumption avoids reusing authentication after a DC has expired.
     pub enable_delegated_credentials: bool,
 
@@ -371,7 +370,9 @@ impl ClientConfig {
     /// must already be enabled and SNI cannot be disabled. No cleartext fallback
     /// is possible when the server rejects the encrypted ClientHello.
     pub fn set_ech_config(&mut self, config: crate::client::EchConfig) -> Result<(), Error> {
-        if !self.versions.contains(ProtocolVersion::TLSv1_3)
+        if !self
+            .versions
+            .contains(ProtocolVersion::TLSv1_3)
             || !self
                 .provider
                 .cipher_suites
@@ -516,7 +517,12 @@ impl ClientConfig {
                         .provider
                         .cipher_suites
                         .iter()
-                        .any(|s| legacy.provider.cipher_suite(s.suite(), v).is_some());
+                        .any(|s| {
+                            legacy
+                                .provider
+                                .cipher_suite(s.suite(), v)
+                                .is_some()
+                        });
             }
         }
         self.versions.contains(v)
@@ -559,9 +565,6 @@ impl ClientConfig {
         {
             return None;
         }
-        if self.client_hello_layout == Some(super::ClientHelloLayout::Randomized)
-            && !self.randomized_client_hello.as_ref().is_some_and(|p| p.groups.contains(&u16::from(group)))
-        { return None; }
         self.provider
             .kx_groups
             .iter()
@@ -660,8 +663,8 @@ pub enum Tls12Resumption {
 
 /// Container for unsafe APIs
 pub(super) mod danger {
-    use super::verify::ServerCertVerifier;
     use super::ClientConfig;
+    use super::verify::ServerCertVerifier;
     use crate::sync::Arc;
 
     /// Accessor for dangerous configuration options.
@@ -767,13 +770,13 @@ mod connection {
     use pki_types::ServerName;
 
     use super::{ClientConnectionData, ClientExtensionsInput};
+    use crate::ClientConfig;
     use crate::client::EchStatus;
     use crate::common_state::Protocol;
     use crate::conn::{ConnectionCommon, ConnectionCore};
     use crate::error::Error;
     use crate::suites::ExtractedSecrets;
     use crate::sync::Arc;
-    use crate::ClientConfig;
 
     /// Stub that implements io::Write and dispatches to `write_early_data`.
     pub struct WriteEarlyData<'a> {
@@ -788,7 +791,12 @@ mod connection {
         /// How many bytes you may send.  Writes will become short
         /// once this reaches zero.
         pub fn bytes_left(&self) -> usize {
-            self.sess.inner.core.data.early_data.bytes_left()
+            self.sess
+                .inner
+                .core
+                .data
+                .early_data
+                .bytes_left()
         }
     }
 
@@ -820,7 +828,8 @@ mod connection {
 
     impl fmt::Debug for ClientConnection {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_struct("ClientConnection").finish()
+            f.debug_struct("ClientConnection")
+                .finish()
         }
     }
 
@@ -897,7 +906,13 @@ mod connection {
         /// in this case the data is lost but the connection continues.  You
         /// can tell this happened using `is_early_data_accepted`.
         pub fn early_data(&mut self) -> Option<WriteEarlyData<'_>> {
-            if self.inner.core.data.early_data.is_enabled() {
+            if self
+                .inner
+                .core
+                .data
+                .early_data
+                .is_enabled()
+            {
                 Some(WriteEarlyData::new(self))
             } else {
                 None
@@ -959,7 +974,10 @@ mod connection {
                 .data
                 .early_data
                 .check_write(data.len())
-                .and_then(|sz| self.inner.send_early_plaintext(&data[..sz]))
+                .and_then(|sz| {
+                    self.inner
+                        .send_early_plaintext(&data[..sz])
+                })
         }
     }
 
@@ -1032,25 +1050,20 @@ impl ConnectionCore<ClientConnectionData> {
                     .into(),
             ));
         }
-        if config.advertise_record_size_limit
-            && config
-                .client_hello_layout
-                .is_some_and(|layout| layout != super::ClientHelloLayout::Firefox120)
-        {
+        if config.advertise_record_size_limit && config.client_hello_layout.is_some() {
             return Err(Error::General(
-                "record_size_limit requires the Firefox120 layout or no fixed layout".into(),
+                "record_size_limit does not support a fixed ClientHello layout".into(),
             ));
         }
         if config.enable_delegated_credentials {
             if common_state.is_quic()
-                || (reality.is_some()
-                    && config.client_hello_layout != Some(super::ClientHelloLayout::Firefox120))
+                || reality.is_some()
                 || matches!(config.ech_mode, Some(EchMode::Enable(_)))
                 || config.enable_early_data
-                || config.verifier.requires_raw_public_keys()
                 || config
-                    .client_hello_layout
-                    .is_some_and(|layout| layout != super::ClientHelloLayout::Firefox120)
+                    .verifier
+                    .requires_raw_public_keys()
+                || config.client_hello_layout.is_some()
                 || !config.supports_version(ProtocolVersion::TLSv1_3, proto)
             {
                 return Err(Error::General(
@@ -1058,7 +1071,9 @@ impl ConnectionCore<ClientConnectionData> {
                 ));
             }
             crate::delegated_credentials::validate_advertised_schemes(
-                &config.verifier.supported_delegated_verify_schemes(),
+                &config
+                    .verifier
+                    .supported_delegated_verify_schemes(),
             )?;
         }
         common_state.enable_secret_extraction = config.enable_secret_extraction;
@@ -1154,7 +1169,9 @@ impl UnbufferedClientConnection {
     pub fn dangerous_into_kernel_connection(
         self,
     ) -> Result<(ExtractedSecrets, KernelConnection<ClientConnectionData>), Error> {
-        self.inner.core.dangerous_into_kernel_connection()
+        self.inner
+            .core
+            .dangerous_into_kernel_connection()
     }
 
     /// Returns the number of TLS1.3 tickets that have been received.
@@ -1186,7 +1203,13 @@ impl TransmitTlsData<'_, ClientConnectionData> {
         if self.conn.core.check_error().is_err() {
             return None;
         }
-        if self.conn.core.data.early_data.is_enabled() {
+        if self
+            .conn
+            .core
+            .data
+            .early_data
+            .is_enabled()
+        {
             Some(MayEncryptEarlyData { conn: self.conn })
         } else {
             None

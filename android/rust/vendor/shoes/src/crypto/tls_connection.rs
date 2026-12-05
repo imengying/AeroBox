@@ -317,7 +317,3 @@ mod tests {
         assert_eq!(rest[0], 22);
     }
 }
-
-#[cfg(test)]
-#[path = "tests/randomized_reality.rs"]
-mod randomized_reality;

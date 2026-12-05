@@ -1,13 +1,13 @@
-> 源码目录：[android/rust/crates/aerobox-crypto/tests/fixtures/utls-reference](../../../../../../../android/rust/crates/aerobox-crypto/tests/fixtures/utls-reference)。文中的构建命令和源码相对路径以该目录为准。
+> 源码目录：[android/rust/crates/aerobox-crypto/tests/fixtures/utls-reference](../../../../../../../android/rust/crates/aerobox-crypto/tests/fixtures/utls-reference)。文中的命令以该目录为准。
 
 # Fixed uTLS ClientHello reference
 
 This is an independent Go test tool. It is never compiled or linked into the
-Rust kernel, JNI library, or AAR. `go.mod` pins `github.com/metacubex/utls v1.8.7`
-with `go.sum`; this is the version used by the Android app's sing-box v1.14.4.
+AeroBox application. `go.mod` pins `github.com/refraction-networking/utls v1.8.3-0.20261108164504-a13c59ffe98b`
+with `go.sum`, matching Xray 26.11.9.
 There is no absolute filesystem replacement or dependency on a local checkout.
 
-Run from this directory with Go 1.26 and Python 3:
+Run from this directory with Go 1.27 and Python 3:
 
 ```sh
 CGO_ENABLED=0 GOMAXPROCS=2 go run -mod=readonly . > captures.json
@@ -15,11 +15,12 @@ python3 normalize.py captures.json > normalized-captures.json
 CGO_ENABLED=0 GOMAXPROCS=2 go run -mod=readonly . negotiate > negotiation.json
 ```
 
-`captures.json` contains 14 configuration cases for each of Android 11 OkHttp
-and Chrome 133. The fake socket captures the actual first record written by
+`captures.json` contains 16 configuration cases for each of Android 11 OkHttp
+and Chrome 155. The fake socket captures the actual first record written by
 uTLS and then returns EOF: **this proves wire construction, not a successful
-server handshake**. The small ALPN wrapper reproduces sing-box v1.14.4's rule
-of replacing an existing extension without adding a missing one. The tool is
+server handshake**. The small ALPN wrapper reproduces sing-box v1.14.7's rule
+of replacing an existing ALPN extension and filtering ALPS to that offer,
+including removal when no protocol overlaps. The tool is
 otherwise directly using the pinned uTLS library, not importing all sing-box.
 
 `normalized-captures.json` removes random session IDs, client randoms, key share
@@ -38,13 +39,6 @@ The public certificate fixtures in the parent directory are used with a fixed
 2030 verification time; `AEROBOX_CRYPTO_FIXTURES` can override that directory.
 No deployed credentials or signing keys are needed.
 
-The ECH capture cases use a fixed **test-only** X25519 key to encode a valid
-ECHConfigList. Android's profile lacks an ECH extension: v1.8.7 ignores an
-internal serialization error and emits an invalid offer. Capturing that offer
-must not be described as usable ECH support. REALITY's missing early X25519 key
-is established from the fixed sing-box source, rather than this standalone
-test program. See `docs/android11-chrome133-wire-audit.md` for those boundaries.
+The ECH capture cases use a fixed test-only X25519 key to encode an ECHConfigList. Android 11 remains historical comparison data only; it does not enable that browser profile in AeroBox. Ordinary TLS version support is tested separately.
 
-Provenance: captures generated on 2026-11-20 using the pinned published module;
-the initial local v1.8.7 reference produced the same Android normalized fields.
-The complete Rust browser fingerprint implementation remains separate work.
+Provenance: wire captures regenerated on 2026-12-03 from the pinned published module with the [sing-box ALPN/ALPS fix](https://github.com/SagerNet/sing-box/commit/ac752224f6cadb4c5bf363ea20e279e8931d2c19). Chrome155 includes signature GREASE, ML-DSA signature schemes and the trust_anchors extension. The Rust layout is compared against this capture with random fields normalized. ML-DSA certificate chains and CertificateVerify handshakes are separately checked by `tests/tls-options/tests/mldsa_chain.rs`, using independently generated Go PKI fixtures and OpenSSL TLS peers. The current matrix performs 22 ordinary TLS / Chrome connections across nine chain variants. Capture data alone does not prove negotiation support.

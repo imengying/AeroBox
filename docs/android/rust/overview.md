@@ -11,7 +11,6 @@ and UI. Product TLS/QUIC uses the explicit Rust crypto provider.
 - `crates/aerobox-android`: JNI, runtime lifecycle, probes and diagnostics.
 - `vendor/shoes`: protocol, DNS, routing and TUN runtime.
 - `crates/aerobox-crypto`, `crates/aerobox-primitives`: Rust cryptography.
-- `crates/aerobox-fingerprint`: the Android app's TLS fingerprint options.
 
 Kotlin platform sources live in `../app/src/main/kotlin/com/aerobox/core/native/`.
 From the repository root, run `cd android` before invoking Gradle; it builds the

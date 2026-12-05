@@ -4,28 +4,31 @@ use serde_json::json;
 #[test]
 fn android_check_accepts_chrome_tls_reality_and_vision_and_reports_conflicts() {
     let runtime = aerobox::AndroidRuntime::new().unwrap();
-    for chrome in [false, true] {
+    for fingerprint in [None, Some("chrome"), Some("firefox"), Some("edge")] {
         for reality in [false, true] {
             for vision in [false, true] {
                 let mut proxy = json!({"type":"vless","tag":"proxy","server":"127.0.0.1","server_port":9,
                 "uuid":"01010101-0101-4101-8101-010101010101",
                 "tls":{"enabled":true,"server_name":"cover.test","utls":{"enabled":true,"fingerprint":"chrome"},"alpn":["h2"],"record_fragment":true}});
-                proxy["tls"]["utls"]["enabled"] = chrome.into();
+                proxy["tls"]["utls"]["enabled"] = fingerprint.is_some().into();
+                if let Some(name) = fingerprint {
+                    proxy["tls"]["utls"]["fingerprint"] = name.into();
+                }
                 if vision {
                     proxy["flow"] = "xtls-rprx-vision".into();
                 }
                 if reality {
                     proxy["tls"]["reality"] = json!({"enabled":true,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short_id":"0101010101010101"});
                 }
-                let document = json!({"outbounds":[proxy],"route":{"final":"proxy"},"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":2080}]});
+                let document = json!({"outbounds":[proxy],"route":{"final":"proxy"},"inbounds":[]});
                 let report = runtime.check_details(&document.to_string()).unwrap();
                 assert_eq!(report["requiresTunDescriptor"], false);
                 assert!(!runtime.is_running());
-                if !chrome {
+                if fingerprint != Some("chrome") {
                     continue;
                 }
                 for mutation in [
-                    json!({"utls":{"enabled":true,"fingerprint":"unimplemented"}}),
+                    json!({"utls":{"enabled":true,"fingerprint":42}}),
                     json!({"max_version":"1.2"}),
                     json!({"cipher_suites":["TLS_AES_128_GCM_SHA256"]}),
                 ] {

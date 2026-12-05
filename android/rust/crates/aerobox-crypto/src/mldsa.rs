@@ -1,9 +1,9 @@
-//! Opt-in pure ML-DSA verification for TLS 1.3 signatures and X.509 chains.
+//! Pure ML-DSA verification for TLS 1.3 signatures and X.509 chains.
 //!
-//! These algorithms are deliberately absent from [`crate::provider`] and every
-//! existing browser profile. [`ALGORITHMS`] contains only ML-DSA; a future caller
-//! must explicitly choose its certificate-chain algorithms and advertised TLS
-//! signature schemes. It is not a ready-to-use browser configuration.
+//! [`crate::provider`] includes these algorithms for certificate-chain and
+//! TLS 1.3 signature verification. [`ALGORITHMS`] contains only ML-DSA;
+//! browser profiles select their own advertised signature schemes from the
+//! provider's capabilities.
 //!
 //! The verifier accepts a raw public key and an ordinary message with the empty
 //! FIPS 204 context. It does not use HashML-DSA or `ML-DSA.Verify_internal`.

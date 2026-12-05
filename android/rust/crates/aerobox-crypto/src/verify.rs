@@ -73,6 +73,7 @@ pub(super) fn algorithms() -> WebPkiSupportedAlgorithms {
             &P256Sha512,
             &P384Sha512,
         ]);
+        all.extend_from_slice(crate::mldsa::ALGORITHMS.all);
         let mut mapping = base.mapping.to_vec();
         for (scheme, algorithms) in &mut mapping {
             if algorithms
@@ -104,6 +105,7 @@ pub(super) fn algorithms() -> WebPkiSupportedAlgorithms {
             SignatureScheme::ECDSA_NISTP521_SHA512,
             &[&P521Sha512, &P256Sha512, &P384Sha512],
         ));
+        mapping.extend_from_slice(crate::mldsa::ALGORITHMS.mapping);
         WebPkiSupportedAlgorithms {
             all: Box::leak(all.into_boxed_slice()),
             mapping: Box::leak(mapping.into_boxed_slice()),
@@ -147,8 +149,8 @@ impl SignatureVerificationAlgorithm for LegacyRsaSha1 {
     }
 }
 
-/// Exact Android 11 signature_algorithms order from fixed uTLS v1.8.7.
-pub(super) const ANDROID11_SIGNATURE_SCHEMES: [SignatureScheme; 9] = [
+/// Signature algorithms for the opt-in legacy TLS provider.
+pub(super) const LEGACY_SIGNATURE_SCHEMES: [SignatureScheme; 9] = [
     SignatureScheme::ECDSA_NISTP256_SHA256,
     SignatureScheme::RSA_PSS_SHA256,
     SignatureScheme::RSA_PKCS1_SHA256,
@@ -160,11 +162,11 @@ pub(super) const ANDROID11_SIGNATURE_SCHEMES: [SignatureScheme; 9] = [
     SignatureScheme::RSA_PKCS1_SHA1,
 ];
 
-pub(super) fn android11_algorithms() -> WebPkiSupportedAlgorithms {
+pub(super) fn legacy_algorithms() -> WebPkiSupportedAlgorithms {
     static ALGORITHMS: OnceLock<WebPkiSupportedAlgorithms> = OnceLock::new();
     *ALGORITHMS.get_or_init(|| {
         let base = algorithms();
-        let mapping: Vec<_> = ANDROID11_SIGNATURE_SCHEMES
+        let mapping: Vec<_> = LEGACY_SIGNATURE_SCHEMES
             .into_iter()
             .map(|scheme| {
                 let implementations: &'static [&'static dyn SignatureVerificationAlgorithm] =
@@ -174,7 +176,7 @@ pub(super) fn android11_algorithms() -> WebPkiSupportedAlgorithms {
                         base.mapping
                             .iter()
                             .find(|(entry, _)| *entry == scheme)
-                            .expect("Android11 requires an implemented signature verifier")
+                            .expect("legacy TLS requires an implemented signature verifier")
                             .1
                     };
                 (scheme, implementations)

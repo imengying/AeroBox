@@ -18,23 +18,19 @@ fn algorithms() -> WebPkiSupportedAlgorithms {
     static ALGORITHMS: OnceLock<WebPkiSupportedAlgorithms> = OnceLock::new();
     *ALGORITHMS.get_or_init(|| {
         let ordinary = aerobox_crypto::provider().signature_verification_algorithms;
-        let post_quantum = aerobox_crypto::mldsa::ALGORITHMS;
-        let mut all = ordinary.all.to_vec();
-        all.extend_from_slice(post_quantum.all);
         let mapping = SIGNATURES
             .iter()
             .map(|id| {
                 let scheme = SignatureScheme::from(*id);
-                *post_quantum
+                *ordinary
                     .mapping
                     .iter()
-                    .chain(ordinary.mapping.iter())
                     .find(|(candidate, _)| *candidate == scheme)
                     .expect("compiled Naive signature verification algorithm")
             })
             .collect::<Vec<_>>();
         WebPkiSupportedAlgorithms {
-            all: Box::leak(all.into_boxed_slice()),
+            all: ordinary.all,
             mapping: Box::leak(mapping.into_boxed_slice()),
         }
     })
@@ -76,7 +72,10 @@ pub(crate) fn create_config(
     server_fingerprints: &[String],
 ) -> io::Result<ClientConfig> {
     if quic && (options.kernel_tx || options.kernel_rx) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "QUIC cannot use kTLS"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "QUIC cannot use kTLS",
+        ));
     }
     if options.disable_sni
         || options.min_version.is_some()

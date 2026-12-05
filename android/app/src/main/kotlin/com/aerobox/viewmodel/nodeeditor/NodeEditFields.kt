@@ -5,6 +5,8 @@ import com.aerobox.core.config.NodeHeaders
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.effectiveTransportType
+import com.aerobox.data.model.effectiveTlsFingerprint
+import com.aerobox.data.model.hasTlsOptions
 import com.aerobox.data.model.usesQuicTransport
 
 enum class EditorSection(val title: Int) {
@@ -51,9 +53,7 @@ object NodeEditFields {
     fun usesQuic(n: ProxyNode) = n.usesQuicTransport()
     fun canUseKernelTls(n: ProxyNode) = hasTls(n) && !usesQuic(n) && !usesReality(n) && !usesTlsVision(n) &&
         n.tlsFragment != true && n.tlsRecordFragment != true
-    fun hasTls(n: ProxyNode) = n.type !in ssTypes && n.type != ProxyType.SOCKS &&
-        (n.type !in setOf(ProxyType.VMESS, ProxyType.VLESS, ProxyType.HTTP) || n.tls ||
-            (n.type == ProxyType.VLESS && !n.publicKey.isNullOrBlank()))
+    fun hasTls(n: ProxyNode) = n.hasTlsOptions()
     fun hasHttp1Options(n: ProxyNode): Boolean = !n.transportPath.isNullOrBlank() ||
         !n.transportHost.isNullOrBlank() || runCatching { NodeHeaders.host(NodeHeaders.parse(n.transportHeaders)) != null }.getOrDefault(false)
     fun usesHttp2(n: ProxyNode): Boolean = n.type == ProxyType.HTTP &&
@@ -345,17 +345,10 @@ object NodeEditFields {
             read = { n -> n.alpn.orEmpty() },
             write = { n, v -> n.copy(alpn = v.trim().ifEmpty { null }) }),
         NodeEditField("fingerprint", R.string.node_edit_fingerprint, EditorSection.TLS, EditorInput.TEXT,
-            choices = { n ->
-                val profiles = listOf("", "chrome", "firefox", "edge", "qq", "safari", "ios", "android", "360", "random", "randomized")
-                when {
-                    usesEch(n) -> listOf("", "chrome")
-                    usesReality(n) || usesVision(n) -> profiles - setOf("android", "360")
-                    else -> profiles
-                }
-            },
+            choices = { listOf("", "chrome", "firefox") },
             visible = { n -> hasTls(n) && n.type != ProxyType.NAIVE && (!usesQuic(n) || !n.fingerprint.isNullOrBlank()) },
-            read = { n -> n.fingerprint.orEmpty() },
-            write = { n, v -> n.copy(fingerprint = v.trim().ifEmpty { null }) }),
+            read = { n -> n.effectiveTlsFingerprint().orEmpty() },
+            write = { n, v -> n.copy(fingerprint = v.trim()) }),
         NodeEditField("publicKey", R.string.node_edit_reality_public_key, EditorSection.REALITY, EditorInput.TEXT,
             visible = { n -> n.type in setOf(ProxyType.VLESS, ProxyType.TROJAN) },
             read = { n -> n.publicKey.orEmpty() },

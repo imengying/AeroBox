@@ -1613,8 +1613,10 @@ pub(super) fn resolve_client_config(
 
     if let Some(ref mut quic_config) = client_config.quic_settings {
         if quic_config.options.kernel_tx || quic_config.options.kernel_rx {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
-                "QUIC cannot use kTLS"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "QUIC cannot use kTLS",
+            ));
         }
         if client_config.transport != Transport::Quic {
             return Err(std::io::Error::new(
@@ -1623,12 +1625,10 @@ pub(super) fn resolve_client_config(
             ));
         }
 
-        if quic_config.options.fingerprint
-            == Some(crate::config::tls::TlsClientFingerprint::Randomized)
-        {
+        if quic_config.options.fingerprint.is_some() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "randomized stream fingerprint cannot be used with QUIC",
+                "browser stream fingerprints cannot be used with QUIC",
             ));
         }
 
@@ -1648,7 +1648,9 @@ pub(super) fn resolve_client_config(
         }
         if matches!(client_config.protocol, ClientProxyConfig::Naiveproxy { .. }) {
             crate::rustls_config_util::naive::create_config(
-                &quic_config.options, true, quic_config.verify,
+                &quic_config.options,
+                true,
+                quic_config.verify,
                 &quic_config.server_fingerprints.clone().into_vec(),
             )?;
         } else {
@@ -1763,29 +1765,11 @@ fn validate_client_proxy_config(
             ..
         } => {
             crate::rustls_config_util::validate_alpn_protocols(&alpn_protocols.clone().into_vec())?;
-            if matches!(
-                *fingerprint,
-                Some(
-                    crate::config::tls::TlsClientFingerprint::Android11
-                        | crate::config::tls::TlsClientFingerprint::Browser360_7_5
-                )
-            ) {
+            if fingerprint.is_some() && source_contains_naive(protocol) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "this legacy browser profile has no TLS1.3 key share for REALITY",
+                    "Naive uses its own TLS browser profile",
                 ));
-            }
-            if *fingerprint == Some(crate::config::tls::TlsClientFingerprint::Randomized) {
-                if source_contains_naive(protocol) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "randomized stream fingerprint cannot be used with Naive",
-                    ));
-                }
-                crate::rustls_config_util::browser::randomized::validate_alpn(
-                    true,
-                    &alpn_protocols.clone().into_vec(),
-                )?;
             }
             if let Some(profile) = fingerprint {
                 crate::reality::validate_profile_suites(
@@ -1820,16 +1804,17 @@ fn validate_client_proxy_config(
             if (tls_config.options.kernel_tx || tls_config.options.kernel_rx)
                 && (tls_config.vision || tls_config.fragmentation.enabled())
             {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
-                    "kTLS cannot use legacy Vision or TLS fragmentation"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "kTLS cannot use legacy Vision or TLS fragmentation",
+                ));
             }
-            if tls_config.options.fingerprint
-                == Some(crate::config::tls::TlsClientFingerprint::Randomized)
+            if tls_config.options.fingerprint.is_some()
                 && source_contains_naive(&tls_config.protocol)
             {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "randomized stream fingerprint cannot be used with Naive",
+                    "Naive uses its own TLS browser profile",
                 ));
             }
             let sni = match &tls_config.sni_hostname {
@@ -1854,7 +1839,9 @@ fn validate_client_proxy_config(
                 ClientProxyConfig::Naiveproxy { .. }
             ) {
                 crate::rustls_config_util::naive::create_config(
-                    &tls_config.options, false, tls_config.verify,
+                    &tls_config.options,
+                    false,
+                    tls_config.verify,
                     &tls_config.server_fingerprints.clone().into_vec(),
                 )?;
             } else {

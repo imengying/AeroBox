@@ -2,6 +2,7 @@ package com.aerobox.core.subscription
 
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
+import com.aerobox.data.model.normalizeTlsFingerprint
 import org.json.JSONArray
 import org.json.JSONObject
 import org.yaml.snakeyaml.LoaderOptions
@@ -439,7 +440,7 @@ object ClashParser {
                 joinedValue(map, "curve-preferences"),
                 joinedValue(map, "curve_preferences")
             ),
-            fingerprint = fingerprint,
+            fingerprint = normalizeTlsFingerprint(fingerprint),
             publicKey = if (type == ProxyType.NAIVE) null else publicKey,
             shortId = if (type == ProxyType.NAIVE) null else shortId,
             packetEncoding = firstNonBlank(

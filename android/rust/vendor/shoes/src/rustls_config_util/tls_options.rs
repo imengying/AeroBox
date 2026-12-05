@@ -17,9 +17,10 @@ pub(super) fn provider(
     groups: &crate::config::TlsKeyExchangeGroups,
     options: &TlsClientOptions,
 ) -> io::Result<Arc<rustls::crypto::CryptoProvider>> {
-    let mut provider = if options.fingerprint.is_some() {
+    let chrome = options.fingerprint == Some(TlsClientFingerprint::Chrome);
+    let mut provider = if chrome {
         super::browser::validate_policy(groups, options)?;
-        super::browser::profile_provider(options.fingerprint.unwrap())?
+        super::browser::provider()
     } else {
         (*super::crypto_provider_with_groups(groups)).clone()
     };
@@ -64,19 +65,17 @@ pub(super) fn provider(
             }
             selected.push(suite);
         }
-        if options.fingerprint.is_some()
+        if chrome
             && !selected
                 .iter()
                 .map(|suite| u16::from(suite.suite()))
-                .eq(super::browser::ciphers(options.fingerprint.unwrap())?
-                    .iter()
-                    .copied())
+                .eq(super::browser::CIPHERS.iter().copied())
         {
             return Err(invalid(
                 "browser profile conflicts with the explicit cipher suite policy",
             ));
         }
-        if options.fingerprint.is_some() {
+        if chrome {
             provider.cipher_suites = selected;
         } else {
             // sing-box passes CipherSuites to Go's tls.Config: it controls
@@ -97,35 +96,6 @@ pub(super) fn versions(
     options: &TlsClientOptions,
     tls13_only: bool,
 ) -> io::Result<Vec<&'static rustls::SupportedProtocolVersion>> {
-    if options.fingerprint == Some(TlsClientFingerprint::Randomized) {
-        return super::browser::randomized::versions(tls13_only);
-    }
-    if matches!(
-        options.fingerprint,
-        Some(TlsClientFingerprint::Android11 | TlsClientFingerprint::Browser360_7_5)
-    ) {
-        if tls13_only {
-            return Err(invalid(
-                "this legacy browser profile is incompatible with TLS1.3-only transports, Vision, or ECH",
-            ));
-        }
-        return Ok(vec![&rustls::version::TLS12]); // legacy versions are explicitly enabled after building the client
-    }
-    if matches!(
-        options.fingerprint,
-        Some(
-            TlsClientFingerprint::Edge85
-                | TlsClientFingerprint::Qq11_1
-                | TlsClientFingerprint::Safari16
-                | TlsClientFingerprint::Ios14
-        )
-    ) {
-        return Ok(if tls13_only {
-            vec![&rustls::version::TLS13]
-        } else {
-            vec![&rustls::version::TLS13, &rustls::version::TLS12]
-        });
-    }
     let min = options.min_version.unwrap_or(TlsVersion::V12);
     let max = options.max_version.unwrap_or(TlsVersion::V13);
     if min > max {
@@ -154,7 +124,7 @@ pub(super) fn configure_legacy_versions(
     options: &TlsClientOptions,
     tls13_only: bool,
 ) -> io::Result<()> {
-    if options.fingerprint.is_some() || tls13_only {
+    if options.fingerprint == Some(TlsClientFingerprint::Chrome) || tls13_only {
         return Ok(());
     }
     let min = options.min_version.unwrap_or(TlsVersion::V12);

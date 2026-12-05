@@ -95,7 +95,6 @@ path = "tests/vless_encryption_interop.rs"
 required-features = ["optional-peer-tests"]
 
 [dependencies]
-aerobox-fingerprint = { path = "../../crates/aerobox-fingerprint" }
 aho-corasick = "1"
 anyhow = "1"
 async-trait = "*"

@@ -246,7 +246,6 @@ type peerOptions struct {
 	UnadvertisedSignature  bool
 	Reality                string
 	RealityBrowser         bool
-	RealityProfile         string
 	RealityDelegated       bool
 	UnadvertisedGroup      bool
 	SCT                    string
@@ -255,8 +254,6 @@ type peerOptions struct {
 	UnsolicitedOCSP        bool
 	AllowNoALPN            bool
 	UnsolicitedALPN        bool
-	RealitySuite           uint16
-	RealityExchange        bool
 	Group                  uint16
 	ALPS                   uint16
 	Compress               bool
@@ -311,13 +308,6 @@ type peerResult struct {
 }
 
 func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (result peerResult, err error) {
-	if options.Reality != "" && options.RealityProfile == "randomized" {
-		return serveDynamicReality(conn, certDER, keyDER, options)
-	}
-	if options.RealitySuite != 0 || options.RealityExchange {
-		conn.Close()
-		return result, errors.New("dynamic suite/exchange requires randomized REALITY")
-	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	if err = options.validateCertificateExtensionOptions(); err != nil {
@@ -387,7 +377,7 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		return result, errors.New("unknown SHA1 signature mode")
 	}
 	if options.Reality != "" {
-		certDER, realityPrivate, err = realityCredential(ch, hello, options.Reality, options.RealityBrowser, options.RealityProfile)
+		certDER, realityPrivate, err = realityCredential(ch, hello, options.Reality, options.RealityBrowser)
 		if err != nil {
 			return result, err
 		}

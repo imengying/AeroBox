@@ -230,7 +230,7 @@ fn peer(
     serde_json::Value,
 ) {
     let mut child = Command::new(
-        std::env::var_os("AEROBOX_ANDROID11_PEER").expect("independent Go peer required"),
+        std::env::var_os("AEROBOX_ORDINARY_TLS_PEER").expect("independent Go peer required"),
     )
     .args([
         "--version",
@@ -275,7 +275,7 @@ fn socket(ready: &serde_json::Value) -> TcpStream {
 }
 
 #[test]
-#[ignore = "requires AEROBOX_ANDROID11_PEER built from tests/reference/android11-peer"]
+#[ignore = "requires AEROBOX_ORDINARY_TLS_PEER built from tests/reference/ordinary-tls-peer"]
 fn ordinary_old_tls_authenticates_transfers_and_honors_client_certificates() {
     for (version, suite, mutual, explicit, mixed) in [
         ("1.0", 0xc013, "none", false, false),
@@ -372,7 +372,7 @@ fn ordinary_old_tls_authenticates_transfers_and_honors_client_certificates() {
 }
 
 #[test]
-#[ignore = "requires AEROBOX_ANDROID11_PEER built from tests/reference/android11-peer"]
+#[ignore = "requires AEROBOX_ORDINARY_TLS_PEER built from tests/reference/ordinary-tls-peer"]
 fn ordinary_old_tls_rejects_default_versions_wrong_name_root_and_pin() {
     for failure in ["default-version", "name", "root", "pin"] {
         let (_peer, _output, ready) = peer("1.1", 0xc013, "none");

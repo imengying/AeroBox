@@ -1,7 +1,5 @@
 //! RFC8449 receive limits across independent Go TLS1.0/1.1/1.2 key epochs.
-#[path = "support/edge_qq.rs"]
-mod support;
-use rustls::{ClientConnection, ProtocolVersion, client::ClientHelloLayout};
+use rustls::{ClientConnection, ProtocolVersion};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
@@ -87,7 +85,57 @@ fn peer(
     )
 }
 fn client(mutual: bool, tls12_only: bool) -> ClientConnection {
-    let mut cfg = support::config(ClientHelloLayout::Edge85, mutual);
+    #[derive(Debug)]
+    struct FixtureTime;
+    impl rustls::time_provider::TimeProvider for FixtureTime {
+        fn current_time(&self) -> Option<rustls::pki_types::UnixTime> {
+            Some(rustls::pki_types::UnixTime::since_unix_epoch(
+                Duration::from_secs(1893456000),
+            ))
+        }
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(include_bytes!("fixtures/rsa-cert.der").as_slice().into())
+        .unwrap();
+    let mut provider = aerobox_crypto::provider();
+    provider
+        .cipher_suites
+        .extend(aerobox_crypto::legacy_cbc::suites());
+    provider
+        .cipher_suites
+        .extend(aerobox_crypto::legacy_rsa::suites());
+    let builder = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots);
+    let mut cfg = if mutual {
+        builder
+            .with_client_auth_cert(
+                vec![include_bytes!("fixtures/rsa-cert.der").as_slice().into()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(
+                    include_bytes!("fixtures/rsa-key.der").to_vec(),
+                )
+                .into(),
+            )
+            .unwrap()
+    } else {
+        builder.with_no_client_auth()
+    };
+    cfg.enable_legacy_tls(
+        &aerobox_crypto::legacy_provider::LEGACY_TLS,
+        &[
+            ProtocolVersion::TLSv1_0,
+            ProtocolVersion::TLSv1_1,
+            ProtocolVersion::TLSv1_2,
+            ProtocolVersion::TLSv1_3,
+        ],
+    )
+    .unwrap();
+    cfg.time_provider = Arc::new(FixtureTime);
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    cfg.enable_tls12_renegotiation = true;
+    cfg.resumption = rustls::client::Resumption::disabled();
     if tls12_only {
         // The legacy opt-in deliberately requires TLS1.0/1.1. Construct an
         // ordinary TLS1.2-only policy instead of bypassing that guard.

@@ -28,7 +28,7 @@ impl RealityClientConfig {
     ) -> io::Result<TlsConnection> {
         self.create_connection_with_profile(
             alpn,
-            browser.then_some(crate::config::tls::TlsClientFingerprint::Chrome133),
+            browser.then_some(crate::config::tls::TlsClientFingerprint::Chrome),
         )
     }
 
@@ -37,9 +37,9 @@ impl RealityClientConfig {
         alpn: Vec<String>,
         profile: Option<crate::config::tls::TlsClientFingerprint>,
     ) -> io::Result<TlsConnection> {
-        let crypto = if let Some(profile) = profile {
-            validate_profile_suites(&self.cipher_suites, profile)?;
-            crate::rustls_config_util::browser::profile_provider_for_stream(profile, true)?
+        let crypto = if profile == Some(crate::config::tls::TlsClientFingerprint::Chrome) {
+            crate::rustls_config_util::browser::validate_reality_suites(&self.cipher_suites)?;
+            crate::rustls_config_util::browser::provider()
         } else {
             provider(&self.cipher_suites)
         };
@@ -75,8 +75,7 @@ impl RealityClientConfig {
         } else {
             client_authentication(&self, schemes)
         };
-        let verifier =
-            crate::rustls_config_util::browser::profile_verifier(Arc::new(verifier), profile);
+        let verifier = Arc::new(verifier);
         let mut tls = rustls::ClientConfig::builder_with_details(
             Arc::new(crypto),
             crate::clock::time_provider(),
@@ -86,17 +85,25 @@ impl RealityClientConfig {
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
-        tls.alpn_protocols = if alpn.is_empty()
-            && profile != Some(crate::config::tls::TlsClientFingerprint::Randomized)
-        {
+        tls.alpn_protocols = if alpn.is_empty() {
             vec![b"h2".to_vec(), b"http/1.1".to_vec()]
         } else {
             alpn.into_iter().map(String::into_bytes).collect()
         };
         tls.cert_decompressors.clear();
         tls.key_log = key_log;
-        if let Some(profile) = profile {
-            crate::rustls_config_util::browser::configure_profile(&mut tls, profile, true, true)?;
+        match profile {
+            Some(crate::config::tls::TlsClientFingerprint::Chrome) => {
+                crate::rustls_config_util::browser::configure(&mut tls, true)?;
+            }
+            Some(crate::config::tls::TlsClientFingerprint::Firefox) => {
+                tls.client_hello_profile = Some(rustls::client::ClientHelloProfile::Firefox);
+                tls.initial_key_share_groups = vec![
+                    rustls::NamedGroup::X25519MLKEM768,
+                    rustls::NamedGroup::X25519,
+                ];
+            }
+            None => {}
         }
         let connection =
             rustls::ClientConnection::new_reality(Arc::new(tls), self.server_name, Box::new(hooks))
@@ -109,19 +116,8 @@ pub(crate) fn validate_profile_suites(
     suites: &[CipherSuite],
     profile: crate::config::tls::TlsClientFingerprint,
 ) -> io::Result<()> {
-    if profile == crate::config::tls::TlsClientFingerprint::Randomized {
-        return crate::rustls_config_util::browser::randomized::validate_reality_suites(suites);
-    }
-    let expected = if profile == crate::config::tls::TlsClientFingerprint::Firefox120 {
-        [0x1301, 0x1303, 0x1302]
-    } else {
-        [0x1301, 0x1302, 0x1303]
-    };
-    if !suites.is_empty() && !suites.iter().map(|suite| suite.id()).eq(expected) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "REALITY browser profile conflicts with the explicit cipher suite policy",
-        ));
+    if profile == crate::config::tls::TlsClientFingerprint::Chrome {
+        crate::rustls_config_util::browser::validate_reality_suites(suites)?;
     }
     Ok(())
 }

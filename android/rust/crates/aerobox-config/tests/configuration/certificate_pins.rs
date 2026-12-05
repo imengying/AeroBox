@@ -28,7 +28,14 @@ fn certificate_pins_are_distinct_from_spki_and_browser_fingerprints() {
         }];
         assert_eq!(tls["server_fingerprints"], json!([pin]));
         assert_eq!(tls["verify"], false);
-        assert!(tls["options"]["fingerprint"].is_null());
+        assert_eq!(
+            tls["options"]["fingerprint"].as_str(),
+            if matches!(kind, "trojan" | "anytls" | "vless") {
+                Some("firefox")
+            } else {
+                None
+            }
+        );
         assert!(tls["options"]["certificate_public_key_sha256"].is_null());
     }
 }

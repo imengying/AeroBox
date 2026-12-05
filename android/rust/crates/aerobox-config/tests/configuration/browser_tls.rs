@@ -27,20 +27,23 @@ fn named_curves_map_to_runtime_groups_without_changing_order() {
     }
 }
 #[test]
-fn browser_aliases_reach_tls_reality_and_vision_without_losing_other_options() {
+fn imported_names_use_linux_policy_through_tls_reality_and_vision() {
     for (alias, expected) in [
-        ("", "chrome133"),
-        ("chrome", "chrome133"),
-        ("chrome_psk", "chrome133"),
-        ("chrome_psk_shuffle", "chrome133"),
-        ("chrome_padding_psk_shuffle", "chrome133"),
-        ("chrome_pq", "chrome133"),
-        ("chrome_pq_psk", "chrome133"),
-        ("edge", "edge85"),
-        ("qq", "qq11_1"),
-        ("safari", "safari16"),
-        ("ios", "ios14"),
-        ("firefox", "firefox120"),
+        ("chrome", "chrome"),
+        (" CHROME ", "chrome"),
+        ("", "firefox"),
+        ("firefox", "firefox"),
+        ("edge", "firefox"),
+        ("safari", "firefox"),
+        ("ios", "firefox"),
+        ("android", "firefox"),
+        ("360", "firefox"),
+        ("qq", "firefox"),
+        ("random", "firefox"),
+        ("randomized", "firefox"),
+        ("chrome_pq", "firefox"),
+        ("chrome133", "firefox"),
+        ("unknown", "firefox"),
     ] {
         for reality in [false, true] {
             for vision in [false, true] {
@@ -74,32 +77,50 @@ fn browser_aliases_reach_tls_reality_and_vision_without_losing_other_options() {
     }
 }
 #[test]
-fn absent_or_disabled_profile_does_not_enable_browser_tls() {
-    for utls in [
-        None,
-        Some(json!({"enabled":false,"fingerprint":"chrome"})),
-        Some(json!({"enabled":false,"fingerprint":"random"})),
-        Some(json!({"enabled":false,"fingerprint":"randomized"})),
-        Some(json!({"fingerprint":"firefox"})),
+fn default_and_explicitly_disabled_profiles_keep_their_meaning() {
+    for (utls, expected) in [
+        (None, Some("firefox")),
+        (Some(json!({})), Some("firefox")),
+        (Some(json!({"fingerprint":"chrome"})), Some("chrome")),
+        (Some(json!({"enabled":true})), Some("firefox")),
+        (Some(json!({"enabled":false})), None),
+        (Some(json!({"enabled":false,"fingerprint":"chrome"})), None),
     ] {
+        for reality in [false, true] {
+            let mut input = node();
+            if let Some(utls) = &utls {
+                input["tls"]["utls"] = utls.clone();
+            }
+            if reality {
+                input["tls"]["reality"] = json!({"enabled":true,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short_id":"0101010101010101"});
+            }
+            let out = convert_outbound(input, "$").unwrap();
+            let protocol = &out["client_chains"][0]["chain"][0]["protocol"];
+            let profile = if reality {
+                &protocol["fingerprint"]
+            } else {
+                &protocol["options"]["fingerprint"]
+            };
+            assert_eq!(profile.as_str(), expected);
+            if expected.is_some() {
+                assert_eq!(protocol["alpn_protocols"], json!(["h2", "http/1.1"]));
+            }
+        }
+    }
+    for kind in ["naive", "hysteria2", "tuic"] {
         let mut input = node();
-        if let Some(utls) = utls {
-            input["tls"]["utls"] = utls;
+        input["type"] = kind.into();
+        input["password"] = "test-only".into();
+        if kind != "tuic" {
+            input.as_object_mut().unwrap().remove("uuid");
         }
         let out = convert_outbound(input, "$").unwrap();
-        assert!(
-            out["client_chains"][0]["chain"][0]["protocol"]["options"]
-                .get("fingerprint")
-                .is_none()
-        );
+        assert!(!out.to_string().contains("\"fingerprint\""));
     }
 }
 #[test]
-fn unsupported_profiles_and_malformed_fields_are_explicit_errors() {
+fn malformed_browser_fields_are_explicit_errors() {
     for value in [
-        json!({"enabled":true,"fingerprint":"unimplemented"}),
-        json!({"enabled":true,"fingerprint":"randomized_unknown"}),
-        json!({"enabled":true,"fingerprint":"360_11"}),
         json!({"enabled":true,"fingerprint":3}),
         json!({"enabled":true,"fingerprint":"chrome","typo":true}),
     ] {
@@ -111,13 +132,7 @@ fn unsupported_profiles_and_malformed_fields_are_explicit_errors() {
 }
 
 #[test]
-fn browser_profiles_reject_unsupported_transports_and_ech() {
-    for alias in ["edge", "qq", "safari", "ios", "firefox"] {
-        let mut input = node();
-        input["tls"]["utls"] = json!({"enabled":true,"fingerprint":alias});
-        input["tls"]["ech"] = json!({"enabled":true,"query_server_name":"cover.test"});
-        assert!(convert_outbound(input, "$.node").is_err());
-    }
+fn browser_profiles_reject_transports_with_their_own_tls_policy() {
     for alias in [
         "chrome",
         "edge",

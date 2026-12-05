@@ -71,7 +71,7 @@ pub fn config(enabled: bool, chrome: bool, mutual: bool) -> ClientConfig {
             rustls::NamedGroup::X25519MLKEM768,
             rustls::NamedGroup::X25519,
         ];
-        config.client_hello_layout = Some(ClientHelloLayout::Chrome133);
+        config.client_hello_layout = Some(ClientHelloLayout::Chrome155);
     }
     config
 }

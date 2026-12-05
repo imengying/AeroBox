@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -19,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -28,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -47,8 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -93,7 +96,7 @@ fun NodeEditScreen(
     LaunchedEffect(state.completed) { if (state.completed) onNavigateBack() }
     val goBack: () -> Unit = {
         if (!state.saving) {
-            if (draft?.changed == true) confirmDiscard = "close" else viewModel.discardAndClose()
+            if (viewModel.hasChanges()) confirmDiscard = "close" else viewModel.discardAndClose()
         }
     }
     BackHandler(onBack = goBack)
@@ -180,7 +183,8 @@ fun NodeEditScreen(
                         }
                     }
                     items(fields, key = { it.key }) { field ->
-                        EditorField(field, draft.value(field), node, errors[field.key], !state.saving && !state.missing) {
+                        EditorField(field, draft.value(field), node, errors[field.key], !state.saving && !state.missing,
+                            textInput = { viewModel.textInput(field.key) }) {
                             viewModel.change(field.key, it)
                         }
                     }
@@ -211,7 +215,8 @@ private fun EditorHint(message: Int) {
 }
 
 @Composable
-private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, error: Int?, enabled: Boolean, onChange: (String) -> Unit) {
+private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, error: Int?, enabled: Boolean,
+    textInput: () -> TextFieldState, onChange: (String) -> Unit) {
     val label = stringResource(field.label)
     val realityTls = field.key == "tls" && node.type == ProxyType.VLESS && !node.publicKey.isNullOrBlank()
     if (field.input == EditorInput.BOOLEAN) {
@@ -237,6 +242,7 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
                 field.input == EditorInput.OPTIONAL_BOOLEAN && option == "true" -> stringResource(R.string.node_edit_on)
                 field.input == EditorInput.OPTIONAL_BOOLEAN && option == "false" -> stringResource(R.string.node_edit_off)
                 option.isEmpty() && field.key == "transportType" -> stringResource(R.string.node_edit_transport_none)
+                option.isEmpty() && field.key == "fingerprint" -> stringResource(R.string.node_edit_fingerprint_none)
                 option.isEmpty() -> stringResource(R.string.node_edit_default)
                 else -> option
             }
@@ -247,40 +253,54 @@ private fun EditorField(field: NodeEditField, value: String, node: ProxyNode, er
     var revealed by remember(field.key) { mutableStateOf(false) }
     val secret = field.input == EditorInput.SECRET
     val multiline = field.input == EditorInput.MULTILINE || field.key == "tlsClientKey"
-    OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = Modifier.fillMaxWidth(), enabled = enabled,
-        textStyle = if (field.key == "name") LocalTextStyle.current else LocalTextStyle.current.copy(
-            textDirection = TextDirection.Ltr, textAlign = TextAlign.Left
-        ),
-        label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 3 else 1, maxLines = if (multiline) 6 else 1,
-        placeholder = when (field.key) {
-            "transportHeaders", "naiveExtraHeaders" -> { { Text("Host: example.com") } }
-            "serverPorts" -> { { Text("443,1000:2000") } }
-            "alpn" -> { { Text("h2,http/1.1") } }
-            "hopInterval", "hopIntervalMax", "heartbeat", "connectTimeout", "transportIdleTimeout", "transportPingTimeout",
-            "httpIdleTimeout", "httpPingTimeout", "tlsHandshakeTimeout",
-            "fallbackDelay", "tlsFragmentFallbackDelay", "tcpKeepAlive", "tcpKeepAliveInterval" -> { { Text("5s") } }
-            "anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout" -> { { Text("30s") } }
-            else -> null
-        },
-        isError = error != null,
-        supportingText = when {
-            error != null -> { { Text(stringResource(error)) } }
-            field.key in setOf("anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout") -> {
-                { Text(stringResource(R.string.node_edit_anytls_duration_hint)) }
-            }
-            else -> null
-        },
-        visualTransformation = if (secret && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
-        trailingIcon = if (secret) {
-            { TextButton(onClick = { revealed = !revealed }) { Text(stringResource(if (revealed) R.string.node_edit_hide else R.string.node_edit_show)) } }
-        } else null,
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
-            field.input == EditorInput.NUMBER -> KeyboardType.Number
-            secret -> KeyboardType.Password
-            else -> KeyboardType.Text
-        })
+    val state = textInput()
+    val textStyle = if (field.key == "name") LocalTextStyle.current else LocalTextStyle.current.copy(
+        textDirection = TextDirection.Ltr, textAlign = TextAlign.Left
     )
+    val supportingText: (@Composable () -> Unit)? = when {
+        error != null -> { { Text(stringResource(error)) } }
+        field.key in setOf("anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout") -> {
+            { Text(stringResource(R.string.node_edit_anytls_duration_hint)) }
+        }
+        else -> null
+    }
+    val visibilityToggle: (@Composable () -> Unit)? = if (secret) {
+        { TextButton(onClick = { revealed = !revealed }) { Text(stringResource(if (revealed) R.string.node_edit_hide else R.string.node_edit_show)) } }
+    } else null
+    val keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when {
+        field.input == EditorInput.NUMBER -> KeyboardType.Number
+        secret -> KeyboardType.Password
+        else -> KeyboardType.Text
+    })
+    // Secure fields preserve pasted newlines in state. Reveal PEM keys in a multiline editor.
+    if (secret && (!multiline || !revealed)) {
+        OutlinedSecureTextField(
+            state = state, modifier = Modifier.fillMaxWidth(), enabled = enabled,
+            textStyle = textStyle, label = { Text(label) }, isError = error != null,
+            supportingText = supportingText, trailingIcon = visibilityToggle,
+            textObfuscationMode = if (revealed) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+            keyboardOptions = keyboardOptions
+        )
+    } else {
+        OutlinedTextField(
+            state = state, modifier = Modifier.fillMaxWidth(),
+            enabled = enabled, textStyle = textStyle, label = { Text(label) },
+            lineLimits = if (multiline) TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 6)
+                else TextFieldLineLimits.SingleLine,
+            placeholder = when (field.key) {
+                "transportHeaders", "naiveExtraHeaders" -> { { Text("Host: example.com") } }
+                "serverPorts" -> { { Text("443,1000:2000") } }
+                "alpn" -> { { Text("h2,http/1.1") } }
+                "hopInterval", "hopIntervalMax", "heartbeat", "connectTimeout", "transportIdleTimeout", "transportPingTimeout",
+                "httpIdleTimeout", "httpPingTimeout", "tlsHandshakeTimeout",
+                "fallbackDelay", "tlsFragmentFallbackDelay", "tcpKeepAlive", "tcpKeepAliveInterval" -> { { Text("5s") } }
+                "anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout" -> { { Text("30s") } }
+                else -> null
+            },
+            isError = error != null, supportingText = supportingText,
+            trailingIcon = visibilityToggle, keyboardOptions = keyboardOptions
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

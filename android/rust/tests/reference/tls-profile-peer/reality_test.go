@@ -18,23 +18,15 @@ import (
 	"testing"
 	"time"
 
-	utls "github.com/metacubex/utls"
+	utls "github.com/refraction-networking/utls"
 	"golang.org/x/crypto/hkdf"
 )
 
-// Follow the pinned sing-box constructor's session-ID authentication, including
-// removing MLKEM for its browser path. Retaining MLKEM exercises the independent
-// share API separately; it is not claimed as the pinned Android wire layout.
-func realityClient(socket net.Conn, stripHybrid bool) (*utls.UConn, error) {
-	return realityClientWithProfile(socket, stripHybrid, utls.HelloChrome_133)
-}
-
-func realityClientWithProfile(socket net.Conn, stripHybrid bool, profile utls.ClientHelloID) (*utls.UConn, error) {
-	cfg := &utls.Config{ServerName: "cover.test", InsecureSkipVerify: true, SessionTicketsDisabled: true}
-	return realityClientWithProfileAndConfig(socket, stripHybrid, profile, cfg)
-}
-func realityClientWithProfileAndConfig(socket net.Conn, stripHybrid bool, profile utls.ClientHelloID, cfg *utls.Config) (*utls.UConn, error) {
+// Authenticate the session ID with the independent X25519 key while preserving
+// Chrome's hybrid share for the target server's TLS key exchange.
+func realityClient(socket net.Conn) (*utls.UConn, error) {
 	var auth []byte
+	cfg := &utls.Config{ServerName: "cover.test", InsecureSkipVerify: true, SessionTicketsDisabled: true}
 	cfg.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) != 1 {
 			return errors.New("unexpected REALITY certificate chain")
@@ -54,34 +46,9 @@ func realityClientWithProfileAndConfig(socket net.Conn, stripHybrid bool, profil
 		}
 		return nil
 	}
-	client := utls.UClient(socket, cfg, profile)
+	client := utls.UClient(socket, cfg, utls.HelloChrome_155)
 	if err := client.BuildHandshakeState(); err != nil {
 		return nil, err
-	}
-	if stripHybrid {
-		for _, ext := range client.Extensions {
-			switch ext := ext.(type) {
-			case *utls.SupportedCurvesExtension:
-				var curves []utls.CurveID
-				for _, curve := range ext.Curves {
-					if curve != utls.X25519MLKEM768 {
-						curves = append(curves, curve)
-					}
-				}
-				ext.Curves = curves
-			case *utls.KeyShareExtension:
-				var shares []utls.KeyShare
-				for _, share := range ext.KeyShares {
-					if share.Group != utls.X25519MLKEM768 {
-						shares = append(shares, share)
-					}
-				}
-				ext.KeyShares = shares
-			}
-		}
-		if err := client.BuildHandshakeState(); err != nil {
-			return nil, err
-		}
 	}
 	serverPrivate, err := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{42}, 32))
 	if err != nil {
@@ -118,18 +85,13 @@ func realityClientWithProfileAndConfig(socket net.Conn, stripHybrid bool, profil
 func TestReferenceReality(t *testing.T) {
 	cert, key := fixtureFiles("../../../crates/aerobox-crypto/tests/fixtures")
 	for _, tc := range []struct {
-		mode    string
-		group   uint16
-		strip   bool
-		profile string
+		mode  string
+		group uint16
 	}{
-		{"valid", 29, true, "chrome"}, {"valid", 29, false, "chrome"}, {"valid", 4588, false, "chrome"},
-		{"bad-hmac", 29, true, "chrome"}, {"bad-signature", 29, true, "chrome"}, {"bad-short-id", 29, true, "chrome"},
-		{"valid", 29, true, "safari"}, {"bad-hmac", 29, true, "safari"}, {"bad-signature", 29, true, "safari"}, {"bad-short-id", 29, true, "safari"},
-		{"valid", 29, true, "ios"}, {"bad-hmac", 29, true, "ios"}, {"bad-signature", 29, true, "ios"}, {"bad-short-id", 29, true, "ios"},
-		{"valid", 29, true, "firefox"}, {"bad-hmac", 29, true, "firefox"}, {"bad-signature", 29, true, "firefox"}, {"bad-short-id", 29, true, "firefox"},
+		{"valid", 29}, {"valid", 4588},
+		{"bad-hmac", 29}, {"bad-signature", 29}, {"bad-short-id", 29},
 	} {
-		t.Run(fmt.Sprintf("%s_%s_group%d_strip%v", tc.profile, tc.mode, tc.group, tc.strip), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s_group%d", tc.mode, tc.group), func(t *testing.T) {
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -146,11 +108,7 @@ func TestReferenceReality(t *testing.T) {
 					done <- outcome{err: err}
 					return
 				}
-				options := peerOptions{Reality: tc.mode, RealityBrowser: tc.strip, RealityProfile: tc.profile, Group: tc.group, Compress: true, ALPS: 17613}
-				if tc.profile != "chrome" {
-					options.Compress, options.ALPS = false, 0
-				}
-				r, e := serveWire(socket, cert, key, options)
+				r, e := serveWire(socket, cert, key, peerOptions{Reality: tc.mode, RealityBrowser: true, Group: tc.group, Compress: true, ALPS: 17613})
 				done <- outcome{r, e}
 			}()
 			socket, err := net.Dial("tcp", listener.Addr().String())
@@ -159,15 +117,7 @@ func TestReferenceReality(t *testing.T) {
 			}
 			defer socket.Close()
 			_ = socket.SetDeadline(time.Now().Add(10 * time.Second))
-			profile := utls.HelloChrome_133
-			if tc.profile == "safari" {
-				profile = utls.HelloSafari_16_0
-			} else if tc.profile == "ios" {
-				profile = utls.HelloIOS_14
-			} else if tc.profile == "firefox" {
-				profile = utls.HelloFirefox_120
-			}
-			client, err := realityClientWithProfile(socket, tc.strip, profile)
+			client, err := realityClient(socket)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,64 +152,6 @@ func TestReferenceReality(t *testing.T) {
 			server := <-done
 			if server.err != nil || !server.result.RealityAuthenticated || server.result.Bytes != len(payload) {
 				t.Fatalf("server %+v", server)
-			}
-		})
-	}
-}
-
-func TestRealityBrowserLayoutRejectsWrongProfileAndMutations(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		id   utls.ClientHelloID
-	}{
-		{"chrome", utls.HelloChrome_133}, {"safari", utls.HelloSafari_16_0}, {"ios", utls.HelloIOS_14}, {"firefox", utls.HelloFirefox_120},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			left, right := net.Pipe()
-			defer left.Close()
-			defer right.Close()
-			client, err := realityClientWithProfile(left, true, tc.id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fresh := func() clientHello {
-				hello, err := parseHello(append([]byte(nil), client.HandshakeState.Hello.Raw...))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return hello
-			}
-			if err := checkRealityBrowserLayout(fresh(), tc.name); err != nil {
-				t.Fatal(err)
-			}
-			wrong := "chrome"
-			if tc.name == "chrome" {
-				wrong = "safari"
-			}
-			if checkRealityBrowserLayout(fresh(), wrong) == nil {
-				t.Fatal("accepted another profile's group layout")
-			}
-			if checkRealityBrowserLayout(fresh(), "unknown") == nil {
-				t.Fatal("accepted unknown profile")
-			}
-			for name, mutate := range map[string]func(*clientHello){
-				"group-order": func(h *clientHello) {
-					h.extensions[10][5], h.extensions[10][7] = h.extensions[10][7], h.extensions[10][5]
-				},
-				"non-grease":         func(h *clientHello) { h.extensions[10][2], h.extensions[10][3] = 0, 1 },
-				"group-trailing":     func(h *clientHello) { h.extensions[10] = append(h.extensions[10], 0) },
-				"missing-share":      func(h *clientHello) { h.shareOrder = h.shareOrder[:1] },
-				"wrong-grease-share": func(h *clientHello) { h.shares[h.shareOrder[0]] = []byte{1} },
-				"short-x25519":       func(h *clientHello) { h.shares[29] = h.shares[29][:31] },
-				"unexpected-hybrid":  func(h *clientHello) { h.shares[4588] = make([]byte, 1216) },
-			} {
-				t.Run(name, func(t *testing.T) {
-					hello := fresh()
-					mutate(&hello)
-					if checkRealityBrowserLayout(hello, tc.name) == nil {
-						t.Fatal("accepted mutated browser layout")
-					}
-				})
 			}
 		})
 	}

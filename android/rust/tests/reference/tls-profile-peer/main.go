@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	utls "github.com/metacubex/utls"
+	utls "github.com/refraction-networking/utls"
 )
 
 type tlsClient interface {
@@ -60,21 +60,21 @@ func selftest(cert, key []byte) error {
 		{name: "standard_go_tls13", standard: true},
 		{name: "standard_go_p384_hrr", standard: true, options: peerOptions{Group: 24}},
 		{name: "standard_go_cookie_hrr", standard: true, options: peerOptions{CookieRetry: true}},
-		{name: "chrome133_plain"},
-		{name: "chrome133_hybrid_brotli_alps", options: peerOptions{Group: 0x11ec, ALPS: 17613, Compress: true}},
-		{name: "chrome133_p256_hrr_brotli_alps", options: peerOptions{Group: 23, ALPS: 17613, Compress: true}},
-		{name: "chrome133_p384_hrr_brotli_alps", options: peerOptions{Group: 24, ALPS: 17613, Compress: true}},
-		{name: "chrome133_cookie_hrr_brotli_alps", options: peerOptions{CookieRetry: true, ALPS: 17613, Compress: true}},
-		{name: "chrome133_brotli", options: peerOptions{Compress: true}},
-		{name: "chrome133_alps17613_empty", options: peerOptions{ALPS: 17613}},
-		{name: "chrome133_alps17613_brotli", options: peerOptions{ALPS: 17613, Compress: true, ServerSettings: settings}},
-		{name: "chrome133_configured_h2_settings_ignored", options: peerOptions{ALPS: 17613, Compress: true, ServerSettings: settings}, clientSettings: map[string][]byte{"h2": clientSettings}},
+		{name: "chrome155_plain"},
+		{name: "chrome155_hybrid_brotli_alps", options: peerOptions{Group: 0x11ec, ALPS: 17613, Compress: true}},
+		{name: "chrome155_p256_hrr_brotli_alps", options: peerOptions{Group: 23, ALPS: 17613, Compress: true}},
+		{name: "chrome155_p384_hrr_brotli_alps", options: peerOptions{Group: 24, ALPS: 17613, Compress: true}},
+		{name: "chrome155_cookie_hrr_brotli_alps", options: peerOptions{CookieRetry: true, ALPS: 17613, Compress: true}},
+		{name: "chrome155_brotli", options: peerOptions{Compress: true}},
+		{name: "chrome155_alps17613_empty", options: peerOptions{ALPS: 17613}},
+		{name: "chrome155_alps17613_brotli", options: peerOptions{ALPS: 17613, Compress: true, ServerSettings: settings}},
+		{name: "chrome155_configured_h2_settings_ignored", options: peerOptions{ALPS: 17613, Compress: true, ServerSettings: settings}, clientSettings: map[string][]byte{"h2": clientSettings}},
 		{name: "utls_empty_alpn_lookup_workaround", options: peerOptions{ALPS: 17613, Compress: true, ServerSettings: settings, ExpectedClientSettings: clientSettings}, clientSettings: map[string][]byte{"": clientSettings}},
 		{name: "custom_alps17513_brotli", options: peerOptions{ALPS: 17513, Compress: true, ServerSettings: settings}},
-		{name: "chrome133_valid_sct", options: peerOptions{ALPS: 17613, Compress: true, SCT: "valid"}},
-		{name: "chrome133_empty_sct", options: peerOptions{ALPS: 17613, Compress: true, SCT: "empty"}, expectError: true},
-		{name: "chrome133_empty_sct_entry", options: peerOptions{ALPS: 17613, Compress: true, SCT: "empty-entry"}, expectError: true},
-		{name: "chrome133_trailing_sct", options: peerOptions{ALPS: 17613, Compress: true, SCT: "trailing"}, expectError: true},
+		{name: "chrome155_valid_sct", options: peerOptions{ALPS: 17613, Compress: true, SCT: "valid"}},
+		{name: "chrome155_empty_sct", options: peerOptions{ALPS: 17613, Compress: true, SCT: "empty"}, expectError: true},
+		{name: "chrome155_empty_sct_entry", options: peerOptions{ALPS: 17613, Compress: true, SCT: "empty-entry"}, expectError: true},
+		{name: "chrome155_trailing_sct", options: peerOptions{ALPS: 17613, Compress: true, SCT: "trailing"}, expectError: true},
 		{name: "bad_brotli_length", options: peerOptions{Compress: true, BadCertificateLength: true}, expectError: true},
 		{name: "bad_finished", options: peerOptions{ALPS: 17613, Compress: true, BadFinished: true}, expectError: true},
 	}
@@ -97,7 +97,7 @@ func selftest(cert, key []byte) error {
 		} else {
 			cfg := &utls.Config{ServerName: "localhost", RootCAs: roots, Time: clock}
 			cfg.ApplicationSettings = tc.clientSettings
-			uc := utls.UClient(left, cfg, utls.HelloChrome_133)
+			uc := utls.UClient(left, cfg, utls.HelloChrome_155)
 			if tc.options.ALPS == 17513 {
 				if err := uc.BuildHandshakeState(); err != nil {
 					return err
@@ -167,7 +167,7 @@ func selftest(cert, key []byte) error {
 
 func main() {
 	directory := flag.String("fixtures", "../../../crates/aerobox-crypto/tests/fixtures", "public test certificate/key directory")
-	self := flag.Bool("selftest", false, "validate against standard Go TLS and pinned uTLS Chrome133")
+	self := flag.Bool("selftest", false, "validate against standard Go TLS and pinned uTLS Chrome155")
 	alps := flag.Uint("alps", 17613, "ALPS codepoint: 0, 17513 or 17613")
 	group := flag.Uint("group", 29, "key exchange: 29 X25519, 23 P256, 24 P384, 25 P521, 256 FFDHE2048, 257 FFDHE3072, 4588 X25519MLKEM768")
 	compressed := flag.Bool("brotli", true, "send compressed server Certificate")
@@ -204,12 +204,9 @@ func main() {
 	unsolicitedOCSP := flag.Bool("unsolicited-ocsp", false, "send a well-framed unadvertised Certificate OCSP extension")
 	allowNoALPN := flag.Bool("allow-no-alpn", false, "allow absent client ALPN only with -omit-alpn -alps=0")
 	unsolicitedALPN := flag.Bool("unsolicited-alpn", false, "send valid h2 without a client ALPN offer; requires ALPS=0")
-	realitySuite := flag.Uint("reality-suite", 0, "randomized REALITY suite: 0 selects first actually offered; 4865, 4866 or 4867 explicit")
-	realityExchange := flag.Bool("randomized-reality-exchange", false, "single authenticated REALITY connection with exporter/duplex evidence")
 	unadvertised := flag.Bool("unadvertised-group", false, "send an invalid P521 HRR")
-	realityBrowser := flag.Bool("reality-browser", false, "require the pinned sing-box REALITY share and group layout")
+	realityBrowser := flag.Bool("reality-browser", false, "require the Chrome155 REALITY share and group layout")
 	realityDelegated := flag.Bool("reality-delegated", false, "send a forbidden DC with the authenticated REALITY certificate")
-	realityProfile := flag.String("reality-profile", "", "browser layout: chrome (default), edge, qq, safari, ios, firefox or randomized; requires -reality-browser")
 	reality := flag.String("reality", "", "test REALITY: valid, bad-hmac, bad-signature, bad-short-id")
 	unadvertisedSignature := flag.Bool("unadvertised-signature", false, "send a valid unadvertised Ed25519 CertificateVerify")
 	rslLimit := flag.Int("record-size-limit", -1, "opt-in RSL peer limit, including TLS13 inner type and padding; -1 disables mode")
@@ -256,17 +253,9 @@ func main() {
 	options.UnsolicitedSCT, options.OCSP, options.UnsolicitedOCSP = *unsolicitedSCT, *normalOCSP, *unsolicitedOCSP
 	options.AllowNoALPN = *allowNoALPN
 	options.UnsolicitedALPN = *unsolicitedALPN
-	if *realitySuite > 65535 {
-		panic("invalid REALITY suite")
-	}
-	options.RealitySuite, options.RealityExchange = uint16(*realitySuite), *realityExchange
 	options.Reality = *reality
 	options.RealityBrowser = *realityBrowser
-	options.RealityProfile = *realityProfile
 	options.RealityDelegated = *realityDelegated
-	if *realityProfile != "" && !*realityBrowser {
-		panic("-reality-profile requires -reality-browser")
-	}
 	options.SelectedALPN, options.OmitALPN = *selectedALPN, *omitALPN
 	options.SkipALPSOfferCheck, options.BothALPS = *skipALPSCheck, *bothALPS
 	options.UnsolicitedEarlyData = *earlyData
@@ -301,7 +290,7 @@ func main() {
 		panic(err)
 	}
 	ready := map[string]any{"port": listener.Addr().(*net.TCPAddr).Port}
-	if options.BrowserExchange || options.RealityExchange {
+	if options.BrowserExchange {
 		ready["phase"] = "ready"
 		if options.Mutual {
 			options.ClientCertificate, err = browserClientCertificate(key)
@@ -317,7 +306,7 @@ func main() {
 	if err = json.NewEncoder(os.Stdout).Encode(ready); err != nil {
 		panic(err)
 	}
-	if options.BrowserExchange || options.RealityExchange {
+	if options.BrowserExchange {
 		conn, err := listener.Accept()
 		if err != nil {
 			panic(err)

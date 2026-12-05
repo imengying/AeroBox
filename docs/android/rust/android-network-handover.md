@@ -35,7 +35,7 @@
 
 ## 安装包和资源
 
-本轮 APK/AAR 后续已由 `rust` 分支版本替代并清理，当前下载见 [rust 分支记录](android-rust-branch.md)。下面保留当时受测产物的身份：
+本轮 APK/AAR 后续已由 `rust` 分支版本替代并清理，当前构建见 [Android 构建说明](../building.md)。下面保留当时受测产物的身份：
 
 - x86_64 Debug APK SHA-256：`ae0dd6bb7b291d8361a57375dd48116fd66dd7744e22844d41902785d21d7901`。
 - arm64-v8a Debug APK SHA-256：`a5c47d9f6495727df3198a666c4be8462c712db5df86c33fa825d9211943c11f`，当时未在 arm64 设备运行。

@@ -593,8 +593,8 @@ pub mod client {
     pub use legacy::LegacyTlsProvider;
     pub(crate) mod hello_layout;
     pub use hello_layout::ClientHelloLayout;
-    mod randomized_hello;
-    pub use randomized_hello::RandomizedClientHello;
+    pub(crate) mod hello_profile;
+    pub use hello_profile::ClientHelloProfile;
     mod common;
     mod ech;
     pub(super) mod handy;

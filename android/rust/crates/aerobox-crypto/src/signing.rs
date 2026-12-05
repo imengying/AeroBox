@@ -15,7 +15,7 @@ mod rsa;
 #[derive(Debug)]
 pub(super) struct Provider;
 
-/// Only the explicitly selected Android11 provider enables TLS 1.2 RSA/SHA-1.
+/// Only the explicitly selected legacy provider enables TLS 1.2 RSA/SHA-1.
 #[derive(Debug)]
 pub(super) struct LegacyProvider;
 impl KeyProvider for LegacyProvider {

@@ -17,12 +17,13 @@ class NodeDraftStoreTest {
 
     @Test fun draftsRestoreRawInvalidValuesAndSecretsThenCanBeCleared() = runTest {
         val file = File(temporary.root, "draft")
-        val draft = NodeEditDraft(node).change("port", "999999999999").change("password", "  changed\nsecret  ")
+        val draft = NodeEditDraft(node).change("port", "999999999999").change("password", "  changed\nsecret  ").change("fingerprint", "")
         NodeDraftStore(file).write(draft)
         val restored = NodeDraftStore(file).read()!!
         assertEquals(node.id, restored.nodeId)
         assertEquals(draft.edits, restored.edits)
         assertEquals(draft.sourceFingerprint, restored.fingerprint)
+        assertEquals("", NodeEditDraft(node, restored.edits).node().fingerprint)
         NodeDraftStore(file).clear()
         assertNull(NodeDraftStore(file).read())
     }

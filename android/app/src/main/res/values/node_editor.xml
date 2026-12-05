@@ -72,6 +72,7 @@
     <string name="node_edit_active_hint">该节点正在使用，保存后需要重新连接才能生效。</string>
     <string name="node_edit_error_count">请修正下方 %1$d 个字段。</string>
     <string name="node_edit_default">默认</string>
+    <string name="node_edit_fingerprint_none">不使用</string>
     <string name="node_edit_on">启用</string>
     <string name="node_edit_off">禁用</string>
     <string name="node_edit_show">显示</string>
@@ -107,7 +108,6 @@
     <string name="node_edit_vision_packet_encoding">Vision 仅支持默认数据包编码或 xudp。</string>
     <string name="node_edit_quic_tls_conflict">此设置需要流式 TLS，不能与 QUIC 同时使用。</string>
     <string name="node_edit_reality_tls_conflict">使用 REALITY 时请清除此普通 TLS 设置。</string>
-    <string name="node_edit_fingerprint_conflict">此浏览器指纹不能与当前 REALITY、Vision 或 ECH 设置同时使用。</string>
     <string name="node_edit_ech_conflict">ECH 需要启用 SNI，且不能与 REALITY 同时使用。</string>
     <string name="node_edit_ech_requires_sni">服务器为 IP 地址时，ECH 需要在 SNI 中填写域名。</string>
     <string name="node_edit_tls_version_conflict">请检查 TLS 版本范围；QUIC、Vision 和 ECH 需要 TLS 1.3。</string>

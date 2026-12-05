@@ -287,16 +287,17 @@ class NodeEditValidationTest {
         assertEquals(R.string.node_edit_reality_tls_conflict, reality.change("allowInsecure", "true").errors()["allowInsecure"])
         assertEquals(R.string.node_edit_reality_tls_conflict, reality.change("tlsDisableSni", "false").errors()["tlsDisableSni"])
         assertEquals(R.string.node_edit_ech_conflict, reality.change("echEnabled", "true").errors()["echEnabled"])
-        assertEquals(R.string.node_edit_fingerprint_conflict, reality.change("fingerprint", "android").errors()["fingerprint"])
+        assertEquals(R.string.node_edit_invalid_choice, reality.change("fingerprint", "android").errors()["fingerprint"])
         for (field in listOf("fingerprint" to "chrome", "tlsFragment" to "true", "tlsRecordFragment" to "true")) {
             val draft = NodeEditDraft(node.copy(tls = true, transportType = "quic")).change(field.first, field.second)
             assertEquals(R.string.node_edit_quic_tls_conflict, draft.errors()[field.first])
             assertTrue(field.first in keys(draft.node()))
         }
         val ech = NodeEditDraft(node.copy(tls = true, echEnabled = true))
-        assertValid(ech.change("fingerprint", "chrome_pq"))
+        assertValid(ech.change("fingerprint", "chrome"))
+        assertEquals(R.string.node_edit_invalid_choice, ech.change("fingerprint", "chrome_pq").errors()["fingerprint"])
         assertEquals(R.string.node_edit_ech_conflict, ech.change("tlsDisableSni", "true").errors()["echEnabled"])
-        assertEquals(R.string.node_edit_fingerprint_conflict, ech.change("fingerprint", "firefox").errors()["fingerprint"])
+        assertValid(ech.change("fingerprint", "firefox"))
         assertEquals(R.string.node_edit_ech_requires_sni, ech.change("server", "192.0.2.1").errors()["sni"])
         assertEquals(R.string.node_edit_tls_version_conflict, ech.change("tlsMaxVersion", "1.2").errors()["tlsMaxVersion"])
     }

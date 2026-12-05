@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BASH_ENV: ${{ github.workspace }}/linux/scripts/ci-log.sh
+      # Reuse one development feature set across unit, namespace and UI checks.
+      AEROBOX_TEST_FEATURES: network-fixtures,ui-smoke
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,17 +55,12 @@ jobs:
       - name: Check formatting and lint
         run: |
           cargo fmt --all --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy --bin AeroBox --features ui-smoke --locked -- -D warnings
+          cargo clippy --workspace --all-targets --features "$AEROBOX_TEST_FEATURES" --locked -- -D warnings
       - name: Check network task ownership and fuzz formatting
         run: cargo xtask network
-      - name: Test
+      - name: Test workspace and process recovery contracts
         run: |
-          cargo test --workspace --locked -- --test-threads=1 --skip package::tests::
-      - name: Test process recovery and reload contracts
-        run: |
-          cargo test --features network-fixtures --lib --locked net::process::tests:: -- --test-threads=1
-          cargo test --features network-fixtures --test network_process_contract --locked -- --test-threads=1
+          cargo test --workspace --features "$AEROBOX_TEST_FEATURES" --locked -- --test-threads=1 --skip package::tests::
       - name: Test network privileges and scoped DNS in private namespaces
         run: |
           # Ubuntu's runner AppArmor setting otherwise prevents unshare from
@@ -71,11 +68,11 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          cargo test --features network-fixtures --test desktop_privileges --locked -- --run
-          cargo test --lib --locked net::desktop::linux::tests::dns_linklocal::scoped_dns_capture_preserves_replies_and_lan -- --ignored --exact --test-threads=1
-          cargo test --lib --locked net::desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable -- --ignored --exact --test-threads=1
+          cargo test --features "$AEROBOX_TEST_FEATURES" --test desktop_privileges --locked -- --run
+          cargo test --lib --features "$AEROBOX_TEST_FEATURES" --locked net::desktop::linux::tests::dns_linklocal::scoped_dns_capture_preserves_replies_and_lan -- --ignored --exact --test-threads=1
+          cargo test --lib --features "$AEROBOX_TEST_FEATURES" --locked net::desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable -- --ignored --exact --test-threads=1
       - name: Build UI checks
-        run: cargo build --bin AeroBox --features ui-smoke --locked
+        run: cargo build --bin AeroBox --features "$AEROBOX_TEST_FEATURES" --locked
       - name: Test Wayland without X11
         run: timeout 90s scripts/test-wayland.sh
       - name: Test text and layout at 2x display scale

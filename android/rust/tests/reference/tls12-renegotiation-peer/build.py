@@ -16,8 +16,9 @@ if dest.exists():
  assert all(digest(dest/name)==h['patched']for name,h in meta['files'].items()),'existing reference fork differs; review before replacing'
 else:
  shutil.copytree(source,dest)
+ dest.chmod(0o755)
  for p in dest.rglob('*'):
-  if p.is_file():p.chmod(0o644)
+  p.chmod(0o755 if p.is_dir() else 0o644)
  subprocess.run(['patch','--batch','--forward','-p1','-i',str(here/'utls-fixture.patch')],cwd=dest,check=True)
  assert all(digest(dest/name)==h['patched']for name,h in meta['files'].items())
 program=root/'target/reference-peers/tls12-renegotiation';program.parent.mkdir(exist_ok=True,parents=True)

@@ -15,7 +15,7 @@ use crate::check::inappropriate_handshake_message;
 use crate::client::client_conn::ClientConnectionData;
 use crate::client::common::ClientHelloDetails;
 use crate::client::ech::EchState;
-use crate::client::{tls13, ClientConfig, EchMode, EchStatus};
+use crate::client::{ClientConfig, EchMode, EchStatus, tls13};
 use crate::common_state::{CommonState, HandshakeKind, KxState, State};
 use crate::conn::ConnectionRandoms;
 use crate::crypto::{ActiveKeyExchange, KeyExchangeAlgorithm};
@@ -57,14 +57,24 @@ pub(super) fn verify_resumed_certificate_chain(
     if !config.reverify_on_resume {
         return Ok(crate::verify::ServerCertVerified::assertion());
     }
-    let (end_entity, intermediates) = chain.0.split_first().ok_or(Error::NoCertificatesPresented)?;
+    let (end_entity, intermediates) = chain
+        .0
+        .split_first()
+        .ok_or(Error::NoCertificatesPresented)?;
     let now = config.current_time()?;
     let verified = if cx.data.ech_status == EchStatus::Rejected {
-        config.verifier.verify_ech_rejection_cert(end_entity, intermediates, server_name, &[], now)
+        config
+            .verifier
+            .verify_ech_rejection_cert(end_entity, intermediates, server_name, &[], now)
     } else {
-        config.verifier.verify_server_cert(end_entity, intermediates, server_name, &[], now)
+        config
+            .verifier
+            .verify_server_cert(end_entity, intermediates, server_name, &[], now)
     };
-    verified.map_err(|error| cx.common.send_cert_verify_error_alert(error))
+    verified.map_err(|error| {
+        cx.common
+            .send_cert_verify_error_alert(error)
+    })
 }
 
 struct ExpectServerHello {
@@ -111,7 +121,9 @@ impl ClientHelloInput {
         config: Arc<ClientConfig>,
     ) -> Result<Self, Error> {
         if config.reverify_on_resume && config.enable_early_data {
-            return Err(Error::General("resumed certificate revalidation requires early data disabled".into()));
+            return Err(Error::General(
+                "resumed certificate revalidation requires early data disabled".into(),
+            ));
         }
         let layout = super::hello_layout::LayoutState::new(&config, cx)?;
         let mut resuming = ClientSessionValue::retrieve(&server_name, &config, cx);
@@ -147,10 +159,6 @@ impl ClientHelloInput {
         let session_id = match session_id {
             Some(session_id) => session_id,
             None if cx.common.is_quic() => SessionId::empty(),
-            None if matches!(config.client_hello_layout,
-                Some(super::ClientHelloLayout::Android11 | super::ClientHelloLayout::Browser360_7_5 | super::ClientHelloLayout::Randomized)) => {
-                SessionId::random(config.provider.secure_random)?
-            }
             None if !config.supports_version(ProtocolVersion::TLSv1_3, cx.common.protocol) => {
                 SessionId::empty()
             }
@@ -158,7 +166,10 @@ impl ClientHelloInput {
         };
 
         let hello = ClientHelloDetails::new(
-            extra_exts.protocols.clone().unwrap_or_default(),
+            extra_exts
+                .protocols
+                .clone()
+                .unwrap_or_default(),
             crate::rand::random_u16(config.provider.secure_random)?,
         );
 
@@ -188,12 +199,12 @@ impl ClientHelloInput {
             && self.config.initial_key_share_groups
                 == [NamedGroup::X25519MLKEM768, NamedGroup::X25519];
         if cx.data.reality.is_some()
-            && !self.config.initial_key_share_groups.is_empty()
+            && !self
+                .config
+                .initial_key_share_groups
+                .is_empty()
             && !independent_reality
             && self.config.initial_key_share_groups != [NamedGroup::X25519]
-            && !(matches!(self.config.client_hello_layout, Some(super::ClientHelloLayout::Firefox120 | super::ClientHelloLayout::Randomized))
-                && self.config.initial_key_share_groups
-                    == [NamedGroup::X25519, NamedGroup::secp256r1])
         {
             return Err(crate::reality::incompatible());
         }
@@ -218,34 +229,77 @@ impl ClientHelloInput {
             super::key_shares::start_additional(&mut self)?;
         }
         let mut transcript_buffer = HandshakeHashBuffer::new();
-        if self.config.client_auth_cert_resolver.has_certs() {
+        if self
+            .config
+            .client_auth_cert_resolver
+            .has_certs()
+        {
             transcript_buffer.set_client_auth_enabled();
         }
 
-        let key_share =
-            if let Some(hooks) = cx.data.reality.as_mut().filter(|_| !independent_reality) {
-                let group = match self.config.initial_key_share_groups.first() {
-                    Some(group) => self
-                        .config
-                        .find_kx_group(*group, ProtocolVersion::TLSv1_3)
-                        .ok_or_else(crate::reality::incompatible)?,
-                    None => self.config.provider.kx_groups[0],
-                };
-                let exchange = hooks.start_key_exchange(group)?;
-                if exchange.group() != group.name() {
-                    return Err(crate::reality::incompatible());
-                }
-                cx.common.kx_state = KxState::Start(group);
-                Some(exchange)
-            } else if self.config.needs_key_share() {
-                Some(tls13::initial_key_share(
-                    &self.config,
-                    &self.server_name,
-                    &mut cx.common.kx_state,
-                )?)
-            } else {
-                None
+        let key_share = if let Some(hooks) = cx
+            .data
+            .reality
+            .as_mut()
+            .filter(|_| !independent_reality)
+        {
+            let group = match self
+                .config
+                .initial_key_share_groups
+                .first()
+            {
+                Some(group) => self
+                    .config
+                    .find_kx_group(*group, ProtocolVersion::TLSv1_3)
+                    .ok_or_else(crate::reality::incompatible)?,
+                None => self.config.provider.kx_groups[0],
             };
+            let exchange = hooks.start_key_exchange(group)?;
+            if exchange.group() != group.name() {
+                return Err(crate::reality::incompatible());
+            }
+            cx.common.kx_state = KxState::Start(group);
+            Some(exchange)
+        } else if self.config.needs_key_share() {
+            Some(tls13::initial_key_share(
+                &self.config,
+                &self.server_name,
+                &mut cx.common.kx_state,
+            )?)
+        } else {
+            None
+        };
+
+        // Firefox follows the configured provider and adds an independent share.
+        // The common extra-share path retains it for ServerHello and cookie-only HRR.
+        if self.config.client_hello_profile == Some(super::ClientHelloProfile::Firefox)
+            && self
+                .config
+                .initial_key_share_groups
+                .is_empty()
+            && cx.data.reality.is_none()
+        {
+            if let Some(primary) = &key_share {
+                let additional = if primary.group() == NamedGroup::secp256r1 {
+                    NamedGroup::X25519
+                } else {
+                    NamedGroup::secp256r1
+                };
+                if primary
+                    .hybrid_component()
+                    .map(|(group, _)| group)
+                    != Some(additional)
+                {
+                    if let Some(group) = self
+                        .config
+                        .find_kx_group(additional, ProtocolVersion::TLSv1_3)
+                    {
+                        self.additional_key_shares
+                            .push(group.start()?);
+                    }
+                }
+            }
+        }
 
         let ech_state = match self.config.ech_mode.as_ref() {
             Some(EchMode::Enable(ech_config)) => {
@@ -296,13 +350,21 @@ pub(super) fn start_cached_renegotiation(
         previous.client_verify.to_vec(),
     ));
     hello.update_boring_padding()?;
-    cx.data.sent_signature_schemes = hello.signature_schemes.clone().unwrap_or_default();
-    cx.data.sent_ocsp_request = hello.certificate_status_request.is_some();
+    cx.data.sent_signature_schemes = hello
+        .signature_schemes
+        .clone()
+        .unwrap_or_default();
+    cx.data.sent_ocsp_request = hello
+        .certificate_status_request
+        .is_some();
     cx.data.sent_sct_request = hello.sct_request.is_some();
     // Renegotiation sends a cached hello, so refresh the snapshots from the
     // actual new message instead of retaining the previous handshake's offers.
     if config.enable_delegated_credentials {
-        cx.data.dc_certificate_schemes = hello.signature_schemes.clone().unwrap_or_default();
+        cx.data.dc_certificate_schemes = hello
+            .signature_schemes
+            .clone()
+            .unwrap_or_default();
         cx.data.dc_delegated_schemes = hello
             .delegated_credential_schemes
             .clone()
@@ -313,12 +375,17 @@ pub(super) fn start_cached_renegotiation(
         cx.data.dc_delegated_schemes.clear();
     }
     let mut details = ClientHelloDetails::new(
-        hello.protocols.clone().unwrap_or_default(),
+        hello
+            .protocols
+            .clone()
+            .unwrap_or_default(),
         hello.order_seed,
     );
     details.sent_extensions = hello.collect_used();
     details.offered_cipher_suites = hello.cipher_suites.clone();
-    details.offered_cert_compression = hello.certificate_compression_algorithms.is_some();
+    details.offered_cert_compression = hello
+        .certificate_compression_algorithms
+        .is_some();
     let input = ClientHelloInput {
         config: config.clone(),
         resuming: None,
@@ -339,7 +406,10 @@ pub(super) fn start_cached_renegotiation(
         ))),
     };
     let mut transcript_buffer = HandshakeHashBuffer::new();
-    if config.client_auth_cert_resolver.has_certs() {
+    if config
+        .client_auth_cert_resolver
+        .has_certs()
+    {
         transcript_buffer.set_client_auth_enabled();
     }
     transcript_buffer.add_message(&message);
@@ -409,18 +479,26 @@ fn emit_client_hello_for_retry(
                 .collect(),
         ),
         supported_versions: (!legacy || supported_versions.tls13).then_some(supported_versions),
-        signature_schemes: Some(config.verifier.supported_verify_schemes()),
+        signature_schemes: Some(
+            config
+                .verifier
+                .supported_verify_schemes(),
+        ),
         delegated_credential_schemes: config
             .enable_delegated_credentials
-            .then(|| config.verifier.supported_delegated_verify_schemes()),
+            .then(|| {
+                config
+                    .verifier
+                    .supported_delegated_verify_schemes()
+            }),
         extended_master_secret_request: Some(()),
-        record_size_limit: config.advertise_record_size_limit.then_some(
-            if supported_versions.tls13 {
+        record_size_limit: config
+            .advertise_record_size_limit
+            .then_some(if supported_versions.tls13 {
                 16385
             } else {
                 16384
-            },
-        ),
+            }),
         certificate_status_request: Some(CertificateStatusRequest::build_ocsp()),
         protocols: extra_exts.protocols.clone(),
         ..Default::default()
@@ -487,7 +565,9 @@ fn emit_client_hello_for_retry(
         for extra in &input.additional_key_shares {
             shares.push(KeyShareEntry::new(extra.group(), extra.pub_key()));
         }
-        if config.initial_key_share_groups.is_empty()
+        if config
+            .initial_key_share_groups
+            .is_empty()
             && !retryreq
                 .map(|rr| rr.key_share.is_some())
                 .unwrap_or_default()
@@ -497,11 +577,13 @@ fn emit_client_hello_for_retry(
             // algorithm is also supported separately by our provider for this version
             // (`find_kx_group` looks that up).
             if let Some((component_group, component_share)) =
-                key_share.hybrid_component().filter(|(group, _)| {
-                    config
-                        .find_kx_group(*group, ProtocolVersion::TLSv1_3)
-                        .is_some()
-                })
+                key_share
+                    .hybrid_component()
+                    .filter(|(group, _)| {
+                        config
+                            .find_kx_group(*group, ProtocolVersion::TLSv1_3)
+                            .is_some()
+                    })
             {
                 shares.push(KeyShareEntry::new(component_group, component_share));
             }
@@ -544,11 +626,17 @@ fn emit_client_hello_for_retry(
             false
         };
 
-    if config.client_auth_cert_resolver.only_raw_public_keys() {
+    if config
+        .client_auth_cert_resolver
+        .only_raw_public_keys()
+    {
         exts.client_certificate_types = Some(vec![CertificateType::RawPublicKey]);
     }
 
-    if config.verifier.requires_raw_public_keys() {
+    if config
+        .verifier
+        .requires_raw_public_keys()
+    {
         exts.server_certificate_types = Some(vec![CertificateType::RawPublicKey]);
     }
 
@@ -589,7 +677,11 @@ fn emit_client_hello_for_retry(
                             || config
                                 .legacy_tls
                                 .as_ref()
-                                .is_some_and(|p| p.provider.cipher_suite(cs.suite(), *v).is_some()))
+                                .is_some_and(|p| {
+                                    p.provider
+                                        .cipher_suite(cs.suite(), *v)
+                                        .is_some()
+                                }))
                 });
             }
             true
@@ -622,15 +714,24 @@ fn emit_client_hello_for_retry(
         extensions: exts,
     };
 
+    if let Some(profile) = config.client_hello_profile {
+        profile.apply(&mut chp_payload);
+    }
+
     if let Some(layout) = &input.layout {
         layout.apply(
             &mut chp_payload,
             retryreq.is_some_and(|r| r.key_share.is_some()),
         )?;
-        layout.apply_retry_cookie(&mut chp_payload, config.provider.secure_random)?;
-        if config.ech_mode.is_none() && chp_payload.encrypted_client_hello.is_some() {
+        if config.ech_mode.is_none()
+            && chp_payload
+                .encrypted_client_hello
+                .is_some()
+        {
             cx.data.ech_status = EchStatus::Grease;
-            input.prev_ech_ext = chp_payload.encrypted_client_hello.clone();
+            input.prev_ech_ext = chp_payload
+                .encrypted_client_hello
+                .clone();
         }
     }
 
@@ -646,14 +747,23 @@ fn emit_client_hello_for_retry(
         ));
     }
 
-    let ech_grease_ext = config.ech_mode.as_ref().and_then(|mode| match mode {
-        EchMode::Grease(cfg) => Some(cfg.grease_ext(
+    let ech_grease_ext = match config.ech_mode.as_ref() {
+        Some(EchMode::Grease(cfg)) => Some(cfg.grease_ext(
             config.provider.secure_random,
             input.server_name.clone(),
             &chp_payload,
         )),
+        None if input.prev_ech_ext.is_some() => input.prev_ech_ext.clone().map(Ok),
+        None if chp_payload
+            .encrypted_client_hello
+            .is_none() =>
+        {
+            config
+                .client_hello_profile
+                .map(|p| p.grease_ech(config.provider.secure_random))
+        }
         _ => None,
-    });
+    };
 
     match (cx.data.ech_status, &mut ech_state) {
         // If we haven't offered ECH, or have offered ECH but got a non-rejecting HRR, then
@@ -663,7 +773,9 @@ fn emit_client_hello_for_retry(
             chp_payload = ech_state.ech_hello(chp_payload, retryreq, &tls13_session)?;
             cx.data.ech_status = EchStatus::Offered;
             // Store the ECH extension in case we need to carry it forward in a subsequent hello.
-            input.prev_ech_ext = chp_payload.encrypted_client_hello.clone();
+            input.prev_ech_ext = chp_payload
+                .encrypted_client_hello
+                .clone();
         }
         // If we haven't offered ECH, and have no ECH state, then consider whether to use GREASE
         // ECH.
@@ -681,12 +793,25 @@ fn emit_client_hello_for_retry(
         _ => {}
     }
 
-    cx.data.sent_signature_schemes = chp_payload.signature_schemes.clone().unwrap_or_default();
-    cx.data.sent_ocsp_request = chp_payload.certificate_status_request.is_some();
+    // Profiles can suppress compression; authenticate only what was actually offered.
+    input.hello.offered_cert_compression = chp_payload
+        .certificate_compression_algorithms
+        .as_ref()
+        .is_some_and(|algorithms| !algorithms.is_empty());
+    cx.data.sent_signature_schemes = chp_payload
+        .signature_schemes
+        .clone()
+        .unwrap_or_default();
+    cx.data.sent_ocsp_request = chp_payload
+        .certificate_status_request
+        .is_some();
     cx.data.sent_sct_request = chp_payload.sct_request.is_some();
     // Retain the exact outgoing offers for DC validation, including CH2.
     if config.enable_delegated_credentials {
-        cx.data.dc_certificate_schemes = chp_payload.signature_schemes.clone().unwrap_or_default();
+        cx.data.dc_certificate_schemes = chp_payload
+            .signature_schemes
+            .clone()
+            .unwrap_or_default();
         cx.data.dc_delegated_schemes = chp_payload
             .delegated_credential_schemes
             .clone()
@@ -698,9 +823,6 @@ fn emit_client_hello_for_retry(
     }
 
     // Note what extensions we sent.
-    if config.client_hello_layout == Some(super::ClientHelloLayout::Randomized) {
-        input.hello.alpn_protocols = chp_payload.protocols.clone().unwrap_or_default();
-    }
     input.hello.sent_extensions = chp_payload.collect_used();
     input.hello.offered_cipher_suites = chp_payload.cipher_suites.clone();
     chp_payload.check_application_settings_size()?;
@@ -783,7 +905,8 @@ fn emit_client_hello_for_retry(
         ch.version = ProtocolVersion::TLSv1_2;
     }
     transcript_buffer.add_message(&ch);
-    cx.common.send_msg(ch, cx.common.tls12_renegotiating);
+    cx.common
+        .send_msg(ch, cx.common.tls12_renegotiating);
 
     // Calculate the hash of ClientHello and use it to derive EarlyTrafficSecret
     let early_data_key_schedule =
@@ -949,7 +1072,9 @@ pub(super) fn process_server_cert_type_extension(
 ) -> Result<Option<(ExtensionType, CertificateType)>, Error> {
     process_cert_type_extension(
         common,
-        config.verifier.requires_raw_public_keys(),
+        config
+            .verifier
+            .requires_raw_public_keys(),
         server_cert_extension.copied(),
         ExtensionType::ServerCertificateType,
     )
@@ -962,7 +1087,9 @@ pub(super) fn process_client_cert_type_extension(
 ) -> Result<Option<(ExtensionType, CertificateType)>, Error> {
     process_cert_type_extension(
         common,
-        config.client_auth_cert_resolver.only_raw_public_keys(),
+        config
+            .client_auth_cert_resolver
+            .only_raw_public_keys(),
         client_cert_extension.copied(),
         ExtensionType::ClientCertificateType,
     )
@@ -1071,18 +1198,12 @@ impl State<ClientConnectionData> for ExpectServerHello {
             ));
         }
 
-        if self.input.config.client_hello_layout == Some(super::ClientHelloLayout::Browser360_7_5)
-            && [13172, 30031].iter().any(|typ| server_hello.unknown_extensions.contains(typ))
-        {
-            return Err(cx.common.send_fatal_alert(
-                AlertDescription::UnsupportedExtension,
-                Error::General("360 7.5 does not implement NPN or ChannelID negotiation".into()),
-            ));
-        }
-
         // RFC9345 permits DC only in CertificateEntry, never ServerHello.
         // An advertised unknown extension is not rejected by only_contains.
-        if server_hello.unknown_extensions.contains(&34) {
+        if server_hello
+            .unknown_extensions
+            .contains(&34)
+        {
             return Err(cx.common.send_fatal_alert(
                 AlertDescription::IllegalParameter,
                 Error::General("delegated credential in ServerHello".into()),
@@ -1090,8 +1211,12 @@ impl State<ClientConnectionData> for ExpectServerHello {
         }
 
         // ALPS is always encrypted, including when TLS 1.2 was also offered.
-        if server_hello.application_settings.is_some()
-            || server_hello.application_settings_legacy.is_some()
+        if server_hello
+            .application_settings
+            .is_some()
+            || server_hello
+                .application_settings_legacy
+                .is_some()
         {
             return Err(cx.common.send_fatal_alert(
                 AlertDescription::UnsupportedExtension,
@@ -1107,7 +1232,11 @@ impl State<ClientConnectionData> for ExpectServerHello {
         // Extract ALPN protocol
         if !cx.common.is_tls13() {
             if cx.common.tls12_renegotiating
-                && cx.common.alpn_protocol.as_ref().map(|p| p.as_ref())
+                && cx
+                    .common
+                    .alpn_protocol
+                    .as_ref()
+                    .map(|p| p.as_ref())
                     != server_hello
                         .selected_protocol
                         .as_ref()
@@ -1121,7 +1250,10 @@ impl State<ClientConnectionData> for ExpectServerHello {
             process_alpn_protocol(
                 cx.common,
                 &self.input.hello.alpn_protocols,
-                server_hello.selected_protocol.as_ref().map(|s| s.as_ref()),
+                server_hello
+                    .selected_protocol
+                    .as_ref()
+                    .map(|s| s.as_ref()),
                 self.input.config.check_selected_alpn,
             )?;
         }
@@ -1135,16 +1267,6 @@ impl State<ClientConnectionData> for ExpectServerHello {
                     PeerMisbehaved::ServerHelloMustOfferUncompressedEcPoints,
                 ));
             }
-        }
-
-        if config.client_hello_layout == Some(super::ClientHelloLayout::Browser360_7_5)
-            && matches!(u16::from(server_hello.cipher_suite),
-                0x0039 | 0x006b | 0x003d | 0x0033 | 0x0067 | 0x0032 | 0x0004)
-        {
-            return Err(cx.common.send_fatal_alert(
-                AlertDescription::HandshakeFailure,
-                Error::General("360 7.5 server selected an advertised-only cipher suite".into()),
-            ));
         }
 
         let Some(Some(suite)) = self
@@ -1165,7 +1287,11 @@ impl State<ClientConnectionData> for ExpectServerHello {
             let selected = config
                 .legacy_tls
                 .as_ref()
-                .and_then(|legacy| legacy.provider.cipher_suite(suite.suite(), version))
+                .and_then(|legacy| {
+                    legacy
+                        .provider
+                        .cipher_suite(suite.suite(), version)
+                })
                 .filter(|s| s.common.suite == suite.suite())
                 .ok_or_else(|| {
                     cx.common.send_fatal_alert(
@@ -1204,7 +1330,9 @@ impl State<ClientConnectionData> for ExpectServerHello {
         }
 
         // Start our handshake hash, and input the server-hello.
-        let mut transcript = self.transcript_buffer.start_hash(suite.hash_provider());
+        let mut transcript = self
+            .transcript_buffer
+            .start_hash(suite.hash_provider());
         transcript.add_message(&m);
 
         let randoms = ConnectionRandoms::new(self.input.random, server_hello.random);
@@ -1263,46 +1391,33 @@ impl ExpectServerHelloOrHelloRetryRequest {
         // We always send a key share when TLS 1.3 is enabled.
         let offered_key_share = self.next.offered_key_share.unwrap();
 
-        // A retry request is illegal if it contains no cookie and asks for
-        // retry of a group we already sent.
+        // A cookie does not permit retrying a key share already on the wire.
         let config = &self.next.input.config;
-
         if let Some(req_group) = hrr.key_share {
-            if self
-                .next
-                .input
-                .additional_key_shares
-                .iter()
-                .any(|share| share.group() == req_group)
-                || (!config.initial_key_share_groups.is_empty()
-                    && offered_key_share.group() == req_group)
+            let offered_hybrid = if config
+                .initial_key_share_groups
+                .is_empty()
+            {
+                offered_key_share
+                    .hybrid_component()
+                    .and_then(|(name, _)| config.find_kx_group(name, ProtocolVersion::TLSv1_3))
+                    .map(|group| group.name())
+            } else {
+                None
+            };
+            if req_group == offered_key_share.group()
+                || Some(req_group) == offered_hybrid
+                || self
+                    .next
+                    .input
+                    .additional_key_shares
+                    .iter()
+                    .any(|share| share.group() == req_group)
             {
                 return Err(cx.common.send_fatal_alert(
                     AlertDescription::IllegalParameter,
                     PeerMisbehaved::IllegalHelloRetryRequestWithOfferedGroup,
                 ));
-            }
-        }
-
-        if let (None, Some(req_group)) = (&hrr.cookie, hrr.key_share) {
-            let offered_hybrid = if config.initial_key_share_groups.is_empty() {
-                offered_key_share
-                    .hybrid_component()
-                    .and_then(|(group_name, _)| {
-                        config.find_kx_group(group_name, ProtocolVersion::TLSv1_3)
-                    })
-                    .map(|skxg| skxg.name())
-            } else {
-                None
-            };
-
-            if req_group == offered_key_share.group() || Some(req_group) == offered_hybrid {
-                return Err({
-                    cx.common.send_fatal_alert(
-                        AlertDescription::IllegalParameter,
-                        PeerMisbehaved::IllegalHelloRetryRequestWithOfferedGroup,
-                    )
-                });
             }
         }
 
@@ -1404,7 +1519,10 @@ impl ExpectServerHelloOrHelloRetryRequest {
         }
 
         // This is the draft19 change where the transcript became a tree
-        let transcript = self.next.transcript_buffer.start_hash(cs.hash_provider());
+        let transcript = self
+            .next
+            .transcript_buffer
+            .start_hash(cs.hash_provider());
         let mut transcript_buffer = transcript.into_hrr_buffer();
         transcript_buffer.add_message(&m);
 
@@ -1421,7 +1539,10 @@ impl ExpectServerHelloOrHelloRetryRequest {
         }
 
         if hrr.key_share.is_some() {
-            self.next.input.additional_key_shares.clear();
+            self.next
+                .input
+                .additional_key_shares
+                .clear();
         }
         let key_share = match hrr.key_share {
             Some(group) if group != offered_key_share.group() => {
@@ -1464,7 +1585,9 @@ impl State<ClientConnectionData> for ExpectServerHelloOrHelloRetryRequest {
             MessagePayload::Handshake {
                 parsed: HandshakeMessagePayload(HandshakePayload::ServerHello(..)),
                 ..
-            } => self.into_expect_server_hello().handle(cx, m),
+            } => self
+                .into_expect_server_hello()
+                .handle(cx, m),
             MessagePayload::Handshake {
                 parsed: HandshakeMessagePayload(HandshakePayload::HelloRetryRequest(..)),
                 ..
@@ -1515,7 +1638,7 @@ impl ClientSessionValue {
         config: &ClientConfig,
         cx: &mut ClientContext<'_>,
     ) -> Option<persist::Retrieved<Self>> {
-        if config.enable_delegated_credentials || config.client_hello_layout == Some(super::ClientHelloLayout::Randomized) {
+        if config.enable_delegated_credentials {
             return None;
         }
         let found = config
@@ -1558,7 +1681,9 @@ impl ClientSessionValue {
 
         if let Some(resuming) = &found {
             if cx.common.is_quic() {
-                cx.common.quic.params = resuming.tls13().map(|v| v.quic_params());
+                cx.common.quic.params = resuming
+                    .tls13()
+                    .map(|v| v.quic_params());
             }
         }
 

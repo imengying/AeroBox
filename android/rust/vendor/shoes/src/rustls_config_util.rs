@@ -91,7 +91,6 @@ pub fn try_create_client_config_with_options(
         };
     let verifier = tls_options::pin_verifier(verifier, options, &server_fingerprints)?;
     let verifier = tls_options::ech_verifier(verifier, rejection_verifier);
-    let verifier = browser::profile_verifier(verifier, options.fingerprint);
     let builder = builder
         .dangerous()
         .with_custom_certificate_verifier(verifier);
@@ -122,8 +121,14 @@ pub fn try_create_client_config_with_options(
     config.cert_compressors.clear();
     config.cert_decompressors.clear();
     tls_options::configure_legacy_versions(&mut config, options, tls13_required)?;
-    if let Some(profile) = options.fingerprint {
-        browser::configure_profile(&mut config, profile, false, tls13_only)?;
+    match options.fingerprint {
+        Some(crate::config::tls::TlsClientFingerprint::Chrome) => {
+            browser::configure(&mut config, false)?;
+        }
+        Some(crate::config::tls::TlsClientFingerprint::Firefox) => {
+            config.client_hello_profile = Some(rustls::client::ClientHelloProfile::Firefox);
+        }
+        None => {}
     }
     if let Some(options) = &options.ech {
         let mut options = options.clone();

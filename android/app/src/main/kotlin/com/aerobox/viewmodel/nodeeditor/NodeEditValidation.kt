@@ -21,10 +21,7 @@ internal object NodeEditValidation {
             return if (!validVlessEncryption(node.vlessEncryption.orEmpty())) R.string.node_edit_invalid_vless_encryption else null
         }
         if (value.isEmpty()) return null
-        val choices = if (field.key == "fingerprint") {
-            // Random is resolved once in the core; only native validation can judge its ECH policy.
-            listOf("", "chrome", "firefox", "edge", "qq", "safari", "ios", "android", "360", "random", "randomized")
-        } else field.choices(node)
+        val choices = field.choices(node)
         fun canonical(choice: String) = if (field.key == "congestionControl" && node.type == ProxyType.HYSTERIA2) choice
             else canonicalChoice(field.key, choice)
         if (choices.isNotEmpty() && canonical(value) !in choices.map(::canonical)) {
@@ -68,10 +65,6 @@ internal object NodeEditValidation {
         "security" -> when (value) {
             "any" -> "auto"
             "chacha20-ietf-poly1305" -> "chacha20-poly1305"
-            else -> value
-        }
-        "fingerprint" -> when (value) {
-            "chrome_psk", "chrome_psk_shuffle", "chrome_padding_psk_shuffle", "chrome_pq", "chrome_pq_psk" -> "chrome"
             else -> value
         }
         "congestionControl" -> if (value in setOf("newreno", "reno")) "new_reno" else value
@@ -152,14 +145,8 @@ internal object NodeEditValidation {
                 if (n.allowInsecure) error("allowInsecure", R.string.node_edit_reality_tls_conflict)
             }
             val ech = NodeEditFields.usesEch(n)
-            if ((reality || tlsVision) && n.fingerprint in setOf("android", "360")) {
-                error("fingerprint", R.string.node_edit_fingerprint_conflict)
-            }
             if (ech) {
                 if (reality || n.tlsDisableSni == true) error("echEnabled", R.string.node_edit_ech_conflict)
-                if (n.fingerprint in setOf("firefox", "edge", "qq", "safari", "ios", "android", "360", "randomized")) {
-                    error("fingerprint", R.string.node_edit_fingerprint_conflict)
-                }
                 val serverName = n.sni?.takeIf(String::isNotBlank) ?: n.server
                 if (ConfigGenerator.isIpLiteral(serverName.trim())) error("sni", R.string.node_edit_ech_requires_sni)
             }

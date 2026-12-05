@@ -13,7 +13,7 @@ fn rsa_key() -> PrivateKeyDer<'static> {
 }
 
 #[test]
-fn android11_provider_has_exact_cipher_signature_and_group_order() {
+fn legacy_provider_has_explicit_cipher_signature_and_group_order() {
     let legacy = provider();
     let ciphers: Vec<_> = legacy
         .cipher_suites
@@ -66,7 +66,7 @@ fn android11_provider_has_exact_cipher_signature_and_group_order() {
         assert_eq!(legacy.public_key_alg_id(), ordinary.public_key_alg_id());
         assert_eq!(legacy.signature_alg_id(), ordinary.signature_alg_id());
     }
-    for suite in &ANDROID11_TLS12 {
+    for suite in &LEGACY_TLS12 {
         assert_eq!(
             suite.common.hash_provider.output_len(),
             if matches!(
@@ -239,7 +239,7 @@ fn tls12_sha1_with_digest_info_is_opt_in_and_distinct_from_raw_old_rsa() {
             .verify_signature(MESSAGE, &cert, SignatureAlgorithm::RSA, &signature)
             .is_err()
     );
-    for suite in ANDROID11_TLS12.iter().filter(|suite| {
+    for suite in LEGACY_TLS12.iter().filter(|suite| {
         !matches!(
             suite.common.suite,
             CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256

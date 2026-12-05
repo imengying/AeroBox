@@ -5,6 +5,7 @@ import android.util.Base64
 import androidx.core.net.toUri
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
+import com.aerobox.data.model.normalizeTlsFingerprint
 import com.aerobox.data.model.supportedProxyNetworks
 import com.aerobox.data.model.supportedProxyTransports
 import org.json.JSONArray
@@ -192,9 +193,11 @@ internal object UriNodeParser {
             transportServiceName = json.optString("serviceName", json.optString("service_name", ""))
                 .ifBlank { if (transportType == "grpc") rawPath else null },
             alpn = json.optString("alpn").ifBlank { null },
-            fingerprint = firstNonBlank(
-                json.optString("fp").ifBlank { null },
-                json.optString("fingerprint").ifBlank { null }
+            fingerprint = normalizeTlsFingerprint(
+                firstNonBlank(
+                    json.optString("fp").ifBlank { null },
+                    json.optString("fingerprint").ifBlank { null }
+                )
             ),
             packetEncoding = firstNonBlank(
                 json.optString("packetEncoding").ifBlank { null },
@@ -238,7 +241,7 @@ internal object UriNodeParser {
                 if (transportType == "grpc") params["path"] else null
             ),
             alpn = params["alpn"],
-            fingerprint = params["fp"],
+            fingerprint = normalizeTlsFingerprint(params["fp"]),
             publicKey = firstNonBlank(params["pbk"], params["public-key"], params["public_key"]),
             shortId = firstNonBlank(params["sid"], params["short-id"], params["short_id"]),
             packetEncoding = firstNonBlank(
@@ -289,7 +292,7 @@ internal object UriNodeParser {
                 if (transportType == "grpc") params["path"] else null
             ),
             alpn = params["alpn"],
-            fingerprint = firstNonBlank(params["fp"], params["fingerprint"]),
+            fingerprint = normalizeTlsFingerprint(firstNonBlank(params["fp"], params["fingerprint"])),
             publicKey = if (isReality) firstNonBlank(params["pbk"], params["public-key"]) else null,
             shortId = if (isReality) firstNonBlank(params["sid"], params["short-id"]) else null,
             allowInsecure = parseBooleanField(
@@ -607,12 +610,14 @@ internal object UriNodeParser {
     internal fun ProxyNode.withUriTlsOptions(params: Map<String, String>): ProxyNode {
         return copy(
             alpn = uriStringParam(params, "alpn") ?: alpn,
-            fingerprint = uriStringParam(
-                params,
-                "fp",
-                "fingerprint",
-                "client-fingerprint",
-                "client_fingerprint"
+            fingerprint = normalizeTlsFingerprint(
+                uriStringParam(
+                    params,
+                    "fp",
+                    "fingerprint",
+                    "client-fingerprint",
+                    "client_fingerprint"
+                )
             ) ?: fingerprint,
             allowInsecure = allowInsecure || insecureOptionKeys.any { key ->
                 uriBooleanParam(params, key) == true

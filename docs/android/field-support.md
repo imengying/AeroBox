@@ -6,6 +6,8 @@
 Linux 的导入与配置转换实现用作对照，但两端没有完全相同的字段集合。
 原生配置检查通过表示字段能够进入运行时，并不等同于所有服务端、指纹和网络组合已经完成互通验收。
 
+浏览器 ClientHello 指纹只支持 Chrome 与 Firefox，与 Linux 使用同一导入规则；具体映射和握手边界见 [TLS 策略](../tls-fingerprints.md)。
+
 ## 当前配置链路
 
 订阅和 URI 先转换为 `ProxyNode`，编辑器通过 `NodeEditDraft` 修改同一模型。
@@ -23,7 +25,7 @@ Linux 的导入与配置转换实现用作对照，但两端没有完全相同�
 | Hysteria 2 | 密码、TLS、Salamander/Gecko 与包长范围、跳跃端口与随机间隔范围、上下行整数 Mbps、BBR/Reno、禁用丢包补偿 | BBR/Reno 用于未启用 Brutal 的拥塞控制；补偿开关作用于 Brutal |
 | TUIC | UUID、密码、TLS、拥塞控制、UDP relay/over-stream、0-RTT、心跳 | Clash `reduce-rtt` 和毫秒 `heartbeat-interval` 转为对应字段；内核心跳要求整秒，不做取整 |
 | Naive HTTPS / QUIC | 用户名、密码、证书校验、额外请求头、并发、流窗口、QUIC 会话窗口与拥塞控制、UoT | 使用自身握手特征，不支持任意 ClientHello 配置或 mTLS |
-| SOCKS | 用户名、密码、SOCKS 5、UoT | 不增加 SOCKS 4/4a 支持 |
+| SOCKS | 用户名、密码、SOCKS 5、UoT | App 不提供 SOCKS 节点的外层 TLS，也不支持 SOCKS 4/4a |
 | HTTP | 用户名、密码、TLS、路径、请求头、版本选择、禁止降级、空闲/PING 超时 | 自动模式在 TLS 且无路径/Host 时选择 HTTP/2，否则 HTTP/1；明确 HTTP/2 不允许路径或 Host |
 | 通用网络与拨号 | TCP/UDP 选择、连接超时、接口/网络选择、回退、TCP keepalive 等已有拨号字段 | Clash `udp:false` 映射为 TCP-only；不代表关闭底层 QUIC 所需的 UDP 连接 |
 | TLS | SNI、版本、密码套件、曲线、ALPN、指纹、自定义 CA、叶证书/证书链/SPKI pin、mTLS、ECH、分片、握手超时、kTLS TX/RX | 握手超时覆盖 TCP、REALITY、QUIC、Naive；依协议和指纹限制组合；kTLS 要求系统内核和协商的密码套件支持 |

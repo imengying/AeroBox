@@ -4,7 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	utls "github.com/metacubex/utls"
+	utls "github.com/refraction-networking/utls"
 	"io"
 	"net"
 	"os"

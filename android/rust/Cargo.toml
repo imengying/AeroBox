@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/aerobox-config", "crates/aerobox-fingerprint"]
+members = ["crates/aerobox-config"]
 exclude = ["crates/aerobox-android", "vendor/tendns", "vendor/blake3", "vendor/h3", "vendor/hickory-dns", "vendor/ml-dsa", "vendor/nix", "vendor/quinn", "vendor/quinn-proto", "vendor/quinn-udp", "vendor/rcgen", "vendor/rustls", "vendor/shoes", "vendor/smoltcp", "crates/aerobox-crypto", "crates/aerobox-primitives"]
 resolver = "3"
 

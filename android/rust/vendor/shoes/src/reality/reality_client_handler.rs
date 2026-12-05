@@ -83,18 +83,6 @@ impl RealityClientHandler {
         mut self,
         fingerprint: Option<crate::config::tls::TlsClientFingerprint>,
     ) -> std::io::Result<Self> {
-        if matches!(
-            fingerprint,
-            Some(
-                crate::config::tls::TlsClientFingerprint::Android11
-                    | crate::config::tls::TlsClientFingerprint::Browser360_7_5
-            )
-        ) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "this legacy browser profile has no TLS1.3 key share for REALITY",
-            ));
-        }
         if let Some(profile) = fingerprint {
             super::reality_client::validate_profile_suites(&self.cipher_suites, profile)?;
         }
