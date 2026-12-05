@@ -1,9 +1,12 @@
 package com.aerobox.core.config
 
 import com.aerobox.data.model.IPv6Mode
+import com.aerobox.data.model.CustomRuleSet
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.RoutingMode
+import com.aerobox.data.model.RuleSetAction
+import com.aerobox.data.model.RuleSetFormat
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,7 +14,7 @@ import org.junit.Test
 class Ipv6PolicyTest {
     private fun node(server: String) = ProxyNode(name = "test", type = ProxyType.SOCKS, server = server, port = 1080)
 
-    @Test fun nodeEntranceCannotChangeWebsiteDnsOrImplicitlyEnableFakeIp() {
+    @Test fun nodeAddressFamilyDoesNotChangeWebsiteDns() {
         for (mode in IPv6Mode.entries) {
             val configs = listOf("192.0.2.1", "2001:db8::1").map {
                 JSONObject(ConfigGenerator.generateVpnConfig(node(it), RoutingMode.GLOBAL_PROXY, ipv6Mode = mode))
@@ -19,8 +22,6 @@ class Ipv6PolicyTest {
             assertEquals(configs[0].getJSONObject("dns").toString(), configs[1].getJSONObject("dns").toString())
             assertEquals(configs[0].getJSONObject("route").toString(), configs[1].getJSONObject("route").toString())
             for (config in configs) {
-                val servers = config.getJSONObject("dns").getJSONArray("servers")
-                assertFalse((0 until servers.length()).any { servers.getJSONObject(it).getString("type") == "fakeip" })
                 assertEquals(mode.domainStrategy(), config.getJSONObject("dns").getString("strategy"))
             }
         }
@@ -45,26 +46,41 @@ class Ipv6PolicyTest {
             .getJSONObject(0).getJSONObject("domain_resolver").getString("strategy"))
     }
 
-    @Test fun fakeIpIsExplicitPreservesLocalAndBootstrapDnsAndPersistsMappings() {
-        for (mode in IPv6Mode.entries) {
-            val config = JSONObject(ConfigGenerator.generateVpnConfig(node("proxy.example"), RoutingMode.GLOBAL_PROXY,
-                ipv6Mode = mode, enableFakeDns = true))
-            val dns = config.getJSONObject("dns")
-            val servers = dns.getJSONArray("servers")
-            val fake = (0 until servers.length()).map(servers::getJSONObject).single { it.getString("type") == "fakeip" }
-            assertEquals(mode.enablesIpv6Tun(), fake.has("inet6_range"))
-            val rules = dns.getJSONArray("rules")
-            assertEquals("proxy.example", rules.getJSONObject(0).getJSONArray("domain").getString(0))
-            assertEquals("dns-direct", rules.getJSONObject(1).getString("server"))
-            assertTrue(rules.getJSONObject(1).getJSONArray("domain_suffix").toString().contains("home.arpa"))
-            assertEquals("[\"A\",\"AAAA\"]", rules.getJSONObject(2).getJSONArray("query_type").toString())
-            assertEquals("[\"HTTPS\",\"SVCB\"]", rules.getJSONObject(3).getJSONArray("query_type").toString())
-            assertEquals("predefined", rules.getJSONObject(3).getString("action"))
-            assertEquals("NOERROR", rules.getJSONObject(3).getString("rcode"))
-            assertTrue(config.getJSONObject("experimental").getJSONObject("cache_file").getBoolean("store_fakeip"))
+    @Test fun vpnUsesOnlyTunAndRealDnsWhileRemoteRuleCachingStillWorks() {
+        val rule = CustomRuleSet(1, "custom", "https://rules.example/test.json",
+            RuleSetFormat.SOURCE, RuleSetAction.DIRECT, enabled = true)
+        for (routing in RoutingMode.entries) {
+            for (ipv6 in IPv6Mode.entries) {
+                val config = JSONObject(ConfigGenerator.generateVpnConfig(node("proxy.example"), routing,
+                    ipv6Mode = ipv6, customRuleSets = listOf(rule)))
+                val inbounds = config.getJSONArray("inbounds")
+                assertEquals(1, inbounds.length())
+                val tun = inbounds.getJSONObject(0)
+                assertEquals("tun", tun.getString("type"))
+                assertFalse(tun.has("listen"))
+                assertFalse(tun.has("listen_port"))
+                assertEquals(if (ipv6.enablesIpv6Tun()) 2 else 1, tun.getJSONArray("address").length())
+                val dns = config.getJSONObject("dns")
+                val servers = dns.getJSONArray("servers")
+                assertFalse((0 until servers.length()).any { servers.getJSONObject(it).getString("type") == "fakeip" })
+                assertEquals(ipv6.domainStrategy(), dns.getString("strategy"))
+                if (routing != RoutingMode.DIRECT) {
+                    val rules = dns.getJSONArray("rules")
+                    assertEquals(1, rules.length())
+                    assertEquals("proxy.example", rules.getJSONObject(0).getJSONArray("domain").getString(0))
+                    assertEquals("dns-direct", rules.getJSONObject(0).getString("server"))
+                } else {
+                    assertFalse(dns.has("rules"))
+                }
+                val cache = config.getJSONObject("experimental").optJSONObject("cache_file")
+                if (routing == RoutingMode.RULE_BASED) {
+                    assertNotNull(cache)
+                    assertTrue(cache!!.getBoolean("enabled"))
+                    assertFalse(cache.has("store_fakeip"))
+                } else {
+                    assertNull(cache)
+                }
+            }
         }
-        val direct = JSONObject(ConfigGenerator.generateVpnConfig(node("2001:db8::1"), RoutingMode.DIRECT, enableFakeDns = true))
-        assertFalse(direct.getJSONObject("dns").has("rules"))
-        assertFalse(direct.getJSONObject("experimental").has("cache_file"))
     }
 }

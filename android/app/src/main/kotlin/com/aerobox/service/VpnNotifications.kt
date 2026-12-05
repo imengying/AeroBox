@@ -10,17 +10,8 @@ import com.aerobox.MainActivity
 import com.aerobox.NotificationSwitchActivity
 import com.aerobox.R
 import com.aerobox.utils.AppLocaleManager
-import com.aerobox.utils.PreferenceManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 internal class VpnNotifications(private val context: Context, private val stopAction: String) {
-    private var notificationLanguageJob: Job? = null
-    @Volatile var languageTag = AppLocaleManager.SYSTEM_LANGUAGE_TAG
-        private set
-
     fun show(notification: Notification) {
         notificationManager.notify(AeroBoxVpnService.NOTIFICATION_ID, notification)
     }
@@ -56,23 +47,8 @@ internal class VpnNotifications(private val context: Context, private val stopAc
         )
     }
 
-    fun observeLanguage(scope: CoroutineScope) {
-        if (notificationLanguageJob?.isActive == true) return
-        notificationLanguageJob = scope.launch {
-            PreferenceManager.languageTagFlow(context).collect { value ->
-                languageTag = AppLocaleManager.normalize(value)
-            }
-        }
-    }
-
-    suspend fun refreshLanguage() {
-        languageTag = AppLocaleManager.normalize(
-            PreferenceManager.languageTagFlow(context).first()
-        )
-    }
-
     fun string(resId: Int, vararg formatArgs: Any) =
-        AppLocaleManager.string(context, languageTag, resId, *formatArgs)
+        AppLocaleManager.string(context, resId, *formatArgs)
 
     fun build(nodeName: String?, contentText: String = "", connected: Boolean = false): Notification {
         val title = nodeName?.takeIf { it.isNotBlank() } ?: string(R.string.notification_title)

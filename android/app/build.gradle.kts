@@ -28,10 +28,10 @@ tasks.register("testRustPlatform") {
     dependsOn(rustPlatformTests.map { it.first })
 }
 
-val rustAbis = providers.gradleProperty("AEROBOX_ABIS").orElse("arm64-v8a,armeabi-v7a,x86_64,x86")
+val rustAbis = providers.gradleProperty("AEROBOX_ABIS").orElse("arm64-v8a")
     .get().split(',').map(String::trim).distinct()
-require(rustAbis.isNotEmpty() && rustAbis.all { it in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }) {
-    "AEROBOX_ABIS must contain supported Android ABIs separated by commas"
+require(rustAbis == listOf("arm64-v8a")) {
+    "AeroBox Android supports only arm64-v8a"
 }
 val rustProfile = providers.gradleProperty("AEROBOX_RUST_PROFILE").orElse("release")
 val prebuiltJni = providers.gradleProperty("AEROBOX_PREBUILT_JNI_DIR")
@@ -44,7 +44,7 @@ abstract class RustNativeBuild : Exec() {
 
 val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
     group = "build"
-    description = "Build the in-repository Rust JNI library for the selected Android ABIs"
+    description = "Build the in-repository Rust JNI library for Android arm64-v8a"
     workingDir(rootProject.file("rust"))
     inputs.files(rootProject.fileTree("rust") {
         exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md")
@@ -82,19 +82,15 @@ android {
         applicationId = "com.aerobox"
         minSdk = 31
         targetSdk = 37
-        versionCode = ciVersionCode ?: 1
-        versionName = ciVersionName ?: "1.0.0"
+        versionCode = ciVersionCode ?: 100
+        versionName = ciVersionName ?: "0.1.0"
 
     }
 
     androidResources {
-        // Restrict packaged locales to those we actually translate. Without
-        // this filter, every androidx / Compose / Material3 / WorkManager
-        // artifact contributes its own localized strings (~50 locales) to the
-        // APK. Default fallback (values/strings.xml) is English; system
-        // languages outside this list will fall back to English rather than
-        // Simplified Chinese.
-        localeFilters += listOf("en", "zh-rCN", "zh-rTW", "fa", "ru")
+        // App strings use Simplified Chinese defaults; retain only Chinese
+        // translations from dependencies as well.
+        localeFilters += "zh-rCN"
     }
 
     buildTypes {

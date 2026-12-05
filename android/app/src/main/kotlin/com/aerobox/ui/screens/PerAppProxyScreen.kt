@@ -118,6 +118,9 @@ fun PerAppProxyScreen(
     selectionViewModel: PerAppSelectionViewModel = viewModel(factory = AppViewModelFactory)
 ) {
     val context = LocalContext.current
+    val activity = requireNotNull(LocalView.current.context.findComponentActivity()) {
+        "PerAppProxyScreen requires a ComponentActivity"
+    }
     val packageManager = context.packageManager
     val scope = rememberCoroutineScope()
     val mode by viewModel.perAppProxyMode.collectAsStateWithLifecycle()
@@ -320,7 +323,7 @@ fun PerAppProxyScreen(
                     }
                     TextButton(onClick = {
                         runCatching {
-                            context.startActivity(Intent(
+                            activity.startActivity(Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.fromParts("package", context.packageName, null)
                             ))

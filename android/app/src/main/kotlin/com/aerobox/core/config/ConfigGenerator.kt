@@ -21,7 +21,6 @@ object ConfigGenerator {
     internal const val DNS_LOCAL_TAG = "dns-local"
     internal const val DNS_DIRECT_TAG = "dns-direct"
     internal const val DNS_REMOTE_TAG = "dns-remote"
-    internal const val DNS_FAKE_TAG = "dns-fake"
     private const val DEFAULT_TUN_MTU = 9000
 
     fun exportNodes(nodes: List<ProxyNode>): String {
@@ -52,8 +51,6 @@ object ConfigGenerator {
         routingMode: RoutingMode = RoutingMode.RULE_BASED,
         remoteDns: String = "https://cloudflare-dns.com/dns-query",
         directDns: String = "udp://223.5.5.5",
-        enableSocksInbound: Boolean = false,
-        enableHttpInbound: Boolean = false,
         ipv6Mode: IPv6Mode = IPv6Mode.ENABLE,
         enableGeoCnDomainRule: Boolean = true,
         enableGeoCnIpRule: Boolean = true,
@@ -62,8 +59,7 @@ object ConfigGenerator {
         geoIpCnRuleSetPath: String? = null,
         geoSiteCnRuleSetPath: String? = null,
         geoSiteAdsRuleSetPath: String? = null,
-        customRuleSets: List<CustomRuleSet> = emptyList(),
-        enableFakeDns: Boolean = false
+        customRuleSets: List<CustomRuleSet> = emptyList()
     ): String {
         val config = JSONObject()
         val hasGeoSiteCn = !geoSiteCnRuleSetPath.isNullOrBlank()
@@ -87,12 +83,11 @@ object ConfigGenerator {
                 routingMode = routingMode,
                 enableGeoCnDomainRule = enableGeoCnDomainRule && hasGeoSiteCn,
                 ipv6Mode = ipv6Mode,
-                enableFakeDns = enableFakeDns && routingMode != RoutingMode.DIRECT,
                 serverDomainHint = normalizeOutboundServer(node.server)
                     .takeUnless { it.isBlank() || isIpLiteral(it) }
             )
         )
-        config.put("inbounds", buildInbounds(enableSocksInbound, enableHttpInbound, ipv6Mode))
+        config.put("inbounds", buildInbounds(ipv6Mode))
 
         val outboundsArray = JSONArray()
             .put(
@@ -118,10 +113,7 @@ object ConfigGenerator {
                 customRuleSets = enabledCustomRuleSets
             )
         )
-        config.put("experimental", buildExperimental(
-            enableCacheFile = enabledCustomRuleSets.isNotEmpty(),
-            storeFakeIp = enableFakeDns && routingMode != RoutingMode.DIRECT
-        ))
+        config.put("experimental", buildExperimental(enableCacheFile = enabledCustomRuleSets.isNotEmpty()))
 
         return config.toString(2)
     }
@@ -198,31 +190,21 @@ object ConfigGenerator {
 
     // ── Private helpers ─────────────────────────────────────────────
 
-    private fun buildExperimental(enableCacheFile: Boolean, storeFakeIp: Boolean): JSONObject {
+    private fun buildExperimental(enableCacheFile: Boolean): JSONObject {
         return JSONObject().apply {
-            if (enableCacheFile || storeFakeIp) {
-                put(
-                    "cache_file",
-                    JSONObject().put("enabled", true).put("store_fakeip", storeFakeIp)
-                )
+            if (enableCacheFile) {
+                put("cache_file", JSONObject().put("enabled", true))
             }
         }
     }
 
-    private fun buildInbounds(
-        enableSocks: Boolean,
-        enableHttp: Boolean,
-        ipv6Mode: IPv6Mode
-    ): JSONArray {
-        val inbounds = JSONArray()
+    private fun buildInbounds(ipv6Mode: IPv6Mode): JSONArray {
         val tunAddresses = JSONArray().apply {
             put("172.19.0.1/28")
             if (ipv6Mode.enablesIpv6Tun()) {
                 put("fdfe:dcba:9876::1/126")
             }
         }
-        val inboundListen = "127.0.0.1"
-
         val tunInbound = JSONObject()
             .put("type", "tun")
             .put("tag", "tun-in")
@@ -232,30 +214,6 @@ object ConfigGenerator {
             .put("auto_route", true)
             .put("stack", "mixed")
 
-        inbounds.put(tunInbound)
-
-        // Optional SOCKS5 inbound
-        if (enableSocks) {
-            inbounds.put(
-                JSONObject()
-                    .put("type", "socks")
-                    .put("tag", "socks-in")
-                    .put("listen", inboundListen)
-                    .put("listen_port", 2080)
-            )
-        }
-
-        // Optional HTTP inbound
-        if (enableHttp) {
-            inbounds.put(
-                JSONObject()
-                    .put("type", "http")
-                    .put("tag", "http-in")
-                    .put("listen", inboundListen)
-                    .put("listen_port", 2081)
-            )
-        }
-
-        return inbounds
+        return JSONArray().put(tunInbound)
     }
 }

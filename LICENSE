@@ -4,7 +4,7 @@ Android: see android/LICENSE for its existing license and notice.
 Linux: see linux/LICENSE for its existing license text.
 
 Third-party components retain their own license and notice files alongside
-their source. Additional provenance is documented in linux/docs/third-party.md
+their source. Additional provenance is documented in docs/linux/third-party.md
 and the Android dependency directories.
 
 This file is an index; the referenced license texts and notices are unchanged.

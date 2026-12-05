@@ -12,6 +12,21 @@ use std::{
 
 const NAME: &str = "AeroBoxForLinux-linux-amd64";
 
+fn check_version(output: &str, version: &str) -> Result<()> {
+    let line = output.strip_suffix('\n').unwrap_or(output);
+    let revision = line
+        .strip_prefix(&format!("AeroBox {version} ("))
+        .and_then(|value| value.strip_suffix(") · Rust / GTK4 / Wayland"));
+    ensure!(
+        revision.is_some_and(|value| !value.is_empty()
+            && !value
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '(' | ')'))),
+        "Unexpected version (expected AeroBox {version} with a revision): {output}"
+    );
+    Ok(())
+}
+
 fn files() -> [String; 4] {
     [
         "AeroBox".into(),
@@ -96,10 +111,7 @@ pub fn check(path: &Path) -> Result<()> {
         "Binary is not executable"
     );
     let output = process::output(Command::new(&binary).arg("--version"))?;
-    ensure!(
-        output.starts_with(&format!("AeroBox {version} ·")),
-        "Unexpected version: {output}"
-    );
+    check_version(&output, &version)?;
     let (status, _, stderr) = process::capture(
         Command::new(&binary)
             .arg("--smoke-test")
@@ -155,4 +167,50 @@ pub fn check(path: &Path) -> Result<()> {
     );
     println!("Release {version}: archive, production executable, install and uninstall passed");
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../../src/version.rs"]
+mod version;
+
+#[cfg(test)]
+mod tests {
+    use super::{check_version, version::display};
+
+    #[test]
+    fn package_accepts_the_production_cli_version_format() {
+        for (version, revision) in [
+            ("0.1.0", "9ac4aee"),
+            ("0.1.0", "v0.1.0"),
+            ("2.2.1", "9ac4aee"),
+            ("2.2.1", "9ac4aee-dirty"),
+            ("2.2.1", "source-archive"),
+            ("9.8.7", "v9.8.7"),
+            ("9.8.7-beta.1+build.7", "v9.8.7-beta.1+build.7-2-g9ac4aee"),
+        ] {
+            let output = format!("{}\n", display(version, revision));
+            check_version(&output, version).unwrap();
+        }
+    }
+
+    #[test]
+    fn package_rejects_mismatched_versions_and_malformed_output() {
+        for version in ["2.2.10", "2.2.1-beta", "2.2.1+build.7", "9.8.7"] {
+            assert!(check_version(&display(version, "9ac4aee"), "2.2.1").is_err());
+        }
+        for output in [
+            "AeroBox 2.2.1 · Rust / GTK4 / Wayland",
+            "AeroBox 2.2.1 () · Rust / GTK4 / Wayland",
+            "AeroBox 2.2.1 ( ) · Rust / GTK4 / Wayland",
+            "AeroBox 2.2.1 (9ac4aee · Rust / GTK4 / Wayland",
+            "AeroBox 2.2.1 (9ac4aee) · other runtime",
+            "AeroBox 2.2.1 (9ac4aee) · Rust / GTK4 / Wayland\nextra output\n",
+            "AeroBox 2.2.1 (9ac4aee) · Rust / GTK4 / Wayland\n\n",
+        ] {
+            assert!(
+                check_version(output, "2.2.1").is_err(),
+                "accepted {output:?}"
+            );
+        }
+    }
 }

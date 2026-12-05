@@ -182,51 +182,6 @@ object AppIcons {
         }.build()
     }
 
-    val Translate: ImageVector by lazy {
-        ImageVector.Builder("Translate", 24.dp, 24.dp, 24f, 24f).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(12.87f, 15.07f)
-                lineToRelative(-2.54f, -2.51f)
-                lineToRelative(0.03f, -0.03f)
-                curveToRelative(1.74f, -1.94f, 2.98f, -4.17f, 3.71f, -6.53f)
-                horizontalLineTo(17f)
-                verticalLineTo(4f)
-                horizontalLineToRelative(-7f)
-                verticalLineTo(2f)
-                horizontalLineTo(8f)
-                verticalLineToRelative(2f)
-                horizontalLineTo(1f)
-                verticalLineToRelative(1.99f)
-                horizontalLineToRelative(11.17f)
-                curveTo(11.5f, 7.92f, 10.44f, 9.75f, 9f, 11.35f)
-                curveTo(8.07f, 10.32f, 7.3f, 9.19f, 6.69f, 8f)
-                horizontalLineTo(4.69f)
-                curveToRelative(0.73f, 1.63f, 1.73f, 3.17f, 2.98f, 4.56f)
-                lineToRelative(-5.09f, 5.02f)
-                lineTo(4f, 19f)
-                lineToRelative(5f, -5f)
-                lineToRelative(3.11f, 3.11f)
-                lineToRelative(0.76f, -2.04f)
-                close()
-                moveTo(18.5f, 10f)
-                horizontalLineToRelative(-2f)
-                lineTo(12f, 22f)
-                horizontalLineToRelative(2f)
-                lineToRelative(1.12f, -3f)
-                horizontalLineToRelative(4.75f)
-                lineTo(21f, 22f)
-                horizontalLineToRelative(2f)
-                lineToRelative(-4.5f, -12f)
-                close()
-                moveTo(15.88f, 17f)
-                lineToRelative(1.62f, -4.33f)
-                lineTo(19.12f, 17f)
-                horizontalLineToRelative(-3.24f)
-                close()
-            }
-        }.build()
-    }
-
     val Apps: ImageVector by lazy {
         ImageVector.Builder("Apps", 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black)) {
@@ -390,40 +345,6 @@ object AppIcons {
                 verticalLineToRelative(-0.41f)
                 curveToRelative(2.93f, 1.19f, 5f, 4.06f, 5f, 7.41f)
                 curveTo(20f, 14.08f, 19.22f, 15.93f, 17.9f, 17.39f)
-                close()
-            }
-        }.build()
-    }
-
-    val Input: ImageVector by lazy {
-        ImageVector.Builder("Input", 24.dp, 24.dp, 24f, 24f).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(21f, 3.01f)
-                horizontalLineTo(3f)
-                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
-                verticalLineTo(9f)
-                horizontalLineToRelative(2f)
-                verticalLineTo(4.99f)
-                horizontalLineToRelative(18f)
-                verticalLineToRelative(14.03f)
-                horizontalLineTo(3f)
-                verticalLineTo(15f)
-                horizontalLineTo(1f)
-                verticalLineToRelative(4.01f)
-                curveToRelative(0f, 1.1f, 0.9f, 1.98f, 2f, 1.98f)
-                horizontalLineToRelative(18f)
-                curveToRelative(1.1f, 0f, 2f, -0.88f, 2f, -1.98f)
-                verticalLineToRelative(-14f)
-                curveTo(23f, 3.9f, 22.1f, 3.01f, 21f, 3.01f)
-                close()
-                moveTo(11f, 16f)
-                lineToRelative(4f, -4f)
-                lineToRelative(-4f, -4f)
-                verticalLineToRelative(3f)
-                horizontalLineTo(1f)
-                verticalLineToRelative(2f)
-                horizontalLineToRelative(10f)
-                verticalLineTo(16f)
                 close()
             }
         }.build()

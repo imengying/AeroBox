@@ -43,22 +43,20 @@ class DnsConfigBuilderTest {
     }
 
     @Test fun normalizationDoesNotHideBadPortsOrSchemesOrRewriteDirectDns() {
-        for (fakeDns in listOf(false, true)) {
-            for (address in listOf("https://1.1.1.1:0/dns-query", "tls://1.1.1.1:0", "invalid://dns", "[ipv4]", "[ipv6]")) {
-                for (remote in listOf(false, true)) {
-                    try {
-                        DnsConfigBuilder.buildDns(
-                            if (remote) address else "https://cloudflare-dns.com/dns-query",
-                            if (remote) "udp://223.5.5.5" else address,
-                            RoutingMode.GLOBAL_PROXY, false, IPv6Mode.ENABLE, fakeDns
-                        )
-                        fail("Normalization accepted $address")
-                    } catch (_: LocalizedException) { }
-                }
+        for (address in listOf("https://1.1.1.1:0/dns-query", "tls://1.1.1.1:0", "invalid://dns", "[ipv4]", "[ipv6]")) {
+            for (remote in listOf(false, true)) {
+                try {
+                    DnsConfigBuilder.buildDns(
+                        if (remote) address else "https://cloudflare-dns.com/dns-query",
+                        if (remote) "udp://223.5.5.5" else address,
+                        RoutingMode.GLOBAL_PROXY, false, IPv6Mode.ENABLE
+                    )
+                    fail("Normalization accepted $address")
+                } catch (_: LocalizedException) { }
             }
         }
         val dns = DnsConfigBuilder.buildDns("https://1.1.1.1/dns-query", "udp://223.5.5.5:5353",
-            RoutingMode.GLOBAL_PROXY, false, IPv6Mode.ENABLE, true)
+            RoutingMode.GLOBAL_PROXY, false, IPv6Mode.ENABLE)
         assertEquals("cloudflare-dns.com", dns.getJSONArray("servers").getJSONObject(0).getString("server"))
         assertEquals("223.5.5.5", dns.getJSONArray("servers").getJSONObject(1).getString("server"))
         assertEquals(5353, dns.getJSONArray("servers").getJSONObject(1).getInt("server_port"))

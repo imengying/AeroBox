@@ -60,9 +60,6 @@ class SettingsViewModel(
     private val _availableAppUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     val availableAppUpdate: StateFlow<AppUpdateInfo?> = _availableAppUpdate.asStateFlow()
 
-    val languageTag: StateFlow<String> = PreferenceManager.languageTagFlow(appContext)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppLocaleManager.SYSTEM_LANGUAGE_TAG)
-
     val dynamicColor: StateFlow<Boolean> = PreferenceManager.dynamicColorFlow(appContext)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -87,17 +84,8 @@ class SettingsViewModel(
     val perAppShowSystem: StateFlow<Boolean> = PreferenceManager.perAppShowSystemFlow(appContext)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    val enableSocksInbound: StateFlow<Boolean> = PreferenceManager.enableSocksInboundFlow(appContext)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
-    val enableHttpInbound: StateFlow<Boolean> = PreferenceManager.enableHttpInboundFlow(appContext)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
     val ipv6Mode: StateFlow<IPv6Mode> = PreferenceManager.ipv6ModeFlow(appContext)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), IPv6Mode.DISABLE)
-
-    val enableFakeDns: StateFlow<Boolean> = PreferenceManager.enableFakeDnsFlow(appContext)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val autoReconnect: StateFlow<Boolean> = PreferenceManager.autoReconnectFlow(appContext)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
@@ -122,10 +110,6 @@ class SettingsViewModel(
 
     suspend fun setDarkMode(mode: String) {
         PreferenceManager.setDarkMode(appContext, mode)
-    }
-
-    suspend fun setLanguageTag(languageTag: String) {
-        PreferenceManager.setLanguageTag(appContext, languageTag)
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
@@ -169,39 +153,12 @@ class SettingsViewModel(
         PreferenceManager.setPerAppShowSystem(appContext, show)
     }
 
-    suspend fun setEnableSocksInbound(enabled: Boolean) {
-        applyRuntimeSetting(
-            newValue = enabled,
-            readCurrent = { PreferenceManager.enableSocksInboundFlow(appContext).first() },
-            persist = { PreferenceManager.setEnableSocksInbound(appContext, it) },
-            failurePrefix = appString(R.string.inbound_setting_failed)
-        )
-    }
-
-    suspend fun setEnableHttpInbound(enabled: Boolean) {
-        applyRuntimeSetting(
-            newValue = enabled,
-            readCurrent = { PreferenceManager.enableHttpInboundFlow(appContext).first() },
-            persist = { PreferenceManager.setEnableHttpInbound(appContext, it) },
-            failurePrefix = appString(R.string.inbound_setting_failed)
-        )
-    }
-
     suspend fun setIPv6Mode(mode: IPv6Mode) {
         applyRuntimeSetting(
             newValue = mode,
             readCurrent = { PreferenceManager.ipv6ModeFlow(appContext).first() },
             persist = { PreferenceManager.setIPv6Mode(appContext, it) },
             failurePrefix = appString(R.string.ipv6_setting_failed)
-        )
-    }
-
-    fun setEnableFakeDns(enabled: Boolean) = viewModelScope.launch {
-        applyRuntimeSetting(
-            newValue = enabled,
-            readCurrent = { PreferenceManager.enableFakeDnsFlow(appContext).first() },
-            persist = { PreferenceManager.setEnableFakeDns(appContext, it) },
-            failurePrefix = appString(R.string.dns_setting_failed)
         )
     }
 
@@ -371,7 +328,7 @@ class SettingsViewModel(
         directDns: String
     ): Boolean {
         val syntaxError = ConfigGenerator.validateDnsSettings(
-            context = AppLocaleManager.localizedContext(appContext, languageTag.value),
+            context = AppLocaleManager.localizedContext(appContext),
             remoteDns = remoteDns,
             directDns = directDns
         )
@@ -425,5 +382,5 @@ class SettingsViewModel(
     }
 
     private fun appString(resId: Int, vararg formatArgs: Any) =
-        AppLocaleManager.string(appContext, languageTag.value, resId, *formatArgs)
+        AppLocaleManager.string(appContext, resId, *formatArgs)
 }

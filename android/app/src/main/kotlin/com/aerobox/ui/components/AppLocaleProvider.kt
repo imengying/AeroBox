@@ -4,48 +4,37 @@ import android.content.res.Configuration
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.aerobox.utils.AppLocaleManager
-import com.aerobox.utils.PreferenceManager
 import com.aerobox.utils.findComponentActivity
-
-private val LocalAppLanguageTag = staticCompositionLocalOf { AppLocaleManager.SYSTEM_LANGUAGE_TAG }
 
 @Composable
 fun ProvideAppLocale(content: @Composable () -> Unit) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val activityResultRegistryOwner =
         LocalActivityResultRegistryOwner.current ?: context.findComponentActivity()
-    val parentLanguageTag = LocalAppLanguageTag.current
-    val languageTag by PreferenceManager.languageTagFlow(context)
-        .collectAsStateWithLifecycle(initialValue = parentLanguageTag)
-    val localizedContext = remember(context, languageTag) {
-        AppLocaleManager.localizedContext(context, languageTag)
+    val localizedContext = remember(context, configuration) {
+        AppLocaleManager.localizedContext(context)
     }
-    val localizedConfiguration = remember(localizedContext, languageTag) {
+    val localizedConfiguration = remember(localizedContext, configuration) {
         Configuration(localizedContext.resources.configuration)
     }
-
-    if (activityResultRegistryOwner != null) {
-        CompositionLocalProvider(
-            LocalAppLanguageTag provides languageTag,
-            LocalContext provides localizedContext,
-            LocalConfiguration provides localizedConfiguration,
-            LocalActivityResultRegistryOwner provides activityResultRegistryOwner
-        ) {
-            content()
-        }
-    } else {
-        CompositionLocalProvider(
-            LocalAppLanguageTag provides languageTag,
-            LocalContext provides localizedContext,
-            LocalConfiguration provides localizedConfiguration
-        ) {
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedConfiguration,
+        LocalLayoutDirection provides LayoutDirection.Ltr
+    ) {
+        if (activityResultRegistryOwner != null) {
+            CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides activityResultRegistryOwner,
+                content = content
+            )
+        } else {
             content()
         }
     }

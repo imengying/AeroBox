@@ -3,42 +3,172 @@ name: AeroBox Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag (starting with v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   version:
-    if: github.event.deleted == false && github.event.forced == false
+    if: github.event_name == 'workflow_dispatch' || (github.event.deleted == false && github.event.forced == false)
     runs-on: ubuntu-latest
     outputs:
       name: ${{ steps.version.outputs.version }}
       code: ${{ steps.version.outputs.version_code }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
       - id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: python3 .github/scripts/release-version.py
 
-  android:
+  android-native:
     needs: version
-    uses: ./.github/workflows/android-release.yml
+    uses: ./.github/workflows/android-native.yml
     with:
-      version_name: ${{ needs.version.outputs.name }}
-      version_code: ${{ fromJSON(needs.version.outputs.code) }}
-    secrets: inherit
+      ref: ${{ needs.version.outputs.sha }}
+
+  android:
+    name: Android arm64 APK
+    needs: [version, android-native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    env:
+      AEROBOX_VERSION_NAME: ${{ needs.version.outputs.name }}
+      AEROBOX_VERSION_CODE: ${{ needs.version.outputs.code }}
+      ANDROID_NDK_VERSION: 30.0.16248370
+      BASH_ENV: ${{ github.workspace }}/android/scripts/ci/ci-log.sh
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6.4.1
+        with:
+          gradle-version: "9.8.2"
+      - name: Set up Android SDK
+        run: bash scripts/ci/setup-android-sdk.sh
+      - name: Install required Android SDK packages
+        run: bash scripts/ci/install-android-packages.sh
+      - name: Download verified arm64 JNI library
+        uses: actions/download-artifact@v8
+        with:
+          name: android-jni-arm64-v8a
+          path: android/rust/target/ci-jni
+      - name: Prepare bundled routing rules
+        run: bash scripts/ci/prepare-geo-assets.sh
+      - name: Build and lint release APK
+        id: build
+        run: |
+          if ! sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" \
+            "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" \
+            "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" \
+            python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 \
+              :app:assembleRelease :app:lintRelease \
+              -PAEROBOX_PREBUILT_JNI_DIR=rust/target/ci-jni \
+              "-PAEROBOX_VERSION_NAME=$AEROBOX_VERSION_NAME" \
+              "-PAEROBOX_VERSION_CODE=$AEROBOX_VERSION_CODE"; then
+            report=app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
+            if [[ -f "$report" ]]; then cat "$report"; fi
+            exit 1
+          fi
+      - name: Audit and sign arm64 APK with a temporary testing key
+        run: bash scripts/ci/package-apk.sh release
+      - name: Stage Android release asset
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-android
+          path: android/app/build/outputs/apk/release/dist/*.apk
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload Android diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: android-release-logs
+          path: |
+            android/build-logs/*.log
+            android/rust/target/build-control/*.json
+            android/rust/target/build-control/*.jsonl
+            android/app/build/reports/lint-results-release.*
+          if-no-files-found: ignore
+          retention-days: 3
 
   linux:
+    name: Linux amd64 package
     needs: version
-    permissions:
-      contents: write
-    uses: ./.github/workflows/linux-release.yml
-    with:
-      version_name: ${{ needs.version.outputs.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: linux
+    env:
+      AEROBOX_VERSION: ${{ needs.version.outputs.name }}
+      BASH_ENV: ${{ github.workspace }}/linux/scripts/ci-log.sh
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux -> target
+          cache-on-failure: true
+      - name: Check package version contract
+        run: |
+          cargo test --locked -p aerobox-xtask --bin xtask package::tests::
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config \
+            libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev librsvg2-common desktop-file-utils
+      - name: Build and verify release package
+        run: cargo xtask package
+      - name: Stage Linux release asset
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-linux
+          path: linux/target/packages/AeroBoxForLinux-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload Linux build logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: linux-release-logs
+          path: linux/target/build-logs/
+          if-no-files-found: ignore
+          retention-days: 3
 
   publish:
     needs: [version, android, linux]
@@ -48,7 +178,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
@@ -58,6 +190,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE_SHA: ${{ needs.version.outputs.sha }}
           RELEASE_VERSION: ${{ needs.version.outputs.name }}
           RELEASE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: bash .github/scripts/publish-release.sh

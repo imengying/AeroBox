@@ -55,7 +55,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 
 class NotificationSwitchActivity : ComponentActivity() {
     private val uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -129,10 +128,8 @@ class NotificationSwitchActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun appString(resId: Int, vararg formatArgs: Any): String {
-        val languageTag = PreferenceManager.languageTagFlow(applicationContext).first()
-        return AppLocaleManager.string(this, languageTag, resId, *formatArgs)
-    }
+    private fun appString(resId: Int, vararg formatArgs: Any): String =
+        AppLocaleManager.string(this, resId, *formatArgs)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

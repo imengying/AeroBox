@@ -59,8 +59,10 @@ fun main(args: Array<String>) {
         geoSiteCnRuleSetPath = File(rules, "geosite-cn.srs").absolutePath,
         geoSiteAdsRuleSetPath = File(rules, "geosite-category-ads-all.srs").absolutePath))
     for (mode in RoutingMode.entries) {
-        validate("routing $mode + FakeIP", ConfigGenerator.generateVpnConfig(socks,
-            routingMode = mode, enableFakeDns = true, enableSocksInbound = true, enableHttpInbound = true))
+        val config = ConfigGenerator.generateVpnConfig(socks, routingMode = mode)
+        val inbounds = JSONObject(config).getJSONArray("inbounds")
+        check(inbounds.length() == 1 && inbounds.getJSONObject(0).getString("type") == "tun")
+        validate("routing $mode / TUN only", config)
     }
     for (mode in IPv6Mode.entries) {
         validate("IPv6 $mode", ConfigGenerator.generateVpnConfig(socks, ipv6Mode = mode))

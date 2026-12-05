@@ -31,7 +31,6 @@ internal object DnsConfigBuilder {
         routingMode: RoutingMode,
         enableGeoCnDomainRule: Boolean,
         ipv6Mode: IPv6Mode,
-        enableFakeDns: Boolean = false,
         serverDomainHint: String? = null
     ): JSONObject {
         val localResolverServer = buildLocalPlatformDnsServer(
@@ -63,9 +62,6 @@ internal object DnsConfigBuilder {
             put(remoteServer)
             put(directServer)
             put(localResolverServer)
-            if (enableFakeDns) {
-                put(buildFakeIpDnsServer(ipv6Mode))
-            }
         }
 
         val dns = JSONObject()
@@ -91,30 +87,6 @@ internal object DnsConfigBuilder {
                     .put("rule_set", JSONArray().put("geosite-cn"))
                     .put("action", "route")
                     .put("server", ConfigGenerator.DNS_DIRECT_TAG)
-            )
-        }
-        if (enableFakeDns) {
-            // Keep local names on real DNS; retain other VPN domain names until routing.
-            dnsRules.put(
-                JSONObject()
-                    .put("domain_suffix", JSONArray().put(".lan").put(".local").put(".home.arpa"))
-                    .put("action", "route")
-                    .put("server", ConfigGenerator.DNS_DIRECT_TAG)
-            )
-            dnsRules.put(
-                JSONObject()
-                    .put("inbound", JSONArray().put("tun-in"))
-                    .put("query_type", JSONArray().put("A").put("AAAA"))
-                    .put("action", "route")
-                    .put("server", ConfigGenerator.DNS_FAKE_TAG)
-            )
-            // Real address hints in HTTPS/SVCB records would bypass the FakeIP mapping.
-            dnsRules.put(
-                JSONObject()
-                    .put("inbound", JSONArray().put("tun-in"))
-                    .put("query_type", JSONArray().put("HTTPS").put("SVCB"))
-                    .put("action", "predefined")
-                    .put("rcode", "NOERROR")
             )
         }
         if (dnsRules.length() > 0) {
@@ -144,14 +116,6 @@ internal object DnsConfigBuilder {
     }
 
     // ── Private helpers ──────────────────────────────────────────────
-
-    private fun buildFakeIpDnsServer(ipv6Mode: IPv6Mode): JSONObject {
-        return JSONObject()
-            .put("type", "fakeip")
-            .put("tag", ConfigGenerator.DNS_FAKE_TAG)
-            .put("inet4_range", "198.18.0.0/15")
-            .apply { if (ipv6Mode.enablesIpv6Tun()) put("inet6_range", "fc00::/18") }
-    }
 
     private fun buildLocalPlatformDnsServer(tag: String): JSONObject {
         return JSONObject()

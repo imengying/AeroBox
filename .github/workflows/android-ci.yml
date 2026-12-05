@@ -6,20 +6,14 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/android-ci.yml'
-      - '.github/workflows/android-release.yml'
       - '.github/workflows/android-native.yml'
-      - '.github/workflows/release.yml'
-      - '.github/scripts/**'
   push:
     branches:
       - main
     paths:
       - 'android/**'
       - '.github/workflows/android-ci.yml'
-      - '.github/workflows/android-release.yml'
       - '.github/workflows/android-native.yml'
-      - '.github/workflows/release.yml'
-      - '.github/scripts/**'
 
 defaults:
   run:
@@ -30,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')) && 'beta' || github.ref }}
+  group: android-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,8 +35,6 @@ jobs:
     needs: native
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      contents: write
     env:
       ANDROID_NDK_VERSION: 30.0.16248370
       BASH_ENV: ${{ github.workspace }}/android/scripts/ci/ci-log.sh
@@ -89,12 +81,12 @@ jobs:
           workspaces: android/rust/crates/aerobox-android -> ../../target
           shared-key: android-host
           key: ${{ hashFiles('android/rust/Cargo.lock') }}
+          cache-on-failure: true
 
       - name: Download verified JNI libraries
         uses: actions/download-artifact@v8
         with:
-          pattern: android-jni-*
-          merge-multiple: true
+          name: android-jni-arm64-v8a
           path: android/rust/target/ci-jni
 
       - name: Select focused core checks
@@ -107,14 +99,13 @@ jobs:
 
       - name: Build, test and lint Android
         id: checks
-        env:
-          VARIANT: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'Beta' || 'Release' }}
         run: |
           set -euo pipefail
           if ! sudo --non-interactive env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" "CARGO_HOME=$HOME/.cargo" "RUSTUP_HOME=$HOME/.rustup" "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}" "AEROBOX_TEST_TLS=$AEROBOX_TEST_TLS" "AEROBOX_TEST_HTTP2=$AEROBOX_TEST_HTTP2" python3 rust/scripts/run-bounded-build.py -- bash scripts/ci/run-regression-tests.sh \
-            ":app:assemble${VARIANT}" ":app:lint${VARIANT}" \
+            :app:assembleBeta :app:lintBeta \
+            -PAEROBOX_ABIS=arm64-v8a \
             -PAEROBOX_PREBUILT_JNI_DIR=rust/target/ci-jni; then
-            report="app/build/intermediates/lint_intermediate_text_report/${VARIANT,,}/lintReport${VARIANT}/lint-results-${VARIANT,,}.txt"
+            report="app/build/intermediates/lint_intermediate_text_report/beta/lintReportBeta/lint-results-beta.txt"
             if [ -f "$report" ]; then cat "$report"; fi
             exit 1
           fi
@@ -128,130 +119,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-      - name: Verify packaged JNI after R8
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          APKS=(app/build/outputs/apk/{release,beta}/*.apk)
-          if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "::error::No APK files found for JNI validation"
-            exit 1
-          fi
-          for apk in "${APKS[@]}"; do
-            python3 rust/scripts/audit-android-dex.py "$apk"
-          done
+      - name: Audit and sign arm64 test APK
+        run: bash scripts/ci/package-apk.sh beta
 
-      - name: Sign beta APKs (v3 only)
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        run: |
-          set -euo pipefail
-          SRC_DIR="${GITHUB_WORKSPACE}/android/app/build/outputs/apk/beta"
-          APKSIGNER="${ANDROID_SDK_ROOT}/build-tools/37.0.0/apksigner"
-          KEYSTORE_PATH="${RUNNER_TEMP}/beta-debug.jks"
-
-          if [ ! -x "${APKSIGNER}" ]; then
-            echo "::error::apksigner not found at ${APKSIGNER}"
-            exit 1
-          fi
-
-          keytool -genkeypair \
-            -keystore "${KEYSTORE_PATH}" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-          shopt -s nullglob
-          APKS=("${SRC_DIR}"/*.apk)
-          if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "::error::No beta APK files found in ${SRC_DIR}"
-            exit 1
-          fi
-
-          for apk in "${APKS[@]}"; do
-            signed_apk="${apk%.apk}-signed.apk"
-            "${APKSIGNER}" -J-enable-native-access=ALL-UNNAMED sign \
-              --ks "${KEYSTORE_PATH}" \
-              --ks-key-alias androiddebugkey \
-              --ks-pass pass:android \
-              --key-pass pass:android \
-              --v1-signing-enabled false \
-              --v2-signing-enabled false \
-              --v3-signing-enabled true \
-              --v4-signing-enabled false \
-              --out "${signed_apk}" \
-              "${apk}"
-
-            mv -f "${signed_apk}" "${apk}"
-            "${APKSIGNER}" -J-enable-native-access=ALL-UNNAMED \
-              verify --min-sdk-version 31 --verbose "${apk}"
-          done
-
-      - name: Prepare beta APKs
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        run: |
-          set -euo pipefail
-          SRC_DIR="${GITHUB_WORKSPACE}/android/app/build/outputs/apk/beta"
-          DIST_DIR="${SRC_DIR}/dist"
-          mkdir -p "${DIST_DIR}"
-
-          shopt -s nullglob
-          APKS=("${SRC_DIR}"/*.apk)
-          if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "::error::No beta APK files found in ${SRC_DIR}"
-            exit 1
-          fi
-
-          for apk in "${APKS[@]}"; do
-            filename="$(basename "${apk}")"
-            abi="universal"
-            case "${filename}" in
-              *arm64-v8a*) abi="arm64-v8a" ;;
-              *armeabi-v7a*) abi="armeabi-v7a" ;;
-              *x86_64*) abi="x86_64" ;;
-              *x86*) abi="x86" ;;
-            esac
-            cp -f "${apk}" "${DIST_DIR}/AeroBox-${abi}.apk"
-          done
-
-          echo "Prepared beta APK outputs:"
-          ls -la "${DIST_DIR}"
-
-      - name: Publish Android Beta Release
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          APKS=(app/build/outputs/apk/beta/dist/*.apk)
-          if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "::error::No APK files found for beta release upload"
-            exit 1
-          fi
-
-          NOTES_FILE="${RUNNER_TEMP}/android-beta-notes.md"
-          echo '## Android 最近更新' > "${NOTES_FILE}"
-          while IFS=$'\t' read -r sha short_sha subject; do
-            printf -- '- %s ([`%s`](https://github.com/%s/commit/%s))\n' \
-              "${subject}" "${short_sha}" "${GITHUB_REPOSITORY}" "${sha}" >> "${NOTES_FILE}"
-          done < <(git log -20 --no-merges --format='%H%x09%h%x09%s' -- . '../.github/workflows/android-*.yml')
-          if gh release view android-beta >/dev/null 2>&1; then
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/android-beta" \
-              -f sha="${GITHUB_SHA}" -F force=true
-            gh release edit android-beta --title 'Android beta' --notes-file "${NOTES_FILE}" --prerelease
-            gh release upload android-beta "${APKS[@]}" --clobber
-          else
-            gh release create android-beta "${APKS[@]}" \
-              --target "${GITHUB_SHA}" \
-              --title 'Android beta' \
-              --notes-file "${NOTES_FILE}" \
-              --prerelease
-          fi
+      - name: Upload Android test APK
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aerobox-android-ci-arm64-v8a
+          path: android/app/build/outputs/apk/beta/dist/AeroBox-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Debug logs on failure
         if: failure()

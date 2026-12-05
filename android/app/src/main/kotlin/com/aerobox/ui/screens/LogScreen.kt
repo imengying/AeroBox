@@ -198,7 +198,7 @@ fun LogScreen(
 
 @Composable
 private fun LogEntryRow(entry: RuntimeLogEntry) {
-    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.SIMPLIFIED_CHINESE) }
     val time = remember(entry.timestamp) { timeFormat.format(Date(entry.timestamp)) }
 
     Surface(
@@ -223,7 +223,7 @@ private fun LogEntryRow(entry: RuntimeLogEntry) {
 
 private fun copyAllLogEntries(context: Context, entries: List<RuntimeLogEntry>) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+    val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.SIMPLIFIED_CHINESE)
     // Keep the same order as the current UI: oldest at top, newest at bottom.
     val text = entries.joinToString(separator = "\n") { entry ->
         "${timeFormat.format(Date(entry.timestamp))} [error] ${entry.message}"

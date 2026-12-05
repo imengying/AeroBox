@@ -19,7 +19,6 @@ import com.aerobox.data.repository.SubscriptionRepository
 import com.aerobox.data.repository.SubscriptionUpdateResult
 import com.aerobox.data.repository.SubscriptionUpdateSummary
 import com.aerobox.utils.AppLocaleManager
-import com.aerobox.utils.PreferenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,8 +72,6 @@ class SubscriptionViewModel(application: Application, private val repository: Su
     }
 
     private val appContext = application.applicationContext
-    private val languageTag = PreferenceManager.languageTagFlow(appContext)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppLocaleManager.SYSTEM_LANGUAGE_TAG)
 
     val subscriptions = repository.getAllSubscriptions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -661,8 +658,8 @@ class SubscriptionViewModel(application: Application, private val repository: Su
     }
 
     private fun appString(resId: Int, vararg formatArgs: Any) =
-        AppLocaleManager.string(appContext, languageTag.value, resId, *formatArgs)
+        AppLocaleManager.string(appContext, resId, *formatArgs)
 
     private fun appCountString(resId: Int, quantity: Int, vararg formatArgs: Any) =
-        AppLocaleManager.countString(appContext, languageTag.value, resId, quantity, *formatArgs)
+        AppLocaleManager.countString(appContext, resId, quantity, *formatArgs)
 }

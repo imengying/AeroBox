@@ -6,7 +6,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.aerobox.R
 import com.aerobox.appContainer
+import com.aerobox.core.errors.LocalizedException
 import com.aerobox.data.model.CustomRuleSet
 import com.aerobox.data.model.CustomRuleSetCodec
 import com.aerobox.data.model.IPv6Mode
@@ -25,7 +27,6 @@ object PreferenceManager {
     const val DEFAULT_DIRECT_DNS = "udp://223.5.5.5"
 
     private val DARK_MODE = stringPreferencesKey("dark_mode")
-    private val LANGUAGE_TAG = stringPreferencesKey("language_tag")
     private val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
     private val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
     private val LAST_SELECTED_NODE_ID = PreferenceSelectedNodeStore.KEY
@@ -37,9 +38,6 @@ object PreferenceManager {
     private val PER_APP_PROXY_ENABLED = booleanPreferencesKey("per_app_proxy_enabled")
     private val PER_APP_PROXY_MODE = stringPreferencesKey("per_app_proxy_mode") // "whitelist" or "blacklist"
     private val PER_APP_PROXY_PACKAGES = stringSetPreferencesKey("per_app_proxy_packages")
-    private val ENABLE_SOCKS_INBOUND = booleanPreferencesKey("enable_socks_inbound")
-    private val ENABLE_HTTP_INBOUND = booleanPreferencesKey("enable_http_inbound")
-    private val ENABLE_FAKE_DNS = booleanPreferencesKey("enable_fake_dns")
     private val IPV6_MODE = stringPreferencesKey("ipv6_mode")
     private val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
     private val ENABLE_GEO_RULES = booleanPreferencesKey("enable_geo_rules")
@@ -50,12 +48,14 @@ object PreferenceManager {
     private val CUSTOM_RULE_SETS = stringPreferencesKey("custom_rule_sets")
     private val PER_APP_SHOW_SYSTEM = booleanPreferencesKey("per_app_show_system")
 
-    private val backupStrings = listOf(DARK_MODE, LANGUAGE_TAG, ROUTING_MODE, REMOTE_DNS, DIRECT_DNS,
+    private val backupStrings = listOf(DARK_MODE, ROUTING_MODE, REMOTE_DNS, DIRECT_DNS,
         PER_APP_PROXY_MODE, IPV6_MODE, CUSTOM_RULE_SETS)
     private val backupBooleans = listOf(DYNAMIC_COLOR, AUTO_CONNECT, PER_APP_PROXY_ENABLED,
-        ENABLE_SOCKS_INBOUND, ENABLE_HTTP_INBOUND, AUTO_RECONNECT, ENABLE_GEO_RULES,
+        AUTO_RECONNECT, ENABLE_GEO_RULES,
         ENABLE_GEO_CN_DOMAIN_RULE, ENABLE_GEO_CN_IP_RULE, ENABLE_GEO_ADS_BLOCK,
-        ENABLE_GEO_BLOCK_QUIC, PER_APP_SHOW_SYSTEM, ENABLE_FAKE_DNS)
+        ENABLE_GEO_BLOCK_QUIC, PER_APP_SHOW_SYSTEM)
+    private val backupKeys = (backupStrings + backupBooleans).mapTo(mutableSetOf()) { it.name }
+        .apply { add(LAST_SELECTED_NODE_ID.name); add(PER_APP_PROXY_PACKAGES.name) }
 
     suspend fun exportSettings(context: Context): JSONObject {
         val prefs = context.dataStore.data.first()
@@ -68,6 +68,9 @@ object PreferenceManager {
     }
 
     fun validateSettings(settings: JSONObject) {
+        if (settings.keys().asSequence().any { it !in backupKeys }) {
+            throw LocalizedException.of(R.string.backup_invalid)
+        }
         backupStrings.forEach { require(!settings.has(it.name) || settings.get(it.name) is String) }
         backupBooleans.forEach { require(!settings.has(it.name) || settings.get(it.name) is Boolean) }
         val selected = settings.get(LAST_SELECTED_NODE_ID.name)
@@ -104,9 +107,6 @@ object PreferenceManager {
     fun darkModeFlow(context: Context): Flow<String> =
         context.dataStore.data.map { it[DARK_MODE] ?: "system" }
 
-    fun languageTagFlow(context: Context): Flow<String> =
-        context.dataStore.data.map { it[LANGUAGE_TAG] ?: "" }
-
     fun dynamicColorFlow(context: Context): Flow<Boolean> =
         context.dataStore.data.map { it[DYNAMIC_COLOR] ?: true }
 
@@ -139,23 +139,10 @@ object PreferenceManager {
     fun perAppShowSystemFlow(context: Context): Flow<Boolean> =
         context.dataStore.data.map { it[PER_APP_SHOW_SYSTEM] ?: false }
 
-    fun enableSocksInboundFlow(context: Context): Flow<Boolean> =
-        context.dataStore.data.map { it[ENABLE_SOCKS_INBOUND] ?: false }
-
-    fun enableHttpInboundFlow(context: Context): Flow<Boolean> =
-        context.dataStore.data.map { it[ENABLE_HTTP_INBOUND] ?: false }
-
     fun ipv6ModeFlow(context: Context): Flow<IPv6Mode> =
         context.dataStore.data.map {
             runCatching { IPv6Mode.valueOf(it[IPV6_MODE] ?: "") }.getOrDefault(IPv6Mode.DISABLE)
         }
-
-    fun enableFakeDnsFlow(context: Context): Flow<Boolean> =
-        context.dataStore.data.map { it[ENABLE_FAKE_DNS] ?: false }
-
-    suspend fun setEnableFakeDns(context: Context, enabled: Boolean) {
-        context.dataStore.edit { it[ENABLE_FAKE_DNS] = enabled }
-    }
 
     fun autoReconnectFlow(context: Context): Flow<Boolean> =
         context.dataStore.data.map { it[AUTO_RECONNECT] ?: true }
@@ -182,10 +169,6 @@ object PreferenceManager {
 
     suspend fun setDarkMode(context: Context, mode: String) {
         context.dataStore.edit { it[DARK_MODE] = mode }
-    }
-
-    suspend fun setLanguageTag(context: Context, languageTag: String) {
-        context.dataStore.edit { it[LANGUAGE_TAG] = languageTag }
     }
 
     suspend fun setDynamicColor(context: Context, enabled: Boolean) {
@@ -231,14 +214,6 @@ object PreferenceManager {
         context.dataStore.edit { it[PER_APP_SHOW_SYSTEM] = show }
     }
 
-    suspend fun setEnableSocksInbound(context: Context, enabled: Boolean) {
-        context.dataStore.edit { it[ENABLE_SOCKS_INBOUND] = enabled }
-    }
-
-    suspend fun setEnableHttpInbound(context: Context, enabled: Boolean) {
-        context.dataStore.edit { it[ENABLE_HTTP_INBOUND] = enabled }
-    }
-
     suspend fun setIPv6Mode(context: Context, mode: IPv6Mode) {
         context.dataStore.edit {
             it[IPV6_MODE] = mode.name
@@ -280,10 +255,7 @@ object PreferenceManager {
         val routingMode: RoutingMode,
         val remoteDns: String,
         val directDns: String,
-        val enableSocksInbound: Boolean,
-        val enableHttpInbound: Boolean,
         val ipv6Mode: IPv6Mode,
-        val enableFakeDns: Boolean,
         val enableGeoRules: Boolean,
         val enableGeoCnDomainRule: Boolean,
         val enableGeoCnIpRule: Boolean,
@@ -302,10 +274,7 @@ object PreferenceManager {
             routingMode = routingMode,
             remoteDns = prefs[REMOTE_DNS] ?: DEFAULT_REMOTE_DNS,
             directDns = prefs[DIRECT_DNS] ?: DEFAULT_DIRECT_DNS,
-            enableSocksInbound = prefs[ENABLE_SOCKS_INBOUND] ?: false,
-            enableHttpInbound = prefs[ENABLE_HTTP_INBOUND] ?: false,
             ipv6Mode = ipv6Mode,
-            enableFakeDns = prefs[ENABLE_FAKE_DNS] ?: false,
             enableGeoRules = prefs[ENABLE_GEO_RULES] ?: false,
             enableGeoCnDomainRule = prefs[ENABLE_GEO_CN_DOMAIN_RULE] ?: false,
             enableGeoCnIpRule = prefs[ENABLE_GEO_CN_IP_RULE] ?: false,

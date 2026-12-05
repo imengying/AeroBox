@@ -2,6 +2,7 @@
 """Validate the shared release tag before either platform starts building."""
 import os
 import re
+import subprocess
 
 
 def release_version(tag: str) -> dict[str, str]:
@@ -33,7 +34,15 @@ def release_version(tag: str) -> dict[str, str]:
 
 
 if __name__ == "__main__":
-    values = release_version(os.environ["GITHUB_REF_NAME"])
+    tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
+    values = release_version(tag)
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], text=True
+    ).strip()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if sha != head:
+        raise ValueError("Checkout must match the selected release tag")
+    values.update(tag=tag, sha=sha)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         for key, value in values.items():
             print(f"{key}={value}", file=output)

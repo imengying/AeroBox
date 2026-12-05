@@ -850,7 +850,7 @@ private fun UngroupedCard(
 }
 
 private fun formatSubscriptionDate(timestampMs: Long): String {
-    return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(timestampMs))
+    return SimpleDateFormat("yyyy-MM-dd", Locale.SIMPLIFIED_CHINESE).format(Date(timestampMs))
 }
 
 @Composable

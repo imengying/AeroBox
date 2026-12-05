@@ -201,7 +201,6 @@ class AeroBoxVpnService : VpnService() {
         }
         when (intent?.action) {
             ACTION_START, ACTION_SWITCH, ACTION_RELOAD, SERVICE_INTERFACE, null -> {
-                notifications.observeLanguage(serviceScope)
                 if ((intent?.action == SERVICE_INTERFACE || intent == null) && VpnStateManager.vpnState.value.serviceActive) {
                     return restartResult()
                 }
@@ -307,7 +306,6 @@ class AeroBoxVpnService : VpnService() {
             var stage = "native initialization"
             try {
                 RustCore.awaitReady()
-                notifications.refreshLanguage()
                 // Re-establish foreground state after an earlier queued stop or instance cleanup.
                 stage = "foreground service promotion"
                 startForeground(NOTIFICATION_ID, buildNotification(connected = false))
@@ -534,10 +532,9 @@ class AeroBoxVpnService : VpnService() {
                 )
                 if (interactive) {
                     val text = "↑ ${NetworkUtils.formatBytes(sample.uploadSpeed)}/s  ↓ ${NetworkUtils.formatBytes(sample.downloadSpeed)}/s"
-                    val key = "${notifications.languageTag}:$text"
-                    if (key != lastNotificationText) {
+                    if (text != lastNotificationText) {
                         notifications.show(buildNotification(contentText = text, connected = true))
-                        lastNotificationText = key
+                        lastNotificationText = text
                     }
                 }
             },

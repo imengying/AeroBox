@@ -2,6 +2,7 @@ package com.aerobox.utils
 
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.aerobox.core.errors.LocalizedException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -18,12 +19,21 @@ class BackupThemeTest {
         }
     }
 
-    @Test fun valuesOutsideTheSettingsUiChoicesAreRejected() {
+    @Test fun settingsOutsideTheCurrentSchemaOrUiChoicesAreRejected() {
         for (mode in listOf("dark", "light", "invalid")) {
             try {
                 PreferenceManager.validateSettings(settings(mode))
                 fail("Unknown theme accepted: $mode")
             } catch (_: IllegalArgumentException) { }
+        }
+        for ((name, value) in listOf(
+            "language_tag" to "en", "enable_socks_inbound" to true,
+            "enable_http_inbound" to true, "enable_fake_dns" to true,
+            "unknown_setting" to "value"
+        )) {
+            assertThrows(LocalizedException::class.java) {
+                PreferenceManager.restoredPreferences(emptyPreferences(), settings("system").put(name, value), 0L)
+            }
         }
     }
 }

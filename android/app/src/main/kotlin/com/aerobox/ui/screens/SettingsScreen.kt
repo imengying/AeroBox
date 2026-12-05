@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import com.aerobox.ui.icons.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalTextStyle
@@ -54,7 +53,6 @@ import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.components.SectionHeader
 import com.aerobox.ui.components.SettingItem
-import com.aerobox.utils.AppLocaleManager
 import com.aerobox.utils.findComponentActivity
 import com.aerobox.viewmodel.SettingsViewModel
 import kotlinx.coroutines.flow.collectLatest
@@ -78,17 +76,13 @@ fun SettingsScreen(
     val activity = requireNotNull(LocalView.current.context.findComponentActivity()) {
         "SettingsScreen requires a ComponentActivity"
     }
-    val languageTag by viewModel.languageTag.collectAsStateWithLifecycle()
     val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
     val autoConnect by viewModel.autoConnect.collectAsStateWithLifecycle()
     val routingMode by viewModel.routingMode.collectAsStateWithLifecycle()
     val remoteDns by viewModel.remoteDns.collectAsStateWithLifecycle()
     val directDns by viewModel.directDns.collectAsStateWithLifecycle()
     val perAppProxyEnabled by viewModel.perAppProxyEnabled.collectAsStateWithLifecycle()
-    val enableSocksInbound by viewModel.enableSocksInbound.collectAsStateWithLifecycle()
-    val enableHttpInbound by viewModel.enableHttpInbound.collectAsStateWithLifecycle()
     val ipv6Mode by viewModel.ipv6Mode.collectAsStateWithLifecycle()
-    val enableFakeDns by viewModel.enableFakeDns.collectAsStateWithLifecycle()
     val autoReconnect by viewModel.autoReconnect.collectAsStateWithLifecycle()
     val isCheckingAppUpdate by viewModel.isCheckingAppUpdate.collectAsStateWithLifecycle()
     val availableAppUpdate by viewModel.availableAppUpdate.collectAsStateWithLifecycle()
@@ -97,8 +91,6 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDnsDialog by remember { mutableStateOf(false) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
-    val effectiveLanguageTag = AppLocaleManager.currentLanguageTag(activity, languageTag)
 
     LaunchedEffect(viewModel) {
         viewModel.uiMessage.collectLatest { message ->
@@ -250,20 +242,6 @@ fun SettingsScreen(
                 }
             )
         }
-        item {
-            val currentLanguageLabel = AppLocaleManager.supportedLanguages
-                .firstOrNull { it.tag == effectiveLanguageTag }
-                ?.labelResId
-                ?: R.string.settings_language_system
-            SettingItem(
-                onClick = { showLanguageDialog = true },
-                icon = { Icon(AppIcons.Translate, contentDescription = null) },
-                title = stringResource(R.string.settings_language),
-                supporting = stringResource(currentLanguageLabel),
-                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-            )
-        }
-
         // ── DNS ──
         item { SectionHeader(title = stringResource(R.string.settings_section_dns)) }
         item {
@@ -273,49 +251,6 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_dns_server),
                 supporting = stringResource(R.string.settings_dns_summary),
                 trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-            )
-        }
-
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Public, contentDescription = null) },
-                title = stringResource(R.string.settings_fake_dns_title),
-                supporting = stringResource(R.string.settings_fake_dns_summary),
-                trailing = {
-                    Switch(
-                        checked = enableFakeDns,
-                        onCheckedChange = viewModel::setEnableFakeDns
-                    )
-                }
-            )
-        }
-
-        // ── Inbound ──
-        item { SectionHeader(title = stringResource(R.string.settings_section_inbound)) }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Input, contentDescription = null) },
-                title = stringResource(R.string.settings_inbound_socks5),
-                supporting = stringResource(R.string.settings_inbound_port_format, 2080),
-                trailing = {
-                    Switch(
-                        checked = enableSocksInbound,
-                        onCheckedChange = { scope.launch { viewModel.setEnableSocksInbound(it) } }
-                    )
-                }
-            )
-        }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Input, contentDescription = null) },
-                title = stringResource(R.string.settings_inbound_http),
-                supporting = stringResource(R.string.settings_inbound_port_format, 2081),
-                trailing = {
-                    Switch(
-                        checked = enableHttpInbound,
-                        onCheckedChange = { scope.launch { viewModel.setEnableHttpInbound(it) } }
-                    )
-                }
             )
         }
 
@@ -442,27 +377,6 @@ fun SettingsScreen(
             }
         )
     }
-
-    if (showLanguageDialog) {
-        LanguageSettingsDialog(
-            selectedLanguageTag = effectiveLanguageTag,
-            onDismiss = { showLanguageDialog = false },
-            onConfirm = { selectedTag ->
-                scope.launch {
-                    val normalized = AppLocaleManager.normalize(selectedTag)
-                    val applied = AppLocaleManager.apply(activity, normalized)
-                    viewModel.setLanguageTag(
-                        if (applied || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-                            normalized
-                        } else {
-                            AppLocaleManager.SYSTEM_LANGUAGE_TAG
-                        }
-                    )
-                    showLanguageDialog = false
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -498,65 +412,6 @@ private fun AppUpdateDialog(
                 }
                 TextButton(onClick = onOpenRelease) {
                     Text(stringResource(R.string.app_update_open_release))
-                }
-            }
-        }
-    }
-}
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun LanguageSettingsDialog(
-    selectedLanguageTag: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var selected by remember(selectedLanguageTag) {
-        mutableStateOf(AppLocaleManager.normalize(selectedLanguageTag))
-    }
-    val languageOptions = AppLocaleManager.supportedLanguages.map { language ->
-        language.tag to stringResource(language.labelResId)
-    }
-
-    AppDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.width(292.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 8.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.settings_language),
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(Modifier.height(10.dp))
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                languageOptions.forEach { (tag, label) ->
-                    FilterChip(
-                        selected = selected == tag,
-                        onClick = { selected = tag },
-                        label = {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            DialogActions {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-                TextButton(onClick = { onConfirm(selected) }) {
-                    Text(stringResource(R.string.confirm))
                 }
             }
         }

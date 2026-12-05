@@ -9,8 +9,7 @@ with open('rust/rust-toolchain.toml', 'rb') as source:
 PY
 )"
 rustup toolchain install "$rust_channel" --profile minimal --no-self-update
-rustup target add --toolchain "$rust_channel" \
-  aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+rustup target add --toolchain "$rust_channel" aarch64-linux-android
 sudo --non-interactive env \
   "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" \
   "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" \

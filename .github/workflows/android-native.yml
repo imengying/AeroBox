@@ -2,27 +2,19 @@ name: Android native libraries
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   native:
-    name: Rust JNI (${{ matrix.abi }})
+    name: Rust JNI (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: arm64-v8a
-            target: aarch64-linux-android
-          - abi: armeabi-v7a
-            target: armv7-linux-androideabi
-          - abi: x86_64
-            target: x86_64-linux-android
-          - abi: x86
-            target: i686-linux-android
     defaults:
       run:
         shell: bash
@@ -31,9 +23,11 @@ jobs:
       ANDROID_NDK_VERSION: 30.0.16248370
       AEROBOX_JNI_DIR: ${{ github.workspace }}/android/rust/target/ci-jni
       BASH_ENV: ${{ github.workspace }}/android/scripts/ci/ci-log.sh
-      ABI: ${{ matrix.abi }}
+      ABI: arm64-v8a
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       # Cache only an exact source match for finished libraries. Dependency
       # caches below may fall back; Cargo still rebuilds all changed sources.
       - name: Restore verified JNI library
@@ -41,7 +35,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: android/rust/target/ci-jni
-          key: android-jni-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('android/rust/**', '!android/rust/**/target/**', '!android/rust/**/*.md', '!android/rust/docs/**', '!android/rust/tests/**', '!android/rust/android/tests/**', '!android/rust/scripts/test-*.sh', '!android/rust/crates/*/tests/**', '!android/rust/crates/*/validation/**', '!android/rust/vendor/shoes/tests/**', '!android/rust/vendor/shoes/benches/**', '!android/rust/vendor/shoes/examples/**', '!android/rust/vendor/shoes/scripts/**', '.github/workflows/android-native.yml', 'android/scripts/ci/install-android-packages.sh', 'android/scripts/ci/setup-android-sdk.sh') }}
+          key: android-jni-${{ runner.os }}-arm64-v8a-${{ hashFiles('android/rust/**', '!android/rust/**/target/**', '!android/rust/**/*.md', '!android/rust/tests/**', '!android/rust/android/tests/**', '!android/rust/scripts/test-*.sh', '!android/rust/crates/*/tests/**', '!android/rust/crates/*/validation/**', '!android/rust/vendor/shoes/tests/**', '!android/rust/vendor/shoes/benches/**', '!android/rust/vendor/shoes/examples/**', '!android/rust/vendor/shoes/scripts/**', '.github/workflows/android-native.yml', 'android/scripts/ci/install-android-packages.sh', 'android/scripts/ci/setup-android-sdk.sh') }}
       - name: Set up Android SDK
         if: steps.jni.outputs.cache-hit != 'true'
         run: bash scripts/ci/setup-android-sdk.sh
@@ -53,13 +47,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.0"
-          targets: ${{ matrix.target }}
+          targets: aarch64-linux-android
       - name: Cache Rust dependencies
         if: steps.jni.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: android/rust/crates/aerobox-android -> ../../target/android-cargo
-          shared-key: android-native-${{ matrix.abi }}-ndk-${{ env.ANDROID_NDK_VERSION }}
+          shared-key: android-native-arm64-v8a-ndk-${{ env.ANDROID_NDK_VERSION }}
+          cache-on-failure: true
       - name: Build and audit JNI library
         if: steps.jni.outputs.cache-hit != 'true'
         run: |
@@ -75,7 +70,7 @@ jobs:
           sha256sum libaerobox.so | tee SHA256SUMS
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: android-jni-${{ matrix.abi }}
+          name: android-jni-arm64-v8a
           overwrite: true
           path: android/rust/target/ci-jni/
           if-no-files-found: error
@@ -83,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: android-native-logs-${{ matrix.abi }}-${{ github.run_attempt }}
+          name: android-native-logs-arm64-v8a-${{ github.run_attempt }}
           path: |
             android/build-logs/*.log
             android/rust/target/build-control/*.json

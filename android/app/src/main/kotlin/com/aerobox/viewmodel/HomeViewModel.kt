@@ -84,8 +84,6 @@ class HomeViewModel(
     private val appContext = application.applicationContext
     private val ipDetector = PublicIpDetector()
     private var latencyTestJob: Job? = null
-    private val languageTag = PreferenceManager.languageTagFlow(appContext)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppLocaleManager.SYSTEM_LANGUAGE_TAG)
 
     val vpnState: StateFlow<VpnState> = VpnStateManager.vpnState
 
@@ -563,5 +561,5 @@ class HomeViewModel(
     }
 
     private fun appString(resId: Int, vararg formatArgs: Any) =
-        AppLocaleManager.string(appContext, languageTag.value, resId, *formatArgs)
+        AppLocaleManager.string(appContext, resId, *formatArgs)
 }

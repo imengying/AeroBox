@@ -7,24 +7,13 @@ ndk_dir="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/opt/android-sdk/ndk/30.0.16248
 ndk_tools="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin"
 api_level="${ANDROID_API_LEVEL:-31}"
 profile="${AEROBOX_BUILD_PROFILE:-release}"
-if (( $# > 1 )); then
-  for current_abi in "$@"; do bash "$project_dir/android/build.sh" "$current_abi"; done
-  exit 0
+abi="${1:-arm64-v8a}"
+if (( $# > 1 )) || [[ "$abi" != arm64-v8a ]]; then
+  printf 'AeroBox Android supports only arm64-v8a\n' >&2
+  exit 2
 fi
-abi="${1:-all}"
-if [[ "$abi" == all ]]; then
-  for current_abi in arm64-v8a armeabi-v7a x86_64 x86; do
-    bash "$project_dir/android/build.sh" "$current_abi"
-  done
-  exit 0
-fi
-case "$abi" in
-  arm64-v8a) target=aarch64-linux-android; clang_target=aarch64-linux-android ;;
-  armeabi-v7a) target=armv7-linux-androideabi; clang_target=armv7a-linux-androideabi ;;
-  x86_64) target=x86_64-linux-android; clang_target=x86_64-linux-android ;;
-  x86) target=i686-linux-android; clang_target=i686-linux-android ;;
-  *) printf 'Unknown Android ABI: %s\n' "$abi" >&2; exit 2 ;;
-esac
+target=aarch64-linux-android
+clang_target=aarch64-linux-android
 linker="$ndk_tools/$clang_target$api_level-clang"
 if [[ ! -x "$linker" ]]; then
   printf 'Android NDK linker missing: %s\nSet ANDROID_NDK_HOME to an installed NDK.\n' "$linker" >&2

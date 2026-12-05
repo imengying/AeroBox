@@ -12,9 +12,7 @@ import com.aerobox.core.connection.ConnectionDiagnostics
 import com.aerobox.data.repository.VpnConnectionResult
 import com.aerobox.service.AeroBoxTileService
 import com.aerobox.utils.AppLocaleManager
-import com.aerobox.utils.PreferenceManager
 import com.aerobox.utils.needsNotificationPermission
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Handles the Quick Settings tile permission flow without exposing a command on MainActivity. */
@@ -84,13 +82,11 @@ class VpnPermissionActivity : ComponentActivity() {
     }
 
     private fun showMessage(resId: Int) {
-        Toast.makeText(this, getString(resId), Toast.LENGTH_LONG).show()
+        Toast.makeText(this, appString(resId), Toast.LENGTH_LONG).show()
     }
 
-    private suspend fun appString(resId: Int, vararg formatArgs: Any): String {
-        val languageTag = PreferenceManager.languageTagFlow(applicationContext).first()
-        return AppLocaleManager.string(this, languageTag, resId, *formatArgs)
-    }
+    private fun appString(resId: Int, vararg formatArgs: Any): String =
+        AppLocaleManager.string(this, resId, *formatArgs)
 
     private fun finishAction() {
         AeroBoxTileService.requestTileRefresh(applicationContext)

@@ -2,6 +2,7 @@ use aerobox_for_linux::{engine, model, platform};
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 mod ui;
+mod version;
 
 fn main() -> gtk::glib::ExitCode {
     // Standalone startup windows also need the installed desktop entry's ID.
@@ -34,9 +35,11 @@ fn run() -> Result<gtk::glib::ExitCode> {
             "--resume-connection" => resume = true,
             "--version" => {
                 println!(
-                    "AeroBox {} ({}) · Rust / GTK4 / Wayland",
-                    option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
-                    env!("AEROBOX_REVISION")
+                    "{}",
+                    version::display(
+                        option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+                        env!("AEROBOX_REVISION")
+                    )
                 );
                 return Ok(gtk::glib::ExitCode::SUCCESS);
             }

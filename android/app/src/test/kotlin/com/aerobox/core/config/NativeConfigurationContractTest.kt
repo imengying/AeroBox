@@ -2,10 +2,13 @@ package com.aerobox.core.config
 
 import com.aerobox.core.subscription.ProtocolRoundTripTest
 import com.aerobox.core.`native`.prepareRustConfig
+import com.aerobox.data.model.CustomRuleSet
 import com.aerobox.data.model.IPv6Mode
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.RoutingMode
+import com.aerobox.data.model.RuleSetAction
+import com.aerobox.data.model.RuleSetFormat
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -171,15 +174,18 @@ class NativeConfigurationContractTest {
                 tun = false, rejectedField = field)
         }
 
-        // Exercise actual global-setting combinations, including native TUN,
-        // platform DNS, FakeIP and optional loopback proxy listeners.
+        // Keep private rule-cache preparation covered without enabling another listener.
         val node = nodes.first { it.type == ProxyType.SOCKS }
+        val rule = CustomRuleSet(1, "custom", "https://rules.example/test.json",
+            RuleSetFormat.SOURCE, RuleSetAction.DIRECT, enabled = true)
         for (mode in RoutingMode.entries) {
             for (ipv6 in IPv6Mode.entries) {
-                check("$mode/$ipv6/FakeDNS", ConfigGenerator.generateVpnConfig(
-                    node, routingMode = mode, ipv6Mode = ipv6,
-                    enableFakeDns = true, enableSocksInbound = true, enableHttpInbound = true
-                ), tun = true)
+                val document = ConfigGenerator.generateVpnConfig(node, routingMode = mode, ipv6Mode = ipv6,
+                    customRuleSets = listOf(rule))
+                val inbounds = JSONObject(document).getJSONArray("inbounds")
+                assertEquals(1, inbounds.length())
+                assertEquals("tun", inbounds.getJSONObject(0).getString("type"))
+                check("$mode/$ipv6/TUN", document, tun = true)
             }
         }
         println("Native configuration contract: $count generated documents checked")

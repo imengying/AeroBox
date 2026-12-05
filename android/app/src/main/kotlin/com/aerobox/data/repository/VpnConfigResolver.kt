@@ -87,8 +87,6 @@ class VpnConfigResolver(
             routingMode = prefs.routingMode,
             remoteDns = prefs.remoteDns,
             directDns = prefs.directDns,
-            enableSocksInbound = prefs.enableSocksInbound,
-            enableHttpInbound = prefs.enableHttpInbound,
             ipv6Mode = prefs.ipv6Mode,
             enableGeoCnDomainRule = prefs.enableGeoRules && prefs.enableGeoCnDomainRule,
             enableGeoCnIpRule = prefs.enableGeoRules && prefs.enableGeoCnIpRule,
@@ -97,8 +95,7 @@ class VpnConfigResolver(
             geoIpCnRuleSetPath = geoIpCnRuleSetPath,
             geoSiteCnRuleSetPath = geoSiteCnRuleSetPath,
             geoSiteAdsRuleSetPath = geoSiteAdsRuleSetPath,
-            customRuleSets = prefs.customRuleSets,
-            enableFakeDns = prefs.enableFakeDns
+            customRuleSets = prefs.customRuleSets
         )
         return config
     }

@@ -1,5 +1,5 @@
 //! AeroBox networking: protocol transports, DNS, routing and session lifecycle.
-//! Derived from MIT-licensed shoes; see docs/network-origin for attribution.
+//! Derived from MIT-licensed shoes; see ../docs/linux/network-origin for attribution.
 
 pub(crate) mod address;
 mod anytls;

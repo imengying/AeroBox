@@ -1,42 +1,145 @@
 # AeroBox
 
-Android 与 Linux 客户端在同一个仓库中独立维护。两端各自拥有源码、内核、依赖锁文件和构建入口。
+[![Android CI](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml) [![Linux CI](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml) [下载 Releases](https://github.com/imengying/AeroBox/releases) · [开发文档](docs/index.md)
 
-| 平台 | 源码与开发说明 | 技术栈 |
-| --- | --- | --- |
-| Android | [android/](android/README.md) | Kotlin / Jetpack Compose / Rust JNI |
-| Linux | [linux/](linux/README.md) | Rust / GTK4 / libadwaita |
+AeroBox 是一款面向 Android 和 Linux 的代理客户端，采用 Rust 网络内核与平台原生界面，提供订阅、节点、DNS、规则分流和连接管理。两个平台在同一个项目中维护，分别构建和验证，通过统一版本发布。
 
-## 目录约定
+| 平台 | 系统与架构要求 | 界面 | 发布文件 |
+| --- | --- | --- | --- |
+| Android | Android 12+（API 31），arm64-v8a | Kotlin / Jetpack Compose / Material 3 | `AeroBox-<版本>-arm64-v8a.apk` |
+| Linux | GNOME 51+ / Wayland，Intel 或 AMD x86_64 | Rust / GTK4 / libadwaita | `AeroBoxForLinux-linux-amd64.tar.gz` |
 
-仓库只在根目录维护 `.git/`、`.github/`、`.gitignore` 和 `.gitattributes`。平台目录及内嵌依赖不再保留独立仓库的 GitHub 工作流、模板或 Git 规则文件。
+当前版本从 `0.1.0` 开始，开发阶段沿 `0.x` 迭代，功能完善后再进入 `1.0.0`。
 
-- `.github/workflows/`：两端的 CI 与发布工作流，按平台命名和触发。
-- `android/scripts/ci/`：Android 构建辅助脚本；`android/docs/building.md`：构建说明。
-- `linux/scripts/`：Linux 构建、安装和验证脚本。
-- `android/`、`linux/`：各自的构建配置、依赖锁文件、源码和测试。
+## 下载
 
-两端的 Cargo 配置及第三方源码的许可证、来源记录仍随对应组件保存。忽略规则统一在根文件中按目录限定，保留各平台锁文件和测试夹具的原有跟踪行为。
+从 [GitHub Releases](https://github.com/imengying/AeroBox/releases) 下载对应平台的安装包。首个统一标签为 `v0.1.0`，同一个 Release 包含 Android 和 Linux 产物。
 
-## 本地构建
+日常提交只生成测试产物，可在成功的 [Android CI](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml) 或 [Linux CI](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml) 运行页面下载 `aerobox-android-ci-arm64-v8a` 或 `linux-ci-amd64`，保留 3 天。
 
-Android 使用 JDK 25、Android SDK/NDK 和 Rust Android targets，完整要求见 [Android 构建说明](android/docs/building.md)。在仓库根目录执行：
+Android 的 CI 与发布包目前均使用临时测试签名。安装不同签名的构建时，需要先卸载旧版，请先备份需要保留的数据。
+
+## 功能与协议
+
+- 订阅导入与更新、节点选择与编辑、延迟测试。
+- 全局代理与规则分流、自定义 DNS、IPv6 和 Geo 规则集。
+- 连接查看、日志与诊断、设置及订阅备份。
+- Android 使用系统 VPN，并支持分应用代理；Linux 支持 GNOME 系统代理与 TUN 虚拟网卡。
+
+支持 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria 2、TUIC、Naive、SOCKS5 和 HTTP Proxy。具体传输方式、可编辑字段和验证限制见 [Android 字段支持](docs/android/field-support.md) 与 [Linux 协议与订阅](docs/linux/protocols.md)。
+
+订阅可导入常见 Clash / Clash.Meta YAML、sing-box outbound JSON 和节点分享链接。导入以节点信息为主，订阅中的分流规则不会直接替换应用规则。订阅和备份含有连接凭据，请妥善保管。
+
+## Android 使用
+
+下载安装 arm64 APK，导入订阅或本地节点，选择节点和路由模式，启动连接并授予系统 VPN 权限。界面与通知固定为简体中文。
+
+### 节点与连接
+
+- 支持订阅手动及自动更新、本地导入、扫码和单节点导入，并可读取部分订阅流量与到期信息。
+- 节点支持编辑、搜索、批量删除、复制到本地分组和 JSON 导出。远程订阅更新会覆盖节点编辑，需要保留的节点可复制到本地分组。
+- 路由模式包括全局代理、规则分流和直连；可设置分应用代理、自定义 DNS（包括 DNS over TLS / HTTPS）与 IPv6。
+- 支持开机自连、系统始终开启 VPN、断线自动重连、通知栏快捷切换，以及按需连接详情和诊断导出。
+
+Android 还支持 Shadowsocks 2022；节点高级设置包括 AnyTLS 空闲会话池、Hysteria 2 跳跃端口、TUIC / Naive QUIC 拥塞控制、传输层与 TLS 参数。TLS 节点支持跳过证书验证、整证书 SHA-256 和 SPKI 公钥固定校验，Naive 的 HTTPS 与 QUIC 模式均支持这些策略。
+
+Clash 的证书指纹、ClientHello 指纹和客户端证书/私钥分别导入，JSON 导出保留对应字段；整证书固定校验使用 AeroBox 的 `tls.certificate_sha256` 字段。Hysteria 2 带宽按整数 Mbps 存储，带单位的 Clash 带宽会精确换算，无法精确表示的值会报告导入错误。
+
+Android 仅通过系统 VPN 提供代理，不开放 SOCKS/HTTP 入站或局域网代理，也不提供 FakeIP 域名兼容模式；SOCKS/HTTP 出站节点仍可使用。
+
+### 备份
+
+可手动备份订阅、节点、设置和自定义规则。恢复时保留现有节点，添加备份中的副本，并按备份恢复设置。备份包含明文凭据。
+
+## Linux 使用
+
+### 安装与更新
+
+安装包适用于 GNOME 51 及以上的 Wayland 会话，需要 GTK ≥ 4.10、libadwaita ≥ 1.5 和 GtkSourceView ≥ 5.6。Arch Linux 可执行：
+
+```sh
+sudo pacman -S --needed gtk4 libadwaita gtksourceview5 librsvg
+tar -xzf AeroBoxForLinux-linux-amd64.tar.gz
+cd AeroBoxForLinux-linux-amd64
+./install.sh
+```
+
+安装器默认将程序放入 `~/.local/bin/AeroBox`，随后可从应用菜单启动，也可直接运行解压目录中的 `./AeroBox`。成品不需要 Rust 工具链。
+
+更新时重新运行安装器，完全退出旧进程后再启动。`./uninstall.sh` 卸载程序并保留用户数据。自定义位置使用 `PREFIX=/目标目录 ./install.sh`，卸载时使用相同的 `PREFIX`；系统级安装使用 `sudo env PREFIX=/usr/local ./install.sh`。图形界面以普通用户运行。
+
+### 连接与测速
+
+1. 导入订阅链接、文件或节点内容，支持常见 YAML、JSON、Base64 和节点分享链接。
+2. 点击订阅卡片切换订阅，点击节点卡片选择节点。每个订阅分别记住所选节点；运行中切换失败会恢复原连接。
+3. 在首页选择「规则」或「全局」，点击右下角「启动」。全局使用所选节点；规则按启用的规则分流，未匹配的连接使用所选节点。模式切换会断开旧连接。
+4. 节点卡片下方可单独测速，右下角悬浮按钮测试当前订阅，未启动连接时也可测速。连接页可查看和断开连接，设置页提供日志级别与连接诊断。
+
+延迟通过测试网址的 HTTP HEAD 请求测量。支持连接复用时，先完成代理与 HTTPS 握手，再用同一连接的第二次请求计算往返耗时；服务器主动关闭连接时保留首次请求的完整耗时。整个测试受设置中的超时限制，批量测速逐个显示结果。结果反映经节点访问测试网址的延迟，受网址及当时网络状态影响。
+
+首页显示出口 IP、上传下载、连接数、运行时间及 AeroBox 整体内存。启用 IPv6 后分别显示并更新 IPv4 与 IPv6，点击 IP 卡片重新检测。字体默认跟随桌面，也可设置为 9–18 pt，布局随字体和 Wayland 缩放调整。
+
+### 系统代理与虚拟网卡
+
+系统代理使用 GNOME GSettings。停止时恢复本次修改前的桌面设置，异常退出后在下次启动时恢复；期间手动修改的桌面代理会保留。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
+
+TUN 使用内部 Rust 网络栈，需要 `/dev/net/tun`、`nftables` 命令及网络管理权限，Arch Linux 可安装 `nftables libcap polkit`。从首页启用虚拟网卡时，缺少权限会弹出桌面授权框；授权后 AeroBox 自动重启并恢复之前的连接状态，取消则保留原状态。权限辅助进程负责 TUN、路由、防火墙和套接字标记，界面及协议处理以普通权限运行。更新替换程序后，再次启用时会按需授权。
+
+TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开时保留接管并暂停转发，联网后自动重建连接；异常退出留下的网络状态在下次启动 TUN 时清理。首页显示等待网络、恢复连接及运行状态。关闭主窗口会停止网络运行并恢复桌面代理。
+
+### DNS 与规则
+
+直连 DNS 和远程 DNS 支持 `udp://`、`tcp://`、`tls://`、`https://` 和 `quic://`，例如 `udp://223.5.5.5`、`tls://dns.alidns.com`、`https://cloudflare-dns.com/dns-query`。HTTPS DNS 地址不能包含账号、查询参数或片段。
+
+节点域名使用直连 DNS 解析，远程 DNS 经所选节点查询，命中直连域名规则时使用直连 DNS。直连 DNS 自身使用域名时通过系统解析器引导。IPv6、DNS 缓存、嗅探和私网绕行可在设置中调整；关闭 IPv6 后，接管的 AAAA 查询返回空结果，不查询上游。
+
+内置与 Android 同来源的中国大陆 IP、域名和广告拦截规则。安装包附带初始 SRS 数据，运行时在线更新并缓存，默认每 1440 分钟更新。中国大陆规则默认直连，广告拦截默认关闭。
+
+规则支持直连、代理、拦截，以及域名、域名后缀、域名关键字、IP 网段和端口条件。自定义域名规则同时控制 DNS 分流和拦截，优先于内置大陆规则，拦截规则仍优先。IP、端口等条件仅在域名本身足以确定匹配时影响 DNS，其余条件在连接时判断。全局模式忽略普通分流和广告规则，「绕过局域网」与 IPv6 等网络限制仍生效，TUN 与本机代理入口一致。
+
+可添加在线 JSON / SRS 规则或编辑本地规则。更换来源或格式时先校验新数据，失败保留原规则；格式有效的空集合表示清空匹配项，空响应或损坏数据不会替换缓存。SRS 由 Rust 直接读取，编辑后保存为 JSON，无需外部编译器。规则来源及许可见 [规则资源说明](docs/linux/resources/rules.md)。
+
+订阅、规则下载和出口 IP 检测在连接运行时使用当前代理，停止后直连；代理失败时不会为下载自动改走直连。
+
+### 数据、日志与备份
+
+数据位于 `$XDG_CONFIG_HOME/AeroBoxForLinux/`，默认 `~/.config/AeroBoxForLinux/`。`state.json` 保存设置、订阅和规则，`window.json` 保存本机窗口大小，规则缓存也位于此目录。系统代理恢复记录位于 `$XDG_STATE_HOME/AeroBoxForLinux/`，默认 `~/.local/state/AeroBoxForLinux/`，由同一桌面用户的实例共享。
+
+日志默认级别为 `error`，保存在数据目录的 `logs/AeroBox.log`，每份最多 1 MiB，保留两份轮转文件。日志包含时间、级别、构建修订及网络变化原因，并隐藏 URL 和具名凭据；分享前仍应检查节点名称、目标地址等个人信息。清空日志同时清理历史文件，`AeroBox --version` 可查看实际版本与构建修订。
+
+备份导出订阅、凭据、规则及设置；恢复时合并资源，重名资源生成副本，窗口尺寸和登录启动保留本机值。配置读取与恢复校验字段、节点选择及规则内容，缺失或无效数据不会写入半份状态。恢复默认设置保留订阅、节点、规则、当前选择及窗口尺寸。
+
+备份上限为 32 MiB，订阅和规则集分别最多 5000 项，合并后也检查数量限制。导出前校验状态与 SRS 内容，损坏或超限时保留目标位置已有的备份。成功应用规则更改后回收不再使用的缓存文件。
+
+## 本地构建与开发
+
+源码位于 `android/` 和 `linux/`，各自使用对应工具链、依赖锁文件与构建入口。全部开发、协议、测试和审查文档集中在根目录 [docs/](docs/index.md)；Git 配置和工作流集中在仓库根目录。
+
+### Android 构建
+
+需要 JDK 25、Android SDK 37.2、Build Tools 37.0.0、NDK 30.0.16248370，以及 [工具链配置](android/rust/rust-toolchain.toml) 指定的 Rust。Gradle Wrapper 固定为 9.8.2 并校验下载包 SHA-256。先安装 Rust 的 `aarch64-linux-android` target，再从仓库根目录执行：
 
 ```sh
 cd android
-python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 :app:testDebugUnitTest :app:lintRelease
-python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 -PAEROBOX_ABIS=arm64-v8a :app:assembleRelease
+bash scripts/ci/prepare-geo-assets.sh
+python3 rust/scripts/run-bounded-build.py -- ./gradlew --no-daemon --max-workers=1 \
+  :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-Linux 的系统依赖见 [Linux 开发说明](linux/README.md)。在仓库根目录执行：
+Gradle 自动构建 arm64 JNI 库；统一入口串行执行构建，将进程组内存限制为 5 GiB。APK 和原生构建产物位于 `android/app/build/` 与 `android/rust/target/`。Release 构建、签名和完整回归入口见 [Android 构建说明](docs/android/building.md)，内核与 Kotlin 桥接说明见 [Android 开发说明](docs/android/rust.md)。
+
+### Linux 构建
+
+需要 Rust 1.100、GTK ≥ 4.10、libadwaita ≥ 1.5、GtkSourceView ≥ 5.6，以及 C/C++ 编译工具、CMake、pkg-config 和 librsvg。安装依赖后，从仓库根目录执行：
 
 ```sh
 cd linux
 cargo build --release --locked
+cargo xtask test
 cargo xtask package
 ```
 
-没有同时构建两端的根 Gradle 工程或 Cargo workspace。Android 构建输出位于 `android/app/build/`、`android/rust/target/`；Linux 输出位于 `linux/target/`。
+构建产物位于 `linux/target/`，安装包位于 `linux/target/packages/`。系统依赖安装、Wayland 验证、协议测试及文件布局见 [Linux 开发说明](docs/linux/development.md)。
 
 ## CI 与发布
 
@@ -45,23 +148,21 @@ cargo xtask package
 | `main` 提交或 PR 只修改 `android/**` | Android |
 | `main` 提交或 PR 只修改 `linux/**` | Linux |
 | `main` 提交或 PR 同时修改两端 | 两端分别执行 |
-| 只修改根 README、LICENSE | 不构建 |
-| 修改某个平台的工作流 | 按该工作流的触发条件执行，不触发另一端 |
-| 修改共用发布工作流或脚本 | 两端分别验证 |
-| 推送 `v1.2.3` 形式的标签 | 同时构建 Android 和 Linux，汇总到同一个 Release |
+| 只修改根 README、LICENSE 或 `docs/**` | 不构建 |
+| 修改某个平台的 CI 工作流 | 按该工作流的条件执行，不触发另一端 |
+| 推送 `v0.1.0` 形式的标签 | Android arm64 与 Linux amd64 并行构建，统一发布 |
+| 手动运行 Release 并填写已存在的 `v*` 标签 | 固定该标签提交，执行同一发布流程 |
 
-工作流位于根目录的 [.github/workflows/](.github/workflows/)，`run` 步骤各自在 `android/` 或 `linux/` 中执行。正式发布由 [release.yml](.github/workflows/release.yml) 调用两端构建，全部通过后上传四个 ABI 的 APK 和 Linux 安装包，最后公开 Release。标签格式为 `vMAJOR.MINOR.PATCH`，可带 `-rc.1` 等预发布后缀；Android 版本号映射要求 MINOR、PATCH 不超过 99。两端显示相同的标签版本。
+日常检查由 [Android CI](.github/workflows/android-ci.yml) 和 [Linux CI](.github/workflows/linux-ci.yml) 执行。`main` 提交、PR 与手动 CI 验证代码并上传测试产物，不更新 GitHub Release。其他分支通过 PR 或手动验证，避免分支推送和 PR 重复构建；Linux 互操作与模糊测试另有定时任务。
 
-两端的自动提交构建均限于 `main`，其他分支通过 PR 或手动验证，避免分支推送和 PR 重复构建。两端保留手动构建入口，Linux 互操作与模糊测试保留原有定时任务。
+唯一发布入口是 [Release](.github/workflows/release.yml)。标签采用 `vMAJOR.MINOR.PATCH`，可带 `-rc.1` 等预发布后缀；Android 版本号映射要求 MINOR、PATCH 不超过 99。两端显示相同的标签版本，APK 与 Linux 安装包全部就绪后才公开同一个 Release。
 
-主分支的对应平台变更以及该平台的手动构建发布到 `android-beta` 或 `linux-beta`。Beta 安装包直接上传对应 GitHub Release，Android Beta 继续使用每次生成的临时测试签名。正式发布的安装包经保留 1 天的临时 Artifact 汇总；构建、诊断日志保留 3 天。Beta 更新日志只包含对应平台提交，统一正式发布说明包含两端变更。
+日常功能回归留在 CI，发布检查版本、打包、安装及 JNI 接口。Android CI 使用 Beta 变体，发布使用 Release 变体，各自编译与 lint 一次；原生源码未变时复用精确匹配的 JNI 缓存，变化时复用 Rust 依赖缓存。打包前检查 JNI 库的提交、构建类型和 SHA-256，打包后审计 R8/JNI 接口。
 
-Android 四个 ABI 在独立 runner 并行构建，每个 runner 仍按单任务和 5 GiB 内存上限运行；原生源码未变时复用精确匹配的 JNI 缓存，变更时复用 Rust 依赖缓存。打包前检查库的提交、构建类型与 SHA-256，打包后继续检查 R8/JNI 接口。Beta 的编译和 lint 使用同一变体，不再额外编译 release 变体。
+CI 测试包与诊断日志保留 3 天，发布产物通过保留 1 天的临时 Artifact 汇总。发布使用仓库的 `GITHUB_TOKEN`，当前 Android 临时测试签名无需配置签名 secrets。
 
-新仓库发布 Android 正式版前需要配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四项签名 secrets。工作流使用仓库自身的 `GITHUB_TOKEN` 上传 Release。
+## 来源与许可
 
-## 源码来源
+Android 与 Linux 的源码分别沿自 AeroBoxForAndroid 与 AeroBoxForLinux，现统一在 AeroBox 中开发和发布，原提交历史保留。Android 的原始内核与外部配置格式参考 [SagerNet/sing-box](https://github.com/SagerNet/sing-box)，使用 AndroidX、Jetpack Compose、Room、WorkManager 与 Kotlin / JNI 桥接。Linux 源于 GUI-for-Cores / GUI.for.SingBox，界面参考 [Material 3](https://m3.material.io) 和 [FlClash](https://github.com/chen08209/FlClash)，订阅流程参考 [Hiddify](https://github.com/hiddify/hiddify-app)。
 
-Android 目录来自 AeroBoxForAndroid 的 `rust` 分支，Linux 目录来自 AeroBoxForLinux。迁移基线提交保留两边原提交为父提交，最新源码继续在各自子目录维护。
-
-许可证和第三方声明分别见 [Android LICENSE](android/LICENSE)、[Linux LICENSE](linux/LICENSE) 及各自 vendor 目录。
+Android 遵循 [GPL-3.0-or-later](android/LICENSE)，Linux 遵循 [GPL-3.0](linux/LICENSE)，许可索引见 [LICENSE](LICENSE)。第三方组件保留各自许可证与来源声明，详见 [Linux 第三方来源](docs/linux/third-party.md) 及对应平台的 vendor 目录。
