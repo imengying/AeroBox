@@ -1,7 +1,7 @@
 package com.aerobox.viewmodel.nodeeditor
 
 import com.aerobox.R
-import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.nodeOutbound
 import com.aerobox.core.subscription.JsonNodeParser
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
@@ -14,13 +14,13 @@ class NodeEditDraftTest {
     private val node = ProxyNode(id = 42, name = "Example", type = ProxyType.VLESS,
         server = "example.invalid", port = 443, uuid = "11111111-2222-3333-4444-555555555555")
 
-    @Test fun browserDefaultAndExplicitDisableSurviveEditingAndExport() {
+    @Test fun browserDefaultAndExplicitDisableSurviveEditingAndConfigGeneration() {
         val field = NodeEditFields.byKey.getValue("fingerprint")
         val draft = NodeEditDraft(node).change("tls", "true")
         assertEquals("firefox", draft.value(field))
         val disabled = draft.change("fingerprint", "")
         assertEquals("", disabled.node().fingerprint)
-        val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(disabled.node()))).nodes.single()
+        val restored = JsonNodeParser.parseJsonContent(nodeOutbound(disabled.node()).toString()).nodes.single()
         assertEquals("", restored.fingerprint)
         assertEquals("", NodeEditDraft(restored).value(field))
         assertEquals("firefox", disabled.change("fingerprint", "firefox").node().fingerprint)
@@ -47,16 +47,14 @@ class NodeEditDraftTest {
         assertEquals("  new secret  ", draft.node().password)
         assertTrue(draft.node().tlsClientCertificate!!.endsWith("\n"))
         assertTrue(draft.errors().isEmpty())
-        val tls = JSONObject(ConfigGenerator.exportNodes(listOf(draft.node())))
-            .getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        val tls = nodeOutbound(draft.node()).getJSONObject("tls")
         for (key in listOf("certificate", "client_certificate", "client_key")) {
             assertTrue(tls.has(key))
             assertFalse(tls.has("${key}_path"))
         }
         assertEquals("  private\nkey  ", tls.getString("client_key"))
         val restored = draft.change("tlsCertificate", "").change("tlsClientCertificate", "").change("tlsClientKey", "")
-        val paths = JSONObject(ConfigGenerator.exportNodes(listOf(restored.node())))
-            .getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        val paths = nodeOutbound(restored.node()).getJSONObject("tls")
         assertEquals("/saved/root.pem", paths.getString("certificate_path"))
         assertEquals("/saved/client.pem", paths.getString("client_certificate_path"))
         assertEquals("/saved/client.key", paths.getString("client_key_path"))
@@ -92,16 +90,15 @@ class NodeEditDraftTest {
         val draft = NodeEditDraft(node.copy(transportType = "ws")).change("transportHeaders",
             "X-Test: one\nx-test: two\nX-Empty:\nCookie: session=one; theme=dark")
         assertTrue(draft.errors().isEmpty())
-        val exported = ConfigGenerator.exportNodes(listOf(draft.node()))
-        val headers = JSONObject(exported).getJSONArray("outbounds").getJSONObject(0)
-            .getJSONObject("transport").getJSONObject("headers")
+        val exported = nodeOutbound(draft.node()).toString()
+        val headers = JSONObject(exported).getJSONObject("transport").getJSONObject("headers")
         assertEquals("[\"one\",\"two\"]", headers.getJSONArray("X-Test").toString())
         assertEquals("", headers.getString("X-Empty"))
         assertEquals("session=one; theme=dark", headers.getString("Cookie"))
         val restored = JsonNodeParser.parseJsonContent(exported).nodes.single()
         assertEquals(headers.getJSONArray("X-Test").toString(),
             JSONObject(restored.transportHeaders!!).getJSONArray("X-Test").toString())
-        assertTrue(runCatching { ConfigGenerator.exportNodes(listOf(draft.node().copy(transportHeaders = "broken"))) }.isFailure)
+        assertTrue(runCatching { nodeOutbound(draft.node().copy(transportHeaders = "broken")).toString() }.isFailure)
     }
 
     @Test fun editingImportedHostUpdatesBothRepresentationsAndCanBeReverted() {
@@ -112,7 +109,7 @@ class NodeEditDraftTest {
                 "server_port":443,"uuid":"fixture",$headerLocation}""").nodes.single()
             val draft = NodeEditDraft(original).change("transportHost", "new.example")
             assertEquals("new.example", draft.node().transportHost)
-            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(draft.node()))).nodes.single()
+            val restored = JsonNodeParser.parseJsonContent(nodeOutbound(draft.node()).toString()).nodes.single()
             assertEquals("new.example", restored.transportHost)
             assertEquals("new.example", JSONObject(restored.transportHeaders!!).getString("host"))
             assertEquals("kept", JSONObject(restored.transportHeaders).getString("X-Test"))
@@ -154,20 +151,17 @@ class NodeEditDraftTest {
         assertTrue("transportServiceName" in keys)
         assertFalse("wsMaxEarlyData" in keys)
         val quic = draft.change("transportType", "quic")
-        val quicOutbound = JSONObject(ConfigGenerator.exportNodes(listOf(quic.node())))
-            .getJSONArray("outbounds").getJSONObject(0)
+        val quicOutbound = nodeOutbound(quic.node())
         assertFalse(quicOutbound.has("tcp_fast_open"))
         assertFalse(quicOutbound.has("tcp_keep_alive"))
-        val grpc = JSONObject(ConfigGenerator.exportNodes(listOf(quic.change("transportType", "grpc").node())))
-            .getJSONArray("outbounds").getJSONObject(0)
+        val grpc = nodeOutbound(quic.change("transportType", "grpc").node())
         assertTrue(grpc.getBoolean("tcp_fast_open"))
         assertEquals("30s", grpc.getString("tcp_keep_alive"))
         for ((options, isQuic) in listOf("mode=quic;tls;mode=websocket" to true,
             "mode=websocket;tls;mode=quic" to false, "m\\ode=quic;tls" to true)) {
             val plugin = node.copy(type = ProxyType.SHADOWSOCKS, method = "aes-128-gcm", password = "fixture",
                 plugin = "v2ray-plugin", pluginOpts = options, tcpFastOpen = true)
-            val outbound = JSONObject(ConfigGenerator.exportNodes(listOf(plugin)))
-                .getJSONArray("outbounds").getJSONObject(0)
+            val outbound = nodeOutbound(plugin)
             assertEquals(options, !isQuic, outbound.has("tcp_fast_open"))
         }
     }
@@ -177,14 +171,13 @@ class NodeEditDraftTest {
             .change("muxEnabled", "true").change("muxMaxStreams", "8")
             .change("echEnabled", "true").change("echConfig", "fixture-ech")
             .change("wsMaxEarlyData", "1024").change("wsEarlyDataHeaderName", "Sec-WebSocket-Protocol")
-        val outbound = JSONObject(ConfigGenerator.exportNodes(listOf(draft.node()))).getJSONArray("outbounds").getJSONObject(0)
+        val outbound = nodeOutbound(draft.node())
         assertEquals(8, outbound.getJSONObject("multiplex").getInt("max_streams"))
         assertTrue(outbound.getJSONObject("tls").getJSONObject("ech").getBoolean("enabled"))
         assertEquals(1024, outbound.getJSONObject("transport").getInt("max_early_data"))
 
         val disabled = draft.change("muxEnabled", "false").change("echEnabled", "false")
-        val disabledOutbound = JSONObject(ConfigGenerator.exportNodes(listOf(disabled.node())))
-            .getJSONArray("outbounds").getJSONObject(0)
+        val disabledOutbound = nodeOutbound(disabled.node())
         for (settings in listOf(disabledOutbound.getJSONObject("multiplex"),
             disabledOutbound.getJSONObject("tls").getJSONObject("ech"))) {
             assertEquals(setOf("enabled"), settings.keys().asSequence().toSet())
@@ -193,8 +186,7 @@ class NodeEditDraftTest {
         assertEquals(8, disabled.node().muxMaxStreams)
         assertEquals("fixture-ech", disabled.node().echConfig)
         val restored = disabled.change("muxEnabled", "true").change("echEnabled", "true")
-        assertEquals(outbound.toString(), JSONObject(ConfigGenerator.exportNodes(listOf(restored.node())))
-            .getJSONArray("outbounds").getJSONObject(0).toString())
+        assertEquals(outbound.toString(), nodeOutbound(restored.node()).toString())
     }
 
     @Test fun naiveQuicCanBeChangedWithoutLosingOtherFields() {
@@ -207,13 +199,11 @@ class NodeEditDraftTest {
         assertEquals("https", draft.node().naiveProtocol)
         assertEquals(original.naiveExtraHeaders, draft.node().naiveExtraHeaders)
         assertEquals("15MiB", draft.node().naiveQuicSessionReceiveWindow)
-        val outbound = JSONObject(ConfigGenerator.exportNodes(listOf(draft.node())))
-            .getJSONArray("outbounds").getJSONObject(0)
+        val outbound = nodeOutbound(draft.node())
         assertFalse(outbound.has("quic_session_receive_window"))
         assertFalse(outbound.getBoolean("udp_over_tcp"))
         assertEquals(0, draft.node().udpOverTcpVersion)
-        val quic = JSONObject(ConfigGenerator.exportNodes(listOf(draft.change("naiveProtocol", "quic").node())))
-            .getJSONArray("outbounds").getJSONObject(0)
+        val quic = nodeOutbound(draft.change("naiveProtocol", "quic").node())
         assertEquals("15MiB", quic.getString("quic_session_receive_window"))
     }
 
@@ -236,18 +226,15 @@ class NodeEditDraftTest {
         val original = node.copy(type = ProxyType.HYSTERIA2, password = "fixture", hopInterval = "10s")
         val hopping = NodeEditDraft(original).change("serverPorts", "443, 1000 - 2000, 3000:4000")
         assertTrue(hopping.errors().isEmpty())
-        assertEquals("10s", JSONObject(ConfigGenerator.exportNodes(listOf(hopping.node())))
-            .getJSONArray("outbounds").getJSONObject(0).getString("hop_interval"))
+        assertEquals("10s", nodeOutbound(hopping.node()).getString("hop_interval"))
         val fixed = hopping.change("serverPorts", "")
         assertEquals("10s", fixed.node().hopInterval)
         assertEquals(R.string.node_edit_hopping_requires_ports, fixed.errors()["hopInterval"])
         assertTrue(NodeEditFields.byKey.getValue("hopInterval").visible(fixed.node()))
-        assertEquals("10s", JSONObject(ConfigGenerator.exportNodes(listOf(fixed.node())))
-            .getJSONArray("outbounds").getJSONObject(0).getString("hop_interval"))
+        assertEquals("10s", nodeOutbound(fixed.node()).getString("hop_interval"))
         val corrected = fixed.change("hopInterval", "")
         assertTrue(corrected.errors().isEmpty())
-        assertFalse(JSONObject(ConfigGenerator.exportNodes(listOf(corrected.node())))
-            .getJSONArray("outbounds").getJSONObject(0).has("hop_interval"))
+        assertFalse(nodeOutbound(corrected.node()).has("hop_interval"))
         assertTrue(fixed.change("hopInterval", "0s").errors().isEmpty())
         val restored = fixed.change("serverPorts", "443,8443")
         assertTrue(restored.errors().isEmpty())

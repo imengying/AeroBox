@@ -2,25 +2,17 @@ package com.aerobox.viewmodel
 
 import android.app.Application
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aerobox.R
-import com.aerobox.core.subscription.ParseDiagnostics
 import com.aerobox.core.subscription.insecureOptionKeys
 import com.aerobox.data.model.Subscription
 import com.aerobox.data.model.isLocalGroup
 import com.aerobox.data.repository.ImportGroupTarget
-import com.aerobox.data.repository.NoValidNodesException
 import com.aerobox.data.repository.PreparedLocalImport
-import com.aerobox.data.repository.SubscriptionImportResult
 import com.aerobox.data.repository.SubscriptionRepository
-import com.aerobox.data.repository.SubscriptionUpdateResult
-import com.aerobox.data.repository.SubscriptionUpdateSummary
 import com.aerobox.utils.AppLocaleManager
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,18 +22,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.io.InputStream
 
 // Content that was successfully parsed but is waiting for the user to choose a
 // target local group. The UI observes this and shows GroupPickerDialog.
 data class PendingImport(
     val prepared: PreparedLocalImport,
-    val suggestedName: String,
-    val nodeCount: Int
-)
+    val suggestedName: String
+) {
+    val nodeCount: Int get() = prepared.nodes.size
+}
 
 // A subscription URL was detected via QR scan or external intent. We defer the
 // actual fetch/import until the user confirms (and potentially renames it) in
@@ -55,9 +44,6 @@ data class PendingSubscriptionLink(
 
 class SubscriptionViewModel(application: Application, private val repository: SubscriptionRepository) : AndroidViewModel(application) {
     private companion object {
-        const val DEFAULT_CONFIG_ERROR = "Configuration error"
-        const val DEFAULT_UNKNOWN_ERROR = "Unknown error"
-        const val MAX_LOCAL_IMPORT_BYTES = 8L * 1024L * 1024L
         private val HTTP_PROXY_QUERY_KEYS = insecureOptionKeys + setOf(
             "uot",
             "udp_over_tcp",
@@ -73,6 +59,7 @@ class SubscriptionViewModel(application: Application, private val repository: Su
     }
 
     private val appContext = application.applicationContext
+    private val messages = SubscriptionMessages(appContext)
 
     val subscriptions = repository.getAllSubscriptions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -83,8 +70,8 @@ class SubscriptionViewModel(application: Application, private val repository: Su
     val ungroupedNodeCount = repository.observeUngroupedNodeCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+    private val operations = UiOperationState()
+    val isLoading: StateFlow<Boolean> = operations.busy
 
     private val _uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val uiMessage: SharedFlow<String> = _uiMessage.asSharedFlow()
@@ -105,45 +92,30 @@ class SubscriptionViewModel(application: Application, private val repository: Su
         if (!repository.isValidRemoteSubscriptionUrl(url)) {
             return appString(R.string.subscription_link_invalid)
         }
-        _isLoading.value = true
-        return try {
-            val result = withContext(Dispatchers.IO) {
-                repository.addSubscription(
-                    name = name,
-                    url = url,
-                    autoUpdate = autoUpdate,
-                    updateInterval = updateInterval
-                )
-            }
-            val message = formatImportResultMessage(result)
-            if (result.error != null || result.nodeCount == 0) message else {
-                _uiMessage.tryEmit(message)
-                null
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            appString(R.string.import_subscription_failed, toFriendlyError(error))
-        } finally {
-            _isLoading.value = false
-        }
+        return operations.run {
+            repository.addSubscription(name, url, autoUpdate, updateInterval)
+        }.fold(
+            onSuccess = { result ->
+                val message = messages.importResult(result)
+                if (result.error != null || result.nodeCount == 0) message else {
+                    _uiMessage.tryEmit(message)
+                    null
+                }
+            },
+            onFailure = { appString(R.string.import_subscription_failed, messages.describeError(it)) }
+        )
     }
 
-    fun deleteSubscription(subscription: Subscription) {
-        viewModelScope.launch {
-            repository.deleteSubscription(subscription)
-            val tag = appString(
-                if (subscription.isLocalGroup()) R.string.group_noun else R.string.subscription_noun
-            )
-            _uiMessage.tryEmit(appString(R.string.deleted_item_format, tag, subscription.name))
-        }
+    fun deleteSubscription(subscription: Subscription) = launchOperation {
+        repository.deleteSubscription(subscription)
+        val tag = appString(
+            if (subscription.isLocalGroup()) R.string.group_noun else R.string.subscription_noun
+        )
+        _uiMessage.tryEmit(appString(R.string.deleted_item_format, tag, subscription.name))
     }
 
-
-    fun reorderSubscriptions(orderedSubscriptions: List<Subscription>) {
-        viewModelScope.launch {
-            repository.reorderSubscriptions(orderedSubscriptions)
-        }
+    fun reorderSubscriptions(orderedSubscriptions: List<Subscription>) = launchOperation {
+        repository.reorderSubscriptions(orderedSubscriptions)
     }
 
     suspend fun editSubscription(
@@ -157,32 +129,22 @@ class SubscriptionViewModel(application: Application, private val repository: Su
         if (!isLocal && !repository.isValidRemoteSubscriptionUrl(url)) {
             return appString(R.string.subscription_link_invalid)
         }
-        return try {
-            withContext(Dispatchers.IO) {
-                repository.updateSubscriptionDetails(
-                    subscription = subscription,
-                    name = name.ifBlank { subscription.name },
-                    url = url,
-                    autoUpdate = autoUpdate,
-                    updateInterval = updateInterval
-                )
-            }
-            val tag = appString(
-                if (isLocal) R.string.group_noun else R.string.subscription_noun
+        return operations.run {
+            repository.updateSubscriptionDetails(
+                subscription = subscription,
+                name = name.ifBlank { subscription.name },
+                url = url,
+                autoUpdate = autoUpdate,
+                updateInterval = updateInterval
             )
-            _uiMessage.tryEmit(
-                appString(
-                    R.string.modified_item_format,
-                    tag,
-                    name.ifBlank { subscription.name }
-                )
-            )
-            null
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            appString(R.string.operation_failed) + ": " + toFriendlyError(error)
-        }
+        }.fold(
+            onSuccess = {
+                val tag = appString(if (isLocal) R.string.group_noun else R.string.subscription_noun)
+                _uiMessage.tryEmit(appString(R.string.modified_item_format, tag, name.ifBlank { subscription.name }))
+                null
+            },
+            onFailure = { appString(R.string.operation_failed) + ": " + messages.describeError(it) }
+        )
     }
 
     fun updateSubscription(subscription: Subscription) {
@@ -190,92 +152,18 @@ class SubscriptionViewModel(application: Application, private val repository: Su
             _uiMessage.tryEmit(appString(R.string.local_group_no_refresh))
             return
         }
-        viewModelScope.launch {
-            _isLoading.value = true
-            val result = runCatching {
-                repository.updateSubscription(subscription)
-            }
-            result
-                .onSuccess { updateResult ->
-                    _uiMessage.tryEmit(formatUpdateResultMessage(subscription.name, updateResult))
-                }
-                .onFailure { error ->
-                    _uiMessage.tryEmit(appString(R.string.update_subscription_failed, toFriendlyError(error)))
-                }
-            _isLoading.value = false
+        launchOperation(R.string.update_subscription_failed) {
+            val result = repository.updateSubscription(subscription)
+            _uiMessage.tryEmit(messages.updateResult(subscription.name, result))
         }
     }
 
-    fun updateAllSubscriptions() {
-        viewModelScope.launch {
-            val subs = subscriptions.value
-            val refreshable = subs.filterNot { it.isLocalGroup() }
-            if (refreshable.isEmpty()) {
-                _uiMessage.tryEmit(appString(R.string.no_refreshable_subscription))
-                return@launch
-            }
-
-            _isLoading.value = true
-            val results = repository.refreshAllSubscriptions(refreshable)
-            val successResults = results.mapNotNull { it.getOrNull() }
-            val successCount = successResults.size
-            val failCount = results.size - successCount
-            val lastError = results.asReversed().firstNotNullOfOrNull { it.exceptionOrNull() }
-            val addedCount = successResults.sumOf { it.summary.addedCount }
-            val updatedCount = successResults.sumOf { it.summary.updatedCount }
-            val deletedCount = successResults.sumOf { it.summary.deletedCount }
-            val metadataCount = successResults.count { it.metadataFromHeader }
-            if (failCount == 0) {
-                _uiMessage.tryEmit(
-                    buildString {
-                        append(
-                            appCountString(
-                                R.plurals.subscription_update_complete_all_format,
-                                successCount,
-                                addedCount,
-                                updatedCount,
-                                deletedCount
-                            )
-                        )
-                        if (metadataCount > 0) {
-                            append(
-                                appCountString(
-                                    R.plurals.subscription_update_metadata_suffix,
-                                    metadataCount
-                                )
-                            )
-                        }
-                    }
-                )
-            } else {
-                val suffix = lastError?.let {
-                    appString(R.string.subscription_update_partial_fail_error_suffix, toFriendlyError(it))
-                } ?: ""
-                _uiMessage.tryEmit(
-                    buildString {
-                        append(
-                            appString(
-                                R.string.subscription_update_partial_fail_format,
-                                successCount,
-                                failCount,
-                                addedCount,
-                                updatedCount,
-                                deletedCount
-                            )
-                        )
-                        if (metadataCount > 0) {
-                            append(
-                                appCountString(
-                                    R.plurals.subscription_update_metadata_suffix,
-                                    metadataCount
-                                )
-                            )
-                        }
-                        append(suffix)
-                    }
-                )
-            }
-            _isLoading.value = false
+    fun updateAllSubscriptions() = launchOperation(R.string.update_subscription_failed) {
+        val refreshable = subscriptions.value.filterNot { it.isLocalGroup() }
+        if (refreshable.isEmpty()) {
+            _uiMessage.tryEmit(appString(R.string.no_refreshable_subscription))
+        } else {
+            _uiMessage.tryEmit(messages.updateAll(repository.refreshAllSubscriptions(refreshable)))
         }
     }
 
@@ -306,13 +194,11 @@ class SubscriptionViewModel(application: Application, private val repository: Su
         }
 
         viewModelScope.launch {
-            _isLoading.value = true
-            runCatching { repository.prepareLocalImport(trimmedSource, nameHint.trim()) }
+            operations.run { repository.prepareLocalImport(trimmedSource, nameHint.trim()) }
                 .onSuccess { prepared ->
                     _pendingImport.value = PendingImport(
                         prepared = prepared,
-                        suggestedName = nameHint.trim().ifBlank { prepared.resolvedName.orEmpty() },
-                        nodeCount = prepared.nodes.size
+                        suggestedName = nameHint.trim().ifBlank { prepared.resolvedName.orEmpty() }
                     )
                 }
                 .onFailure { error ->
@@ -324,10 +210,9 @@ class SubscriptionViewModel(application: Application, private val repository: Su
                             updateInterval = updateInterval
                         )
                     } else {
-                        _uiMessage.tryEmit(appString(R.string.import_failed, toFriendlyError(error)))
+                        _uiMessage.tryEmit(appString(R.string.import_failed, messages.describeError(error)))
                     }
                 }
-            _isLoading.value = false
         }
     }
 
@@ -347,101 +232,36 @@ class SubscriptionViewModel(application: Application, private val repository: Su
             return
         }
         viewModelScope.launch {
-            _isLoading.value = true
-            runCatching {
+            operations.run {
                 val prepared = repository.prepareLocalImport(trimmedSource, nameHintFrom(target))
                 repository.commitLocalImport(prepared, target)
             }
                 .onSuccess { importResult ->
-                    _uiMessage.tryEmit(formatImportResultMessage(importResult))
+                    _uiMessage.tryEmit(messages.importResult(importResult))
                 }
                 .onFailure { error ->
                     if (repository.isValidRemoteSubscriptionUrl(trimmedSource)) {
                         _uiMessage.tryEmit(appString(R.string.node_content_use_subscription_entry))
                     } else {
-                        _uiMessage.tryEmit(appString(R.string.import_failed, toFriendlyError(error)))
+                        _uiMessage.tryEmit(appString(R.string.import_failed, messages.describeError(error)))
                     }
                 }
-            _isLoading.value = false
         }
     }
 
-    fun importLocalFile(uri: Uri) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            val result = runCatching {
-                val resolver = appContext.contentResolver
-                var displayName: String? = null
-                var sizeBytes: Long? = null
-                resolver.query(uri, null, null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (nameIdx >= 0) displayName = cursor.getString(nameIdx)
-                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (sizeIdx >= 0) sizeBytes = cursor.getLong(sizeIdx)
-                    }
-                }
-                if (sizeBytes != null && sizeBytes > MAX_LOCAL_IMPORT_BYTES) {
-                    throw IllegalStateException(appString(R.string.local_file_too_large))
-                }
-                val localFileTooLargeMessage = appString(R.string.local_file_too_large)
-                val content = withContext(Dispatchers.IO) {
-                    resolver.openInputStream(uri)?.use { input ->
-                        readLocalImportText(input, localFileTooLargeMessage)
-                    }
-                }
-                    ?.removePrefix("\uFEFF")
-                    ?.trim()
-                    ?: throw IllegalStateException(appString(R.string.cannot_read_local_file))
-                val baseName = displayName.orEmpty().substringBeforeLast('.')
-                val prepared = repository.prepareLocalImport(content, baseName)
-                prepared to baseName
-            }
-            result
-                .onSuccess { (prepared, baseName) ->
-                    _pendingImport.value = PendingImport(
-                        prepared = prepared,
-                        suggestedName = baseName.ifBlank { prepared.resolvedName.orEmpty() },
-                        nodeCount = prepared.nodes.size
-                    )
-                }
-                .onFailure { error ->
-                    _uiMessage.tryEmit(appString(R.string.import_local_file_failed, toFriendlyError(error)))
-                }
-            _isLoading.value = false
-        }
-    }
-
-    private fun readLocalImportText(input: InputStream, tooLargeMessage: String): String {
-        val limit = MAX_LOCAL_IMPORT_BYTES
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var total = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > limit) {
-                throw IllegalStateException(tooLargeMessage)
-            }
-            output.write(buffer, 0, read)
-        }
-        return output.toString(Charsets.UTF_8.name())
+    fun importLocalFile(uri: Uri) = launchOperation(R.string.import_local_file_failed) {
+        val prepared = repository.prepareLocalFile(uri)
+        _pendingImport.value = PendingImport(
+            prepared = prepared,
+            suggestedName = prepared.resolvedName.orEmpty()
+        )
     }
 
     fun confirmPendingImport(target: ImportGroupTarget) {
         val current = _pendingImport.value ?: return
         _pendingImport.value = null
-        viewModelScope.launch {
-            _isLoading.value = true
-            runCatching { repository.commitLocalImport(current.prepared, target) }
-                .onSuccess { importResult ->
-                    _uiMessage.tryEmit(formatImportResultMessage(importResult))
-                }
-                .onFailure { error ->
-                    _uiMessage.tryEmit(appString(R.string.import_failed, toFriendlyError(error)))
-                }
-            _isLoading.value = false
+        launchOperation(R.string.import_failed) {
+            _uiMessage.tryEmit(messages.importResult(repository.commitLocalImport(current.prepared, target)))
         }
     }
 
@@ -480,178 +300,17 @@ class SubscriptionViewModel(application: Application, private val repository: Su
         }.getOrDefault(false)
     }
 
-    private fun formatImportResultMessage(result: SubscriptionImportResult): String {
-        val error = result.error
-        if (error == null && result.nodeCount > 0) {
-            val successPrefix = if (result.subscriptionId == 0L) {
-                appCountString(
-                    R.plurals.import_success_ungrouped_format,
-                    result.nodeCount
-                )
-            } else {
-                appCountString(
-                    R.plurals.import_success_with_count_format,
-                    result.nodeCount
-                )
+    private fun launchOperation(errorPrefix: Int = R.string.operation_failed, action: suspend () -> Unit) {
+        viewModelScope.launch {
+            operations.run(action).onFailure {
+                val detail = messages.describeError(it)
+                _uiMessage.tryEmit(if (errorPrefix == R.string.operation_failed) {
+                    "${appString(errorPrefix)}: $detail"
+                } else appString(errorPrefix, detail))
             }
-            return buildString {
-                append(successPrefix)
-                if (result.metadataFromHeader) {
-                    append(appString(R.string.import_success_metadata_suffix))
-                }
-            }
-        }
-
-        val detail = when {
-            error?.message == SubscriptionRepository.NO_VALID_NODES_ERROR ->
-                friendlyNoValidNodesMessage(result.diagnostics)
-
-            error?.message == SubscriptionRepository.LOCAL_GROUP_TARGET_INVALID_ERROR ->
-                appString(R.string.import_fail_local_group_target)
-
-            error?.message == SubscriptionRepository.INVALID_SUBSCRIPTION_URL_ERROR ->
-                appString(R.string.subscription_link_invalid)
-
-            error != null ->
-                toFriendlyError(error)
-
-            else ->
-                friendlyNoValidNodesMessage(result.diagnostics)
-        }
-        return appString(R.string.import_failed, detail)
-    }
-
-    private fun toFriendlyError(error: Throwable): String {
-        return when (error) {
-            is NoValidNodesException -> friendlyNoValidNodesMessage(error.diagnostics)
-            is IllegalArgumentException ->
-                when (error.message) {
-                    SubscriptionRepository.INVALID_SUBSCRIPTION_URL_ERROR ->
-                        appString(R.string.subscription_link_invalid)
-                    else -> error.message?.takeIf { it.isNotBlank() }
-                        ?: DEFAULT_CONFIG_ERROR
-                }
-            is IllegalStateException ->
-                when (error.message) {
-                    SubscriptionRepository.NO_VALID_NODES_ERROR ->
-                        appString(R.string.error_no_valid_nodes)
-                    SubscriptionRepository.LOCAL_GROUP_TARGET_INVALID_ERROR ->
-                        appString(R.string.import_fail_local_group_target)
-                    else -> error.message?.takeIf { it.isNotBlank() }
-                        ?: DEFAULT_CONFIG_ERROR
-                }
-            is IOException -> {
-                val text = error.message.orEmpty()
-                when {
-                    text == SubscriptionRepository.SUBSCRIPTION_RESPONSE_TOO_LARGE_ERROR ->
-                        "Subscription response too large; exceeds the 8 MB limit"
-                    text.isNotBlank() -> text
-                    else -> error.toString()
-                }
-            }
-            else -> error.message?.takeIf { it.isNotBlank() }
-                ?: error.toString().takeIf { it.isNotBlank() }
-                ?: DEFAULT_UNKNOWN_ERROR
-        }
-    }
-
-    private fun friendlyNoValidNodesMessage(diagnostics: ParseDiagnostics): String {
-        val hints = diagnostics.reasonCounts.entries
-            .sortedByDescending { it.value }
-            .mapNotNull { (reason, _) -> diagnosticsHint(reason) }
-            .distinct()
-            .take(2)
-
-        return if (hints.isEmpty()) {
-            appString(R.string.error_no_valid_nodes)
-        } else {
-            appString(R.string.error_no_valid_nodes_hints_format, hints.joinToString("；"))
-        }
-    }
-
-    private fun diagnosticsHint(reason: String): String? {
-        if (reason.startsWith("unsupported_node_option:")) {
-            return appString(R.string.diag_unsupported_node_option, reason.substringAfter(':'))
-        }
-        if (reason.startsWith("invalid_multiplex_number:")) {
-            return appString(R.string.diag_invalid_node_number, "multiplex.${reason.substringAfter(':')}")
-        }
-        if (reason.startsWith("invalid_node_option:")) {
-            return appString(R.string.diag_invalid_node_option, reason.substringAfter(':'))
-        }
-        val resId = when (reason) {
-            "unsupported_subscription_content",
-            "invalid_json_content" -> R.string.diag_unsupported_subscription_content
-
-            "unsupported_json_type",
-            "unsupported_clash_type",
-            "unsupported_uri_scheme" -> R.string.diag_unsupported_type_or_scheme
-
-            "unsupported_json_transport",
-            "unsupported_clash_transport",
-            "unsupported_json_network" -> R.string.diag_unsupported_transport
-
-            "missing_json_endpoint",
-            "missing_clash_endpoint" -> R.string.diag_missing_endpoint
-
-            "invalid_json_item",
-            "invalid_clash_proxy_item",
-            "invalid_clash_certificate_pins",
-            "conflicting_clash_certificate_pins",
-            "invalid_clash_udp",
-            "invalid_clash_heartbeat_interval" -> R.string.diag_invalid_item
-
-            "invalid_or_unsupported_shadowsocks_uri",
-            "invalid_or_unsupported_vmess_uri",
-            "invalid_or_unsupported_vless_uri",
-            "invalid_or_unsupported_trojan_uri",
-            "invalid_or_unsupported_anytls_uri",
-            "invalid_or_unsupported_hysteria2_uri",
-            "invalid_or_unsupported_tuic_uri",
-            "invalid_or_unsupported_naive_uri",
-            "invalid_or_unsupported_socks_uri",
-            "invalid_or_unsupported_http_uri" -> R.string.diag_invalid_uri
-
-            "informational_entry",
-            "duplicate_entry" -> return null
-
-            else -> return null
-        }
-        return appString(resId)
-    }
-
-    private fun formatUpdateResultMessage(
-        subscriptionName: String,
-        result: SubscriptionUpdateResult
-    ): String {
-        val summaryText = formatSummary(result.summary)
-        return buildString {
-            append(appString(R.string.subscription_update_complete_format, subscriptionName))
-            if (summaryText.isNotBlank()) {
-                append(appString(R.string.subscription_update_summary_paren_format, summaryText))
-            }
-            if (result.metadataFromHeader) {
-                append(appString(R.string.subscription_update_metadata_single_suffix))
-            }
-        }
-    }
-
-    private fun formatSummary(summary: SubscriptionUpdateSummary): String {
-        return if (summary.changedCount == 0) {
-            appString(R.string.summary_no_change)
-        } else {
-            appString(
-                R.string.summary_changes_format,
-                summary.addedCount,
-                summary.updatedCount,
-                summary.deletedCount
-            )
         }
     }
 
     private fun appString(resId: Int, vararg formatArgs: Any) =
         AppLocaleManager.string(appContext, resId, *formatArgs)
-
-    private fun appCountString(resId: Int, quantity: Int, vararg formatArgs: Any) =
-        AppLocaleManager.countString(appContext, resId, quantity, *formatArgs)
 }

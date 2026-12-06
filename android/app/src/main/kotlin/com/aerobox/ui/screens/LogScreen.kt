@@ -26,7 +26,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.aerobox.viewmodel.AppViewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.aerobox.viewmodel.DataTransferViewModel
+import com.aerobox.viewmodel.LogViewModel
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,7 +70,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun LogScreen(
     onNavigateBack: () -> Unit,
-    viewModel: DataTransferViewModel = viewModel(factory = AppViewModelFactory)
+    viewModel: LogViewModel = viewModel(factory = AppViewModelFactory)
 ) {
     val context = LocalContext.current
     val runtimeLines by RuntimeLogBuffer.lines.collectAsStateWithLifecycle()

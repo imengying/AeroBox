@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.aerobox.data.database.PendingRestore
 import com.aerobox.data.database.PendingRestoreDao
+import com.aerobox.core.logging.RuntimeLogBuffer
 import java.io.IOException
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -69,6 +70,18 @@ class RecoveringSettingsStoreTest {
         disk.failWrites = false
         assertEquals("restored", store().data.first()[valueKey])
         assertNull(journal.read())
+    }
+
+    @Test fun schedulerFailureAfterRestoreDoesNotTurnTheCommittedImportIntoFailure() = runTest {
+        val store = store()
+        store.commitRestore { journal.insert(record) }
+        rescheduleCommittedUpdates { throw IOException("schedule unavailable after restore") }
+        // The user can continue without retrying the same import and duplicating its rows.
+        assertEquals("restored", store.data.first()[valueKey])
+        assertEquals(42L, store.data.first()[PreferenceSelectedNodeStore.KEY])
+        assertNull(journal.read())
+        assertEquals(1, applications)
+        assertTrue(RuntimeLogBuffer.lines.value.any { it.message.contains("schedule unavailable after restore") })
     }
 
     @Test fun restartAfterSettingsCommitDoesNotApplyTheSameRestoreTwice() = runTest {

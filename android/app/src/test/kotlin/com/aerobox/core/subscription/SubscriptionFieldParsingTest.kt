@@ -1,6 +1,6 @@
 package com.aerobox.core.subscription
 
-import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.effectiveTlsFingerprint
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
@@ -25,7 +25,7 @@ class SubscriptionFieldParsingTest {
             assertEquals("45s", node.anytlsIdleSessionCheckInterval)
             assertEquals("90s", node.anytlsIdleSessionTimeout)
             assertEquals(0, node.anytlsMinIdleSession)
-            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+            val restored = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
             assertEquals(node.anytlsIdleSessionCheckInterval, restored.anytlsIdleSessionCheckInterval)
             assertEquals(node.anytlsIdleSessionTimeout, restored.anytlsIdleSessionTimeout)
             assertEquals(node.anytlsMinIdleSession, restored.anytlsMinIdleSession)
@@ -55,7 +55,7 @@ class SubscriptionFieldParsingTest {
         """).nodes.single()
         assertEquals(30, node.upMbps)
         assertEquals(16, node.downMbps)
-        val exported = outbound(node)
+        val exported = nodeOutbound(node)
         assertFalse(exported.has("server_port"))
         assertEquals("35601:41308", exported.getJSONArray("server_ports").getString(0))
         assertEquals("443", exported.getJSONArray("server_ports").getString(1))
@@ -89,7 +89,7 @@ class SubscriptionFieldParsingTest {
             assertEquals(enabled, node.echEnabled)
             assertEquals("-----BEGIN ECH CONFIGS-----\n$encoded\n-----END ECH CONFIGS-----", node.echConfig)
             assertEquals("ech.example", node.echQueryServerName)
-            val ech = outbound(node).getJSONObject("tls").getJSONObject("ech")
+            val ech = nodeOutbound(node).getJSONObject("tls").getJSONObject("ech")
             assertEquals(enabled, ech.getBoolean("enabled"))
         }
         assertEquals(true, clash("anytls", "ech-opts: {enable: true}").nodes.single().echEnabled)
@@ -118,7 +118,7 @@ class SubscriptionFieldParsingTest {
         assertNull(node.tlsCertificatePublicKeySha256)
         assertTrue(node.tlsClientCertificate!!.contains("fixture-certificate"))
         assertTrue(node.tlsClientKey!!.contains("fixture-key"))
-        val tls = outbound(node).getJSONObject("tls")
+        val tls = nodeOutbound(node).getJSONObject("tls")
         assertEquals(chainPin, tls.getString("certificate_chain_sha256"))
         assertTrue(tls.has("client_certificate"))
         assertTrue(tls.has("client_key"))
@@ -138,7 +138,7 @@ class SubscriptionFieldParsingTest {
         """).nodes.single()
         assertEquals(true, ss.udpOverTcpEnabled)
         assertEquals(1, ss.udpOverTcpVersion)
-        assertEquals(1, outbound(ss).getJSONObject("udp_over_tcp").getInt("version"))
+        assertEquals(1, nodeOutbound(ss).getJSONObject("udp_over_tcp").getInt("version"))
         val vless = clash("vless", """
             uuid: 11111111-2222-3333-4444-555555555555
             smux:
@@ -153,7 +153,7 @@ class SubscriptionFieldParsingTest {
                 up: 10
                 down: 20
         """).nodes.single()
-        val mux = outbound(vless).getJSONObject("multiplex")
+        val mux = nodeOutbound(vless).getJSONObject("multiplex")
         assertEquals("yamux", mux.getString("protocol"))
         assertEquals(2, mux.getInt("max_connections"))
         assertEquals(4, mux.getInt("min_streams"))
@@ -174,9 +174,9 @@ class SubscriptionFieldParsingTest {
             val node = clash("anytls", "$fields\nclient-fingerprint: chrome").nodes.single()
             assertEquals("$first,$second", node.tlsCertificateSha256)
             assertEquals("chrome", node.fingerprint)
-            val pins = outbound(node).getJSONObject("tls").getJSONArray("certificate_sha256")
+            val pins = nodeOutbound(node).getJSONObject("tls").getJSONArray("certificate_sha256")
             assertEquals(listOf(first, second), (0 until pins.length()).map(pins::getString))
-            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+            val restored = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
             assertEquals(node.tlsCertificateSha256, restored.tlsCertificateSha256)
             assertEquals(node.fingerprint, restored.fingerprint)
         }
@@ -206,7 +206,7 @@ class SubscriptionFieldParsingTest {
             for (number in listOf(-1, 0, 8)) {
                 val (yaml, json) = inputs(number.toString())
                 for (node in yaml.nodes + json.nodes) {
-                    val mux = outbound(node).getJSONObject("multiplex")
+                    val mux = nodeOutbound(node).getJSONObject("multiplex")
                     val options = if (field.startsWith("brutal.")) mux.getJSONObject("brutal") else mux
                     assertEquals(field, number, options.getInt(field.substringAfter('.')))
                 }
@@ -232,7 +232,7 @@ class SubscriptionFieldParsingTest {
         """).nodes.single()
         assertEquals("a.example,b.example", node.transportHost)
         assertEquals("h2,http/1.1", node.alpn)
-        val exported = outbound(node)
+        val exported = nodeOutbound(node)
         assertEquals("a.example", exported.getJSONObject("transport").getJSONArray("host").getString(0))
         assertEquals("b.example", exported.getJSONObject("transport").getJSONArray("host").getString(1))
         assertEquals("http/1.1", exported.getJSONObject("tls").getJSONArray("alpn").getString(1))
@@ -273,10 +273,10 @@ class SubscriptionFieldParsingTest {
         val node = clash("tuic", "reduce-rtt: true\nheartbeat-interval: 30000").nodes.single()
         assertEquals(true, node.zeroRttHandshake)
         assertEquals("30000ms", node.heartbeat)
-        val config = outbound(node)
+        val config = nodeOutbound(node)
         assertTrue(config.getBoolean("zero_rtt_handshake"))
         assertEquals("30000ms", config.getString("heartbeat"))
-        val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+        val restored = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
         assertEquals(node.zeroRttHandshake, restored.zeroRttHandshake)
         assertEquals(node.heartbeat, restored.heartbeat)
         assertEquals(mapOf("invalid_clash_heartbeat_interval" to 1),
@@ -287,10 +287,10 @@ class SubscriptionFieldParsingTest {
         for (type in listOf("ss", "vless", "tuic", "hysteria2", "anytls", "naive", "http")) {
             val node = clash(type, "udp: false").nodes.single()
             assertEquals(type, "tcp", node.network)
-            assertEquals("tcp", outbound(node).getString("network"))
-            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+            assertEquals("tcp", nodeOutbound(node).getString("network"))
+            val restored = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
             assertEquals("tcp", restored.network)
-            assertFalse(outbound(clash(type, "udp: true").nodes.single()).has("network"))
+            assertFalse(nodeOutbound(clash(type, "udp: true").nodes.single()).has("network"))
         }
         assertEquals(mapOf("invalid_clash_udp" to 1), clash("anytls", "udp: maybe").diagnostics.reasonCounts)
     }
@@ -307,7 +307,7 @@ class SubscriptionFieldParsingTest {
         assertEquals("", node.fingerprint)
         assertNull(node.publicKey)
         assertNull(node.shortId)
-        val tls = outbound(node).getJSONObject("tls")
+        val tls = nodeOutbound(node).getJSONObject("tls")
         assertFalse(tls.getJSONObject("utls").getBoolean("enabled"))
         assertFalse(tls.has("reality"))
         assertEquals(otherPin, tls.getJSONArray("certificate_sha256").getString(1))
@@ -365,7 +365,7 @@ class SubscriptionFieldParsingTest {
             val fromUri = with(UriNodeParser) { uriNode.withUriTlsOptions(mapOf("fp" to source)) }
             for (node in listOf(fromClash, fromJson, fromUri)) {
                 assertEquals(source, expected, node.fingerprint)
-                assertEquals(expected, outbound(node).getJSONObject("tls").getJSONObject("utls").getString("fingerprint"))
+                assertEquals(expected, nodeOutbound(node).getJSONObject("tls").getJSONObject("utls").getString("fingerprint"))
             }
         }
         for ((utls, expected) in listOf(
@@ -376,9 +376,9 @@ class SubscriptionFieldParsingTest {
         )) {
             val imported = json("trojan", "\"tls\":{\"enabled\":true$utls}").nodes.single()
             assertEquals(expected, imported.effectiveTlsFingerprint())
-            val exported = outbound(imported).getJSONObject("tls").getJSONObject("utls")
+            val exported = nodeOutbound(imported).getJSONObject("tls").getJSONObject("utls")
             assertEquals(expected != null, exported.getBoolean("enabled"))
-            val restored = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(imported))).nodes.single()
+            val restored = JsonNodeParser.parseJsonContent(nodeOutbound(imported).toString()).nodes.single()
             assertEquals(expected, restored.effectiveTlsFingerprint())
             if (expected == null) assertEquals("", restored.fingerprint)
         }
@@ -388,7 +388,7 @@ class SubscriptionFieldParsingTest {
         for (type in listOf("hysteria2", "tuic", "naive")) {
             val imported = json(type, "\"tls\":{\"enabled\":true}").nodes.single()
             assertNull(imported.effectiveTlsFingerprint())
-            assertFalse(outbound(imported).getJSONObject("tls").has("utls"))
+            assertFalse(nodeOutbound(imported).getJSONObject("tls").has("utls"))
         }
     }
 
@@ -402,6 +402,4 @@ class SubscriptionFieldParsingTest {
         """{"type":"$type","tag":"test","server":"proxy.example","server_port":443,"password":"fixture",$fields}"""
     )
 
-    private fun outbound(node: ProxyNode): JSONObject =
-        JSONObject(ConfigGenerator.exportNodes(listOf(node))).getJSONArray("outbounds").getJSONObject(0)
 }

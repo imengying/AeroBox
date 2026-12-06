@@ -22,13 +22,30 @@ Android 配置在 Rust 侧只经过一次 JSON 解析，再直接转换为运行
 
 浏览器指纹只提供 Chrome 与 Firefox，配置导入、编辑和内核运行统一使用 [两端 TLS 策略](../tls-fingerprints.md)。
 
+## 应用结构
+
+Android 保持单个 `app` Gradle 模块，通过包和依赖注入划分职责。`AppContainer` 创建应用级数据库与仓库，`AppViewModelFactory` 只给页面注入需要的依赖。
+
+| 位置 | 职责 |
+| --- | --- |
+| `ui/screens`、`ui/components` | Compose 展示、系统界面入口与用户事件 |
+| `viewmodel` | 页面状态、协程生命周期与操作反馈；分组、备份、日志各自使用独立 ViewModel |
+| `data/repository`、`data/database` | 订阅读取、事务、设置和备份；文档元数据及流读取在 IO，内容解析和节点去重在 Default |
+| `core/config`、`core/subscription` | 当前字段的配置生成与外部订阅格式解析 |
+| `service`、`core/native` | Android VPN 生命周期、网络回调及 Rust JNI 边界 |
+| `rust` | 配置验证、协议、路由、DNS、TUN 数据处理及密码运算 |
+
+`SubscriptionMessages` 单独整理订阅结果的提示文案，`DiagnosticReport` 生成日志导出的诊断内容。`UiOperationState` 统一跟踪并发操作，所有操作结束后才清除忙碌状态，协程取消不会变成失败提示。分组改名与文件操作由 ViewModel 持有任务，避免页面重建中断任务。
+
+只保留当前 Room schema 和备份格式。`PendingRestore` 用于当前数据库与设置之间的崩溃恢复；自动更新任务调度失败只记录错误，不能把已提交的恢复报成失败。已删除未使用的节点分享导出入口，字段回归直接覆盖生产用的出站配置生成器，备份继续通过独立的备份编解码器处理。
+
 ## 节点字段
 
 Gecko、VLESS encryption 与可选 kTLS 已接通模型、导入、编辑和原生运行逻辑。kTLS 依赖设备内核，默认关闭；系统不支持时明确失败。字段组合和验证范围以支持表为准。
 
 当前协议、字段链路、本轮修复和 Linux 差异见 [字段支持表](field-support.md)。配置校验通过不等同于所有服务端和网络组合已经互通验收。
 
-AnyTLS 的空闲检查间隔、空闲超时和最小保留会话数已贯通 Clash/JSON 导入、Room、编辑器、导出与原生会话池。Clash 间隔使用秒数，JSON 使用带单位的时长；当前内核的显式间隔和超时范围为 6 到 4294967295 个整秒，留空使用 30 秒。最小会话数允许显式为 0。
+AnyTLS 的空闲检查间隔、空闲超时和最小保留会话数已贯通 Clash/JSON 导入、Room、编辑器、配置生成与原生会话池。Clash 间隔使用秒数，JSON 使用带单位的时长；当前内核的显式间隔和超时范围为 6 到 4294967295 个整秒，留空使用 30 秒。最小会话数允许显式为 0。
 
 TLS 的 ClientHello 指纹、整证书 SHA-256（十六进制）、证书链 SHA-256 与 SPKI SHA-256（Base64）分别存储。Clash `fingerprint` 与 Linux 一致映射为证书链 pin，`certificate-sha256` 为叶证书 pin。三种 pin 为备选匹配，可替代公共 CA 验证；固定 CA 时仍校验链、域名和有效期。与自定义 CA 同时配置时报告冲突，`insecure` 不会绕过已指定的 pin。Clash 的 `certificate`/`private-key` 按 mTLS 客户端凭据导入，`ech-opts.config` 的 Base64 按 ECH CONFIGS PEM 传给内核。
 

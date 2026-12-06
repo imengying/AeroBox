@@ -1,6 +1,6 @@
 package com.aerobox.core.subscription
 
-import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.connectionFingerprint
@@ -13,9 +13,9 @@ import org.junit.runners.Parameterized
 
 @RunWith(Parameterized::class)
 class ProtocolRoundTripTest(private val label: String, private val original: ProxyNode) {
-    @Test fun exportImportPreservesProtocolCredentialsAndConnectionOptions() {
-        val first = ConfigGenerator.exportNodes(listOf(original))
-        val outbound = JSONObject(first).getJSONArray("outbounds").getJSONObject(0)
+    @Test fun generatedOutboundReimportsWithoutLosingCredentialsAndConnectionOptions() {
+        val first = nodeOutbound(original).toString()
+        val outbound = JSONObject(first)
         val quic = original.type in setOf(ProxyType.HYSTERIA2, ProxyType.TUIC) || original.naiveProtocol == "quic"
         for (key in listOf("tcp_multi_path", "disable_tcp_keep_alive", "tcp_keep_alive", "tcp_keep_alive_interval")) {
             assertEquals("$label $key", !quic, outbound.has(key))
@@ -37,7 +37,7 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
         assertEquals(original.publicKey, restored.publicKey)
         assertEquals(original.obfsPassword, restored.obfsPassword)
         assertEquals(original.congestionControl, restored.congestionControl)
-        val again = ConfigGenerator.exportNodes(listOf(restored))
+        val again = nodeOutbound(restored).toString()
         assertEquals(canonical(JSONObject(first)), canonical(JSONObject(again)))
         val twice = JsonNodeParser.parseJsonContent(again).nodes.single()
         assertEquals(restored.connectionFingerprint(), twice.connectionFingerprint())

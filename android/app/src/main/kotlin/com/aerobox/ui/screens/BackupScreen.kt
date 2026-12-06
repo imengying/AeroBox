@@ -26,11 +26,11 @@ import com.aerobox.R
 import com.aerobox.service.VpnStateManager
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.icons.AppIcons
-import com.aerobox.viewmodel.DataTransferViewModel
+import com.aerobox.viewmodel.BackupViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackupScreen(onNavigateBack: () -> Unit, viewModel: DataTransferViewModel = viewModel(factory = AppViewModelFactory)) {
+fun BackupScreen(onNavigateBack: () -> Unit, viewModel: BackupViewModel = viewModel(factory = AppViewModelFactory)) {
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val vpnState by VpnStateManager.vpnState.collectAsStateWithLifecycle()

@@ -1,10 +1,10 @@
 package com.aerobox.data.repository
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.withTransaction
 import com.aerobox.R
 import com.aerobox.core.errors.LocalizedException
-import com.aerobox.core.logging.RuntimeLogBuffer
 import com.aerobox.core.subscription.ParseDiagnostics
 import com.aerobox.core.subscription.SubscriptionParser
 import com.aerobox.core.subscription.SubscriptionMetadataParser
@@ -15,8 +15,10 @@ import com.aerobox.data.model.Subscription
 import com.aerobox.data.model.connectionFingerprint
 import com.aerobox.data.model.isLocalGroup
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -228,7 +230,7 @@ class SubscriptionRepository(
                 )
                 insertedId
             }
-            rescheduleCommittedUpdates()
+            rescheduleCommittedUpdates(rescheduleUpdates)
             SubscriptionImportResult(
                 subscriptionId = subscriptionId,
                 nodeCount = prepared.nodes.size,
@@ -271,7 +273,7 @@ class SubscriptionRepository(
                 }
             }
         }
-        rescheduleCommittedUpdates()
+        rescheduleCommittedUpdates(rescheduleUpdates)
     }
 
 
@@ -289,7 +291,7 @@ class SubscriptionRepository(
             throw IllegalStateException(appContext.getString(R.string.error_local_group_no_remote_refresh))
         }
         val result = updateSubscriptionInternal(subscription)
-        rescheduleCommittedUpdates()
+        rescheduleCommittedUpdates(rescheduleUpdates)
         return result
     }
 
@@ -319,7 +321,7 @@ class SubscriptionRepository(
                 updateInterval = normalizeUpdateInterval(updateInterval)
             )
         }
-        rescheduleCommittedUpdates()
+        rescheduleCommittedUpdates(rescheduleUpdates)
     }
 
     suspend fun renameLocalGroup(subscription: Subscription, name: String) {
@@ -336,7 +338,7 @@ class SubscriptionRepository(
         val refreshable = subscriptions.filterNot { it.isLocalGroup() }
         val results = refreshSubscriptions(refreshable)
         if (results.any { it.isSuccess }) {
-            rescheduleCommittedUpdates()
+            rescheduleCommittedUpdates(rescheduleUpdates)
         }
         return results
     }
@@ -351,7 +353,7 @@ class SubscriptionRepository(
         }
         val results = refreshSubscriptions(dueSubscriptions)
         if (reconfigureSchedule && results.any { it.isSuccess }) {
-            rescheduleCommittedUpdates()
+            rescheduleCommittedUpdates(rescheduleUpdates)
         }
         return results
     }
@@ -365,7 +367,13 @@ class SubscriptionRepository(
             subscriptions.map { subscription ->
                 async {
                     semaphore.withPermit {
-                        runCatching { updateSubscriptionInternal(subscription) }
+                        try {
+                            Result.success(updateSubscriptionInternal(subscription))
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            Result.failure(error)
+                        }
                     }
                 }
             }.map { it.await() }
@@ -407,27 +415,36 @@ class SubscriptionRepository(
     suspend fun prepareLocalImport(
         source: String,
         nameHint: String = ""
-    ): PreparedLocalImport {
-        val prepared = prepareInlineImport(source, nameHint)
-        return PreparedLocalImport(
-            nodes = prepared.nodes,
-            resolvedName = prepared.resolvedName,
-            metadataFromHeader = prepared.metadataFromHeader,
-            diagnostics = prepared.diagnostics
+    ): PreparedLocalImport = withContext(Dispatchers.Default) {
+        val metadata = SubscriptionMetadataParser.parse(source, sourceUrl = null, headers = null)
+        val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
+        if (parsed.nodes.isEmpty()) throw NoValidNodesException(parsed.diagnostics)
+        PreparedLocalImport(
+            nodes = parsed.nodes,
+            resolvedName = metadata.profileTitle ?: nameHint.takeIf { it.isNotBlank() },
+            metadataFromHeader = metadata.userInfo != null,
+            diagnostics = parsed.diagnostics
         )
+    }
+
+    suspend fun prepareLocalFile(uri: Uri): PreparedLocalImport {
+        val document = LocalSubscriptionDocument.read(appContext, uri)
+        val prepared = prepareLocalImport(document.content, document.nameHint)
+        return prepared.copy(resolvedName = document.nameHint.takeIf { it.isNotBlank() } ?: prepared.resolvedName)
     }
 
     suspend fun commitLocalImport(
         prepared: PreparedLocalImport,
         target: ImportGroupTarget
-    ): SubscriptionImportResult {
-        return runCatching {
+    ): SubscriptionImportResult = withContext(Dispatchers.Default) {
+        runCatching {
             when (target) {
                 is ImportGroupTarget.Ungrouped -> subscriptionMutationLock(0L).withLock { commitToUngrouped(prepared) }
                 is ImportGroupTarget.Existing -> commitToExistingLocalGroup(prepared, target.subscriptionId)
                 is ImportGroupTarget.New -> commitToNewLocalGroup(prepared, target.name)
             }
         }.getOrElse { error ->
+            if (error is CancellationException) throw error
             SubscriptionImportResult(
                 subscriptionId = 0,
                 nodeCount = 0,
@@ -592,52 +609,30 @@ class SubscriptionRepository(
             throw IllegalArgumentException(INVALID_SUBSCRIPTION_URL_ERROR)
         }
         val fetchResult = downloader.fetch(trimmedUrl)
-        val metadata = SubscriptionMetadataParser.parse(
-            source = fetchResult.content,
-            sourceUrl = trimmedUrl,
-            headers = fetchResult.headers
-        )
-        val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
-        if (parsed.nodes.isEmpty()) {
-            throw NoValidNodesException(parsed.diagnostics)
+        return withContext(Dispatchers.Default) {
+            val metadata = SubscriptionMetadataParser.parse(
+                source = fetchResult.content,
+                sourceUrl = trimmedUrl,
+                headers = fetchResult.headers
+            )
+            val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
+            if (parsed.nodes.isEmpty()) {
+                throw NoValidNodesException(parsed.diagnostics)
+            }
+            val userInfo = metadata.userInfo
+            val remainingBytes = userInfo?.remainingBytes()
+            val expireTimestamp = userInfo?.expireTimestamp
+            PreparedSubscriptionImport(
+                nodes = parsed.nodes,
+                trafficBytes = remainingBytes ?: parsed.trafficBytes,
+                expireTimestamp = expireTimestamp ?: parsed.expireTimestamp,
+                metadataFromHeader = remainingBytes != null || expireTimestamp != null,
+                diagnostics = parsed.diagnostics,
+                resolvedName = metadata.profileTitle,
+                resolvedUrl = metadata.canonicalUrl,
+                resolvedUpdateInterval = metadata.updateIntervalMs
+            )
         }
-        val userInfo = metadata.userInfo
-        val remainingBytes = userInfo?.remainingBytes()
-        val expireTimestamp = userInfo?.expireTimestamp
-        return PreparedSubscriptionImport(
-            nodes = parsed.nodes,
-            trafficBytes = remainingBytes ?: parsed.trafficBytes,
-            expireTimestamp = expireTimestamp ?: parsed.expireTimestamp,
-            metadataFromHeader = remainingBytes != null || expireTimestamp != null,
-            diagnostics = parsed.diagnostics,
-            resolvedName = metadata.profileTitle,
-            resolvedUrl = metadata.canonicalUrl,
-            resolvedUpdateInterval = metadata.updateIntervalMs
-        )
-    }
-
-    private suspend fun prepareInlineImport(
-        source: String,
-        nameHint: String
-    ): PreparedSubscriptionImport {
-        val metadata = SubscriptionMetadataParser.parse(
-            source = source,
-            sourceUrl = null,
-            headers = null
-        )
-        val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
-        if (parsed.nodes.isEmpty()) {
-            throw NoValidNodesException(parsed.diagnostics)
-        }
-        val userInfo = metadata.userInfo
-        return PreparedSubscriptionImport(
-            nodes = parsed.nodes,
-            trafficBytes = userInfo?.remainingBytes() ?: parsed.trafficBytes,
-            expireTimestamp = userInfo?.expireTimestamp ?: parsed.expireTimestamp,
-            metadataFromHeader = userInfo != null,
-            diagnostics = parsed.diagnostics,
-            resolvedName = metadata.profileTitle ?: nameHint.takeIf { it.isNotBlank() }
-        )
     }
 
     private fun shouldAutoUpdate(subscription: Subscription, now: Long): Boolean {
@@ -749,18 +744,6 @@ class SubscriptionRepository(
 
     fun isValidRemoteSubscriptionUrl(url: String): Boolean =
         SubscriptionMetadataParser.isValidRemoteSubscriptionUrl(url)
-
-    // The database change is already committed. A scheduler failure must not make
-    // the editor offer to import the same subscription again; startup retries scheduling.
-    private suspend fun rescheduleCommittedUpdates() {
-        try {
-            rescheduleUpdates()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            RuntimeLogBuffer.appendError("Unable to update subscription auto-refresh schedule: ${error.message ?: error.javaClass.simpleName}")
-        }
-    }
 
     private fun normalizeUpdateInterval(interval: Long): Long {
         return interval.coerceAtLeast(MIN_UPDATE_INTERVAL_MS)

@@ -1,6 +1,6 @@
 package com.aerobox.core.subscription
 
-import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import org.json.JSONObject
@@ -17,8 +17,6 @@ class ProtocolOptionValidationTest {
             options.lineSequence().joinToString("\n") { "    $it" }
     ))
 
-    private fun outbound(node: ProxyNode) = JSONObject(ConfigGenerator.exportNodes(listOf(node)))
-        .getJSONArray("outbounds").getJSONObject(0)
 
     @Test fun protocolIntegersKeepExplicitValuesAndRejectFractionalOrOverflowingInput() {
         for (number in listOf(-1, 0, 8)) {
@@ -28,9 +26,9 @@ class ProtocolOptionValidationTest {
                 clash("naive", "insecure-concurrency: $number").nodes.single())
             val ws = listOf(json("vless", "\"transport\":{\"type\":\"ws\",\"max_early_data\":$number}").nodes.single(),
                 clash("vless", "network: ws\nws-opts: {max-early-data: $number}").nodes.single())
-            vmess.forEach { assertEquals(number, outbound(it).getInt("alter_id")) }
-            naive.forEach { assertEquals(number, outbound(it).getInt("insecure_concurrency")) }
-            ws.forEach { assertEquals(number, outbound(it).getJSONObject("transport").getInt("max_early_data")) }
+            vmess.forEach { assertEquals(number, nodeOutbound(it).getInt("alter_id")) }
+            naive.forEach { assertEquals(number, nodeOutbound(it).getInt("insecure_concurrency")) }
+            ws.forEach { assertEquals(number, nodeOutbound(it).getJSONObject("transport").getInt("max_early_data")) }
         }
         // VMess share links encode aid as text inside their Base64 JSON payload.
         assertEquals(8, json("vmess", "\"aid\":\"8\"").nodes.single().alterId)
@@ -98,16 +96,16 @@ class ProtocolOptionValidationTest {
                 nodes.forEach { node ->
                     assertEquals(version, node.udpOverTcpVersion)
                     assertEquals(enabled, node.udpOverTcpEnabled)
-                    if (enabled) assertEquals(version, outbound(node).getJSONObject("udp_over_tcp").getInt("version"))
-                    else assertFalse(outbound(node).getBoolean("udp_over_tcp"))
+                    if (enabled) assertEquals(version, nodeOutbound(node).getJSONObject("udp_over_tcp").getInt("version"))
+                    else assertFalse(nodeOutbound(node).getBoolean("udp_over_tcp"))
                 }
             }
             val disabled = clash("socks5", "udp-over-tcp-version: $version").nodes.single()
-            assertFalse(outbound(disabled).getBoolean("udp_over_tcp"))
+            assertFalse(nodeOutbound(disabled).getBoolean("udp_over_tcp"))
         }
         val params = ImportedNodeOptions.read(ProxyType.SOCKS, mapOf("uot" to "true", "udp-over-tcp-version" to "1"), ImportedNodeOptions.Format.URI)
         val uriNode = params.applyTo(ProxyNode(name = "uri", type = ProxyType.SOCKS, server = "proxy.test", port = 1080))
-        assertEquals(1, outbound(uriNode).getJSONObject("udp_over_tcp").getInt("version"))
+        assertEquals(1, nodeOutbound(uriNode).getJSONObject("udp_over_tcp").getInt("version"))
         for (options in listOf("\"udp_over_tcp\":true", "\"udp_over_tcp_version\":1")) {
             val unsupported = json("vmess", options)
             assertTrue(unsupported.nodes.isEmpty())
@@ -119,7 +117,7 @@ class ProtocolOptionValidationTest {
         for (version in listOf("4", "4a", "5")) {
             for (node in listOf(json("socks", "\"version\":\"$version\"").nodes.single(),
                 clash("socks", "version: '$version'").nodes.single())) {
-                assertEquals(version, outbound(node).getString("version"))
+                assertEquals(version, nodeOutbound(node).getString("version"))
             }
         }
     }
@@ -138,7 +136,7 @@ class ProtocolOptionValidationTest {
         }
         val defaults = json("vless", "\"transport\":{\"type\":\"grpc\",\"path\":\"/\",\"method\":\"POST\"}").nodes.single()
         assertNull(defaults.transportServiceName)
-        assertFalse(outbound(defaults).getJSONObject("transport").has("service_name"))
+        assertFalse(nodeOutbound(defaults).getJSONObject("transport").has("service_name"))
         assertEquals(1, json("vless", "\"transport\":{\"type\":\"httpupgrade\",\"method\":\"GET\"}").nodes.size)
     }
 }

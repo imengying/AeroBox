@@ -1,7 +1,7 @@
 package com.aerobox.core.subscription
 
 import com.aerobox.R
-import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.connectionFingerprint
@@ -16,7 +16,7 @@ class AdditionalNodeOptionsTest {
     private val otherPin = Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
     private val encryption = "mlkem768x25519plus.native.0rtt." + Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
 
-    @Test fun geckoPaddingSizesAndSecretWhitespaceSurviveImportEditAndExport() {
+    @Test fun geckoPaddingSizesAndSecretWhitespaceSurviveImportEditAndConfigGeneration() {
         val nodes = listOf(
             clash("hysteria2", "obfs: gecko\nobfs-password: '    '\nobfs-min-packet-size: 0\nobfs-max-packet-size: 0").nodes.single(),
             json("hysteria2", "\"obfs\":{\"type\":\"gecko\",\"password\":\"    \",\"min_packet_size\":0,\"max_packet_size\":0}").nodes.single()
@@ -28,10 +28,10 @@ class AdditionalNodeOptionsTest {
             assertEquals(0, node.obfsMaxPacketSize)
             val defaults = NodeEditDraft(node)
             assertTrue(defaults.errors().toString(), defaults.errors().isEmpty())
-            assertEquals(0, outbound(node).getJSONObject("obfs").getInt("min_packet_size"))
+            assertEquals(0, nodeOutbound(node).getJSONObject("obfs").getInt("min_packet_size"))
             val draft = defaults.change("obfsMinPacketSize", "1").change("obfsMaxPacketSize", "2048")
             assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-            val obfs = outbound(draft.node()).getJSONObject("obfs")
+            val obfs = nodeOutbound(draft.node()).getJSONObject("obfs")
             assertEquals(1, obfs.getInt("min_packet_size"))
             assertEquals(2048, obfs.getInt("max_packet_size"))
             assertEquals("    ", obfs.getString("password"))
@@ -42,7 +42,7 @@ class AdditionalNodeOptionsTest {
             assertEquals(draft.node().obfsMaxPacketSize, restored.obfsMaxPacketSize)
             assertNotEquals(node.connectionFingerprint(), restored.connectionFingerprint())
             val cleared = draft.change("obfsMinPacketSize", "").change("obfsMaxPacketSize", "")
-            assertFalse(outbound(cleared.node()).getJSONObject("obfs").has("min_packet_size"))
+            assertFalse(nodeOutbound(cleared.node()).getJSONObject("obfs").has("min_packet_size"))
         }
     }
 
@@ -56,7 +56,7 @@ class AdditionalNodeOptionsTest {
             assertFalse(node.tls)
             val draft = NodeEditDraft(node).change("transportType", "ws").change("transportPath", "/encrypted")
             assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-            val options = outbound(draft.node())
+            val options = nodeOutbound(draft.node())
             assertEquals(encryption, options.getString("encryption"))
             assertEquals("xtls-rprx-vision", options.getString("flow"))
             assertEquals("ws", options.getJSONObject("transport").getString("type"))
@@ -67,9 +67,9 @@ class AdditionalNodeOptionsTest {
             assertEquals(draft.node().transportType, restored.transportType)
             val disabled = draft.change("vlessEncryption", "none").change("flow", "")
             assertTrue(disabled.errors().toString(), disabled.errors().isEmpty())
-            assertEquals("none", outbound(disabled.node()).getString("encryption"))
+            assertEquals("none", nodeOutbound(disabled.node()).getString("encryption"))
             assertNotEquals(node.connectionFingerprint(), disabled.node().connectionFingerprint())
-            assertFalse(outbound(disabled.change("vlessEncryption", "").node()).has("encryption"))
+            assertFalse(nodeOutbound(disabled.change("vlessEncryption", "").node()).has("encryption"))
         }
     }
 
@@ -84,7 +84,7 @@ class AdditionalNodeOptionsTest {
             assertEquals(false, node.tlsKernelRx)
             val draft = NodeEditDraft(node).change("tlsKernelTx", "false").change("tlsKernelRx", "true")
             assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-            val tls = outbound(draft.node()).getJSONObject("tls")
+            val tls = nodeOutbound(draft.node()).getJSONObject("tls")
             assertFalse(tls.getBoolean("kernel_tx"))
             assertTrue(tls.getBoolean("kernel_rx"))
             val restored = restore(draft.node())
@@ -93,7 +93,7 @@ class AdditionalNodeOptionsTest {
         }
     }
 
-    @Test fun anytlsMetadataAndReuseSurviveImportEditingAndExportWithoutTrimming() {
+    @Test fun anytlsMetadataAndReuseSurviveImportEditingAndConfigGenerationWithoutTrimming() {
         val metadata = "  AeroBox 测试=one  "
         val nodes = listOf(
             clash("anytls", "client-metadata: '$metadata'\ndisable-reuse: false").nodes.single(),
@@ -105,7 +105,7 @@ class AdditionalNodeOptionsTest {
             val draft = NodeEditDraft(node).change("anytlsClientMetadata", "$metadata=two ")
                 .change("anytlsDisableReuse", "true")
             assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-            val options = outbound(draft.node())
+            val options = nodeOutbound(draft.node())
             assertEquals("$metadata=two ", options.getString("client_metadata"))
             assertTrue(options.getBoolean("disable_reuse"))
             val restored = restore(draft.node())
@@ -130,7 +130,7 @@ class AdditionalNodeOptionsTest {
                 assertEquals("0s", node.httpPingTimeout)
                 val draft = NodeEditDraft(node).change("httpDisableVersionFallback", "true")
                 assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-                val config = outbound(draft.node())
+                val config = nodeOutbound(draft.node())
                 assertEquals(version, config.getInt("version"))
                 assertTrue(config.getBoolean("disable_version_fallback"))
                 assertEquals(duration, config.getString("idle_timeout"))
@@ -157,7 +157,7 @@ class AdditionalNodeOptionsTest {
             assertNull(node.tlsCertificatePublicKeySha256)
             val draft = NodeEditDraft(node).change("tlsHandshakeTimeout", "1.5s").change("tlsCertificateChainSha256", otherPin)
             assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-            val tls = outbound(draft.node()).getJSONObject("tls")
+            val tls = nodeOutbound(draft.node()).getJSONObject("tls")
             assertEquals("1.5s", tls.getString("handshake_timeout"))
             assertEquals(otherPin, tls.getString("certificate_chain_sha256"))
             val restored = restore(draft.node())
@@ -180,7 +180,7 @@ class AdditionalNodeOptionsTest {
             assertEquals("30s", node.hopIntervalMax)
             val draft = NodeEditDraft(node).change("hysteria2DisableLossCompensation", "true").change("hopIntervalMax", "1m")
             assertTrue(draft.errors().toString(), draft.errors().isEmpty())
-            val config = outbound(draft.node())
+            val config = nodeOutbound(draft.node())
             assertEquals("reno", config.getString("congestion_control"))
             assertTrue(config.getBoolean("disable_loss_compensation"))
             assertEquals("10s", config.getString("hop_interval"))
@@ -268,6 +268,5 @@ class AdditionalNodeOptionsTest {
     private fun json(type: String, fields: String) = JsonNodeParser.parseJsonContent(
         """{"type":"$type","tag":"test","server":"proxy.example","server_port":443,"password":"fixture",$fields}"""
     )
-    private fun outbound(node: ProxyNode) = JSONObject(ConfigGenerator.exportNodes(listOf(node))).getJSONArray("outbounds").getJSONObject(0)
-    private fun restore(node: ProxyNode) = JsonNodeParser.parseJsonContent(ConfigGenerator.exportNodes(listOf(node))).nodes.single()
+    private fun restore(node: ProxyNode) = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
 }

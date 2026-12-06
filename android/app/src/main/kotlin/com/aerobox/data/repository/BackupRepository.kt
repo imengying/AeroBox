@@ -109,7 +109,7 @@ class BackupRepository(
             } catch (error: RestoreCompletionException) {
                 throw LocalizedException(R.string.backup_restore_pending, cause = error)
             }
-            rescheduleUpdates()
+            rescheduleCommittedUpdates(rescheduleUpdates)
         }
         nodes.length()
     }

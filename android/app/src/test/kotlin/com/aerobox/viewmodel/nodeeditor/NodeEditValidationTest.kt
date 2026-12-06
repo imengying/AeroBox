@@ -1,7 +1,7 @@
 package com.aerobox.viewmodel.nodeeditor
 
 import com.aerobox.R
-import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import java.util.Base64
@@ -17,8 +17,7 @@ class NodeEditValidationTest {
     private val certificate = "12".repeat(32)
 
     private fun keys(node: ProxyNode) = NodeEditFields.all.filter { it.visible(node) }.map { it.key }.toSet()
-    private fun outbound(draft: NodeEditDraft) = JSONObject(ConfigGenerator.exportNodes(listOf(draft.node())))
-        .getJSONArray("outbounds").getJSONObject(0)
+    private fun outbound(draft: NodeEditDraft) = nodeOutbound(draft.node())
     private fun assertValid(draft: NodeEditDraft) = assertEquals(emptyMap<String, Int>(), draft.errors())
 
     @Test fun naiveConcurrencyDoesNotTreatZeroAsTheDefault() {

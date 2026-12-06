@@ -23,21 +23,6 @@ object ConfigGenerator {
     internal const val DNS_REMOTE_TAG = "dns-remote"
     private const val DEFAULT_TUN_MTU = 9000
 
-    fun exportNodes(nodes: List<ProxyNode>): String {
-        val tags = mutableSetOf<String>()
-        val outbounds = JSONArray()
-        nodes.forEach { node ->
-            val name = node.name.ifBlank { node.type.name }
-            var tag = name
-            var suffix = 2
-            while (!tags.add(tag)) tag = "$name (${suffix++})"
-            val outbound = OutboundConfigBuilder.buildProxyOutbound(node)
-            outbound.remove("domain_resolver")
-            outbounds.put(outbound.put("tag", tag))
-        }
-        return JSONObject().put("outbounds", outbounds).toString(2)
-    }
-
     fun validateDnsSettings(
         context: Context,
         remoteDns: String,

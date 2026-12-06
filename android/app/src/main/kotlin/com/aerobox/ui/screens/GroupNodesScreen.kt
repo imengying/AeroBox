@@ -37,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +54,8 @@ import com.aerobox.data.model.isLocalGroup
 import com.aerobox.ui.components.AppDialog
 import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
-import com.aerobox.viewmodel.DataTransferViewModel
+import com.aerobox.viewmodel.GroupNodesViewModel
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 
 private data class SubscriptionSnapshot(val value: Subscription?)
 
@@ -67,7 +65,7 @@ fun GroupNodesScreen(
     subscriptionId: Long,
     onEditNode: (Long) -> Unit,
     onNavigateBack: () -> Unit,
-    viewModel: DataTransferViewModel = viewModel(factory = AppViewModelFactory)
+    viewModel: GroupNodesViewModel = viewModel(factory = AppViewModelFactory)
 ) {
     val isUngrouped = subscriptionId == 0L
     val subscriptionSnapshot by remember(viewModel, subscriptionId) {
@@ -75,11 +73,9 @@ fun GroupNodesScreen(
     }
         .collectAsStateWithLifecycle(initialValue = null)
     val subscription = subscriptionSnapshot?.value
-    val nodes by viewModel.observeNodes(subscriptionId)
+    val nodes by remember(viewModel, subscriptionId) { viewModel.observeNodes(subscriptionId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val scope = rememberCoroutineScope()
     val operationBusy by viewModel.busy.collectAsStateWithLifecycle()
-    val busy = operationBusy
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -119,13 +115,13 @@ fun GroupNodesScreen(
                 },
                 actions = {
                     if (editableSubscription != null) {
-                        IconButton(onClick = { showRenameDialog = true }, enabled = !busy) {
+                        IconButton(onClick = { showRenameDialog = true }, enabled = !operationBusy) {
                             Icon(
                                 Icons.Filled.Edit,
                                 contentDescription = stringResource(R.string.rename_group)
                             )
                         }
-                        IconButton(onClick = { showDeleteGroupDialog = true }, enabled = !busy) {
+                        IconButton(onClick = { showDeleteGroupDialog = true }, enabled = !operationBusy) {
                             Icon(
                                 Icons.Filled.Delete,
                                 contentDescription = stringResource(R.string.delete_group),
@@ -145,7 +141,7 @@ fun GroupNodesScreen(
                 Text(stringResource(R.string.remote_nodes_overwritten), Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (operationBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (nodes.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -168,7 +164,7 @@ fun GroupNodesScreen(
                             node = node,
                             onEdit = { onEditNode(node.id) },
                             onDelete = { deleteNodeTarget = node },
-                            enabled = !busy
+                            enabled = !operationBusy
                         )
                     }
                 }
@@ -200,7 +196,7 @@ fun GroupNodesScreen(
                         Text(stringResource(R.string.cancel))
                     }
                     TextButton(onClick = {
-                        viewModel.deleteNodes(listOf(node.id))
+                        viewModel.deleteNode(node.id)
                         deleteNodeTarget = null
                     }) {
                         Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
@@ -215,9 +211,7 @@ fun GroupNodesScreen(
             initialName = editableSubscription.name,
             onDismiss = { showRenameDialog = false },
             onConfirm = { newName ->
-                scope.launch {
-                    viewModel.renameLocalGroup(editableSubscription, newName)
-                }
+                viewModel.renameLocalGroup(editableSubscription, newName)
                 showRenameDialog = false
             }
         )

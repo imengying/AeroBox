@@ -106,6 +106,7 @@
     <string name="node_empty_content">节点内容为空</string>
     <string name="node_content_use_subscription_entry">订阅链接请使用\u201C订阅链接\u201D入口导入</string>
     <string name="local_file_too_large">本地文件过大，暂不支持超过 8 MB 的配置</string>
+    <string name="subscription_response_too_large">订阅内容过大，不支持超过 8 MB 的配置</string>
     <string name="cannot_read_local_file">无法读取本地文件</string>
     <string name="import_local_file_failed">导入本地文件失败：%1$s</string>
     <plurals name="import_success_ungrouped_format">

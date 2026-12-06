@@ -8,6 +8,10 @@ import com.aerobox.appContainer
 import com.aerobox.data.repository.AppListRepository
 import com.aerobox.data.repository.AppUpdateRepository
 import com.aerobox.core.errors.LocalizedException
+import com.aerobox.core.logging.DiagnosticReport
+import com.aerobox.core.native.RustCore
+import com.aerobox.service.VpnStateManager
+import com.aerobox.data.repository.DocumentIo
 import com.aerobox.viewmodel.nodeeditor.NodeDraftStore
 import com.aerobox.utils.PreferenceManager
 import kotlinx.coroutines.flow.first
@@ -40,8 +44,13 @@ object AppViewModelFactory : ViewModelProvider.Factory {
                     drafts = AppSelectionDraftStore(File(application.noBackupFilesDir, "app-selections/$token"))
                 )
             }
-            DataTransferViewModel::class.java -> DataTransferViewModel(application,
-                dependencies.subscriptionRepository, dependencies.backupRepository)
+            GroupNodesViewModel::class.java -> GroupNodesViewModel(application, dependencies.subscriptionRepository)
+            BackupViewModel::class.java -> BackupViewModel(application, dependencies.backupRepository)
+            LogViewModel::class.java -> LogViewModel(application) { uri ->
+                val settings = PreferenceManager.readVpnConfigPreferences(application)
+                val report = DiagnosticReport.capture(application, VpnStateManager.vpnState.value, settings, RustCore.version.value)
+                DocumentIo.write(application, uri, report)
+            }
             NodeEditViewModel::class.java -> {
                 val savedState = extras.createSavedStateHandle()
                 val token = savedState.get<String>("node_draft_file")?.takeIf(DraftFileTokens::isValidToken)

@@ -22,8 +22,6 @@ class NaiveResolverTest {
                 val servers = config.getJSONObject("dns").getJSONArray("servers")
                 assertTrue((0 until servers.length()).any { servers.getJSONObject(it).getString("tag") == resolver.getString("server") })
             }
-            assertFalse(JSONObject(ConfigGenerator.exportNodes(listOf(node)))
-                .getJSONArray("outbounds").getJSONObject(0).has("domain_resolver"))
         }
     }
 
