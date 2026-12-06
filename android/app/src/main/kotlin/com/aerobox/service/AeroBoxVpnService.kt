@@ -12,6 +12,8 @@ import androidx.core.content.ContextCompat
 import com.aerobox.appContainer
 import com.aerobox.AeroBoxApplication
 import com.aerobox.core.native.RustCoreNative
+import com.aerobox.core.native.TrafficCounters
+import com.aerobox.core.native.TrackedConnection
 import com.aerobox.core.native.RustTunController
 import com.aerobox.core.native.RustVpnSession
 import com.aerobox.core.native.PhysicalNetwork
@@ -64,9 +66,9 @@ class AeroBoxVpnService : VpnService() {
             return activeServiceReference?.get()?.coreSession?.platform
         }
 
-        suspend fun connectionSnapshot(): String = withContext(Dispatchers.IO) {
-            val service = activeServiceReference?.get() ?: return@withContext "[]"
-            service.lifecycleMutex.withLock { service.coreSession?.connectionSnapshot() ?: "[]" }
+        suspend fun connectionSnapshot(): List<TrackedConnection> = withContext(Dispatchers.IO) {
+            val service = activeServiceReference?.get() ?: return@withContext emptyList()
+            service.lifecycleMutex.withLock { service.coreSession?.connectionSnapshot().orEmpty() }
         }
 
         suspend fun closeTrackedConnection(id: String) = withContext(Dispatchers.IO) {
@@ -150,9 +152,7 @@ class AeroBoxVpnService : VpnService() {
         if (!trafficSessionActive(revision)) return null
         val session = coreSession ?: return null
         return try {
-            // Stop may close JNI before the monitor's coroutine has been joined.
-            if (!session.isRunning()) return null
-            session.trafficCounters().let { TrafficCounters(it.uploadBytes, it.downloadBytes) }
+            session.trafficCounters()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {

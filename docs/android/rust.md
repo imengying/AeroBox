@@ -12,6 +12,8 @@ Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工�
 
 Kotlin 负责界面、订阅、配置、VpnService、TUN 建立和系统网络回调；Rust 2024 负责协议、TUN 数据处理及密码运算。`RustCore` 管理初始化、配置检查和测速，`AeroBoxVpnService` 持有 `RustVpnSession`。会话直接提供流量、连接和日志，平台回调通过 JNI 接入。原生函数及回调的 R8 保留规则在 `app/proguard-rules.pro`。
 
+高频查询尽量在 Rust 中完成整理：流量一次 JNI 返回两个整数，避免状态预查询和 JSON；连接快照由 Rust 生成页面需要的字段，Kotlin 只解析一次并传递不可变列表。查询与关闭并发时核对会话身份，避免把正常停止记录为统计故障。Android 系统对象与 Compose 状态仍由 Kotlin 管理。
+
 测速在进入 JNI 前登记独立请求，Kotlin 协程取消会传到该请求的原生取消令牌，关闭其 DNS/握手/探测任务。取消一个测速不停止 VPN 或其他测速；JNI 返回并完成相应清理后才释放临时平台对象，正常取消不写错误日志。请求 ID 不复用，取消和完成均回收登记，避免开始前取消或迟到回调影响新请求。
 
 外部节点 URI、Clash/sing-box JSON 和 SRS 仍是支持的数据格式。Rust 配置转换会拒绝未知字段；订阅导入对已确认但未接入的 Linux 字段给出诊断，不声称会拒绝任意未知订阅字段。不能通过忽略字段来声称实现功能。数据库和备份仍使用当前 schema；旧内核 API 和版本迁移层不属于此开发分支。

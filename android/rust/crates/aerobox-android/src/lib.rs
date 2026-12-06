@@ -10,10 +10,12 @@ use std::{
     sync::{Arc, Condvar, Mutex, OnceLock},
 };
 
+mod connections;
 #[cfg(any(target_os = "android", test))]
 mod jni_bridge;
 #[cfg(any(target_os = "android", test))]
 mod system_dns;
+pub use connections::TrackedConnection;
 
 /// Owns the executor and the embedded service. Lifecycle transitions are
 /// serialized; statistics and probes can run concurrently with shutdown.
@@ -224,13 +226,61 @@ impl AndroidRuntime {
     pub fn network_changed(&self) -> io::Result<()> {
         self.with_core(|core| self.executor.block_on(core.network_changed()))
     }
-    pub fn stats(&self) -> io::Result<serde_json::Value> {
-        self.with_core(|core| {
-            serde_json::to_value(self.executor.block_on(core.stats())?).map_err(io::Error::other)
-        })
+    /// One typed sample replaces a separate running-state query and JSON stats.
+    /// Shutdown and replacement races are normal absence, not query failures.
+    pub fn traffic_counters(&self) -> io::Result<Option<[i64; 2]>> {
+        self.check_call_context()?;
+        let core = {
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| io::Error::other("core state lock poisoned"))?;
+            if state.stopping {
+                return Ok(None);
+            }
+            state.core.clone()
+        };
+        let Some(core) = core.filter(|core| core.is_running()) else {
+            return Ok(None);
+        };
+        let result = self.executor.block_on(core.stats());
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("core state lock poisoned"))?;
+        if state.stopping
+            || !core.is_running()
+            || !state
+                .core
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &core))
+        {
+            return Ok(None);
+        }
+        let stats = result?;
+        let count = |value| {
+            i64::try_from(value).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "traffic counter exceeds Android range",
+                )
+            })
+        };
+        Ok(Some([
+            count(stats.upload_total)?,
+            count(stats.download_total)?,
+        ]))
     }
-    pub fn connections(&self) -> io::Result<serde_json::Value> {
-        self.with_core(|core| self.executor.block_on(core.connections()))
+    pub fn connections(&self) -> io::Result<Vec<TrackedConnection>> {
+        self.with_core(|core| {
+            Ok(self
+                .executor
+                .block_on(core.connections())?
+                .connections
+                .into_iter()
+                .map(TrackedConnection::from)
+                .collect())
+        })
     }
     pub fn close_connection(&self, id: &str) -> io::Result<()> {
         self.with_core(|core| self.executor.block_on(core.close_connection(id.to_owned())))

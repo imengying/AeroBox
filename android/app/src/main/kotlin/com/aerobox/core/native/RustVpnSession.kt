@@ -4,8 +4,6 @@ import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
@@ -218,58 +216,14 @@ class RustVpnSession(
         try { closeService() }
         finally { platform.close() }
     }
-    fun isRunning() = active && RustCoreNative.isRunning()
+    /** A stopped or replaced native session has no counters to publish. */
+    fun trafficCounters(): TrafficCounters? = if (active) RustCoreNative.trafficCounters() else null
 
-    data class TrafficCounters(val uploadBytes: Long, val downloadBytes: Long)
-    /** Combined totals used by the existing proxy + direct traffic monitor. */
-    fun trafficCounters(): TrafficCounters {
-        val stats = RustCoreNative.stats()
-        return TrafficCounters(stats.getLong("upload_total"), stats.getLong("download_total"))
-    }
-
-    fun connectionSnapshot(): String =
-        connectionSnapshotRows(RustCoreNative.connections().getJSONArray("connections"))
+    fun connectionSnapshot(): List<TrackedConnection> = RustCoreNative.connections()
 
     fun closeTrackedConnection(id: String) = RustCoreNative.closeConnection(id)
     fun drainLogs(accept: (String) -> Unit) {
         val lines = RustCoreNative.drainLogs()
         for (index in 0 until lines.length()) accept(lines.getString(index))
     }
-}
-
-/** Preserves the flat fields consumed by AeroBox ConnectionsScreen. */
-internal fun connectionSnapshotRows(native: JSONArray): String {
-    val rows = JSONArray()
-    for (index in 0 until native.length()) {
-        val item = native.getJSONObject(index)
-        val meta = item.getJSONObject("metadata")
-        val chain = item.optJSONArray("chains") ?: JSONArray()
-        rows.put(JSONObject().apply {
-            put("id", item.getString("id"))
-            put("network", meta.optString("network"))
-            put("source", endpoint(meta.optString("sourceIP"), meta.optString("sourcePort")))
-            put("destination", meta.optString("remoteDestination").ifBlank {
-                endpoint(meta.optString("destinationIP"), meta.optString("destinationPort"))
-            })
-            put("domain", meta.optString("host").ifBlank { meta.optString("sniffHost") })
-            put("process", meta.optString("process"))
-            // The final chain entry is the routed outbound tag. Internal
-            // client/group names are not part of the App's connection UI.
-            val outbound = if (chain.length() == 0) "" else chain.getString(chain.length() - 1)
-            put("outbound", when (outbound) {
-                "__aerobox_direct", "DIRECT" -> "direct"
-                else -> outbound
-            })
-            put("rule", item.optString("rulePayload"))
-            put("upload", item.getLong("upload"))
-            put("download", item.getLong("download"))
-        })
-    }
-    return rows.toString()
-}
-
-private fun endpoint(ip: String, port: String) = when {
-    ip.isEmpty() -> ""
-    ':' in ip -> "[$ip]:$port"
-    else -> "$ip:$port"
 }

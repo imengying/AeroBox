@@ -2,7 +2,7 @@ use super::AndroidRuntime;
 use jni::sys::{jint, jlong};
 use jni::{
     EnvUnowned, Outcome,
-    objects::{Global, JByteArray, JClass, JObject, JString, JValue},
+    objects::{Global, JByteArray, JClass, JLongArray, JObject, JString, JValue},
 };
 use serde_json::{Value, json};
 use shoes::embedding::{
@@ -35,8 +35,22 @@ fn emit<'local>(
     unowned: &mut EnvUnowned<'local>,
     action: impl FnOnce() -> io::Result<Value>,
 ) -> JString<'local> {
+    emit_serialized(unowned, action)
+}
+
+fn emit_serialized<'local, T: serde::Serialize>(
+    unowned: &mut EnvUnowned<'local>,
+    action: impl FnOnce() -> io::Result<T>,
+) -> JString<'local> {
+    #[derive(serde::Serialize)]
+    struct Success<T> {
+        ok: bool,
+        value: T,
+    }
     let text = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(action)) {
-        Ok(result) => envelope(result),
+        Ok(Ok(value)) => serde_json::to_string(&Success { ok: true, value })
+            .unwrap_or_else(|error| envelope(Err(io::Error::other(error)))),
+        Ok(Err(error)) => envelope(Err(error)),
         Err(_) => envelope(Err(io::Error::other("native core panicked"))),
     };
     match unowned.with_env(|env| env.new_string(text)).into_outcome() {
@@ -428,18 +442,34 @@ no_args!(
         Ok(Value::Null)
     }
 );
-no_args!(
-    Java_com_aerobox_core_native_RustCoreNative_nativeStats,
-    || runtime()?.stats()
-);
-no_args!(
-    Java_com_aerobox_core_native_RustCoreNative_nativeConnections,
-    || runtime()?.connections()
-);
-no_args!(
-    Java_com_aerobox_core_native_RustCoreNative_nativeIsRunning,
-    || Ok(json!(runtime()?.is_running()))
-);
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeTrafficCounters<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+) -> JLongArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
+        let counters = match runtime().and_then(AndroidRuntime::traffic_counters) {
+            Ok(Some(counters)) => counters,
+            Ok(None) => return Ok(JLongArray::null()),
+            Err(error) => {
+                // Null means an inactive session; a real failure must remain an exception.
+                env.throw(error.to_string())?;
+                return Ok(JLongArray::null());
+            }
+        };
+        let array = JLongArray::new(env, counters.len())?;
+        array.set_region(env, 0, &counters)?;
+        Ok(array)
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeConnections<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+) -> JString<'local> {
+    emit_serialized(&mut env, || runtime()?.connections())
+}
 no_args!(
     Java_com_aerobox_core_native_RustCoreNative_nativeDrainLogs,
     || Ok(json!(super::drain_logs()))

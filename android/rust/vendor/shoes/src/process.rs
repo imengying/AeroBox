@@ -1691,10 +1691,7 @@ impl EmbeddedProcess {
                     let _ = reply.send(self.flows().map(|flows| flows.stats()));
                 }
                 Event::Command(Some(Command::Connections(reply))) => {
-                    let result = self.flows().and_then(|flows| {
-                        serde_json::to_value(flows.snapshot_limited(0, 500))
-                            .map_err(io::Error::other)
-                    });
+                    let result = self.flows().map(|flows| flows.snapshot_limited(0, 500));
                     let _ = reply.send(result);
                 }
                 Event::Command(Some(Command::Close(id, reply))) => {

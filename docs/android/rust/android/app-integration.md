@@ -10,9 +10,9 @@ Android 开发目录为 AeroBox 仓库中的 `android/`；从仓库根目录先�
 | --- | --- |
 | `RustCore.initialize` | `RustCoreNative.initialize(storage = …)`，初始化并提供版本状态 |
 | `RustCore.checkConfig` | `RustCoreNative.checkConfig(config)`，配置校验 |
-| `RustCore.urlTestOutbound` | `RustCoreNative.urlTestConfig(config, tag, url, timeout, platform)` |
+| `RustCore.urlTestOutbound` | `RustCoreNative.urlTestConfig(request, config, tag, url, timeout, platform)` |
 | `AeroBoxVpnService.coreSession` | `RustVpnSession`，拥有 TUN、内核和网络监控生命周期 |
-| `VpnTrafficMonitor` | `session.isRunning()` 与 `session.trafficCounters()`，进程内统计 |
+| `VpnTrafficMonitor` | `session.trafficCounters()`，单次 JNI 返回上传/下载计数 |
 | 连接页面 | `session.connectionSnapshot()` 与 `session.closeTrackedConnection(id)` |
 | 服务日志协程 | `session.drainLogs(RuntimeLogBuffer::appendCore)` |
 
@@ -54,9 +54,9 @@ session.close()
 
 ## 流量、连接与缓存
 
-`trafficCounters()` 返回当前会话的上传/下载字节，通知和界面按差值计算速度。停止轮询直接取消并等待协程，没有 gRPC 通道或关闭空实现。
+`trafficCounters()` 通过一次 JNI 调用返回当前会话的上传/下载字节，原生边界使用 `LongArray`，Kotlin 共享同一个 `TrafficCounters` 类型，不再分别查询运行状态或解析统计 JSON。未启动、关闭中或查询期间被替换的会话返回 `null`；真实查询错误仍抛出异常。Rust 在查询后核对会话身份，通知和界面按有效样本的差值计算速度。停止轮询直接取消并等待协程。
 
-Rust 持续保留有容量上限的活动连接统计。连接页面在可见且亮屏时读取快照，离开时由 Compose 生命周期停止轮询；无需切换内核跟踪状态。关闭连接使用快照的 `id`。
+Rust 持续保留有容量上限的活动连接统计。嵌入内核直接返回类型化快照，Android Rust 桥接整理页面需要的 10 个字段并序列化一次；Kotlin 解析成不可变 `TrackedConnection` 列表，服务和页面直接传递该列表，不再重建 JSON。IPv6 端点、域名回退、进程、实际出站与规则均在 Rust 中整理，计数保留整数精度。连接页面在可见且亮屏时读取最多 500 条快照，离开时由 Compose 生命周期停止轮询；关闭连接使用快照的 `id`。
 
 内核缓存和远程规则使用应用私有目录。默认目录在进入 Rust 前解析 Android 路径别名；显式路径仍接受 Rust 的严格校验。`checkConfig` 不打开端口或下载远程规则，报告 `deferredRemoteRules` 与 `requiresTunDescriptor`；远程内容在实际启动时验证。
 

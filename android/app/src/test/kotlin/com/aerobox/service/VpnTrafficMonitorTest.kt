@@ -1,5 +1,6 @@
 package com.aerobox.service
 
+import com.aerobox.core.`native`.TrafficCounters
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent

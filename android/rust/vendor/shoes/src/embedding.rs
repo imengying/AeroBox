@@ -23,6 +23,7 @@ pub use owner::{ConnectionOwner, ConnectionOwnerQuery};
 mod probe;
 pub(crate) use probe::run as run_probe_document;
 mod standalone;
+pub use crate::control::flows::{ConnectionSnapshot, ConnectionsSnapshot};
 pub use standalone::StandaloneProbes;
 
 /// Exact physical-network identity for an asynchronous system DNS query.
@@ -103,7 +104,7 @@ pub(crate) enum Command {
     Reload(Vec<Config>, Reply<()>),
     NetworkChanged(Reply<()>),
     Stats(Reply<Stats>),
-    Connections(Reply<serde_json::Value>),
+    Connections(Reply<ConnectionsSnapshot>),
     Close(String, Reply<()>),
     UrlTest {
         name: String,
@@ -220,7 +221,7 @@ impl EmbeddedCore {
         self.request(Command::Stats).await
     }
     /// At most 500 live connection records; totals include every tracked flow.
-    pub async fn connections(&self) -> io::Result<serde_json::Value> {
+    pub async fn connections(&self) -> io::Result<ConnectionsSnapshot> {
         self.request(Command::Connections).await
     }
     pub async fn close_connection(&self, id: String) -> io::Result<()> {

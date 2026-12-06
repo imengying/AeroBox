@@ -17,17 +17,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.aerobox.R
+import com.aerobox.core.native.TrackedConnection
 import com.aerobox.service.AeroBoxVpnService
 import com.aerobox.utils.NetworkUtils
 import com.aerobox.ui.components.AppSnackbarHost
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,7 +32,7 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
     val context = LocalContext.current
     val operationFailed by rememberUpdatedState(stringResource(R.string.operation_failed))
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var connections by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var connections by remember { mutableStateOf(emptyList<TrackedConnection>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -46,10 +43,7 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                 while (isActive) {
                     if (power.isInteractive) {
                         try {
-                            connections = withContext(Dispatchers.IO) {
-                                val rows = JSONArray(AeroBoxVpnService.connectionSnapshot())
-                                (0 until rows.length()).map { rows.getJSONObject(it) }
-                            }
+                            connections = AeroBoxVpnService.connectionSnapshot()
                             error = null
                         } catch (e: CancellationException) {
                             throw e
@@ -76,15 +70,15 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (error != null) item { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) }
             if (connections.isEmpty()) item { Text(stringResource(R.string.connections_empty)) }
-            items(connections, key = { it.getString("id") }) { row ->
+            items(connections, key = { it.id }) { row ->
                 Column(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth()) {
-                        Text(row.optString("domain").ifBlank { row.getString("destination") },
+                        Text(row.domain.ifBlank { row.destination },
                             Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                         IconButton(onClick = {
                             scope.launch {
                                 try {
-                                    AeroBoxVpnService.closeTrackedConnection(row.getString("id"))
+                                    AeroBoxVpnService.closeTrackedConnection(row.id)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -93,11 +87,11 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                             }
                         }) { Icon(Icons.Filled.Close, stringResource(R.string.close_connection)) }
                     }
-                    Text("${row.getString("network")}  ${row.getString("source")} → ${row.getString("destination")}",
+                    Text("${row.network}  ${row.source} → ${row.destination}",
                         style = MaterialTheme.typography.bodySmall)
-                    Text(listOf(row.optString("process"), row.optString("outbound"), row.optString("rule"))
+                    Text(listOf(row.process, row.outbound, row.rule)
                         .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                    Text("↑ ${NetworkUtils.formatBytes(row.getLong("upload"))}  ↓ ${NetworkUtils.formatBytes(row.getLong("download"))}",
+                    Text("↑ ${NetworkUtils.formatBytes(row.upload)}  ↓ ${NetworkUtils.formatBytes(row.download)}",
                         style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider(Modifier.padding(top = 12.dp))
                 }

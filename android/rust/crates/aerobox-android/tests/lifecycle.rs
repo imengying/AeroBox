@@ -249,20 +249,22 @@ async fn app_connections_report_actual_outbounds_rules_and_close_independently()
         let mut proxy = socks(inbound, "127.0.0.1:18080".parse().unwrap()).await;
         echo(&mut proxy).await;
         let snapshot = core.connections().await.unwrap();
-        let rows = snapshot["connections"].as_array().unwrap();
+        let rows: Vec<aerobox::TrackedConnection> = snapshot.connections.into_iter().map(Into::into).collect();
         assert_eq!(rows.len(), 2);
-        let proxy_row = rows.iter().find(|row| row["metadata"]["destinationPort"] == "18080").unwrap();
-        let direct_row = rows.iter().find(|row| row["id"] != proxy_row["id"]).unwrap();
-        assert_eq!(proxy_row["chains"], serde_json::json!(["proxy"]));
-        assert_eq!(direct_row["chains"], serde_json::json!(["__aerobox_direct"]));
-        assert!(proxy_row["rulePayload"].as_str().unwrap().contains("any_destination"));
-        let rule = direct_row["rulePayload"].as_str().unwrap();
+        let proxy_row = rows.iter().find(|row| row.destination == "127.0.0.1:18080").unwrap();
+        let direct_row = rows.iter().find(|row| row.id != proxy_row.id).unwrap();
+        assert_eq!(proxy_row.outbound, "proxy");
+        assert_eq!(direct_row.outbound, "direct");
+        assert_eq!(direct_row.destination, direct_address.to_string());
+        assert!(proxy_row.rule.contains("any_destination"));
+        let rule = &direct_row.rule;
         assert!(rule.contains("destination_port") && rule.contains(&direct_address.port().to_string()), "{rule}");
-        assert_eq!(rows[0]["id"], proxy_row["id"], "newest connection first");
+        assert_eq!(rows[0].id, proxy_row.id, "newest connection first");
+        assert!(rows.iter().all(|row| row.network == "tcp" && row.upload >= 15 && row.download >= 15));
         let totals = core.stats().await.unwrap();
         assert_eq!(totals.active_connections, 2);
         assert!(totals.upload_total >= 30 && totals.download_total >= 30);
-        core.close_connection(proxy_row["id"].as_str().unwrap().to_owned()).await.unwrap();
+        core.close_connection(proxy_row.id.clone()).await.unwrap();
         closed(&mut proxy).await;
         echo(&mut direct).await;
         core.shutdown().await.unwrap();
@@ -298,7 +300,7 @@ async fn lifecycle_reload_recovery_and_shutdown_release_connections() {
         assert!(stats.upload_total >= 15 && stats.download_total >= 15);
         assert!(platform.0.load(Ordering::Relaxed) > 0);
         let snapshot = core.connections().await.unwrap();
-        let id = snapshot["connections"][0]["id"].as_str().unwrap().to_owned();
+        let id = snapshot.connections[0].id.clone();
         core.close_connection(id).await.unwrap();
         closed(&mut stream).await;
 
@@ -342,8 +344,77 @@ fn synchronous_facade_validates_without_starting_service() {
         .check(&app_config("127.0.0.1:19080".parse().unwrap()))
         .unwrap();
     assert!(!runtime.is_running());
-    assert!(runtime.stats().is_err());
+    assert_eq!(runtime.traffic_counters().unwrap(), None);
     runtime.stop().unwrap();
+}
+
+#[test]
+fn traffic_samples_preserve_closed_flow_bytes_and_reset_after_restart() {
+    let _gate = LIFECYCLE_GATE.blocking_lock();
+    let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let proxy = vacant_address();
+    let document = app_config(proxy);
+    assert_eq!(runtime.traffic_counters().unwrap(), None);
+    runtime.start(&document, None, None).unwrap();
+    assert_eq!(runtime.traffic_counters().unwrap(), Some([0, 0]));
+
+    let fixture = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    fixture.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let target = listener.local_addr().unwrap();
+            let peer = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let (mut read, mut write) = stream.split();
+                tokio::io::copy(&mut read, &mut write).await.unwrap();
+            });
+            let mut stream = socks(proxy, target).await;
+            echo(&mut stream).await;
+            drop(stream);
+            peer.await.unwrap();
+        })
+        .await
+        .expect("traffic fixture timed out");
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !runtime.connections().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "flow did not close");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(runtime.traffic_counters().unwrap(), Some([15, 15]));
+
+    // Poll concurrently with shutdown: normal lifecycle changes must not be
+    // reported as failed statistics queries or publish the previous session.
+    let (ready, started) = std::sync::mpsc::channel();
+    let stopped = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            assert_eq!(runtime.traffic_counters().unwrap(), Some([15, 15]));
+            ready.send(()).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !stopped.load(Ordering::Acquire) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "shutdown did not finish"
+                );
+                let sample = runtime.traffic_counters().unwrap();
+                assert!(sample.is_none() || sample == Some([15, 15]));
+                std::thread::yield_now();
+            }
+        });
+        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        let result = runtime.stop();
+        stopped.store(true, Ordering::Release);
+        result.unwrap();
+    });
+    assert_eq!(runtime.traffic_counters().unwrap(), None);
+    runtime.start(&document, None, None).unwrap();
+    assert_eq!(runtime.traffic_counters().unwrap(), Some([0, 0]));
+    runtime.stop().unwrap();
+    assert_eq!(runtime.traffic_counters().unwrap(), None);
 }
 
 #[test]

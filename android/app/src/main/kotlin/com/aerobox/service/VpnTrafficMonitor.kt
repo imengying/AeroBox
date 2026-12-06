@@ -1,5 +1,6 @@
 package com.aerobox.service
 
+import com.aerobox.core.`native`.TrafficCounters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -10,7 +11,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class TrafficCounters(val upload: Long, val download: Long)
 internal data class TrafficSample(
     val uploadSpeed: Long,
     val downloadSpeed: Long,

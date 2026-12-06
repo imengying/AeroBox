@@ -63,9 +63,8 @@ object RustCoreNative {
         maxInFlight.updateAndGet { maxOf(it, active) }
         try { onRefresh() } finally { inFlight.decrementAndGet() }
     }
-    fun isRunning() = running
-    fun stats() = JSONObject()
-    fun connections() = JSONObject()
+    fun trafficCounters(): TrafficCounters? = if (running) TrafficCounters(0L, 0L) else null
+    fun connections(): List<TrackedConnection> = emptyList()
     fun closeConnection(id: String) {}
     fun drainLogs() = JSONArray()
     fun reset() {

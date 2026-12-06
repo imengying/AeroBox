@@ -43,7 +43,7 @@ private fun burstChangesAreSerializedAndStopUnregisters() {
     check(RustCoreNative.maxInFlight.get() == 1)
     check(RustCoreNative.refreshThreads.all { it == "aerobox-network-refresh" })
     session.closeService()
-    check(!PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener == null && !session.isRunning())
+    check(!PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener == null && session.trafficCounters() == null)
     PhysicalNetworkRegistry.latest.candidateChange()
     check(RustCoreNative.refreshes.get() == 2)
     session.startOrReloadService("{}")
@@ -106,7 +106,7 @@ private fun failureCallbackMayCloseWithoutJoiningOrInterruptingItself() {
     RustCoreNative.onRefresh = { error("refresh failure") }
     PhysicalNetworkRegistry.latest.candidateChange(); closed.ready()
     check(failure.get() == null) { "Close failed: ${failure.get()}" }
-    check(PhysicalNetworkRegistry.latest.closed && !session.isRunning())
+    check(PhysicalNetworkRegistry.latest.closed && session.trafficCounters() == null)
 }
 private fun stopWinsWhenStartupRegistersAfterFirstCancellation() {
     RustCoreNative.reset()
@@ -126,7 +126,7 @@ private fun stopWinsWhenStartupRegistersAfterFirstCancellation() {
     check(PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener != null)
     releaseStop.countDown(); stopper.join(2000)
     check(!stopper.isAlive && failure.get() == null) { "Stop failed: ${failure.get()}" }
-    check(!PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener == null && !session.isRunning())
+    check(!PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener == null && session.trafficCounters() == null)
     RustCoreNative.onStop = {}
     session.close()
 }
@@ -151,12 +151,12 @@ private fun stopClosesNativeStartedAfterFirstStopCompleted() {
     try {
         stopper.start(); firstStopCompleted.ready()
         session.startOrReloadService("{}")
-        check(RustCoreNative.isRunning()) { "Race setup did not start the native core" }
+        check(RustCoreNative.trafficCounters() != null) { "Race setup did not start the native core" }
         releaseStop.countDown(); stopper.join(2000)
         check(!stopper.isAlive && failure.get() == null) { "Stop failed: ${failure.get()}" }
-        // session.isRunning() also checks Kotlin's active flag and can hide a
+        // session.trafficCounters() also checks Kotlin's active flag and can hide a
         // live native core still owning its duplicated TUN and network tasks.
-        check(!RustCoreNative.isRunning()) { "closeService returned with the native core still running" }
+        check(RustCoreNative.trafficCounters() == null) { "closeService returned with the native core still running" }
         check(!PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener == null)
     } finally {
         releaseStop.countDown()

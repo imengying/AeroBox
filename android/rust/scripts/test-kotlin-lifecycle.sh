@@ -15,6 +15,8 @@ java -Xmx256m -cp "$gradle_lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -classpath "${stdlib[0]}" -d "$output_dir/session-tests.jar" \
   "${sources[@]}" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/RustVpnSession.kt" \
+  "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/TrafficCounters.kt" \
+  "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/TrackedConnection.kt" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/VpnPlatformCallbacks.kt" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/PhysicalNetwork.kt"
 java -cp "$output_dir/session-tests.jar:${stdlib[0]}" com.aerobox.core.native.TestsKt

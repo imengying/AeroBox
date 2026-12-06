@@ -43,8 +43,7 @@ object RustCoreNative {
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
-    @JvmStatic private external fun nativeIsRunning(): String
-    @JvmStatic private external fun nativeStats(): String
+    @JvmStatic private external fun nativeTrafficCounters(): LongArray?
     @JvmStatic private external fun nativeConnections(): String
     @JvmStatic private external fun nativeCloseConnection(id: String): String
     @JvmStatic private external fun nativeBeginProbe(): String
@@ -84,9 +83,12 @@ object RustCoreNative {
     }
     fun stop() { value(nativeStop()) }
     fun networkChanged() { value(nativeNetworkChanged()) }
-    fun isRunning() = value(nativeIsRunning()) as Boolean
-    fun stats() = value(nativeStats()) as JSONObject
-    fun connections() = value(nativeConnections()) as JSONObject
+    fun trafficCounters(): TrafficCounters? = nativeTrafficCounters()?.let { counters ->
+        check(counters.size == 2) { "Invalid native traffic snapshot" }
+        TrafficCounters(counters[0], counters[1])
+    }
+    fun connections(): List<TrackedConnection> =
+        parseTrackedConnections(value(nativeConnections()) as JSONArray)
     fun closeConnection(id: String) { value(nativeCloseConnection(id)) }
     fun beginProbe() = (value(nativeBeginProbe()) as Number).toLong()
     fun cancelProbe(request: Long) { value(nativeCancelProbe(request)) }
