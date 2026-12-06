@@ -224,7 +224,8 @@ impl DohFixture {
         let roots = if trusted {
             self.roots.clone()
         } else {
-            rustls::RootCertStore::empty()
+            // Use valid trust anchors that do not trust the fixture's self-signed certificate.
+            webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect()
         };
         doh_resolver(self.address, roots, chain, bootstrap, attempts)
     }
@@ -956,6 +957,7 @@ async fn doh_untrusted_certificate_preserves_cause_without_hidden_retries() {
             };
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error:?}");
             assert!(error.to_string().contains("DoH TLS handshake"), "{error}");
+            assert!(error.to_string().contains("UnknownIssuer"), "{error}");
             assert!(!crate::net::resolver::RefreshingResolver::should_refresh_for_error(&error));
             assert_eq!(fixture.connections.load(Ordering::SeqCst), before + 1);
             fixture.wait_closed().await;
