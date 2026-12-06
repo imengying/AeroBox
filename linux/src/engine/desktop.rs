@@ -221,7 +221,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let state_path = directory.path().join("state.json");
         fs::write(&state_path, b"application-state-marker").unwrap();
-        let logs = Arc::new(Logs::new(directory.path()));
+        let logs = Arc::new(Logs::new(directory.path(), log::LevelFilter::Error));
         let desktop = DesktopState::new(directory.path(), logs.clone());
         for width in 500..1500 {
             desktop.update(WindowGeometry { width, height: 700 });
@@ -244,7 +244,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocked = directory.path().join("window.json");
         fs::create_dir(&blocked).unwrap();
-        let desktop = DesktopState::new(directory.path(), Arc::new(Logs::new(directory.path())));
+        let desktop = DesktopState::new(
+            directory.path(),
+            Arc::new(Logs::new(directory.path(), log::LevelFilter::Error)),
+        );
         desktop.update(WindowGeometry {
             width: 1200,
             height: 800,

@@ -22,7 +22,6 @@ fn run() -> Result<gtk::glib::ExitCode> {
     let mut dir = None;
     #[cfg(feature = "ui-smoke")]
     let mut smoke = None;
-    let mut resume = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--network-privileges-fd" => {
@@ -32,7 +31,6 @@ fn run() -> Result<gtk::glib::ExitCode> {
                 aerobox_for_linux::privileges::serve(descriptor, sockets)?;
                 return Ok(gtk::glib::ExitCode::SUCCESS);
             }
-            "--resume-connection" => resume = true,
             "--version" => {
                 println!(
                     "{}",
@@ -100,9 +98,8 @@ fn run() -> Result<gtk::glib::ExitCode> {
         }
     };
     let service = engine::Service::new(store);
-    let (result, relaunch) = ui::run(
+    let result = ui::run(
         service.clone(),
-        resume,
         #[cfg(feature = "ui-smoke")]
         smoke,
     );
@@ -110,20 +107,7 @@ fn run() -> Result<gtk::glib::ExitCode> {
         eprintln!("保存窗口状态: {error:#}");
     }
     if let Err(e) = service.shutdown() {
-        if relaunch.is_some() {
-            return Err(e.context("重启前停止连接失败"));
-        }
         eprintln!("停止连接: {e:#}")
-    }
-    if let Some(resume) = relaunch {
-        aerobox_for_linux::privileges::shutdown();
-        use std::os::unix::process::CommandExt;
-        let mut command = std::process::Command::new(std::env::current_exe()?);
-        command.arg("--data-dir").arg(service.dir());
-        if resume {
-            command.arg("--resume-connection");
-        }
-        return Err(command.exec()).context("授权后重启 AeroBox 失败");
     }
     Ok(result)
 }

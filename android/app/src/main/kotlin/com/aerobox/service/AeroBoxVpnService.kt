@@ -94,6 +94,7 @@ class AeroBoxVpnService : VpnService() {
     private var destroyed = false
     @Volatile
     private var requestRevision = 0L
+    @Volatile
     private var runtimeRevision = 0L
     @Volatile
     private var stateGeneration = VpnStateManager.vpnState.value.generation
@@ -140,13 +141,26 @@ class AeroBoxVpnService : VpnService() {
         return node?.name?.takeIf { it.isNotBlank() } ?: "unnamed node"
     }
 
-    private fun queryTraffic(logErrors: Boolean): TrafficCounters? = try {
-        val session = checkNotNull(coreSession) { "Rust VPN session is unavailable" }
-        check(session.isRunning()) { "Rust core is not running" }
-        session.trafficCounters().let { TrafficCounters(it.uploadBytes, it.downloadBytes) }
-    } catch (error: Exception) {
-        if (logErrors) logError("Rust traffic query failed: ${error.message}", error)
-        null
+    private fun trafficSessionActive(revision: Long): Boolean =
+        !destroyed && !userRequestedStop && requestRevision == revision &&
+            runtimeRevision == revision && VpnStateManager.vpnState.value.isConnected
+
+    private fun queryTraffic(logErrors: Boolean): TrafficCounters? {
+        val revision = runtimeRevision
+        if (!trafficSessionActive(revision)) return null
+        val session = coreSession ?: return null
+        return try {
+            // Stop may close JNI before the monitor's coroutine has been joined.
+            if (!session.isRunning()) return null
+            session.trafficCounters().let { TrafficCounters(it.uploadBytes, it.downloadBytes) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (logErrors && trafficSessionActive(revision) && coreSession === session) {
+                logError("Rust traffic query failed: ${error.message}", error)
+            }
+            null
+        }
     }
 
     private fun nodeSummary(node: ProxyNode?): String {
@@ -521,7 +535,7 @@ class AeroBoxVpnService : VpnService() {
         var lastNotificationText: String? = null
         trafficMonitor.start(
             scope = serviceScope,
-            serviceActive = { VpnStateManager.vpnState.value.serviceActive },
+            serviceActive = { trafficSessionActive(revision) },
             onSample = { sample, interactive ->
                 refreshRestartPolicy()
                 VpnStateManager.updateTrafficStats(
@@ -540,11 +554,9 @@ class AeroBoxVpnService : VpnService() {
             },
             onUnavailable = {
                 val error = "Core health check failed: traffic API unavailable"
-                Log.w(TAG, error)
                 launchLifecycleOperation {
-                    if (!userRequestedStop && !destroyed && runtimeRevision == revision &&
-                        requestRevision == revision && VpnStateManager.vpnState.value.serviceActive
-                    ) {
+                    if (trafficSessionActive(revision)) {
+                        logError(error)
                         handleStartFailure(
                             error = IllegalStateException(error),
                             allowReconnect = true,

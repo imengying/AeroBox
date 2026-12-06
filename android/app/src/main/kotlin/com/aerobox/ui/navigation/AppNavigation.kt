@@ -135,6 +135,9 @@ fun AppNavigation(
                     onNavigateToLog = {
                         navController.navigate("log") { launchSingleTop = true }
                     },
+                    onNavigateToConnections = {
+                        navController.navigate("connections") { launchSingleTop = true }
+                    },
                     onNavigateToBackup = {
                         navController.navigate("backup") { launchSingleTop = true }
                     },
@@ -184,10 +187,7 @@ fun AppNavigation(
                 )
             }
             composable("log") {
-                LogScreen(
-                    onNavigateBack = { navController.popBackStack() },
-                    onNavigateToConnections = { navController.navigate("connections") { launchSingleTop = true } }
-                )
+                LogScreen(onNavigateBack = { navController.popBackStack() })
             }
             composable("connections") {
                 ConnectionsScreen(onNavigateBack = { navController.popBackStack() })
@@ -216,6 +216,7 @@ private fun MainScreen(
     onNavigateToPerAppProxy: () -> Unit,
     onNavigateToRouting: () -> Unit,
     onNavigateToLog: () -> Unit,
+    onNavigateToConnections: () -> Unit,
     onNavigateToBackup: () -> Unit,
     onNavigateToLicense: () -> Unit
 ) {
@@ -261,6 +262,7 @@ private fun MainScreen(
                     onNavigateToPerAppProxy = onNavigateToPerAppProxy,
                     onNavigateToRouting = onNavigateToRouting,
                     onNavigateToLog = onNavigateToLog,
+                    onNavigateToConnections = onNavigateToConnections,
                     onNavigateToBackup = onNavigateToBackup,
                     onNavigateToLicense = onNavigateToLicense
                 )

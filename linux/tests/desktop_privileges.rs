@@ -114,7 +114,16 @@ fn worker() {
         1,
         "test requires a fresh network namespace"
     );
-    let tools = tempfile::tempdir().unwrap();
+    // /tmp is often mounted nosuid, which intentionally ignores file caps.
+    // Keep the disposable helper alongside the build output instead.
+    let tools = tempfile::Builder::new()
+        .prefix("privilege-test-")
+        .tempdir_in(
+            std::path::Path::new(env!("CARGO_BIN_EXE_AeroBox"))
+                .parent()
+                .unwrap(),
+        )
+        .unwrap();
     let system_nft = ["/usr/sbin/nft", "/usr/bin/nft", "/sbin/nft", "/bin/nft"]
         .iter()
         .find_map(|path| std::fs::canonicalize(path).ok())
@@ -195,8 +204,28 @@ fn worker() {
         .unwrap();
     let endpoints: Vec<_> = endpoints.split_whitespace().collect();
     assert_eq!(endpoints.len(), 2);
-    privileges::initialize_test_desktop(std::path::Path::new(env!("CARGO_BIN_EXE_AeroBox")))
-        .unwrap();
+    // Authorize only this disposable copy. The waiting process models pkexec's
+    // privileged setcap action after the GUI has already dropped capabilities.
+    let executable = tools.path().join("AeroBox");
+    std::fs::copy(env!("CARGO_BIN_EXE_AeroBox"), &executable).unwrap();
+    let mut authorizer = tun_benchmark::OwnedChild::spawn(
+        Command::new("sh")
+            .args([
+                "-eu",
+                "-c",
+                "read -r ready; exec setcap cap_net_admin,cap_net_raw+ep \"$1\"",
+                "authorize-test-helper",
+            ])
+            .arg(&executable)
+            .stdin(Stdio::piped()),
+    );
+    // Namespace UID 0 must not regain privileges merely by exec. This makes
+    // the file capabilities, rather than root's special handling, necessary.
+    assert_eq!(
+        unsafe { libc::prctl(libc::PR_SET_SECUREBITS, 3, 0, 0, 0) },
+        0
+    );
+    privileges::initialize_test_desktop().unwrap();
     struct Helper;
     impl Drop for Helper {
         fn drop(&mut self) {
@@ -223,7 +252,7 @@ fn worker() {
         );
     }
     assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 1);
-    assert!(privileges::available().unwrap());
+    assert!(!privileges::available().unwrap());
     // A peer process can perform the same procfs identity read used by portals.
     let root = Command::new("readlink")
         .arg(format!("/proc/{}/root", std::process::id()))
@@ -238,7 +267,7 @@ fn worker() {
     store
         .update(|state| {
             state.settings.system_proxy = false;
-            state.settings.tun_enabled = true;
+            state.settings.tun_enabled = false;
             state.settings.ipv6 = true;
             state.settings.bypass_lan = true;
             state.settings.routing_mode = "global".into();
@@ -254,6 +283,48 @@ fn worker() {
         })
         .unwrap();
     let service = support::service(store);
+    service.start().unwrap();
+    let generation = service.status().generation;
+    let process = std::process::id();
+    // An unrelated child cannot establish the helper; a failed attachment must
+    // not replace the running proxy or leak a process/channel.
+    assert!(privileges::activate_test_desktop(std::path::Path::new("/bin/false")).is_err());
+    assert!(!privileges::available().unwrap());
+    assert_eq!(service.status().generation, generation);
+    assert!(!service.settings().tun_enabled);
+    assert!(privileges::activate_test_desktop(&executable).is_err());
+    assert!(!privileges::available().unwrap());
+    authorizer
+        .0
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"ready\n")
+        .unwrap();
+    assert!(authorizer.0.wait().unwrap().success());
+    // This is called after Service created its runtime and logging threads.
+    // Only exec of the helper regains capabilities in the isolated namespace.
+    privileges::activate_test_desktop(&executable).unwrap();
+    assert!(privileges::available().unwrap());
+    assert_eq!(service.status().generation, generation);
+    assert_eq!(std::process::id(), process);
+    for thread in std::fs::read_dir("/proc/self/task").unwrap() {
+        let status = std::fs::read_to_string(thread.unwrap().path().join("status")).unwrap();
+        for name in ["CapEff:", "CapPrm:", "CapInh:", "CapAmb:"] {
+            let value = status
+                .lines()
+                .find(|line| line.starts_with(name))
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap();
+            assert_eq!(u64::from_str_radix(value, 16).unwrap(), 0, "{name}");
+        }
+    }
+    assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 1);
+    service.set_tun_enabled(true).unwrap();
+    assert!(service.status().running);
+    assert_eq!(std::process::id(), process);
     let mut measurements = None;
     for round in 0..if benchmark.is_some() { 1 } else { 2 } {
         service
@@ -345,6 +416,7 @@ fn worker() {
     }
     drop(service);
     drop(helper);
+    assert!(privileges::activate_test_desktop(&executable).is_err());
     drop(peer.0.stdin.take());
     assert!(peer.0.wait().unwrap().success());
     if let Some(mut measurements) = measurements {

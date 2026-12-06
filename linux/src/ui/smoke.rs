@@ -430,8 +430,8 @@ pub(super) async fn smoke_sequence(ui: Rc<Ui>, path: PathBuf, failed: Rc<Cell<bo
                     home::smoke_running_action(&ui, &parent.join("home-dark-running.png")).await?;
                     // Real log text with descenders and digits, so the layout
                     // check can see whether the first line is clipped.
-                    ui.service.log("info: 出口 IP 已更新 (IPv4 203.0.113.7)");
-                    ui.service.log("debug: rule-set 中国大陆域名 gzip=ok");
+                    ui.service.log_error("连接诊断测试：出口 IP 查询失败 (IPv4 203.0.113.7)");
+                    ui.service.log_error("规则诊断测试：rule-set 中国大陆域名 gzip=invalid");
                     ui.navigate(Page::Logs);
                 }
                 11 => {

@@ -89,19 +89,17 @@ impl Ui {
                     if running {
                         s.stop()?;
                     } else {
-                        if s.settings().tun_enabled && s.set_tun_enabled(true)?.is_some() {
-                            return Ok(Some(true));
+                        if s.settings().tun_enabled {
+                            s.set_tun_enabled(true)?;
                         }
                         s.start()?;
                     }
-                    Ok(None)
+                    Ok(())
                 },
                 |ui, result| {
                     ui.refresh(Page::Home);
-                    match result {
-                        Ok(Some(resume)) => ui.relaunch_after_authorization(resume),
-                        Ok(None) => {}
-                        Err(e) => ui.error("操作失败", format!("{e:#}")),
+                    if let Err(e) = result {
+                        ui.error("操作失败", format!("{e:#}"));
                     }
                 },
             );
@@ -280,18 +278,15 @@ impl Ui {
                     ui.task_result(
                         move |s| {
                             if system {
-                                s.set_system_proxy_enabled(enabled)?;
-                                Ok(None)
+                                s.set_system_proxy_enabled(enabled)
                             } else {
                                 s.set_tun_enabled(enabled)
                             }
                         },
                         |ui, result| {
                             ui.refresh(Page::Home);
-                            match result {
-                                Ok(Some(resume)) => ui.relaunch_after_authorization(resume),
-                                Ok(None) => {}
-                                Err(e) => ui.error("设置失败", format!("{e:#}")),
+                            if let Err(e) = result {
+                                ui.error("设置失败", format!("{e:#}"));
                             }
                         },
                     );
@@ -386,13 +381,6 @@ impl Ui {
 }
 
 impl Ui {
-    fn relaunch_after_authorization(&self, resume: bool) {
-        self.save_window_size();
-        self.relaunch.set(Some(resume));
-        if let Some(app) = self.window.application() {
-            app.quit();
-        }
-    }
     fn detect_key(&self) -> ExitIpKey {
         let state = self.service.home_state();
         let status = self.service.status();

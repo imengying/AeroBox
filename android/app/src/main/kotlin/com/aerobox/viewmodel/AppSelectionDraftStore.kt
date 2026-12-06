@@ -23,7 +23,7 @@ class AppSelectionDraftStore(private val file: File) {
 
     suspend fun read(): AppSelectionDraft? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            NodeIdFile.removeExpired(requireNotNull(file.parentFile), file.name)
+            DraftFileTokens.removeExpired(requireNotNull(file.parentFile), file.name)
             if (!file.exists()) return@withLock null
             require(file.length() <= MAX_BYTES)
             val data = JSONObject(file.readText())

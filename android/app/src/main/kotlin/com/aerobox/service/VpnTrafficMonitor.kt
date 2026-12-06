@@ -45,13 +45,16 @@ internal class VpnTrafficMonitor(
     ) {
         check(job == null) { "Stop the previous traffic monitor before starting another" }
         job = scope.launch {
-            var previous = initialCounters() ?: TrafficCounters(0L, 0L)
+            var previous = initialCounters(serviceActive) ?: TrafficCounters(0L, 0L)
             var previousTime = clock()
             var failures = 0
             while (isActive && serviceActive()) {
                 withTimeoutOrNull(if (isInteractive()) 1_000L else 15_000L) { screenChanges.receive() }
+                currentCoroutineContext().ensureActive()
+                if (!serviceActive()) return@launch
                 val current = query(true)
                 currentCoroutineContext().ensureActive()
+                if (!serviceActive()) return@launch
                 if (current == null) {
                     if (++failures >= 5) {
                         onUnavailable()
@@ -76,10 +79,13 @@ internal class VpnTrafficMonitor(
         }
     }
 
-    private suspend fun initialCounters(): TrafficCounters? {
+    private suspend fun initialCounters(serviceActive: () -> Boolean): TrafficCounters? {
         repeat(6) { attempt ->
             currentCoroutineContext().ensureActive()
+            if (!serviceActive()) return null
             val stats = query(attempt == 5)
+            currentCoroutineContext().ensureActive()
+            if (!serviceActive()) return null
             if (stats != null) return stats
             delay(250)
         }

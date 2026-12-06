@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -64,6 +64,7 @@ fun SettingsScreen(
     onNavigateToPerAppProxy: () -> Unit = {},
     onNavigateToRouting: () -> Unit = {},
     onNavigateToLog: () -> Unit = {},
+    onNavigateToConnections: () -> Unit = {},
     onNavigateToBackup: () -> Unit = {},
     onNavigateToLicense: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(
@@ -198,43 +199,37 @@ fun SettingsScreen(
                         androidx.compose.material3.DropdownMenu(
                             expanded = expanded,
                             onDismissRequest = { expanded = false },
-                            modifier = Modifier.widthIn(min = 160.dp, max = 280.dp)
+                            modifier = Modifier.width(IntrinsicSize.Min)
                         ) {
                             androidx.compose.material3.DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = stringResource(R.string.settings_theme_system),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 },
                                 onClick = { scope.launch { viewModel.setDarkMode("system") }; expanded = false },
-                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp)
                             )
                             androidx.compose.material3.DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = stringResource(R.string.settings_theme_dark),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 },
                                 onClick = { scope.launch { viewModel.setDarkMode("on") }; expanded = false },
-                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp)
                             )
                             androidx.compose.material3.DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = stringResource(R.string.settings_theme_light),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 },
                                 onClick = { scope.launch { viewModel.setDarkMode("off") }; expanded = false },
-                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp)
                             )
                         }
                     }
@@ -255,6 +250,15 @@ fun SettingsScreen(
 
         // ── Connection settings ──
         item { SectionHeader(title = stringResource(R.string.connection_settings)) }
+        item {
+            SettingItem(
+                onClick = onNavigateToConnections,
+                icon = { Icon(AppIcons.Route, contentDescription = null) },
+                title = stringResource(R.string.connections_title),
+                supporting = stringResource(R.string.connections_summary),
+                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
+            )
+        }
         item {
             SettingItem(
                 icon = { Icon(AppIcons.Power, contentDescription = null) },

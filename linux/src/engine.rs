@@ -19,7 +19,7 @@ use std::{
     mem::DropGuard,
     num::NonZeroU16,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -63,6 +63,8 @@ pub struct Service {
     proxy: Mutex<Option<platform::ProxySnapshot>>,
     proxy_active: AtomicBool,
     closing: AtomicBool,
+    authorization: Mutex<Option<Child>>,
+    authorization_operation: Mutex<()>,
     desired_running: AtomicBool,
     subscriptions: Mutex<HashMap<String, SubscriptionAttempt>>,
     subscription_revision: AtomicU64,
@@ -82,16 +84,16 @@ impl Service {
     /// Isolated service instances and benchmarks can select a private local
     /// endpoint. This is not a persisted preference or an application option.
     pub fn with_local_port(store: Store, local_port: NonZeroU16) -> Arc<Self> {
-        let logs = Arc::new(crate::logs::Logs::new(&store.dir));
-        logs.push(
-            log::Level::Info,
-            &format!(
-                "AeroBox {} revision={} target={} 启动",
-                env!("AEROBOX_VERSION"),
-                env!("AEROBOX_REVISION"),
-                env!("AEROBOX_TARGET")
-            ),
-        );
+        let logs = Arc::new(crate::logs::Logs::new(
+            &store.dir,
+            store
+                .state
+                .settings
+                .log_level
+                .parse()
+                .unwrap_or(log::LevelFilter::Error),
+        ));
+        runtime::configure_logging(&store.state.settings, &logs);
         let desktop = desktop::DesktopState::new(&store.dir, logs.clone());
         Arc::new_cyclic(|this| Self {
             this: this.clone(),
@@ -105,6 +107,8 @@ impl Service {
             proxy: Mutex::new(None),
             proxy_active: AtomicBool::new(false),
             closing: AtomicBool::new(false),
+            authorization: Mutex::new(None),
+            authorization_operation: Mutex::new(()),
             desired_running: AtomicBool::new(false),
             subscriptions: Mutex::new(HashMap::new()),
             subscription_revision: AtomicU64::new(0),
@@ -118,6 +122,7 @@ impl Service {
     }
     pub fn shutdown(&self) -> Result<()> {
         self.closing.store(true, Ordering::SeqCst);
+        self.cancel_authorization();
         self.stop()
     }
     pub fn dir(&self) -> PathBuf {
@@ -127,7 +132,12 @@ impl Service {
         self.store.lock().unwrap().state.clone()
     }
     pub fn update(&self, edit: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
-        self.store.lock().unwrap().update(edit)?;
+        let settings = {
+            let mut store = self.store.lock().unwrap();
+            store.update(edit)?;
+            store.state.settings.clone()
+        };
+        runtime::configure_logging(&settings, &self.logs);
         self.cancel_node_tests();
         self.changed();
         Ok(())
@@ -263,7 +273,6 @@ impl Service {
                 if service.running.lock().unwrap().generation != Some(generation) {
                     break;
                 }
-                service.log(format!("网络状态：{state:?}"));
                 service.changed();
                 if state == crate::net::session::NetworkState::Stopped {
                     break;
@@ -281,7 +290,6 @@ impl Service {
                 if service.running.lock().unwrap().generation != Some(generation) {
                     return;
                 }
-                service.log("网络运行已结束");
                 if let Err(error) = service.stop_locked() {
                     service.log_error(format!("清理连接失败：{error:#}"));
                 }
@@ -724,43 +732,68 @@ impl Service {
             .into_iter()
             .find(|p| Path::new(p).is_file())
             .context("请先安装 libcap 工具")?;
-        let status = Command::new("pkexec")
-            .arg(setcap)
-            .arg("cap_net_admin,cap_net_raw+ep")
-            .arg(executable)
-            .status()
-            .context("无法启动权限授权")?;
-        ensure!(status.success(), "虚拟网卡授权未完成");
+        self.wait_for_authorization(
+            Command::new("pkexec")
+                .arg(setcap)
+                .arg("cap_net_admin,cap_net_raw+ep")
+                .arg(&executable),
+        )?;
+        ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
+        crate::privileges::activate_desktop().context("启动网络权限助手失败")?;
         Ok(())
     }
-    /// File capabilities take effect on exec, never on the current process.
-    /// Return the connection state to restore after the UI relaunches.
-    pub fn set_tun_enabled(&self, enabled: bool) -> Result<Option<bool>> {
-        let restart = enabled && !self.tun_available()?;
-        self.change_tun(enabled, restart, || self.authorize_tun())
+
+    fn wait_for_authorization(&self, command: &mut Command) -> Result<()> {
+        let _operation = self.authorization_operation.lock().unwrap();
+        {
+            let mut child = self.authorization.lock().unwrap();
+            ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
+            *child = Some(command.spawn().context("无法启动权限授权")?);
+        }
+        let _cleanup = DropGuard::new((), |()| self.cancel_authorization());
+        loop {
+            ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
+            let status = self
+                .authorization
+                .lock()
+                .unwrap()
+                .as_mut()
+                .context("虚拟网卡授权已取消")?
+                .try_wait()
+                .context("无法读取权限授权结果")?;
+            if let Some(status) = status {
+                ensure!(status.success(), "虚拟网卡授权未完成");
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn cancel_authorization(&self) {
+        let child = self.authorization.lock().unwrap().take();
+        if let Some(mut child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    pub fn set_tun_enabled(&self, enabled: bool) -> Result<()> {
+        let needs_authorization = enabled && !self.tun_available()?;
+        self.change_tun(enabled, needs_authorization, || self.authorize_tun())
     }
     fn change_tun(
         &self,
         enabled: bool,
-        restart: bool,
+        needs_authorization: bool,
         authorize: impl FnOnce() -> Result<()>,
-    ) -> Result<Option<bool>> {
-        if restart {
+    ) -> Result<()> {
+        ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
+        if needs_authorization {
             authorize()?;
         }
-        let resume = self.status().running;
-        if restart {
-            self.stop()?;
-        }
+        ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
         let mut settings = self.snapshot().settings;
         settings.tun_enabled = enabled;
-        if let Err(error) = self.apply_settings(settings) {
-            if restart && resume {
-                self.start().context("保存 TUN 设置失败，恢复连接也失败")?;
-            }
-            return Err(error);
-        }
-        Ok(restart.then_some(resume))
+        self.apply_settings(settings)
     }
     fn client_with_timeout(&self, timeout: Duration) -> Result<Client> {
         network::client(self.download_proxy_port(), timeout)
@@ -1562,11 +1595,53 @@ mod tun_activation_tests {
     use super::*;
 
     #[test]
-    fn authorization_cancellation_keeps_live_connection_and_success_prepares_resume() {
+    fn closing_cancels_and_reaps_pending_authorization() {
+        const CHILD: &str = "AEROBOX_AUTHORIZATION_CLOSE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            aerobox_test_support::isolated::run_isolated(
+                "engine::tun_activation_tests::closing_cancels_and_reaps_pending_authorization",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let service = Service::new(Store::open(Some(directory.path().into())).unwrap());
+        let pending = service.clone();
+        let worker = std::thread::spawn(move || {
+            pending.wait_for_authorization(Command::new("sleep").arg("30"))
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let process = loop {
+            if let Some(child) = service.authorization.lock().unwrap().as_ref() {
+                break child.id();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "authorization process did not start"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        service.shutdown().unwrap();
+        assert!(worker.join().unwrap().is_err());
+        assert!(service.authorization.lock().unwrap().is_none());
+        let mut status = 0;
+        assert_eq!(
+            unsafe { libc::waitpid(process as i32, &mut status, libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+    }
+
+    #[test]
+    fn authorization_cancellation_and_activation_failure_keep_live_connection() {
         const CHILD: &str = "AEROBOX_AUTHORIZATION_LIFECYCLE_TEST";
         if std::env::var_os(CHILD).is_none() {
             aerobox_test_support::isolated::run_isolated(
-                "engine::tun_activation_tests::authorization_cancellation_keeps_live_connection_and_success_prepares_resume",
+                "engine::tun_activation_tests::authorization_cancellation_and_activation_failure_keep_live_connection",
                 CHILD,
                 "1",
             );
@@ -1607,19 +1682,13 @@ mod tun_activation_tests {
         );
         assert_eq!(service.status().generation, generation);
         assert_eq!(serde_json::to_value(service.snapshot()).unwrap(), state);
-        // The test supplies authorization; it never modifies capabilities or starts TUN.
-        assert_eq!(
-            service.change_tun(true, true, || Ok(())).unwrap(),
-            Some(true)
-        );
-        assert!(!service.status().running);
-        assert!(service.snapshot().settings.tun_enabled);
-        assert_eq!(service.set_tun_enabled(false).unwrap(), None);
-        assert_eq!(
-            service.change_tun(true, true, || Ok(())).unwrap(),
-            Some(false)
-        );
-        assert!(!service.status().running);
+        // A successful dialog without a usable helper fails preflight. It must
+        // preserve both the current proxy and settings instead of closing the app.
+        assert!(service.change_tun(true, true, || Ok(())).is_err());
+        assert_eq!(service.status().generation, generation);
+        assert_eq!(serde_json::to_value(service.snapshot()).unwrap(), state);
+        service.set_tun_enabled(false).unwrap();
+        assert_eq!(service.status().generation, generation);
         service.shutdown().unwrap();
     }
 }

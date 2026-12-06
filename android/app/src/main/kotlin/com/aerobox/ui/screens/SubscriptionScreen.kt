@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -100,6 +101,8 @@ import com.aerobox.ui.components.rememberGroupPickerState
 import com.aerobox.ui.scanner.AeroBoxQrCaptureActivity
 import com.aerobox.utils.NetworkUtils
 import com.aerobox.viewmodel.SubscriptionViewModel
+import com.aerobox.viewmodel.SubscriptionEditorInput
+import com.aerobox.viewmodel.SubscriptionEditorState
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.flow.collectLatest
@@ -436,7 +439,6 @@ fun SubscriptionScreen(
                     autoUpdate = autoUpdate,
                     updateInterval = updateInterval
                 )
-                showAddSubscriptionDialog = false
             }
         )
     }
@@ -463,23 +465,25 @@ fun SubscriptionScreen(
     }
 
     pendingSubscriptionLink?.let { link ->
-        SubscriptionEditorDialog(
-            title = stringResource(R.string.add_subscription),
-            confirmText = stringResource(R.string.add),
-            initialName = link.suggestedName,
-            initialUrl = link.url,
-            initialAutoUpdate = link.autoUpdate,
-            initialUpdateInterval = link.updateInterval,
-            onDismiss = { viewModel.cancelPendingSubscriptionLink() },
-            onConfirm = { name, url, autoUpdate, updateInterval ->
-                viewModel.confirmPendingSubscriptionLink(
-                    name = name,
-                    url = url,
-                    autoUpdate = autoUpdate,
-                    updateInterval = updateInterval
-                )
-            }
-        )
+        key(link) {
+            SubscriptionEditorDialog(
+                title = stringResource(R.string.add_subscription),
+                confirmText = stringResource(R.string.add),
+                initialName = link.suggestedName,
+                initialUrl = link.url,
+                initialAutoUpdate = link.autoUpdate,
+                initialUpdateInterval = link.updateInterval,
+                onDismiss = { viewModel.cancelPendingSubscriptionLink(link) },
+                onConfirm = { name, url, autoUpdate, updateInterval ->
+                    viewModel.addSubscription(
+                        name = name,
+                        url = url,
+                        autoUpdate = autoUpdate,
+                        updateInterval = updateInterval
+                    )
+                }
+            )
+        }
     }
 
     editTarget?.let { subscription ->
@@ -502,7 +506,6 @@ fun SubscriptionScreen(
                     autoUpdate = autoUpdate,
                     updateInterval = updateInterval
                 )
-                editTarget = null
             }
         )
     }
@@ -878,22 +881,19 @@ private fun SubscriptionEditorDialog(
     initialAutoUpdate: Boolean = true,
     initialUpdateInterval: Long = DEFAULT_INTERVAL_MINUTES * 60_000L,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, url: String, autoUpdate: Boolean, updateInterval: Long) -> Unit
+    onConfirm: suspend (name: String, url: String, autoUpdate: Boolean, updateInterval: Long) -> String?
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.5f
-    var name by remember(initialName) { mutableStateOf(initialName) }
-    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
-    var autoUpdate by remember(initialAutoUpdate) { mutableStateOf(initialAutoUpdate) }
-    var updateIntervalMinutes by remember(initialUpdateInterval) {
-        mutableStateOf((initialUpdateInterval / 60_000L).coerceAtLeast(MIN_INTERVAL_MINUTES).toString())
+    val scope = rememberCoroutineScope()
+    val editor = remember(isLocalGroup, initialName, initialUrl, initialAutoUpdate, initialUpdateInterval) {
+        SubscriptionEditorState(isLocalGroup, SubscriptionEditorInput(
+            initialName, initialUrl, initialAutoUpdate,
+            (initialUpdateInterval / 60_000L).coerceAtLeast(MIN_INTERVAL_MINUTES).toString()
+        ))
     }
-
-    val intervalMinutes = updateIntervalMinutes.toLongOrNull()
-    val intervalValid = isLocalGroup || !autoUpdate ||
-        (intervalMinutes != null && intervalMinutes >= MIN_INTERVAL_MINUTES)
-    val urlValid = isLocalGroup || url.isNotBlank()
+    val input = editor.input
     val nameLabel = stringResource(
-        if (isLocalGroup) R.string.group_new_name_hint else R.string.subscription_name
+        if (isLocalGroup) R.string.group_new_name_hint else R.string.subscription_name_optional
     )
 
     AppDialog(onDismissRequest = onDismiss) {
@@ -909,22 +909,24 @@ private fun SubscriptionEditorDialog(
             Spacer(Modifier.height(14.dp))
 
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
+                value = input.name,
+                onValueChange = { value -> editor.edit { it.copy(name = value) } },
                 label = { Text(nameLabel) },
+                enabled = !editor.submitting,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             if (!isLocalGroup) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    value = url,
+                    value = input.url,
                     textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
                         textDirection = androidx.compose.ui.text.style.TextDirection.Ltr,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Left
                     ),
-                    onValueChange = { url = it },
+                    onValueChange = { value -> editor.edit { it.copy(url = value) } },
                     label = { Text(stringResource(R.string.subscription_url)) },
+                    enabled = !editor.submitting,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -942,11 +944,12 @@ private fun SubscriptionEditorDialog(
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Switch(
-                        checked = autoUpdate,
-                        onCheckedChange = { autoUpdate = it }
+                        checked = input.autoUpdate,
+                        enabled = !editor.submitting,
+                        onCheckedChange = { value -> editor.edit { it.copy(autoUpdate = value) } }
                     )
                 }
-                if (autoUpdate) {
+                if (input.autoUpdate) {
                     Spacer(Modifier.height(8.dp))
                     val intervalLabel = stringResource(R.string.subscription_update_interval_minutes)
                     if (largeText) {
@@ -954,21 +957,22 @@ private fun SubscriptionEditorDialog(
                         Spacer(Modifier.height(8.dp))
                     }
                     OutlinedTextField(
-                        value = updateIntervalMinutes,
-                        onValueChange = { input ->
-                            updateIntervalMinutes = input.filter { it.isDigit() }
+                        value = input.intervalMinutes,
+                        onValueChange = { value ->
+                            editor.edit { it.copy(intervalMinutes = value.filter(Char::isDigit)) }
                         },
+                        enabled = !editor.submitting,
                         label = if (largeText) null else { { Text(intervalLabel) } },
                         supportingText = {
                             Text(
-                                text = if (intervalValid) {
+                                text = if (editor.intervalValid) {
                                     stringResource(R.string.subscription_update_interval_hint)
                                 } else {
                                     stringResource(R.string.subscription_auto_update_invalid_interval)
                                 }
                             )
                         },
-                        isError = !intervalValid,
+                        isError = !editor.intervalValid,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth().semantics {
@@ -978,6 +982,10 @@ private fun SubscriptionEditorDialog(
                 }
             }
 
+            editor.error?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(12.dp))
             DialogActions {
                 TextButton(onClick = onDismiss) {
@@ -985,22 +993,15 @@ private fun SubscriptionEditorDialog(
                 }
                 TextButton(
                     onClick = {
-                        val minutes = if (autoUpdate && !isLocalGroup) {
-                            (intervalMinutes ?: DEFAULT_INTERVAL_MINUTES)
-                                .coerceAtLeast(MIN_INTERVAL_MINUTES)
-                        } else {
-                            DEFAULT_INTERVAL_MINUTES
+                        scope.launch {
+                            if (editor.submit(onConfirm)) onDismiss()
                         }
-                        onConfirm(
-                            name.trim(),
-                            if (isLocalGroup) "" else url.trim(),
-                            if (isLocalGroup) false else autoUpdate,
-                            minutes * 60_000L
-                        )
                     },
-                    enabled = name.isNotBlank() && urlValid && intervalValid
+                    enabled = editor.canSubmit
                 ) {
-                    Text(confirmText)
+                    if (editor.submitting) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else Text(confirmText)
                 }
             }
         }

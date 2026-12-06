@@ -203,7 +203,7 @@ object CrashDiagnostics {
     }
 }
 
-// Keep system/user termination distinct from crashes; a signal alone does not identify its cause.
+// Only unexpected exits belong in error history. User actions and permission changes are normal.
 internal fun describeProcessExit(reason: Int, status: Int): String? = when (reason) {
     ApplicationExitInfo.REASON_CRASH -> "crash [JVM]"
     ApplicationExitInfo.REASON_CRASH_NATIVE -> "crash [native]"
@@ -212,10 +212,7 @@ internal fun describeProcessExit(reason: Int, status: Int): String? = when (reas
     ApplicationExitInfo.REASON_SIGNALED -> "process exit [signal]"
     ApplicationExitInfo.REASON_LOW_MEMORY -> "process exit [low memory]"
     ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "process exit [initialization failure]"
-    ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "process exit [permission change]"
     ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "process exit [excessive resource usage]"
-    ApplicationExitInfo.REASON_USER_REQUESTED -> "process exit [user requested]"
-    ApplicationExitInfo.REASON_USER_STOPPED -> "process exit [user stopped]"
     ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "process exit [dependency died]"
     ApplicationExitInfo.REASON_FREEZER -> "process exit [freezer]"
     else -> null

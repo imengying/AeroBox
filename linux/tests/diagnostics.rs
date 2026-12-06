@@ -13,6 +13,36 @@ use std::{
 use support::{App, Server, runtime_lock};
 
 #[test]
+fn error_level_omits_application_and_network_lifecycle_records() {
+    let _serial = runtime_lock();
+    let app = App::new();
+    assert_eq!(app.service.settings().log_level, "error");
+    app.import(
+        "fixture",
+        vec![support::socks_node(
+            "unused",
+            "127.0.0.1:9".parse().unwrap(),
+        )],
+    );
+    app.service.start().unwrap();
+    app.service.log("application information");
+    log::info!(target: "aerobox::network", "network information");
+    app.service.stop().unwrap();
+    assert!(app.service.logs().is_empty(), "{}", app.service.logs());
+    assert!(
+        std::fs::read_to_string(app.dir.path().join("logs/AeroBox.log"))
+            .unwrap()
+            .is_empty()
+    );
+
+    app.service.log_error("explicit failure");
+    log::error!(target: "aerobox::network", "network failure");
+    let logs = app.service.logs();
+    assert_eq!(logs.lines().count(), 2, "{logs}");
+    assert!(logs.contains("explicit failure") && logs.contains("network failure"));
+}
+
+#[test]
 fn a_closed_vless_peer_reports_response_progress_direction_and_selected_route() {
     let _serial = runtime_lock();
     // Accept the VLESS request, then close after only one response header byte.

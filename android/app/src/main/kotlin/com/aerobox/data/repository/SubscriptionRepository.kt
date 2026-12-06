@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.aerobox.R
 import com.aerobox.core.errors.LocalizedException
+import com.aerobox.core.logging.RuntimeLogBuffer
 import com.aerobox.core.subscription.ParseDiagnostics
 import com.aerobox.core.subscription.SubscriptionParser
 import com.aerobox.core.subscription.SubscriptionMetadataParser
@@ -13,6 +14,7 @@ import com.aerobox.data.model.ProxyNodeMatcher
 import com.aerobox.data.model.Subscription
 import com.aerobox.data.model.connectionFingerprint
 import com.aerobox.data.model.isLocalGroup
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
@@ -171,18 +173,6 @@ class SubscriptionRepository(
         return subscriptionMutationLocks[index].withLock { withMutationLocks(index + 1, action) }
     }
 
-    suspend fun copyNodes(nodeIds: List<Long>, target: ImportGroupTarget): SubscriptionImportResult {
-        val nodes = nodeIds.distinct().chunked(500).flatMap { proxyNodeDao.getNodesByIds(it) }
-        return commitLocalImport(
-            PreparedLocalImport(
-                nodes = nodes.map { it.copy(id = 0L, subscriptionId = 0L) },
-                resolvedName = null,
-                metadataFromHeader = false,
-                diagnostics = ParseDiagnostics()
-            ), target
-        )
-    }
-
     suspend fun addSubscription(
         name: String,
         url: String,
@@ -238,7 +228,7 @@ class SubscriptionRepository(
                 )
                 insertedId
             }
-            rescheduleUpdates()
+            rescheduleCommittedUpdates()
             SubscriptionImportResult(
                 subscriptionId = subscriptionId,
                 nodeCount = prepared.nodes.size,
@@ -247,6 +237,7 @@ class SubscriptionRepository(
                 diagnostics = prepared.diagnostics
             )
         }.getOrElse { error ->
+            if (error is CancellationException) throw error
             val diagnostics = (error as? NoValidNodesException)?.diagnostics ?: ParseDiagnostics()
             SubscriptionImportResult(
                 subscriptionId = 0,
@@ -280,7 +271,7 @@ class SubscriptionRepository(
                 }
             }
         }
-        rescheduleUpdates()
+        rescheduleCommittedUpdates()
     }
 
 
@@ -298,7 +289,7 @@ class SubscriptionRepository(
             throw IllegalStateException(appContext.getString(R.string.error_local_group_no_remote_refresh))
         }
         val result = updateSubscriptionInternal(subscription)
-        rescheduleUpdates()
+        rescheduleCommittedUpdates()
         return result
     }
 
@@ -328,7 +319,7 @@ class SubscriptionRepository(
                 updateInterval = normalizeUpdateInterval(updateInterval)
             )
         }
-        rescheduleUpdates()
+        rescheduleCommittedUpdates()
     }
 
     suspend fun renameLocalGroup(subscription: Subscription, name: String) {
@@ -345,7 +336,7 @@ class SubscriptionRepository(
         val refreshable = subscriptions.filterNot { it.isLocalGroup() }
         val results = refreshSubscriptions(refreshable)
         if (results.any { it.isSuccess }) {
-            rescheduleUpdates()
+            rescheduleCommittedUpdates()
         }
         return results
     }
@@ -360,7 +351,7 @@ class SubscriptionRepository(
         }
         val results = refreshSubscriptions(dueSubscriptions)
         if (reconfigureSchedule && results.any { it.isSuccess }) {
-            rescheduleUpdates()
+            rescheduleCommittedUpdates()
         }
         return results
     }
@@ -758,6 +749,18 @@ class SubscriptionRepository(
 
     fun isValidRemoteSubscriptionUrl(url: String): Boolean =
         SubscriptionMetadataParser.isValidRemoteSubscriptionUrl(url)
+
+    // The database change is already committed. A scheduler failure must not make
+    // the editor offer to import the same subscription again; startup retries scheduling.
+    private suspend fun rescheduleCommittedUpdates() {
+        try {
+            rescheduleUpdates()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            RuntimeLogBuffer.appendError("Unable to update subscription auto-refresh schedule: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
 
     private fun normalizeUpdateInterval(interval: Long): Long {
         return interval.coerceAtLeast(MIN_UPDATE_INTERVAL_MS)

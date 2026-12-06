@@ -70,7 +70,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun LogScreen(
     onNavigateBack: () -> Unit,
-    onNavigateToConnections: () -> Unit,
     viewModel: DataTransferViewModel = viewModel(factory = AppViewModelFactory)
 ) {
     val context = LocalContext.current
@@ -104,9 +103,6 @@ fun LogScreen(
 
     val largeText = LocalDensity.current.fontScale >= 1.5f
     val logActions: @Composable RowScope.() -> Unit = {
-        IconButton(onClick = onNavigateToConnections) {
-            Icon(AppIcons.Route, contentDescription = stringResource(R.string.connections_title))
-        }
         IconButton(onClick = { export.launch("AeroBox-diagnostics.json") }, enabled = !busy) {
             Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.export_diagnostics))
         }

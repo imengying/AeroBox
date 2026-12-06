@@ -26,7 +26,7 @@ object AppViewModelFactory : ViewModelProvider.Factory {
                 AppListRepository(application), AppUpdateRepository())
             PerAppSelectionViewModel::class.java -> {
                 val savedState = extras.createSavedStateHandle()
-                val token = savedState.get<String>("app_selection_file")?.takeIf(NodeIdFile::isValidToken)
+                val token = savedState.get<String>("app_selection_file")?.takeIf(DraftFileTokens::isValidToken)
                     ?: UUID.randomUUID().toString().also { savedState["app_selection_file"] = it }
                 PerAppSelectionViewModel(
                     load = { PreferenceManager.perAppProxyPackagesFlow(application).first() },
@@ -40,11 +40,11 @@ object AppViewModelFactory : ViewModelProvider.Factory {
                     drafts = AppSelectionDraftStore(File(application.noBackupFilesDir, "app-selections/$token"))
                 )
             }
-            DataTransferViewModel::class.java -> DataTransferViewModel(application, extras.createSavedStateHandle(),
-                dependencies.subscriptionRepository, dependencies.database.proxyNodeDao(), dependencies.backupRepository)
+            DataTransferViewModel::class.java -> DataTransferViewModel(application,
+                dependencies.subscriptionRepository, dependencies.backupRepository)
             NodeEditViewModel::class.java -> {
                 val savedState = extras.createSavedStateHandle()
-                val token = savedState.get<String>("node_draft_file")?.takeIf(NodeIdFile::isValidToken)
+                val token = savedState.get<String>("node_draft_file")?.takeIf(DraftFileTokens::isValidToken)
                     ?: UUID.randomUUID().toString().also { savedState["node_draft_file"] = it }
                 NodeEditViewModel(
                     nodeId = requireNotNull(savedState.get<Long>("nodeId")),

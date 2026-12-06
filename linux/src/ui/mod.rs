@@ -79,15 +79,14 @@ impl Page {
 
 pub fn run(
     service: Arc<Service>,
-    resume: bool,
     #[cfg(feature = "ui-smoke")] smoke: Option<PathBuf>,
-) -> (glib::ExitCode, Option<bool>) {
+) -> glib::ExitCode {
     #[cfg(feature = "ui-smoke")]
     if smoke.is_some()
         && let Err(e) = seed_smoke(&service)
     {
         eprintln!("smoke fixture: {e:#}");
-        return (glib::ExitCode::FAILURE, None);
+        return glib::ExitCode::FAILURE;
     }
     let app = adw::Application::builder()
         .application_id(platform::APP_ID)
@@ -101,8 +100,6 @@ pub fn run(
     #[cfg(feature = "ui-smoke")]
     let activate_failed = failed.clone();
     let activate_service = service.clone();
-    let relaunch = Rc::new(Cell::new(None));
-    let activate_relaunch = relaunch.clone();
     app.connect_activate(move |app| {
         if let Some(window) = app.active_window() {
             window.present();
@@ -134,7 +131,7 @@ pub fn run(
                 .expect("GTK settings")
                 .set_gtk_enable_animations(false);
         }
-        let ui = Ui::new(app, activate_service.clone(), activate_relaunch.clone());
+        let ui = Ui::new(app, activate_service.clone());
         #[cfg(feature = "ui-smoke")]
         ui.smoke_dir.replace(
             smoke
@@ -147,15 +144,12 @@ pub fn run(
             glib::spawn_future_local(smoke_sequence(ui.clone(), path, activate_failed.clone()));
             return;
         }
-        // Activation runs only in the primary application instance. Complete
-        // abandoned-proxy recovery before resume can capture a fresh baseline.
+        // Activation runs only in the primary application instance. Recover
+        // abandoned proxy settings before enabling connection controls.
         ui.task_result(
             move |service| {
                 if platform::recover_proxy().context("恢复上次系统代理状态失败")? {
                     service.log("已处理上次会话的系统代理恢复记录");
-                }
-                if resume {
-                    service.start().context("恢复连接失败")?;
                 }
                 Ok(())
             },
@@ -175,11 +169,10 @@ pub fn run(
     } else {
         result
     };
-    (result, relaunch.get())
+    result
 }
 
 struct Ui {
-    relaunch: Rc<Cell<Option<bool>>>,
     typography: typography::Typography,
     window: adw::ApplicationWindow,
     service: Arc<Service>,
@@ -223,11 +216,7 @@ struct Ui {
 }
 
 impl Ui {
-    fn new(
-        app: &adw::Application,
-        service: Arc<Service>,
-        relaunch: Rc<Cell<Option<bool>>>,
-    ) -> Rc<Self> {
+    fn new(app: &adw::Application, service: Arc<Service>) -> Rc<Self> {
         const MIN_WIDTH: i32 = 480;
         const MIN_HEIGHT: i32 = 400;
         desktop::follow_settings();
@@ -345,7 +334,6 @@ impl Ui {
         toast.set_child(Some(&split));
         window.set_content(Some(&toast));
         let ui = Rc::new(Self {
-            relaunch,
             typography,
             window,
             service,

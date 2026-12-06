@@ -19,6 +19,7 @@ import com.aerobox.data.repository.SubscriptionRepository
 import com.aerobox.data.repository.SubscriptionUpdateResult
 import com.aerobox.data.repository.SubscriptionUpdateSummary
 import com.aerobox.utils.AppLocaleManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,20 +96,18 @@ class SubscriptionViewModel(application: Application, private val repository: Su
     val pendingSubscriptionLink: StateFlow<PendingSubscriptionLink?> =
         _pendingSubscriptionLink.asStateFlow()
 
-    fun addSubscription(
+    suspend fun addSubscription(
         name: String,
         url: String,
         autoUpdate: Boolean,
         updateInterval: Long
-    ) {
+    ): String? {
         if (!repository.isValidRemoteSubscriptionUrl(url)) {
-            _uiMessage.tryEmit(appString(R.string.subscription_link_invalid))
-            return
+            return appString(R.string.subscription_link_invalid)
         }
-
-        viewModelScope.launch {
-            _isLoading.value = true
-            val result = runCatching {
+        _isLoading.value = true
+        return try {
+            val result = withContext(Dispatchers.IO) {
                 repository.addSubscription(
                     name = name,
                     url = url,
@@ -116,13 +115,16 @@ class SubscriptionViewModel(application: Application, private val repository: Su
                     updateInterval = updateInterval
                 )
             }
-            result
-                .onSuccess { importResult ->
-                    _uiMessage.tryEmit(formatImportResultMessage(importResult))
-                }
-                .onFailure { error ->
-                    _uiMessage.tryEmit(appString(R.string.import_subscription_failed, toFriendlyError(error)))
-                }
+            val message = formatImportResultMessage(result)
+            if (result.error != null || result.nodeCount == 0) message else {
+                _uiMessage.tryEmit(message)
+                null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            appString(R.string.import_subscription_failed, toFriendlyError(error))
+        } finally {
             _isLoading.value = false
         }
     }
@@ -144,27 +146,27 @@ class SubscriptionViewModel(application: Application, private val repository: Su
         }
     }
 
-    fun editSubscription(
+    suspend fun editSubscription(
         subscription: Subscription,
         name: String,
         url: String,
         autoUpdate: Boolean,
         updateInterval: Long
-    ) {
+    ): String? {
         val isLocal = subscription.isLocalGroup()
         if (!isLocal && !repository.isValidRemoteSubscriptionUrl(url)) {
-            _uiMessage.tryEmit(appString(R.string.subscription_link_invalid))
-            return
+            return appString(R.string.subscription_link_invalid)
         }
-
-        viewModelScope.launch {
-            repository.updateSubscriptionDetails(
-                subscription = subscription,
-                name = name,
-                url = url,
-                autoUpdate = autoUpdate,
-                updateInterval = updateInterval
-            )
+        return try {
+            withContext(Dispatchers.IO) {
+                repository.updateSubscriptionDetails(
+                    subscription = subscription,
+                    name = name.ifBlank { subscription.name },
+                    url = url,
+                    autoUpdate = autoUpdate,
+                    updateInterval = updateInterval
+                )
+            }
             val tag = appString(
                 if (isLocal) R.string.group_noun else R.string.subscription_noun
             )
@@ -175,6 +177,11 @@ class SubscriptionViewModel(application: Application, private val repository: Su
                     name.ifBlank { subscription.name }
                 )
             )
+            null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            appString(R.string.operation_failed) + ": " + toFriendlyError(error)
         }
     }
 
@@ -442,23 +449,8 @@ class SubscriptionViewModel(application: Application, private val repository: Su
         _pendingImport.value = null
     }
 
-    fun confirmPendingSubscriptionLink(
-        name: String,
-        url: String,
-        autoUpdate: Boolean,
-        updateInterval: Long
-    ) {
-        _pendingSubscriptionLink.value = null
-        addSubscription(
-            name = name,
-            url = url,
-            autoUpdate = autoUpdate,
-            updateInterval = updateInterval
-        )
-    }
-
-    fun cancelPendingSubscriptionLink() {
-        _pendingSubscriptionLink.value = null
+    fun cancelPendingSubscriptionLink(expected: PendingSubscriptionLink) {
+        _pendingSubscriptionLink.compareAndSet(expected, null)
     }
 
     private fun nameHintFrom(target: ImportGroupTarget): String {

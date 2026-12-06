@@ -18,12 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,19 +39,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aerobox.viewmodel.AppViewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import com.aerobox.R
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.Subscription
@@ -63,8 +55,6 @@ import com.aerobox.data.model.isLocalGroup
 import com.aerobox.ui.components.AppDialog
 import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
-import com.aerobox.ui.components.GroupPickerDialog
-import com.aerobox.ui.icons.AppIcons
 import com.aerobox.viewmodel.DataTransferViewModel
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -88,24 +78,10 @@ fun GroupNodesScreen(
     val nodes by viewModel.observeNodes(subscriptionId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
-    val localGroups by viewModel.observeLocalGroups().collectAsStateWithLifecycle(initialValue = emptyList())
     val operationBusy by viewModel.busy.collectAsStateWithLifecycle()
-    val selectionReady by viewModel.selectionReady.collectAsStateWithLifecycle()
-    val busy = operationBusy || !selectionReady
+    val busy = operationBusy
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    var query by rememberSaveable { mutableStateOf("") }
-    val selected by viewModel.selectedNodes.collectAsStateWithLifecycle()
-    var showCopyDialog by remember { mutableStateOf(false) }
-    var showBatchDelete by remember { mutableStateOf(false) }
-    val visibleNodes = remember(nodes, query) {
-        nodes.filter { it.name.contains(query, true) || it.server.contains(query, true) || it.type.name.contains(query, true) }
-    }
-    val nodeIds = remember(nodes) { nodes.map { it.id }.toSet() }
-    val selectedIds = remember(selected, nodeIds) { selected.intersect(nodeIds) }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) viewModel.exportNodes(uri) else viewModel.cancelNodeExport()
-    }
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); viewModel.dismissMessage() }
     }
@@ -165,88 +141,40 @@ fun GroupNodesScreen(
         }
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                label = { Text(stringResource(R.string.search_nodes)) },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-            )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = visibleNodes.isNotEmpty() && visibleNodes.all { it.id in selectedIds },
-                    onCheckedChange = { checked ->
-                        val visibleIds = visibleNodes.map { it.id }.toSet()
-                        viewModel.selectNodes(if (checked) selectedIds + visibleIds else selectedIds - visibleIds)
-                    }, enabled = !busy && visibleNodes.isNotEmpty()
-                )
-                Text(stringResource(R.string.nodes_selected, selectedIds.size), Modifier.weight(1f))
-                IconButton(onClick = { showCopyDialog = true }, enabled = !busy && selectedIds.isNotEmpty()) {
-                    Icon(AppIcons.ContentCopy, stringResource(R.string.copy_to_group))
-                }
-                IconButton(onClick = {
-                    scope.launch {
-                        if (viewModel.prepareNodeExport(selectedIds.toList())) export.launch("AeroBox-nodes.json")
-                    }
-                }, enabled = !busy && selectedIds.isNotEmpty()) {
-                    Icon(Icons.Filled.Share, stringResource(R.string.export_nodes))
-                }
-                IconButton(onClick = { showBatchDelete = true }, enabled = !busy && selectedIds.isNotEmpty()) {
-                    Icon(Icons.Filled.Delete, stringResource(R.string.delete_node))
-                }
-            }
             if (subscription?.isLocalGroup() == false) {
                 Text(stringResource(R.string.remote_nodes_overwritten), Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (visibleNodes.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.group_empty_nodes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(visibleNodes, key = { it.id }) { node ->
-                    NodeRow(
-                        node = node,
-                        onEdit = { onEditNode(node.id) },
-                        onDelete = { deleteNodeTarget = node },
-                        selected = node.id in selectedIds,
-                        onSelect = { checked -> viewModel.selectNodes(if (checked) selectedIds + node.id else selectedIds - node.id) },
-                        enabled = !busy
+            if (nodes.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.group_empty_nodes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(nodes, key = { it.id }) { node ->
+                        NodeRow(
+                            node = node,
+                            onEdit = { onEditNode(node.id) },
+                            onDelete = { deleteNodeTarget = node },
+                            enabled = !busy
+                        )
+                    }
                 }
             }
         }
-        }
     }
-
-    if (showCopyDialog) GroupPickerDialog(
-        nodeCount = selectedIds.size, suggestedName = "", localGroups = localGroups,
-        onConfirm = { target -> showCopyDialog = false; viewModel.copyNodes(selectedIds.toList(), target) },
-        onDismiss = { showCopyDialog = false }
-    )
-    if (showBatchDelete) AlertDialog(
-        onDismissRequest = { showBatchDelete = false },
-        title = { Text(stringResource(R.string.delete_node)) },
-        text = { Text(pluralStringResource(R.plurals.delete_nodes_confirm, selectedIds.size, selectedIds.size)) },
-        confirmButton = { TextButton(onClick = {
-            showBatchDelete = false
-            viewModel.deleteNodes(selectedIds.toList())
-            viewModel.selectNodes(emptyList())
-        }, enabled = !busy) { Text(stringResource(R.string.confirm)) } },
-        dismissButton = { TextButton(onClick = { showBatchDelete = false }) { Text(stringResource(R.string.cancel)) } }
-    )
 
     deleteNodeTarget?.let { node ->
         AppDialog(onDismissRequest = { deleteNodeTarget = null }) {
@@ -335,8 +263,6 @@ private fun NodeRow(
     node: ProxyNode,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    selected: Boolean,
-    onSelect: (Boolean) -> Unit,
     enabled: Boolean
 ) {
     Card(
@@ -354,7 +280,6 @@ private fun NodeRow(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(checked = selected, onCheckedChange = onSelect, enabled = enabled)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.name.ifBlank { "${node.server}:${node.port}" },

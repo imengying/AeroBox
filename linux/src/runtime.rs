@@ -122,8 +122,7 @@ static LOG_LEVEL: std::sync::atomic::AtomicUsize =
 struct Logger;
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target() == "aerobox::network"
-            || metadata.level() as usize <= LOG_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
+        metadata.level() as usize <= LOG_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn log(&self, record: &log::Record<'_>) {
         if !self.enabled(record.metadata()) {
@@ -136,7 +135,7 @@ impl log::Log for Logger {
     }
     fn flush(&self) {}
 }
-pub(crate) fn configure(settings: &Settings, logs: &Arc<crate::logs::Logs>) {
+pub(crate) fn configure_logging(settings: &Settings, logs: &Arc<crate::logs::Logs>) {
     static LOGGER: OnceLock<()> = OnceLock::new();
     LOGGER.get_or_init(|| {
         let _ = log::set_logger(&Logger);
@@ -147,9 +146,12 @@ pub(crate) fn configure(settings: &Settings, logs: &Arc<crate::logs::Logs>) {
         .parse()
         .unwrap_or(log::LevelFilter::Error);
     LOG_LEVEL.store(level as usize, std::sync::atomic::Ordering::Relaxed);
-    // Recovery lifecycle records must remain available even when packet and
-    // connection diagnostics are set to Error.
-    log::set_max_level(level.max(log::LevelFilter::Info));
+    logs.set_level(level);
+    log::set_max_level(level);
+}
+
+pub(crate) fn configure(settings: &Settings, logs: &Arc<crate::logs::Logs>) {
+    configure_logging(settings, logs);
     crate::net::session::set_dns_cache(settings.dns_cache);
 }
 

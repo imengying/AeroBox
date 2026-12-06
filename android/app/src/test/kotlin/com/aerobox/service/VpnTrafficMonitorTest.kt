@@ -67,4 +67,52 @@ class VpnTrafficMonitorTest {
         advanceTimeBy(30_000); runCurrent()
         assertEquals(2, calls)
     }
+
+    @Test fun stopOrNodeSwitchWhileWaitingDoesNotQueryTheClosingCore() = runTest {
+        var active = true
+        var calls = 0
+        val monitor = VpnTrafficMonitor({ calls++; TrafficCounters(0, 0) },
+            { testScheduler.currentTime }, { true })
+        monitor.start(backgroundScope, { active }, { _, _ -> fail("Stopped session published traffic") },
+            { fail("Stopping is not a health failure") })
+        runCurrent()
+        assertEquals(1, calls)
+        active = false
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(1, calls)
+        monitor.stop()
+    }
+
+    @Test fun initialRetryEndsWhenTheSessionStops() = runTest {
+        var active = true
+        val loggedQueries = mutableListOf<Boolean>()
+        val monitor = VpnTrafficMonitor({ loggedQueries += it; null },
+            { testScheduler.currentTime }, { true })
+        monitor.start(backgroundScope, { active }, { _, _ -> fail("Stopped session published traffic") },
+            { fail("Stopping is not a health failure") })
+        runCurrent()
+        active = false
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals(listOf(false), loggedQueries)
+        monitor.stop()
+    }
+
+    @Test fun lateResultsFromAClosingSessionAreNotPublished() = runTest {
+        for (lastResult in listOf(null, TrafficCounters(100, 200))) {
+            var active = true
+            var calls = 0
+            val monitor = VpnTrafficMonitor({
+                if (calls++ == 0) TrafficCounters(0, 0) else {
+                    active = false
+                    lastResult
+                }
+            }, { testScheduler.currentTime }, { true })
+            monitor.start(backgroundScope, { active }, { _, _ -> fail("Old session published traffic") },
+                { fail("Closing session triggered recovery") })
+            runCurrent()
+            advanceTimeBy(5_000); runCurrent()
+            assertEquals(2, calls)
+            monitor.stop()
+        }
+    }
 }

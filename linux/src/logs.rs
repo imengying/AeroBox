@@ -16,8 +16,27 @@ const LINE_LIMIT: usize = 16 * 1024;
 
 pub(crate) struct Logs(Mutex<Buffer>);
 struct Buffer {
-    lines: VecDeque<String>,
+    lines: VecDeque<Record>,
     disk: Option<Disk>,
+    level: log::LevelFilter,
+}
+struct Record {
+    level: log::Level,
+    text: String,
+}
+impl Record {
+    fn from_line(line: &str) -> Self {
+        let mut words = line.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        let level = first
+            .parse()
+            .or_else(|_| words.next().unwrap_or_default().parse())
+            .unwrap_or(log::Level::Info);
+        Self {
+            level,
+            text: line.into(),
+        }
+    }
 }
 struct Disk {
     directory: PathBuf,
@@ -94,7 +113,7 @@ impl Disk {
 }
 
 impl Logs {
-    pub fn new(data_directory: &Path) -> Self {
+    pub fn new(data_directory: &Path, level: log::LevelFilter) -> Self {
         let mut lines = VecDeque::new();
         let disk = match Disk::open(data_directory.join("logs")) {
             Ok(disk) => {
@@ -110,7 +129,7 @@ impl Logs {
                                 .lines()
                                 .rev()
                                 .take(RECORDS)
-                                .map(str::to_owned)
+                                .map(Record::from_line)
                                 .collect::<Vec<_>>()
                                 .into_iter()
                                 .rev(),
@@ -122,37 +141,49 @@ impl Logs {
             Err(error) => {
                 let message = format!("WARN 日志文件不可用：{error}");
                 eprintln!("AeroBox: {message}");
-                lines.push_back(message);
+                lines.push_back(Record {
+                    level: log::Level::Warn,
+                    text: message,
+                });
                 None
             }
         };
-        Self(Mutex::new(Buffer { lines, disk }))
+        Self(Mutex::new(Buffer { lines, disk, level }))
+    }
+    pub fn set_level(&self, level: log::LevelFilter) {
+        self.0.lock().unwrap().level = level;
     }
     pub fn push(&self, level: log::Level, text: &str) {
+        let mut buffer = self.0.lock().unwrap();
+        if level > buffer.level {
+            return;
+        }
         let text = redact(text);
         let timestamp = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
         let line = format!("{timestamp} {level} {text}");
-        let mut buffer = self.0.lock().unwrap();
         if let Some(disk) = &mut buffer.disk
             && let Err(error) = disk.append(&line)
         {
             buffer.disk = None;
             let message = format!("{timestamp} WARN 日志保存失败：{error}");
             eprintln!("AeroBox: {message}");
-            buffer.lines.push_back(message);
+            buffer.lines.push_back(Record {
+                level: log::Level::Warn,
+                text: message,
+            });
         }
-        buffer.lines.push_back(line);
+        buffer.lines.push_back(Record { level, text: line });
         while buffer.lines.len() > RECORDS {
             buffer.lines.pop_front();
         }
     }
     pub fn text(&self) -> String {
-        self.0
-            .lock()
-            .unwrap()
+        let buffer = self.0.lock().unwrap();
+        buffer
             .lines
             .iter()
-            .cloned()
+            .filter(|record| record.level <= buffer.level)
+            .map(|record| record.text.as_str())
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -162,9 +193,10 @@ impl Logs {
         if let Some(disk) = &mut buffer.disk
             && let Err(error) = disk.clear()
         {
-            buffer
-                .lines
-                .push_back(format!("WARN 清理日志文件失败：{error}"));
+            buffer.lines.push_back(Record {
+                level: log::Level::Warn,
+                text: format!("WARN 清理日志文件失败：{error}"),
+            });
         }
     }
 }
@@ -192,7 +224,7 @@ mod tests {
     fn persistent_logs_redact_credentials_rotate_and_clear() {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let logs = Logs::new(directory.path());
+        let logs = Logs::new(directory.path(), log::LevelFilter::Info);
         logs.push(log::Level::Warn, "request https://user:password@host/sub?token=hidden failed uuid=private-id password=secret-value\nsecond line");
         let path = directory.path().join("logs/AeroBox.log");
         let text = fs::read_to_string(&path).unwrap();
@@ -204,7 +236,11 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert!(Logs::new(directory.path()).text().contains("request"));
+        assert!(
+            Logs::new(directory.path(), log::LevelFilter::Info)
+                .text()
+                .contains("request")
+        );
         for _ in 0..210 {
             logs.push(log::Level::Info, &"界".repeat(5000));
         }
@@ -224,13 +260,35 @@ mod tests {
         );
     }
     #[test]
+    fn configured_level_filters_new_records_and_saved_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let logs = Logs::new(directory.path(), log::LevelFilter::Info);
+        logs.push(log::Level::Info, "old informational entry");
+        logs.push(log::Level::Error, "first failure");
+        drop(logs);
+        let logs = Logs::new(directory.path(), log::LevelFilter::Error);
+        logs.push(log::Level::Info, "listener started");
+        logs.push(log::Level::Warn, "network changing");
+        logs.push(log::Level::Error, "second failure");
+        let text = logs.text();
+        assert!(text.contains("first failure") && text.contains("second failure"));
+        assert_eq!(text.lines().count(), 2, "{text}");
+        let file = fs::read_to_string(directory.path().join("logs/AeroBox.log")).unwrap();
+        assert!(!file.contains("listener started") && !file.contains("network changing"));
+        logs.set_level(log::LevelFilter::Debug);
+        logs.push(log::Level::Debug, "requested detail");
+        assert!(logs.text().contains("requested detail"));
+        logs.set_level(log::LevelFilter::Error);
+        assert_eq!(logs.text().lines().count(), 2);
+    }
+    #[test]
     fn refuses_symbolic_log_targets() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("unrelated");
         fs::write(&target, "keep").unwrap();
         fs::create_dir(directory.path().join("logs")).unwrap();
         std::os::unix::fs::symlink(&target, directory.path().join("logs/AeroBox.log")).unwrap();
-        let logs = Logs::new(directory.path());
+        let logs = Logs::new(directory.path(), log::LevelFilter::Info);
         logs.push(log::Level::Info, "message");
         assert_eq!(fs::read_to_string(target).unwrap(), "keep");
         assert!(logs.text().contains("message"));

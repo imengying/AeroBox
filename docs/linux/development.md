@@ -70,7 +70,7 @@ scripts/test-protocols.sh --ktls
 
 TUN 测试需要 `timeout`、`unshare`、`ip`、`nft` 和 `/dev/net/tun`，使用独立 SOCKS 测试服务端，覆盖 IPv4/IPv6 数据报、UDP/TCP DNS 接管、切换网关、断网恢复与停止，以及强制结束进程后的恢复；所有路由更改均限制在测试命名空间内。
 
-桌面权限隔离可用 `cargo test --locked --features network-fixtures --test desktop_privileges -- --run` 验证。该测试在私有用户、网络、挂载命名空间中调用正式 `AeroBox --network-privileges-fd` 内部入口；主线程在创建任何工作线程前撤销全部 capabilities，再验证进程身份可读、TUN 的 IPv4/IPv6 TCP/UDP/DNS 和连续启停清理。不带 `--run` 时只编译，不操作网络。权限进程没有公开监听端口或路径，仅接受父进程继承的 Unix socketpair，描述符通过 SCM_RIGHTS 传递。协议、DNS、状态管理仍在应用进程内；辅助进程只承担网络权限操作。
+桌面权限隔离可用 `cargo test --locked --features network-fixtures --test desktop_privileges -- --run` 验证，另需安装提供 `setcap` 的 libcap 工具。该测试在私有用户、网络、挂载命名空间中运行：主线程先撤销全部 capabilities，启动普通代理和工作线程，再对临时程序副本执行真实 `setcap`，通过正式 `AeroBox --network-privileges-fd` 内部入口接入权限助手。检查未授权副本不能接入、授权期间原连接保留、GUI 进程与全部线程仍无 capabilities，以及 TUN 的两轮 IPv4/IPv6 TCP/UDP/DNS 和停止清理；不修改原程序的文件权限。不带 `--run` 时只编译，不操作网络。权限进程没有公开监听端口或路径，仅接受父进程继承的 Unix socketpair，描述符通过 SCM_RIGHTS 传递。协议、DNS、状态管理仍在应用进程内；辅助进程只承担网络权限操作。
 
 kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / ChaCha20-Poly1305 内核算法。模块化内核可先执行 `sudo modprobe tls`；Ubuntu 托管 runner 可能未提供该模块，因此普通 CI 不运行这三项环境测试。`--ktls` 下的错误仍会使测试失败，不会静默跳过。
 

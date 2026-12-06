@@ -18,12 +18,17 @@ use std::{
         unix::{net::UnixStream, process::CommandExt},
     },
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 const NETWORK: u32 = (1 << 12) | (1 << 13);
 static CLIENT: OnceLock<Mutex<Option<Arc<Client>>>> = OnceLock::new();
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static ATTACH: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -132,8 +137,10 @@ pub fn initialize_desktop() -> io::Result<()> {
 }
 
 #[cfg(feature = "network-fixtures")]
-pub fn initialize_test_desktop(executable: &std::path::Path) -> io::Result<()> {
-    initialize(executable)
+pub fn initialize_test_desktop() -> io::Result<()> {
+    // The namespace fixture starts privileged to prepare its disposable network,
+    // then exercises attaching a helper after the GUI/runtime already exists.
+    clear_desktop_capabilities()
 }
 
 fn initialize(executable: &std::path::Path) -> io::Result<()> {
@@ -143,65 +150,127 @@ fn initialize(executable: &std::path::Path) -> io::Result<()> {
         ));
     }
     let pending = if capabilities()?[0].effective & NETWORK == NETWORK {
-        let (parent, child_socket) = UnixStream::pair()?;
-        let (fast, child_fast) = UnixStream::pair()?;
-        let descriptor = child_socket.as_raw_fd();
-        let fast_descriptor = child_fast.as_raw_fd();
-        let mut command = Command::new(executable);
-        command
-            .arg("--network-privileges-fd")
-            .arg(descriptor.to_string())
-            .arg(fast_descriptor.to_string())
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit());
-        unsafe {
-            command.pre_exec(move || {
-                if libc::fcntl(descriptor, libc::F_SETFD, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                if libc::fcntl(fast_descriptor, libc::F_SETFD, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = std::mem::DropGuard::new(Some(command.spawn()?), |child| {
-            if let Some(mut child) = child {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        });
-        drop(child_socket);
-        drop(child_fast);
-        Some((parent, fast, child))
+        Some(spawn_helper(executable)?)
     } else {
         None
     };
+    clear_desktop_capabilities()?;
+    // All dispatcher threads inherit the already-cleared GUI capabilities.
+    if let Some(pending) = pending {
+        install_helper(pending)?;
+    }
+    Ok(())
+}
+
+fn clear_desktop_capabilities() -> io::Result<()> {
     set_capabilities([Caps::default(); 2])?;
     // exec of a file with capabilities resets dumpability. Restore the normal
     // user process setting only after all GUI capabilities have been removed.
     if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    // All dispatcher threads inherit the already-cleared GUI capabilities.
-    if let Some((parent, fast, mut child)) = pending {
-        let management = client::Lane::new(parent, "network-management")?;
-        let sockets = client::Lane::new(fast, "network-sockets")?;
-        management.call(Request::Ping, None)?;
-        sockets.call(Request::Ping, None)?;
-        *client().lock().unwrap() = Some(Arc::new(Client {
-            management,
-            sockets,
-            child: Mutex::new(child.take().unwrap()),
-        }));
-    }
     Ok(())
 }
 
+struct PendingHelper {
+    management: UnixStream,
+    sockets: UnixStream,
+    child: Option<Child>,
+}
+
+impl Drop for PendingHelper {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn spawn_helper(executable: &std::path::Path) -> io::Result<PendingHelper> {
+    let (parent, child_socket) = UnixStream::pair()?;
+    let (fast, child_fast) = UnixStream::pair()?;
+    let descriptor = child_socket.as_raw_fd();
+    let fast_descriptor = child_fast.as_raw_fd();
+    let mut command = Command::new(executable);
+    command
+        .arg("--network-privileges-fd")
+        .arg(descriptor.to_string())
+        .arg(fast_descriptor.to_string())
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(descriptor, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::fcntl(fast_descriptor, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn()?;
+    drop(child_socket);
+    drop(child_fast);
+    Ok(PendingHelper {
+        management: parent,
+        sockets: fast,
+        child: Some(child),
+    })
+}
+
+fn install_helper(mut pending: PendingHelper) -> io::Result<()> {
+    let management = client::Lane::new(pending.management.try_clone()?, "network-management")?;
+    let sockets = client::Lane::new(pending.sockets.try_clone()?, "network-sockets")?;
+    management.call(Request::Ping, None)?;
+    sockets.call(Request::Ping, None)?;
+    let replacement = Arc::new(Client {
+        management,
+        sockets,
+        child: Mutex::new(pending.child.take().unwrap()),
+    });
+    let previous = {
+        let mut client = client().lock().unwrap();
+        if SHUTTING_DOWN.load(Ordering::Acquire) {
+            return Err(io::Error::other("desktop is closing"));
+        }
+        client.replace(replacement)
+    };
+    drop(previous);
+    Ok(())
+}
+
+/// File capabilities apply to a newly executed helper. The existing GUI and its
+/// worker threads keep their empty capability sets and their current window.
+pub fn activate_desktop() -> io::Result<()> {
+    activate(&std::env::current_exe()?)
+}
+
+#[cfg(feature = "network-fixtures")]
+pub fn activate_test_desktop(executable: &std::path::Path) -> io::Result<()> {
+    activate(executable)
+}
+
+fn activate(executable: &std::path::Path) -> io::Result<()> {
+    let _attach = ATTACH.lock().unwrap();
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return Err(io::Error::other("desktop is closing"));
+    }
+    if available()? {
+        return Ok(());
+    }
+    install_helper(spawn_helper(executable)?)
+}
+
 pub fn shutdown() {
-    let client = client().lock().unwrap().take();
+    let client = {
+        let mut client = client().lock().unwrap();
+        SHUTTING_DOWN.store(true, Ordering::Release);
+        client.take()
+    };
     if let Some(client) = client {
         client.management.close();
         client.sockets.close();

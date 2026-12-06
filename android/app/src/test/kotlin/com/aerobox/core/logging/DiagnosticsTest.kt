@@ -6,13 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiagnosticsTest {
-    @Test fun systemKillsAreRecordedWithoutCallingThemCrashes() {
+    @Test fun onlyUnexpectedProcessExitsBecomeErrors() {
         assertEquals("process exit [low memory]", describeProcessExit(ApplicationExitInfo.REASON_LOW_MEMORY, 0))
         assertEquals("process exit [signal]", describeProcessExit(ApplicationExitInfo.REASON_SIGNALED, 9))
-        assertEquals("process exit [user requested]", describeProcessExit(ApplicationExitInfo.REASON_USER_REQUESTED, 0))
-        assertEquals("process exit [permission change]", describeProcessExit(ApplicationExitInfo.REASON_PERMISSION_CHANGE, 0))
+        assertNull(describeProcessExit(ApplicationExitInfo.REASON_USER_REQUESTED, 0))
+        assertNull(describeProcessExit(ApplicationExitInfo.REASON_USER_STOPPED, 0))
+        assertNull(describeProcessExit(ApplicationExitInfo.REASON_PERMISSION_CHANGE, 0))
         assertNull(describeProcessExit(ApplicationExitInfo.REASON_EXIT_SELF, 0))
         assertEquals("crash [native]", describeProcessExit(ApplicationExitInfo.REASON_CRASH_NATIVE, 11))
+        assertEquals("crash [JVM]", describeProcessExit(ApplicationExitInfo.REASON_CRASH, 0))
+        assertEquals("process exit [ANR]", describeProcessExit(ApplicationExitInfo.REASON_ANR, 0))
+        assertEquals("process exit [nonzero status]", describeProcessExit(ApplicationExitInfo.REASON_EXIT_SELF, 1))
     }
 
     @Test fun runtimeErrorsAreRedactedBeforeEnteringPersistentStorage() = runBlocking {
