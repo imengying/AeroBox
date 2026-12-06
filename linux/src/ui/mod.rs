@@ -587,10 +587,16 @@ impl Ui {
         done: impl FnOnce(&Rc<Self>, Result<T>) + 'static,
     ) {
         let original = button.child();
-        let (content, spinner) =
-            busy_content((!button.has_css_class("floating-action")).then_some(busy));
+        let floating = button.has_css_class("floating-action");
+        let original_tooltip = button.tooltip_text();
+        let (content, spinner) = busy_content((!floating).then_some(busy));
         button.set_child(Some(&content));
         button.set_sensitive(false);
+        if floating {
+            button.update_state(&[gtk::accessible::State::Busy(true)]);
+            button.update_property(&[gtk::accessible::Property::Label(busy)]);
+            button.set_tooltip_text(Some(busy));
+        }
         let weak_button = button.downgrade();
         self.task_result(work, move |ui, result| {
             spinner.stop();
@@ -599,6 +605,13 @@ impl Ui {
             {
                 button.set_child(original.as_ref());
                 button.set_sensitive(true);
+                if floating {
+                    button.update_state(&[gtk::accessible::State::Busy(false)]);
+                    button.set_tooltip_text(original_tooltip.as_deref());
+                    if let Some(title) = original_tooltip.as_deref() {
+                        button.update_property(&[gtk::accessible::Property::Label(title)]);
+                    }
+                }
             }
             done(ui, result);
         });
@@ -1512,6 +1525,9 @@ fn busy_content(title: Option<&str>) -> (gtk::Box, gtk::Spinner) {
 }
 
 fn update_action(button: &gtk::Button, icon: &str, title: &str) {
+    // A running core can expose Stop before the startup task finishes.
+    // Updating the action also ends its previous loading presentation.
+    button.update_state(&[gtk::accessible::State::Busy(false)]);
     if button.has_css_class("floating-action") {
         button.set_icon_name(icon);
         if let Some(image) = button.child() {
@@ -1527,6 +1543,8 @@ fn update_action(button: &gtk::Button, icon: &str, title: &str) {
 
 fn floating_button(icon: &str, title: &str) -> gtk::Button {
     let button = gtk::Button::new();
+    // CSS scales the surface with text; keep a usable target at small fonts.
+    button.set_size_request(56, 56);
     // Page-level floating actions are secondary by default. The home connection
     // toggle opts into the one filled primary action; latency testing does not.
     button.add_css_class("floating-action");

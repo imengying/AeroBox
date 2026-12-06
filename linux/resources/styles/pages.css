@@ -82,9 +82,43 @@ separator { background: alpha(#728292,.13); min-height: 0.09em; }
 .home-switch + .home-switch { border-top: 1px solid alpha(#728292,.16); }
 .home-stat { padding: 0.9em 1em; min-width: 9em; }
 .home-stat-value { font-size: 1.18em; font-weight: 600; font-feature-settings: "tnum"; }
-/* Compact icon targets keep the same geometry while busy. */
-.aerobox-window button.floating-action { border-radius: 12px; padding: 0; min-width: 3em; min-height: 3em; box-shadow: 0 2px 6px alpha(#1a202a,.12); }
-.floating-action image { -gtk-icon-size: 1.65em; margin: 0; padding: 0; }
+/* Page actions have a larger, raised surface. Keep the same icon slot while
+ * busy so loading never changes the target size or position. */
+.aerobox-window button.floating-action {
+  border: none;
+  border-radius: 1.25em;
+  padding: 0;
+  min-width: 4em;
+  min-height: 4em;
+  box-shadow: 0 4px 10px alpha(#1a202a,.14), 0 1px 3px alpha(#1a202a,.10);
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+.aerobox-window button.floating-action .floating-action-icon,
+.aerobox-window button.floating-action image,
+.aerobox-window button.floating-action spinner {
+  -gtk-icon-size: 1.75em;
+  min-width: 1.75em;
+  min-height: 1.75em;
+  margin: 0;
+  padding: 0;
+}
+.aerobox-window button.floating-action:hover {
+  box-shadow: 0 6px 14px alpha(#1a202a,.18), 0 2px 4px alpha(#1a202a,.10);
+}
+.aerobox-window button.floating-action:active {
+  box-shadow: 0 1px 3px alpha(#1a202a,.16);
+}
+.dark.aerobox-window button.floating-action {
+  box-shadow: 0 4px 10px alpha(#000000,.28), 0 1px 3px alpha(#000000,.22);
+}
+.dark.aerobox-window button.floating-action:hover {
+  box-shadow: 0 6px 14px alpha(#000000,.34), 0 2px 4px alpha(#000000,.22);
+}
+.dark.aerobox-window button.floating-action:active {
+  box-shadow: 0 1px 3px alpha(#000000,.28);
+}
+.aerobox-window button.floating-action:disabled,
+.dark.aerobox-window button.floating-action:disabled { box-shadow: none; }
 .aerobox-window button.home-connect image { color: @accent_fg_color; filter: none; -gtk-icon-filter: none; }
 .dark.aerobox-window button.home-connect image { color: @accent_fg_color; filter: none; -gtk-icon-filter: none; }
 .aerobox-window button.home-connect.home-running image,
@@ -102,7 +136,6 @@ separator { background: alpha(#728292,.13); min-height: 0.09em; }
 .aerobox-window button.home-connect:disabled { background: @app_disabled_bg; }
 .dark.aerobox-window button.home-connect:disabled { background: @dark_disabled_bg; }
 .aerobox-window button.floating-action:hover { opacity: 1; }
-.dark.aerobox-window button.floating-action { box-shadow: 0 2px 6px alpha(#000000,.22); }
 
 /* Keep one compact control density across the main pages and dialogs. These
  * selectors override libadwaita's generous touch-sized defaults, not the

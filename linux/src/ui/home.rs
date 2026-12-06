@@ -44,7 +44,7 @@ impl Ui {
         // inside the scrolling content so it never carves a blank strip off
         // the page; the card list simply ends above the button when scrolled
         // to the bottom.
-        self.body.set_margin_bottom(84);
+        self.body.set_margin_bottom(96);
         let state = self.service.home_state();
         let status = self.service.status();
         let syncing = Rc::new(Cell::new(false));
@@ -63,7 +63,7 @@ impl Ui {
         toggle.add_css_class("suggested-action");
         toggle.set_halign(gtk::Align::End);
         toggle.set_valign(gtk::Align::End);
-        toggle.set_margin_end(30);
+        toggle.set_margin_end(24);
         toggle.set_margin_bottom(24);
         if status.running {
             toggle.add_css_class("home-running");
@@ -442,13 +442,20 @@ pub(super) fn smoke_cards(ui: &Rc<Ui>) -> Result<()> {
     let font_px = action
         .pango_context()
         .font_description()
-        .map(|font| font.size() as f32 / gtk::pango::SCALE as f32 * 96.0 / 72.0)
+        .map(|font| {
+            font.size() as f32 / gtk::pango::SCALE as f32
+                * if font.is_size_absolute() {
+                    1.0
+                } else {
+                    96.0 / 72.0
+                }
+        })
         .unwrap_or(14.7);
     anyhow::ensure!(
-        action.height() as f32 >= 28.0
-            && (action.height() as f32) < font_px * 3.6
+        action.height() >= 56
+            && (action.height() as f32 - (font_px * 4.0).max(56.0)).abs() <= 2.0
             && (action.width() - action.height()).abs() <= 1,
-        "启动按钮没有按字号保持紧凑: {}x{}, font={font_px}",
+        "启动按钮尺寸或字号缩放不正确: {}x{}, font={font_px}",
         action.width(),
         action.height()
     );

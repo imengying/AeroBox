@@ -17,8 +17,8 @@ pub(super) struct NodesPanel {
     revision: Cell<u64>,
     probes: RefCell<HashMap<u64, CancellationToken>>,
     next_probe: Cell<u64>,
-    test_content: gtk::Widget,
-    test_spinner: RefCell<Option<gtk::Spinner>>,
+    test_indicator: gtk::Stack,
+    test_spinner: gtk::Spinner,
 }
 
 struct NodeCard {
@@ -56,10 +56,20 @@ impl Ui {
         let test = floating_button("aerobox-bolt-symbolic", "测速全部");
         test.set_halign(gtk::Align::End);
         test.set_valign(gtk::Align::End);
-        test.set_margin_end(30);
+        test.set_margin_end(24);
         test.set_margin_bottom(24);
         test.set_widget_name("nodes-test");
         test.set_tooltip_text(Some("测试此订阅的节点延迟"));
+        test.update_state(&[gtk::accessible::State::Busy(false)]);
+        let test_indicator = gtk::Stack::new();
+        test_indicator.add_css_class("floating-action-icon");
+        test_indicator.set_halign(gtk::Align::Center);
+        test_indicator.set_valign(gtk::Align::Center);
+        test_indicator.add_named(&bolt(), Some("icon"));
+        let test_spinner = gtk::Spinner::new();
+        test_indicator.add_named(&test_spinner, Some("busy"));
+        test_indicator.set_visible_child_name("icon");
+        test.set_child(Some(&test_indicator));
         self.floating
             .add_overlay(&layout::floating_action(&self.body, &test));
         self.nodes_action.replace(Some(test.clone()));
@@ -93,8 +103,8 @@ impl Ui {
             revision: Cell::new(0),
             probes: RefCell::new(HashMap::new()),
             next_probe: Cell::new(0),
-            test_content: test.child().expect("node test button content"),
-            test_spinner: RefCell::new(None),
+            test_indicator,
+            test_spinner,
         });
         let weak = Rc::downgrade(self);
         let weak_panel = Rc::downgrade(&panel);
@@ -451,10 +461,7 @@ impl NodesPanel {
         self.revision.set(self.revision.get().wrapping_add(1));
         self.pending.borrow_mut().extend(tags.iter().cloned());
         if bulk {
-            self.testing.set(true);
-            let (content, spinner) = busy_content(None);
-            self.test.set_child(Some(&content));
-            self.test_spinner.replace(Some(spinner));
+            self.set_batch_testing(true);
         }
         self.controls();
         let weak = Rc::downgrade(self);
@@ -497,7 +504,7 @@ impl NodesPanel {
                         panel.pending.borrow_mut().remove(&tag);
                     }
                     if bulk {
-                        panel.finish_batch_button();
+                        panel.set_batch_testing(false);
                     }
                     panel.controls();
                 }
@@ -505,12 +512,24 @@ impl NodesPanel {
         );
     }
 
-    fn finish_batch_button(&self) {
-        self.testing.set(false);
-        if let Some(spinner) = self.test_spinner.borrow_mut().take() {
-            spinner.stop();
-            self.test.set_child(Some(&self.test_content));
-        }
+    fn set_batch_testing(&self, testing: bool) {
+        self.testing.set(testing);
+        self.test_spinner.set_spinning(testing);
+        self.test_indicator
+            .set_visible_child_name(if testing { "busy" } else { "icon" });
+        self.test
+            .update_state(&[gtk::accessible::State::Busy(testing)]);
+        self.test
+            .update_property(&[gtk::accessible::Property::Label(if testing {
+                "正在测试全部节点"
+            } else {
+                "测速全部"
+            })]);
+        self.test.set_tooltip_text(Some(if testing {
+            "正在测试此订阅的节点延迟"
+        } else {
+            "测试此订阅的节点延迟"
+        }));
     }
 
     pub(super) fn cancel_measurements(&self) {
@@ -518,7 +537,7 @@ impl NodesPanel {
             cancelled.cancel();
         }
         self.pending.borrow_mut().clear();
-        self.finish_batch_button();
+        self.set_batch_testing(false);
         self.controls();
     }
 }
@@ -628,13 +647,20 @@ pub(super) fn smoke_floating_action(ui: &Rc<Ui>) -> Result<()> {
     let font_px = action
         .pango_context()
         .font_description()
-        .map(|font| font.size() as f32 / gtk::pango::SCALE as f32 * 96.0 / 72.0)
+        .map(|font| {
+            font.size() as f32 / gtk::pango::SCALE as f32
+                * if font.is_size_absolute() {
+                    1.0
+                } else {
+                    96.0 / 72.0
+                }
+        })
         .unwrap_or(14.7);
     ensure!(
-        action.height() as f32 >= 28.0
-            && (action.height() as f32) < font_px * 3.6
+        action.height() >= 56
+            && (action.height() as f32 - (font_px * 4.0).max(56.0)).abs() <= 2.0
             && (action.width() - action.height()).abs() <= 1,
-        "测速按钮没有按字号保持紧凑: {}x{}, font={font_px}",
+        "测速按钮的尺寸或比例不合理: {}x{}, font={font_px}",
         action.width(),
         action.height()
     );
@@ -1020,7 +1046,15 @@ pub(super) async fn smoke_batch_progress(ui: &Rc<Ui>) -> Result<()> {
             }
         })
         .buffer_unordered(4);
+    let action_content = panel.test.child().context("测速按钮没有内容")?;
     panel.receive_measurements(ui, tags.clone(), true, CancellationToken::new(), results);
+    anyhow::ensure!(
+        panel.test.child().as_ref() == Some(&action_content)
+            && panel.test_indicator.visible_child_name().as_deref() == Some("busy")
+            && panel.test_spinner.is_spinning()
+            && !panel.test.is_sensitive(),
+        "批量测速没有在原按钮内显示忙碌状态"
+    );
     let started = std::time::Instant::now();
     while panel.pending.borrow().len() > 1 {
         anyhow::ensure!(
@@ -1049,7 +1083,12 @@ pub(super) async fn smoke_batch_progress(ui: &Rc<Ui>) -> Result<()> {
         glib::timeout_future(Duration::from_millis(16)).await;
     }
     anyhow::ensure!(
-        !panel.testing.get() && panel.test.is_sensitive() && panel.pending.borrow().is_empty(),
+        !panel.testing.get()
+            && panel.test.is_sensitive()
+            && panel.pending.borrow().is_empty()
+            && panel.test.child().as_ref() == Some(&action_content)
+            && panel.test_indicator.visible_child_name().as_deref() == Some("icon")
+            && !panel.test_spinner.is_spinning(),
         "批量测速完成后操作未恢复"
     );
     let obsolete = CancellationToken::new();
