@@ -53,6 +53,9 @@ val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
         exclude("crates/*/tests/**", "crates/*/validation/**")
         exclude("vendor/shoes/tests/**", "vendor/shoes/benches/**", "vendor/shoes/examples/**", "vendor/shoes/scripts/**")
     })
+    inputs.files(rootProject.fileTree("../crates/tls-cert-policy") {
+        exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md", "tests/**")
+    })
     inputs.property("abis", rustAbis)
     inputs.property("profile", rustProfile)
     jniDirectory.set(rustJniDirectory)

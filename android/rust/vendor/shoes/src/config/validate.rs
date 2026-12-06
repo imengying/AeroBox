@@ -1517,6 +1517,14 @@ pub(crate) fn validate_resolved_client_vision_protocol(
 /// Recursive validation of client proxy config structure (Vision rules, etc.)
 fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Result<()> {
     let inner = match config {
+        ClientProxyConfig::Vmess { h2mux, .. }
+        | ClientProxyConfig::Vless { h2mux, .. }
+        | ClientProxyConfig::Trojan { h2mux, .. } => {
+            if let Some(config) = h2mux {
+                config.validate()?;
+            }
+            None
+        }
         ClientProxyConfig::Tls(tls_config) => {
             tls_config.fragmentation.validate()?;
             tls_config

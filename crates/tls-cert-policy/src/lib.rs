@@ -59,8 +59,16 @@ const REVOKED_SPKI: &[[u8; 32]] = &[
     ],
 ];
 
-pub(super) fn wrap(inner: Arc<dyn ServerCertVerifier>) -> Arc<dyn ServerCertVerifier> {
+/// Apply the shared, mandatory certificate rejection policy after node settings.
+/// Keep optional protocol-specific verifier wrappers outside this one so their
+/// signature extensions remain available; they must delegate chain validation.
+pub fn wrap(inner: Arc<dyn ServerCertVerifier>) -> Arc<dyn ServerCertVerifier> {
     Arc::new(CertificatePolicy { inner })
+}
+
+/// Reject a compromised key even when supplied as an explicit trust anchor.
+pub fn check_certificate(cert: &CertificateDer<'_>) -> Result<(), rustls::Error> {
+    check_chain(cert, &[], REVOKED_SPKI)
 }
 
 fn check_chain(
@@ -139,38 +147,12 @@ impl ServerCertVerifier for CertificatePolicy {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.inner.supported_verify_schemes()
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    fn requires_raw_public_keys(&self) -> bool {
+        self.inner.requires_raw_public_keys()
+    }
 
-    #[test]
-    fn compromised_key_is_rejected_in_leaf_and_intermediate_even_when_reissued() {
-        let ca_key = rcgen::KeyPair::generate().unwrap();
-        let mut params = rcgen::CertificateParams::new(vec!["issuer.test".into()]).unwrap();
-        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        let ca = rcgen::CertifiedIssuer::self_signed(params.clone(), ca_key).unwrap();
-        let key = rcgen::KeyPair::generate().unwrap();
-        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
-            .unwrap()
-            .signed_by(&key, &ca)
-            .unwrap();
-        let hash: [u8; 32] = Sha256::digest(ca.key().public_key_der()).into();
-        let revoked = [hash];
-        assert!(check_chain(cert.der(), &[ca.der().clone()], REVOKED_SPKI).is_ok());
-        for (leaf, chain) in [(ca.der(), vec![]), (cert.der(), vec![ca.der().clone()])] {
-            assert_eq!(
-                check_chain(leaf, &chain, &revoked),
-                Err(rustls::Error::InvalidCertificate(
-                    rustls::CertificateError::Revoked
-                ))
-            );
-        }
-        params.serial_number = Some(42.into());
-        let reissued = params.self_signed(ca.key()).unwrap();
-        assert_ne!(reissued.der(), ca.der());
-        assert!(check_chain(cert.der(), &[reissued.der().clone()], &revoked).is_err());
-        assert!(check_chain(&CertificateDer::from(vec![0]), &[], REVOKED_SPKI).is_err());
+    fn root_hint_subjects(&self) -> Option<&[rustls::DistinguishedName]> {
+        self.inner.root_hint_subjects()
     }
 }

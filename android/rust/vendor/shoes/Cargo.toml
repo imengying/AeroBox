@@ -95,6 +95,7 @@ path = "tests/vless_encryption_interop.rs"
 required-features = ["optional-peer-tests"]
 
 [dependencies]
+aerobox-tls-cert-policy = { path = "../../../../crates/tls-cert-policy" }
 aho-corasick = "1"
 anyhow = "1"
 async-trait = "*"

@@ -375,3 +375,64 @@ async fn stalled_route_does_not_block_other_routes_and_cancel_releases_capacity(
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn pool_honors_stream_thresholds_and_reuses_idle_carriers() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for (options, expected) in [
+            (H2MuxOptions::default(), 4),
+            (
+                H2MuxOptions {
+                    max_streams: 8,
+                    ..Default::default()
+                },
+                4,
+            ),
+            (
+                H2MuxOptions {
+                    min_streams: 2,
+                    ..Default::default()
+                },
+                13,
+            ),
+            (
+                H2MuxOptions {
+                    max_connections: 4,
+                    ..Default::default()
+                },
+                4,
+            ),
+            (
+                H2MuxOptions {
+                    max_connections: 2,
+                    min_streams: 2,
+                    ..Default::default()
+                },
+                2,
+            ),
+        ] {
+            let handler = H2MuxClientHandler::new(Arc::new(Plain), options);
+            let route = Arc::new(Route {
+                key: RouteKey(vec![1]),
+                opens: AtomicUsize::new(0),
+            });
+            for _ in 0..5 {
+                let mut stream = pooled(&handler, route.clone()).await;
+                stream.write_all(b"idle reuse").await.unwrap();
+                stream.flush().await.unwrap();
+                let mut reply = [0; 10];
+                stream.read_exact(&mut reply).await.unwrap();
+                assert_eq!(&reply, b"idle reuse");
+                drop(stream);
+                assert_eq!(route.opens.load(Ordering::SeqCst), 1);
+            }
+            let mut streams = Vec::new();
+            for _ in 0..25 {
+                streams.push(pooled(&handler, route.clone()).await);
+            }
+            assert_eq!(route.opens.load(Ordering::SeqCst), expected);
+        }
+    })
+    .await
+    .unwrap();
+}

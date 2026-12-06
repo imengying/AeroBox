@@ -1,0 +1,23 @@
+[package]
+name = "aerobox-tls-cert-policy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "GPL-3.0-only"
+autotests = false
+
+[lib]
+# The contract is exercised through both production TLS constructors.
+test = false
+doctest = false
+
+[dependencies]
+# Each consuming workspace selects its AeroBox rustls fork, including the
+# shared ECH rejection verifier hook, through its existing crates.io patch.
+rustls = { version = "=0.23.46", default-features = false, features = ["std"] }
+sha2 = "=0.10.9"
+x509-parser = { version = "=0.18.1", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

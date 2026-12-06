@@ -44,7 +44,7 @@ internal object NodeEditValidation {
             "obfsPassword" -> if (node.obfsPassword.orEmpty().toByteArray(Charsets.UTF_8).size < 4) R.string.node_edit_invalid_obfs_password else null
             "obfsMinPacketSize", "obfsMaxPacketSize" -> if ((value.toIntOrNull() ?: -1) !in 0..2048) R.string.node_edit_invalid_obfs_packet_size else null
             "muxMaxConnections" -> if ((value.toIntOrNull() ?: 0) > 64) R.string.node_edit_invalid_mux_connections else null
-            "muxMaxStreams" -> if ((value.toIntOrNull() ?: 0) > 128) R.string.node_edit_invalid_mux_streams else null
+            "muxMaxStreams", "muxMinStreams" -> if ((value.toIntOrNull() ?: 0) > 128) R.string.node_edit_invalid_mux_streams else null
             "tlsCertificatePublicKeySha256" -> if (!validList(value, ::validPublicKeyPin)) R.string.node_edit_invalid_public_key_pin else null
             "tlsCertificateChainSha256" -> if (!validList(value, ::validPublicKeyPin)) R.string.node_edit_invalid_chain_pin else null
             "tlsCertificateSha256" -> if (!validList(value) { pin ->
@@ -91,6 +91,14 @@ internal object NodeEditValidation {
                 if (value.isNotBlank() && goDurationNanos(value) != 0L) {
                     error(key, R.string.node_edit_transport_http2_timeout_required)
                 }
+            }
+        }
+        if (n.muxEnabled == true && (n.muxMaxStreams ?: 0) > 0) {
+            val conflicts = listOf("muxMaxConnections" to n.muxMaxConnections, "muxMinStreams" to n.muxMinStreams)
+                .filter { (_, value) -> (value ?: 0) > 0 }
+            if (conflicts.isNotEmpty()) {
+                error("muxMaxStreams", R.string.node_edit_mux_limits_conflict)
+                conflicts.forEach { (key, _) -> error(key, R.string.node_edit_mux_limits_conflict) }
             }
         }
         if (vision) {

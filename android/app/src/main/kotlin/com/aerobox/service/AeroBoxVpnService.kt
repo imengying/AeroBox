@@ -387,7 +387,8 @@ class AeroBoxVpnService : VpnService() {
                 logError("VPN startup failed during $stage: ${e.javaClass.simpleName}: ${e.message.orEmpty()}", e)
                 handleStartFailure(
                     error = e,
-                    allowReconnect = e !is NonRetryableStartException,
+                    allowReconnect = e !is NonRetryableStartException &&
+                        e !is RustTunController.LockdownConflictException,
                     revision = revision,
                     generation = generation,
                     operationId = operationId

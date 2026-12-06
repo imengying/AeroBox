@@ -9,13 +9,24 @@ include!(concat!(env!("OUT_DIR"), "/production.rs"));
 #[path = "../../../vendor/shoes/src/config/types/tls.rs"]
 pub mod tls;
 
-pub use rustls_config_util::{try_create_client_config_with_options, try_create_server_config};
+pub use rustls_config_util::{
+    create_dns_client_config, try_create_client_config_with_options, try_create_server_config,
+};
 
 pub fn naive_config(
     options: &tls::TlsClientOptions,
     quic: bool,
 ) -> std::io::Result<rustls::ClientConfig> {
     rustls_config_util::naive::create_config(options, quic, true, &[])
+}
+
+pub fn naive_policy_config(
+    options: &tls::TlsClientOptions,
+    verify: bool,
+    quic: bool,
+    fingerprints: &[String],
+) -> std::io::Result<rustls::ClientConfig> {
+    rustls_config_util::naive::create_config(options, quic, verify, fingerprints)
 }
 
 pub fn naive_pinned_config(
@@ -114,7 +125,7 @@ mod control {
         pub struct FlowEntry;
     }
 }
-mod async_stream {
+pub mod async_stream {
     use std::{
         pin::Pin,
         task::{Context, Poll},
@@ -155,6 +166,17 @@ mod async_stream {
             None
         }
     }
+    impl<T: AsyncPing + Unpin + ?Sized> AsyncPing for Box<T> {
+        fn supports_ping(&self) -> bool {
+            (**self).supports_ping()
+        }
+        fn poll_write_ping(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<bool>> {
+            Pin::new(&mut **self).poll_write_ping(cx)
+        }
+    }
     impl AsyncPing for TcpStream {
         fn supports_ping(&self) -> bool {
             false
@@ -192,4 +214,44 @@ pub async fn kernel_tls(
     stream.transfer_record_layer(tx, rx)?;
     assert_eq!(stream.alpn_protocol(), Some(&b"h2"[..]));
     Ok(stream)
+}
+
+// Run the same retry-handshake scenarios against both production wrappers.
+#[path = "../../../vendor/shoes/src/tls_fragment.rs"]
+mod android_fragment;
+#[path = "../../../../../linux/src/net/tls_fragment.rs"]
+mod linux_fragment;
+mod net {
+    pub(crate) use crate::{async_stream, control, dial_options};
+}
+mod dial_options {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    pub struct DialDuration(pub std::time::Duration);
+}
+
+pub fn fragmented(
+    stream: Box<dyn async_stream::AsyncStream>,
+    linux: bool,
+    packet: bool,
+    record: bool,
+) -> std::io::Result<Box<dyn async_stream::AsyncStream>> {
+    if linux {
+        linux_fragment::TlsFragmentOptions {
+            fragment: packet,
+            record_fragment: record,
+            fragment_fallback_delay: packet.then_some(dial_options::DialDuration(
+                std::time::Duration::from_millis(20),
+            )),
+        }
+        .wrap(stream)
+    } else {
+        android_fragment::TlsFragmentOptions {
+            fragment: packet,
+            record_fragment: record,
+            fragment_fallback_delay: packet.then_some(dial_options::DialDuration(
+                std::time::Duration::from_millis(20),
+            )),
+        }
+        .wrap(stream)
+    }
 }

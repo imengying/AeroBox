@@ -100,3 +100,5 @@ WireGuard、Snell、Sudoku、XHTTP 和 ShadowTLS 的协议实现、配置分支�
 ## 接续状态
 
 独立 core 的会话决策和源码来源见 [整合记录](rust-integration.md)。根目录的 `docs/android/rust/` 保留迁移过程中的协议及设备记录，旧目录和旧安装包路径仅用于历史溯源。以当前构建及实际验证结果判断交付范围，不将配置可生成或 App 可编译视为全部协议已验收。
+
+TLS 分片覆盖首次及 HelloRetryRequest 后的第二次 ClientHello，保留 CCS 和握手内容；写入取消后继续完成原有待发送数据。Android 与 Linux 的代理及 DNS TLS 共用根目录 `crates/tls-cert-policy` 中的泄露公钥拒绝策略，自定义 CA、证书固定和跳过普通链验证均不能绕过。

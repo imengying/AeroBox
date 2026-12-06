@@ -14,6 +14,21 @@ class NodeEditDraftTest {
     private val node = ProxyNode(id = 42, name = "Example", type = ProxyType.VLESS,
         server = "example.invalid", port = 443, uuid = "11111111-2222-3333-4444-555555555555")
 
+    @Test fun multiplexModesRejectConflictsAndAllowClearingThem() {
+        val draft = NodeEditDraft(node.copy(muxEnabled = true, muxMaxStreams = 8))
+        assertTrue(draft.errors().isEmpty())
+        for (key in listOf("muxMaxConnections", "muxMinStreams")) {
+            val conflict = draft.change(key, "2")
+            assertEquals(R.string.node_edit_mux_limits_conflict, conflict.errors()[key])
+            assertEquals(R.string.node_edit_mux_limits_conflict, conflict.errors()["muxMaxStreams"])
+            assertTrue(conflict.change(key, "0").errors().isEmpty())
+            assertTrue(conflict.change("muxMaxStreams", "").errors().isEmpty())
+            assertTrue(conflict.change("muxEnabled", "false").errors().isEmpty())
+        }
+        assertEquals(R.string.node_edit_invalid_mux_streams,
+            draft.change("muxMaxStreams", "").change("muxMinStreams", "129").errors()["muxMinStreams"])
+    }
+
     @Test fun browserDefaultAndExplicitDisableSurviveEditingAndConfigGeneration() {
         val field = NodeEditFields.byKey.getValue("fingerprint")
         val draft = NodeEditDraft(node).change("tls", "true")

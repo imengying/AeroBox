@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - "linux/**"
+      - "crates/tls-cert-policy/**"
       - ".github/workflows/linux-ci.yml"
   pull_request:
     paths:
       - "linux/**"
+      - "crates/tls-cert-policy/**"
       - ".github/workflows/linux-ci.yml"
   workflow_dispatch:
 

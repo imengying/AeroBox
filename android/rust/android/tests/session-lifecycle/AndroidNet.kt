@@ -1,10 +1,13 @@
 package android.net
+import android.content.pm.PackageManager
 import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import java.io.File
 import java.io.FileDescriptor
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 
+class IpPrefix(address: InetAddress, prefixLength: Int)
 data class Network(val id: Int = 1) {
     val networkHandle: Long get() = id.toLong()
     fun bindSocket(fd: FileDescriptor) { bindings.add(id) }
@@ -64,6 +67,46 @@ class VpnService {
     var allowUnderlying = true
     var allowProtect = true
     var protectCalls = 0
+    val installedPackages = mutableSetOf("app.one", "app.two")
+    val establishedTunnels = CopyOnWriteArrayList<ParcelFileDescriptor>()
+    var lockdownEnabled = false
+    var lockdownReads = 0
+    var lockdownReadFailure: Throwable? = null
+    var tunCloseFailure: Throwable? = null
+    var lastBuilder: Builder? = null
+    val isLockdownEnabled: Boolean
+        get() {
+            lockdownReads++
+            lockdownReadFailure?.let { throw it }
+            // Android reports the running VPN state, not the saved setting.
+            return lockdownEnabled && establishedTunnels.any { !it.closed }
+        }
+    inner class Builder {
+        val allowedApplications = mutableSetOf<String>()
+        val disallowedApplications = mutableSetOf<String>()
+        init { lastBuilder = this }
+        fun setSession(name: String) = this
+        fun setMtu(mtu: Int) = this
+        fun addAddress(address: InetAddress, prefixLength: Int) = this
+        fun setMetered(metered: Boolean) = this
+        fun setUnderlyingNetworks(networks: Array<Network>) = this
+        fun addRoute(address: String, prefixLength: Int) = this
+        fun addRoute(address: InetAddress, prefixLength: Int) = this
+        fun excludeRoute(prefix: IpPrefix) = this
+        fun addDnsServer(address: InetAddress) = this
+        fun addAllowedApplication(packageName: String) = apply {
+            if (packageName !in installedPackages) throw PackageManager.NameNotFoundException(packageName)
+            allowedApplications.add(packageName)
+        }
+        fun addDisallowedApplication(packageName: String) = apply {
+            if (packageName !in installedPackages) throw PackageManager.NameNotFoundException(packageName)
+            disallowedApplications.add(packageName)
+        }
+        fun establish(): ParcelFileDescriptor? = ParcelFileDescriptor().also {
+            it.closeFailure = tunCloseFailure
+            establishedTunnels.add(it)
+        }
+    }
     fun setUnderlyingNetworks(networks: Array<Network>): Boolean {
         onSetUnderlying()
         networkUpdates.add(networks.toList())
@@ -71,4 +114,5 @@ class VpnService {
         return allowUnderlying
     }
     fun protect(fd: Int): Boolean { protectCalls++; return allowProtect }
+    companion object { fun prepare(service: VpnService): Any? = null }
 }

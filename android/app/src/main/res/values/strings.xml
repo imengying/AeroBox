@@ -225,6 +225,7 @@
     <string name="per_app_proxy_chip_bypass">绕过选中</string>
     <string name="per_app_proxy_chip_only">仅代理选中</string>
     <string name="per_app_proxy_chip_show_system">显示系统</string>
+    <string name="per_app_proxy_lockdown_hint">开启系统 VPN 设置中的“屏蔽未使用 VPN 的所有连接”后，“绕过选中”的应用和“仅代理选中”模式下未选中的应用都将无法联网。请关闭分应用代理后连接，以保留此保护。</string>
     <string name="per_app_proxy_search_hint">搜索应用名称或包名</string>
     <string name="per_app_proxy_loading">加载中</string>
     <string name="per_app_proxy_empty">无法读取应用列表。可在系统设置中检查应用列表访问限制后重试。</string>

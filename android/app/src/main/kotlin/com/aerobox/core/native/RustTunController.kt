@@ -12,6 +12,10 @@ import java.net.InetAddress
 
 /** Creates the Android TUN described by ConfigGenerator. */
 class RustTunController(private val service: VpnService) {
+    class LockdownConflictException : IllegalStateException(
+        "系统已开启“屏蔽未使用 VPN 的所有连接”，当前分应用代理会使 VPN 外的应用无法联网。请关闭分应用代理后重试，以保留此保护。"
+    )
+
     data class Applications(val include: Set<String> = emptySet(), val exclude: Set<String> = emptySet()) {
         init { require(include.isEmpty() || exclude.isEmpty()) { "Choose include or exclude applications" } }
     }
@@ -62,14 +66,28 @@ class RustTunController(private val service: VpnService) {
         check(applications.include.isEmpty() || allowedApplications > 0) {
             "None of the selected VPN applications are installed"
         }
+        var disallowedApplications = 0
         applications.exclude.forEach { packageName ->
             try {
                 builder.addDisallowedApplication(packageName)
+                disallowedApplications++
             } catch (_: PackageManager.NameNotFoundException) {
                 // A missing package has no traffic to exclude.
             }
         }
-        return checkNotNull(builder.establish()) { "Android could not establish TUN" }
+        val descriptor = checkNotNull(builder.establish()) { "Android could not establish TUN" }
+        try {
+            // Android exposes the running VPN's lockdown state only after
+            // establish. Validate before handing the descriptor to the core.
+            if ((allowedApplications > 0 || disallowedApplications > 0) && service.isLockdownEnabled) {
+                throw LockdownConflictException()
+            }
+            return descriptor
+        } catch (failure: Throwable) {
+            // The caller cannot own this descriptor until establish returns.
+            runCatching { descriptor.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
     }
 
     private fun strings(value: Any?): List<String> = when (value) {

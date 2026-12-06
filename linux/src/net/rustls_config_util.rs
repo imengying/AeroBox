@@ -7,10 +7,11 @@ use rustls::pki_types::pem::PemObject;
 use crate::net::config::TlsKeyExchangeGroups;
 
 #[cfg(test)]
+mod certificate_policy_tests;
+#[cfg(test)]
 mod hybrid_tests;
 
 pub(crate) mod browser;
-mod cert_policy;
 mod tls_options;
 
 pub fn try_create_client_config(
@@ -109,7 +110,7 @@ pub fn try_create_client_config_with_options(
         };
     let verifier = tls_options::pin_verifier(verifier, options)?;
     let verifier = tls_options::ech_verifier(verifier, rejection_verifier);
-    let verifier = cert_policy::wrap(verifier);
+    let verifier = aerobox_tls_cert_policy::wrap(verifier);
     let builder = builder
         .dangerous()
         .with_custom_certificate_verifier(verifier);
@@ -331,14 +332,19 @@ pub(crate) fn with_test_roots<T>(roots: rustls::RootCertStore, build: impl FnOnc
 /// Creates a simple TLS ClientConfig with root CA verification.
 /// Used by hickory-resolver for DoT/DoH connections.
 pub fn create_dns_client_config() -> rustls::ClientConfig {
-    rustls::ClientConfig::builder_with_details(
-        get_crypto_provider(),
-        crate::net::clock::time_provider(),
+    let provider = get_crypto_provider();
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        get_root_cert_store(),
+        provider.clone(),
     )
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_root_certificates((*get_root_cert_store()).clone())
-    .with_no_client_auth()
+    .build()
+    .expect("compiled DNS root certificates are valid");
+    rustls::ClientConfig::builder_with_details(provider, crate::net::clock::time_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(aerobox_tls_cert_policy::wrap(verifier))
+        .with_no_client_auth()
 }
 
 pub fn try_create_server_config(

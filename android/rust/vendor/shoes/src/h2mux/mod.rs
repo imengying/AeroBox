@@ -23,12 +23,11 @@
 //! ```
 
 mod activity_tracked_stream;
+mod activity_tracker;
 pub mod brutal;
 mod client_session;
-mod smux;
-mod yamux;
-#[cfg(test)] mod client_tests;
-mod activity_tracker;
+#[cfg(test)]
+mod client_tests;
 mod h2mux_client_handler;
 mod h2mux_client_session;
 mod h2mux_client_stream;
@@ -37,6 +36,8 @@ pub mod h2mux_protocol;
 mod h2mux_server_session;
 mod h2mux_server_stream;
 mod h2mux_stream;
+mod smux;
+mod yamux;
 
 // Re-exports for external use
 pub use h2mux_client_handler::H2MuxClientHandler;
@@ -89,19 +90,15 @@ impl MuxProtocol {
 }
 
 /// Configuration options for h2mux.
-/// Some fields are reserved for future connection pool management.
 #[derive(Debug, Clone)]
 pub struct H2MuxOptions {
     /// Protocol to use (default: H2Mux)
     pub protocol: MuxProtocol,
     /// Maximum number of concurrent streams per connection
-    #[allow(dead_code)]
     pub max_streams: u32,
     /// Minimum number of streams before opening new connection
-    #[allow(dead_code)]
     pub min_streams: u32,
     /// Maximum number of connections
-    #[allow(dead_code)]
     pub max_connections: u32,
     /// Enable padding
     pub padding: bool,
@@ -112,9 +109,9 @@ impl Default for H2MuxOptions {
     fn default() -> Self {
         Self {
             protocol: MuxProtocol::H2Mux,
-            max_streams: 0, // unlimited
-            min_streams: 4,
-            max_connections: 4,
+            max_streams: 0,
+            min_streams: 0,
+            max_connections: 0,
             padding: false,
             brutal: None,
         }

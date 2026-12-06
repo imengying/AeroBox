@@ -53,7 +53,7 @@ pub struct H2MuxConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_streams: Option<u32>,
 
-    /// Maximum number of streams per connection (0 = unlimited)
+    /// Stream threshold for opening another connection; 0 leaves it unspecified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_streams: Option<u32>,
 
@@ -81,11 +81,22 @@ impl<P> MultiplexConfig<P> {
 }
 impl H2MuxConfig {
     pub fn validate(&self) -> std::io::Result<()> {
-        if self.max_connections.is_some_and(|n| n > 64) || self.max_streams.is_some_and(|n| n > 128)
+        if self.max_connections.is_some_and(|n| n > 64)
+            || self.max_streams.is_some_and(|n| n > 128)
+            || self.min_streams.is_some_and(|n| n > 128)
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "multiplex limits: at most 64 connections and 128 streams per connection",
+            ));
+        }
+        if self.max_streams.is_some_and(|n| n > 0)
+            && (self.max_connections.is_some_and(|n| n > 0)
+                || self.min_streams.is_some_and(|n| n > 0))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "multiplex max_streams conflicts with max_connections and min_streams",
             ));
         }
         Ok(())
@@ -95,8 +106,8 @@ impl H2MuxConfig {
     pub fn to_options(&self) -> H2MuxOptions {
         H2MuxOptions {
             protocol: self.protocol,
-            max_connections: self.max_connections.unwrap_or(4),
-            min_streams: self.min_streams.unwrap_or(4),
+            max_connections: self.max_connections.unwrap_or(0),
+            min_streams: self.min_streams.unwrap_or(0),
             max_streams: self.max_streams.unwrap_or(0),
             padding: self.padding,
         }

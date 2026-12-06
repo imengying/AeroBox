@@ -35,7 +35,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: android/rust/target/ci-jni
-          key: android-jni-${{ runner.os }}-arm64-v8a-${{ hashFiles('android/rust/**', '!android/rust/**/target/**', '!android/rust/**/*.md', '!android/rust/tests/**', '!android/rust/android/tests/**', '!android/rust/scripts/test-*.sh', '!android/rust/crates/*/tests/**', '!android/rust/crates/*/validation/**', '!android/rust/vendor/shoes/tests/**', '!android/rust/vendor/shoes/benches/**', '!android/rust/vendor/shoes/examples/**', '!android/rust/vendor/shoes/scripts/**', '.github/workflows/android-native.yml', 'android/scripts/ci/install-android-packages.sh', 'android/scripts/ci/setup-android-sdk.sh') }}
+          key: android-jni-${{ runner.os }}-arm64-v8a-${{ hashFiles('android/rust/**', '!android/rust/**/target/**', '!android/rust/**/*.md', '!android/rust/tests/**', '!android/rust/android/tests/**', '!android/rust/scripts/test-*.sh', '!android/rust/crates/*/tests/**', '!android/rust/crates/*/validation/**', '!android/rust/vendor/shoes/tests/**', '!android/rust/vendor/shoes/benches/**', '!android/rust/vendor/shoes/examples/**', '!android/rust/vendor/shoes/scripts/**', 'crates/tls-cert-policy/**', '!crates/tls-cert-policy/**/target/**', '!crates/tls-cert-policy/**/.git/**', '!crates/tls-cert-policy/**/build/**', '!crates/tls-cert-policy/**/*.md', '!crates/tls-cert-policy/tests/**', '.github/workflows/android-native.yml', 'android/scripts/ci/install-android-packages.sh', 'android/scripts/ci/setup-android-sdk.sh') }}
       - name: Set up Android SDK
         if: steps.jni.outputs.cache-hit != 'true'
         run: bash scripts/ci/setup-android-sdk.sh

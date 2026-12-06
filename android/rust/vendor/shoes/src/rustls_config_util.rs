@@ -91,6 +91,7 @@ pub fn try_create_client_config_with_options(
         };
     let verifier = tls_options::pin_verifier(verifier, options, &server_fingerprints)?;
     let verifier = tls_options::ech_verifier(verifier, rejection_verifier);
+    let verifier = aerobox_tls_cert_policy::wrap(verifier);
     let builder = builder
         .dangerous()
         .with_custom_certificate_verifier(verifier);
@@ -275,10 +276,18 @@ pub(crate) fn with_test_roots<T>(roots: rustls::RootCertStore, build: impl FnOnc
 /// Creates a simple TLS ClientConfig with root CA verification.
 /// Used by hickory-resolver for DoT/DoH connections.
 pub fn create_dns_client_config() -> rustls::ClientConfig {
-    rustls::ClientConfig::builder_with_details(get_crypto_provider(), crate::clock::time_provider())
+    let provider = get_crypto_provider();
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        get_root_cert_store(),
+        provider.clone(),
+    )
+    .build()
+    .expect("compiled DNS root certificates are valid");
+    rustls::ClientConfig::builder_with_details(provider, crate::clock::time_provider())
         .with_safe_default_protocol_versions()
         .unwrap()
-        .with_root_certificates((*get_root_cert_store()).clone())
+        .dangerous()
+        .with_custom_certificate_verifier(aerobox_tls_cert_policy::wrap(verifier))
         .with_no_client_auth()
 }
 

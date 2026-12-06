@@ -11,6 +11,7 @@ test = false
 doctest = false
 
 [dependencies]
+aerobox-tls-cert-policy = { path = "../../../../crates/tls-cert-policy" }
 aerobox-crypto = { path = "../../crates/aerobox-crypto" }
 aerobox-primitives = { path = "../../crates/aerobox-primitives" }
 base64 = "=0.23.1"
@@ -26,10 +27,16 @@ bytes = "1"
 futures = "0.3"
 libc = "0.2"
 log = "0.4"
+rand = "0.10"
 tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 
+[dev-dependencies]
+rcgen = { version = "=0.14.10", default-features = false, features = ["rustcrypto", "pem"] }
+sha2 = "=0.10.9"
+
 [patch.crates-io]
+rcgen = { path = "../../vendor/rcgen" }
 rustls = { path = "../../vendor/rustls/rustls" }
 
 [profile.dev]

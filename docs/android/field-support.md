@@ -49,6 +49,9 @@ Brutal 调试开关仍只提供关闭/清除入口；kTLS 在适用的普通 TCP
 - gRPC 的 `permit_without_stream` 不再被读取后丢弃。`idle_timeout` 未填或为 0 时不启用保活，
   `ping_timeout` 未填或为 0 时使用 15 秒；开关控制没有活动流时是否继续 PING，不主动保留连接或建立会话池。
 - 复用数量保留显式 0 和负数，交由原生范围检查；小数、溢出和非数字值在导入阶段报错。
+  `max_streams > 0` 与非零 `max_connections` / `min_streams` 互斥；省略和 0 均表示未指定。
+  未指定数量时每条连接达到 8 个流后扩池；单独设置 `min_streams` 或 `max_streams` 时按其阈值扩池。
+  每条路由最多 64 条连接、每条连接最多 128 个流，超过容量等待释放。编辑器同步显示冲突字段。
   未知复用协议错误包含 `multiplex.protocol`，不再只返回无法反序列化的泛化错误。
 - VMess alter ID、WS early data 与 Naive 并发使用精确整数读取，JSON、Clash 和 URI 不再截断小数或丢弃显式非法值。
   SOCKS 的非 5 版本和 Naive 非正并发会进入原生拒绝路径，不能静默变成 SOCKS5 或默认并发。

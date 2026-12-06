@@ -1,5 +1,5 @@
-//! Split the first ClientHello at an SNI byte boundary without changing the
-//! handshake transcript. Packet waits follow sing-box v1.14.4 tlsfragment;
+//! Split ClientHello records, including the retry after HelloRetryRequest,
+//! at an SNI byte boundary without changing the handshake transcript;
 //! the pending write and timer remain owned by the stream across cancellation.
 
 use std::future::Future;
@@ -84,10 +84,17 @@ struct PendingFlight {
     phase: WritePhase,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HelloPhase {
+    First,
+    Retry { ccs_seen: bool },
+    Complete,
+}
+
 pub(crate) struct FragmentStream {
     inner: Box<dyn AsyncStream>,
     options: TlsFragmentOptions,
-    collecting: bool,
+    hello_phase: HelloPhase,
     initial: Vec<u8>,
     pending: Option<PendingFlight>,
     original_nodelay: Option<bool>,
@@ -99,7 +106,7 @@ impl FragmentStream {
         Self {
             inner,
             options,
-            collecting: true,
+            hello_phase: HelloPhase::First,
             initial: Vec::new(),
             pending: None,
             original_nodelay: None,
@@ -149,9 +156,15 @@ impl FragmentStream {
         if self.initial.is_empty() {
             return Ok(());
         }
-        self.collecting = false;
         let input = std::mem::take(&mut self.initial);
         let sni = complete_record.then(|| server_name_range(&input)).flatten();
+        self.hello_phase = match self.hello_phase {
+            HelloPhase::First if sni.is_some() => HelloPhase::Retry { ccs_seen: false },
+            HelloPhase::Retry { ccs_seen: false } if complete_record && is_dummy_ccs(&input) => {
+                HelloPhase::Retry { ccs_seen: true }
+            }
+            _ => HelloPhase::Complete,
+        };
         let (bytes, split) = match sni {
             Some(name) if name.len() > 1 => {
                 let split = rand::rng().random_range(name.start + 1..name.end);
@@ -266,8 +279,8 @@ impl FragmentStream {
     fn poll_flush_inner(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.check_failure()?;
         // A caller flushing an incomplete record must not deadlock waiting for
-        // itself to write more. Preserve its bytes and disable this one-shot transform.
-        if self.collecting && !self.initial.is_empty() {
+        // itself to write more. Preserve its bytes and finish record inspection.
+        if self.hello_phase != HelloPhase::Complete && !self.initial.is_empty() {
             self.finish_initial(false)?;
         }
         ready!(self.drive(cx))?;
@@ -293,7 +306,7 @@ impl AsyncWrite for FragmentStream {
             return Poll::Ready(Ok(0));
         }
         ready!(this.drive(cx))?;
-        if !this.collecting {
+        if this.hello_phase == HelloPhase::Complete {
             return Pin::new(&mut this.inner).poll_write(cx, bytes);
         }
         let mut accepted = 0;
@@ -302,9 +315,13 @@ impl AsyncWrite for FragmentStream {
             this.initial.extend_from_slice(&bytes[..count]);
             accepted += count;
         }
-        if this.initial.len() == 5 && (this.initial[0] != 22 || this.initial[1] != 3) {
-            this.finish_initial(false)?;
-            return Poll::Ready(Ok(accepted));
+        if this.initial.len() == 5 {
+            let retry_ccs = matches!(this.hello_phase, HelloPhase::Retry { ccs_seen: false })
+                && this.initial[..] == [20, 3, 3, 0, 1];
+            if !retry_ccs && (this.initial[0] != 22 || this.initial[1] != 3) {
+                this.finish_initial(false)?;
+                return Poll::Ready(Ok(accepted));
+            }
         }
         if this.initial.len() >= 5 {
             let end = 5 + usize::from(u16::from_be_bytes([this.initial[3], this.initial[4]]));
@@ -374,7 +391,10 @@ impl AsyncStream for FragmentStream {
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn plain_tcp(&self) -> Option<&tokio::net::TcpStream> {
-        if !self.collecting && self.pending.is_none() && self.failure.is_none() {
+        if self.hello_phase == HelloPhase::Complete
+            && self.pending.is_none()
+            && self.failure.is_none()
+        {
             self.inner.plain_tcp()
         } else {
             None
@@ -414,6 +434,10 @@ fn unacked_segments(stream: &dyn AsyncStream) -> io::Result<Option<u32>> {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let _ = stream;
     Ok(None)
+}
+
+fn is_dummy_ccs(record: &[u8]) -> bool {
+    record == [20, 3, 3, 0, 1, 1]
 }
 
 fn split_record(record: &[u8], split: usize) -> Vec<u8> {

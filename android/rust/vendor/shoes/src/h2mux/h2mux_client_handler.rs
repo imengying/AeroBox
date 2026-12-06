@@ -95,6 +95,18 @@ impl H2MuxClientHandler {
             self.options.max_streams as usize
         }
         .min(128);
+        // A configured connection cap uses min_streams as its expansion
+        // threshold. Otherwise max_streams, then min_streams, then 8 selects
+        // when to dial a new carrier. Resource caps remain independent.
+        let expand_at = if self.options.max_connections > 0 {
+            self.options.min_streams as usize
+        } else if self.options.max_streams > 0 {
+            max_streams
+        } else if self.options.min_streams > 0 {
+            self.options.min_streams as usize
+        } else {
+            8
+        };
         let acquire = async {
             loop {
                 let changed = self.available.notified();
@@ -119,9 +131,9 @@ impl H2MuxClientHandler {
                         .min_by_key(|(_, e)| e.lease.active.load(Ordering::Acquire))
                         .map(|(i, _)| i);
                     let expand = best.is_some_and(|i| {
-                        count < max_connections
-                            && pool[i].lease.active.load(Ordering::Acquire)
-                                >= self.options.min_streams as usize
+                        let active = pool[i].lease.active.load(Ordering::Acquire);
+                        // Reuse an idle carrier even when the expansion threshold is zero.
+                        active > 0 && count < max_connections && active >= expand_at
                     });
                     if let Some(index) = best.filter(|_| !expand) {
                         let entry = &pool[index];

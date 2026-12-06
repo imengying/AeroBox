@@ -1,6 +1,5 @@
 package com.aerobox.core.`native`
 import android.net.*
-import android.os.ParcelFileDescriptor
 import org.json.*
 import java.util.concurrent.atomic.AtomicInteger
 class PhysicalNetworkRegistry(connectivity: ConnectivityManager, initial: Network?) : AutoCloseable {
@@ -26,10 +25,6 @@ class PlatformDnsQueries(registry: PhysicalNetworkRegistry) : AutoCloseable {
 }
 class ConnectionOwners(connectivity: ConnectivityManager, packages: Any) {
     fun find(protocol: Int, source: String, sourcePort: Int, destination: String, destinationPort: Int) = "null"
-}
-class RustTunController(service: VpnService) {
-    class Applications
-    fun establish(config: String, applications: Applications, network: Network?) = ParcelFileDescriptor()
 }
 object RustCoreNative {
     interface PlatformCallbacks {

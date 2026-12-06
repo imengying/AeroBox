@@ -105,6 +105,7 @@ pub(crate) fn create_config(
     // ECH retries still authenticate the public name, even when the node opts
     // out of ordinary PKI validation or pins its inner certificate.
     let verifier = super::tls_options::ech_verifier(verifier, Some(public_verifier));
+    let verifier = aerobox_tls_cert_policy::wrap(verifier);
     let versions: &[&rustls::SupportedProtocolVersion] = if quic || options.ech.is_some() {
         &[&rustls::version::TLS13]
     } else {

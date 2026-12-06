@@ -511,7 +511,8 @@ async fn packet_fragment_restores_caller_nodelay_setting() {
                 assert_eq!(count, 2);
             });
             stream.flush().await.unwrap();
-            assert_eq!(stream.plain_tcp().unwrap().nodelay().unwrap(), original);
+            assert_eq!(stream.inner.plain_tcp().unwrap().nodelay().unwrap(), original);
+            assert!(stream.plain_tcp().is_none(), "retry ClientHello still needs inspection");
             server.await.unwrap();
         }
     })

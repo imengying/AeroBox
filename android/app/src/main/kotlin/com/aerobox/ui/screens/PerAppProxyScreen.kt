@@ -274,6 +274,13 @@ fun PerAppProxyScreen(
                 }
             }
 
+            Text(
+                text = stringResource(R.string.per_app_proxy_lockdown_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },

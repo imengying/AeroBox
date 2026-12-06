@@ -1145,3 +1145,98 @@ async fn app_vless_encryption_and_vision_cross_tcp_and_websocket() {
         let _ = echo_task.await;
     }).await.unwrap();
 }
+
+// Exercise the real config -> VLESS -> mux pool path. Count TCP carriers at a
+// local relay, so field defaults cannot pass by only matching a conversion table.
+#[tokio::test(flavor = "current_thread")]
+async fn multiplex_fields_control_real_carrier_counts_and_reject_conflicts() {
+    let _gate = LIFECYCLE_GATE.lock().await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let echo_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = echo_listener.local_addr().unwrap();
+        let echo_task = tokio::spawn(async move {
+            let mut jobs = tokio::task::JoinSet::new();
+            loop {
+                let (mut socket, _) = echo_listener.accept().await.unwrap();
+                jobs.spawn(async move {
+                    let (mut read, mut write) = socket.split();
+                    let _ = tokio::io::copy(&mut read, &mut write).await;
+                });
+            }
+        });
+        for (settings, expected) in [
+            (serde_json::json!({}), 4),
+            (serde_json::json!({"max_streams":8}), 4),
+            (
+                serde_json::json!({"max_connections":0,"min_streams":0,"max_streams":8}),
+                4,
+            ),
+            (serde_json::json!({"min_streams":2}), 13),
+            (serde_json::json!({"max_connections":4}), 4),
+            (serde_json::json!({"max_connections":2,"min_streams":2}), 2),
+        ] {
+            let proxy = vacant_address();
+            let backend = vacant_address();
+            let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let front = relay.local_addr().unwrap();
+            let carriers = Arc::new(AtomicUsize::new(0));
+            let count = carriers.clone();
+            let relay_task = tokio::spawn(async move {
+                let mut jobs = tokio::task::JoinSet::new();
+                loop {
+                    let (mut incoming, _) = relay.accept().await.unwrap();
+                    count.fetch_add(1, Ordering::SeqCst);
+                    jobs.spawn(async move {
+                        let mut outgoing = TcpStream::connect(backend).await.unwrap();
+                        let _ = tokio::io::copy_bidirectional(&mut incoming, &mut outgoing).await;
+                    });
+                }
+            });
+            let mut document = serde_json::json!([
+                {"address":proxy.to_string(),"protocol":{"type":"socks"},"rules":[{
+                    "masks":"0.0.0.0/0","action":"allow","client_chain":{
+                        "address":front.to_string(),"protocol":{"type":"vless",
+                            "user_id":"11111111-2222-4333-8444-555555555555","h2mux":settings}
+                    }
+                }]},
+                {"address":backend.to_string(),"protocol":{"type":"vless",
+                    "user_id":"11111111-2222-4333-8444-555555555555"}}
+            ]);
+            let core = EmbeddedCore::start_json(&document.to_string(), None)
+                .await
+                .unwrap();
+            let mut streams = Vec::new();
+            for _ in 0..25 {
+                let mut stream = socks(proxy, target).await;
+                echo(&mut stream).await;
+                streams.push(stream);
+            }
+            assert_eq!(
+                carriers.load(Ordering::SeqCst),
+                expected,
+                "settings={settings}"
+            );
+            core.shutdown().await.unwrap();
+            drop(streams);
+            relay_task.abort();
+            let _ = relay_task.await;
+            for invalid in [
+                serde_json::json!({"max_streams":8,"max_connections":2}),
+                serde_json::json!({"max_streams":8,"min_streams":2}),
+                serde_json::json!({"min_streams":129}),
+            ] {
+                document[0]["rules"][0]["client_chain"]["protocol"]["h2mux"] = invalid.clone();
+                assert!(
+                    EmbeddedCore::check_json(&document.to_string())
+                        .await
+                        .is_err(),
+                    "{invalid}"
+                );
+            }
+        }
+        echo_task.abort();
+        let _ = echo_task.await;
+    })
+    .await
+    .unwrap();
+}

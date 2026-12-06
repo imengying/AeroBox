@@ -2,6 +2,7 @@ AeroBox component licenses
 
 Android: see android/LICENSE for its existing license and notice.
 Linux: see linux/LICENSE for its existing license text.
+Shared TLS certificate policy (crates/tls-cert-policy): GPL-3.0-only; see linux/LICENSE.
 
 Third-party components retain their own license and notice files alongside
 their source. Additional provenance is documented in docs/linux/third-party.md

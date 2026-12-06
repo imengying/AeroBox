@@ -58,6 +58,7 @@ version = "0.1.0"
 dependencies = [
  "aerobox-crypto",
  "aerobox-test-support",
+ "aerobox-tls-cert-policy",
  "aes",
  "aho-corasick",
  "anyhow",
@@ -163,6 +164,15 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "aerobox-tls-cert-policy"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "sha2 0.10.9",
+ "x509-parser",
 ]
 
 [[package]]

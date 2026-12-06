@@ -48,7 +48,7 @@ Naive 支持 HTTP/2 与 HTTP/3。HTTP/2 的 `stream_receive_window` 按上游 Na
 
 gRPC / HTTP2 传输支持 `idle_timeout` 和 `ping_timeout`；gRPC 还支持 `permit_without_stream`。空闲达到设定时间后发送 PING，有接收活动时推迟检查，未在期限内收到确认则关闭失效连接。`idle_timeout` 缺省或为零时关闭检查，`ping_timeout` 缺省或为零时使用 15 秒。
 
-HTTP 传输的 `host` 支持多个候选，每次建立传输时随机选择。Clash 的 `smux` 设置可导入为 smux / yamux / h2mux；关闭时不应用其参数。SOCKS 和 Naive 的 Clash 节点支持导入 UoT 开关与版本。
+HTTP 传输的 `host` 支持多个候选，每次建立传输时随机选择。Clash 的 `smux` 设置可导入为 smux / yamux / h2mux；关闭时不应用其参数。SOCKS 和 Naive 的 Clash 节点支持导入 UoT 开关与版本。复用 `max_streams` 与非零 `max_connections` / `min_streams` 互斥；0 和省略均表示未指定。全省略默认每条连接达到 8 个流后扩池，单独配置 `min_streams` 或 `max_streams` 使用对应阈值；仍受每条路由 64 条连接、每条连接 128 个流的资源上限约束。
 
 HTTP 代理出站支持 HTTP/1.1 和 HTTP/2 CONNECT。`version` 可指定 `1` 或 `2`；默认在启用 TLS 且未设置路径或 Host 请求头时使用 HTTP/2，否则使用 HTTP/1.1。TLS 协商允许 HTTP/1.1 回退，`disable_version_fallback: true` 可关闭回退；不会在发送业务数据失败后重放请求。HTTP/2 支持连接复用以及 `idle_timeout`、`ping_timeout`。
 
@@ -73,3 +73,5 @@ XHTTP 新增 `session_id_placement` / `seq_placement`（`path`、`header`、`coo
 Hysteria2 支持 `congestion_control: bbr | reno`，在未协商固定带宽时生效；固定带宽继续使用 Brutal。`disable_loss_compensation: true` 关闭客户端上行 Brutal 的丢包补偿，发生丢包时保持配置速率。Clash 对应 `congestion-controller`、`disable-loss-compensation`；分享链接沿用 JSON 拼写。此开关不会修改远端服务端的下载策略。
 
 “绕过局域网”独立于全局 / 规则模式，在 IPv6 禁用策略之后、普通路由和兜底代理之前生效。TUN 与混合代理入口共用这组规则，模式切换不会丢失局域网绕过；关闭开关后恢复所选模式的正常路由。
+
+TLS 分片覆盖首次及 HelloRetryRequest 后的第二次 ClientHello，保留 CCS 和握手内容；写入取消后继续完成原有待发送数据。Android 与 Linux 的代理及 DNS TLS 共用根目录 `crates/tls-cert-policy` 中的泄露公钥拒绝策略，自定义 CA、证书固定和跳过普通链验证均不能绕过。

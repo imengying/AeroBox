@@ -153,4 +153,5 @@
     <string name="node_edit_gecko_required">包填充长度仅适用于 Gecko 混淆，使用其他模式时请清除这些字段。</string>
     <string name="node_edit_invalid_vless_encryption">请输入 none，或包含模式、0rtt/1rtt、可选填充和 Base64url 公钥的 VLESS 加密串。</string>
     <string name="node_edit_kernel_tls_conflict">内核 TLS 需要直连 TCP 上的普通 TLS，不能同时使用 REALITY、QUIC、TLS 分片或未启用 VLESS 加密的 Vision。</string>
+    <string name="node_edit_mux_limits_conflict">最大流数量不能与最大连接数或最小流数量同时设置；请清空其中一组。</string>
 </resources>

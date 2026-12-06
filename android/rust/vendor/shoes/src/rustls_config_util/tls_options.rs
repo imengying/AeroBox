@@ -183,6 +183,8 @@ pub(super) fn roots(options: &TlsClientOptions) -> io::Result<Arc<rustls::RootCe
         for cert in CertificateDer::pem_slice_iter(pem.as_bytes()) {
             let cert =
                 cert.map_err(|error| invalid(format!("invalid TLS trust certificate: {error}")))?;
+            aerobox_tls_cert_policy::check_certificate(&cert)
+                .map_err(|error| invalid(format!("invalid TLS trust certificate: {error}")))?;
             store
                 .add(cert)
                 .map_err(|error| invalid(format!("invalid TLS trust certificate: {error}")))?;

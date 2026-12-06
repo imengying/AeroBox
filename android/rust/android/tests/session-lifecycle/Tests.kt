@@ -1,5 +1,6 @@
 package com.aerobox.core.`native`
 import android.net.*
+import org.json.TUN_CONFIG
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -24,12 +25,12 @@ private fun physicalLinks() = LinkProperties().apply {
     routes.add("0.0.0.0/0")
     privateDnsServerName = "dns.example"
 }
-private fun session(service: VpnService = VpnService(), onFailure: (Throwable) -> Unit = { throw AssertionError(it) }) =
+internal fun session(service: VpnService = VpnService(), onFailure: (Throwable) -> Unit = { throw AssertionError(it) }) =
     RustVpnSession(service, ConnectivityManager(), physical(), onFailure)
 private fun burstChangesAreSerializedAndStopUnregisters() {
     RustCoreNative.reset()
     val session = session()
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
     RustCoreNative.onRefresh = {
@@ -46,7 +47,7 @@ private fun burstChangesAreSerializedAndStopUnregisters() {
     check(!PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener == null && session.trafficCounters() == null)
     PhysicalNetworkRegistry.latest.candidateChange()
     check(RustCoreNative.refreshes.get() == 2)
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     PhysicalNetworkRegistry.latest.candidateChange()
     eventually { RustCoreNative.refreshes.get() == 3 }
     session.close()
@@ -61,7 +62,7 @@ private fun startupChangesWaitForNativeAndCoalesce() {
     val failure = AtomicReference<Throwable?>()
     RustCoreNative.onStart = { entered.countDown(); release.ready() }
     val starter = Thread {
-        try { session.startOrReloadService("{}") } catch (e: Throwable) { failure.set(e) }
+        try { session.startOrReloadService(TUN_CONFIG) } catch (e: Throwable) { failure.set(e) }
     }
     starter.start(); entered.ready()
     repeat(10) { PhysicalNetworkRegistry.latest.candidateChange(); session.networkChanged(physical(3)) }
@@ -77,7 +78,7 @@ private fun startupChangesWaitForNativeAndCoalesce() {
 private fun stopCancelsPendingWorkerAndRestartUsesFreshEpoch() {
     RustCoreNative.reset()
     val session = session()
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
     RustCoreNative.onRefresh = { entered.countDown(); release.await() }
@@ -88,7 +89,7 @@ private fun stopCancelsPendingWorkerAndRestartUsesFreshEpoch() {
     check(RustCoreNative.inFlight.get() == 0 && !PhysicalNetworkRegistry.latest.monitoring)
     val previous = RustCoreNative.refreshes.get()
     RustCoreNative.onRefresh = {}; RustCoreNative.onStop = {}
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     PhysicalNetworkRegistry.latest.candidateChange()
     eventually { RustCoreNative.refreshes.get() == previous + 1 }
     session.close()
@@ -102,7 +103,7 @@ private fun failureCallbackMayCloseWithoutJoiningOrInterruptingItself() {
         try { session.close() } catch (e: Throwable) { failure.set(e) }
         finally { closed.countDown() }
     }
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     RustCoreNative.onRefresh = { error("refresh failure") }
     PhysicalNetworkRegistry.latest.candidateChange(); closed.ready()
     check(failure.get() == null) { "Close failed: ${failure.get()}" }
@@ -122,7 +123,7 @@ private fun stopWinsWhenStartupRegistersAfterFirstCancellation() {
         try { session.closeService() } catch (e: Throwable) { failure.set(e) }
     }
     stopper.start(); firstStop.ready()
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     check(PhysicalNetworkRegistry.latest.monitoring && PhysicalNetworkRegistry.latest.listener != null)
     releaseStop.countDown(); stopper.join(2000)
     check(!stopper.isAlive && failure.get() == null) { "Stop failed: ${failure.get()}" }
@@ -150,7 +151,7 @@ private fun stopClosesNativeStartedAfterFirstStopCompleted() {
     }
     try {
         stopper.start(); firstStopCompleted.ready()
-        session.startOrReloadService("{}")
+        session.startOrReloadService(TUN_CONFIG)
         check(RustCoreNative.trafficCounters() != null) { "Race setup did not start the native core" }
         releaseStop.countDown(); stopper.join(2000)
         check(!stopper.isAlive && failure.get() == null) { "Stop failed: ${failure.get()}" }
@@ -254,7 +255,7 @@ private fun lossDuringBusyRefreshBlocksProtectBeforeWorkerCatchesUp() {
     RustCoreNative.reset()
     val service = VpnService()
     val session = session(service)
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
     RustCoreNative.onRefresh = {
@@ -292,7 +293,7 @@ private fun androidBindingFailureIsReportedFromWorker() {
         callbackThread.set(Thread.currentThread().name)
         reported.countDown()
     }
-    session.startOrReloadService("{}")
+    session.startOrReloadService(TUN_CONFIG)
     service.allowUnderlying = false
     session.networkChanged(physical(2))
     reported.ready()
@@ -314,7 +315,13 @@ fun main() {
         ::realPlatformUsesPublishedSnapshotAndBlocksLossImmediately,
         ::lossDuringBusyRefreshBlocksProtectBeforeWorkerCatchesUp,
         ::androidBindingFailureIsReportedFromWorker,
+        ::lockdownRejectsPerAppBeforeNativeStart,
+        ::perAppWithoutLockdownStartsNormally,
+        ::lockdownAllowsAllAppsAndIgnoresUninstalledExclusions,
+        ::uninstalledIncludeDoesNotFallBackToAllApps,
+        ::lockdownConflictPreservesDescriptorCloseFailure,
+        ::lockdownQueryFailureClosesDescriptorAndPreservesCause,
     )
     for (test in cases) { test(); println("PASS ${test.name}") }
-    println("${cases.size} lifecycle/network tests passed (native/Android boundaries mocked)")
+    println("${cases.size} lifecycle/network/TUN tests passed (native/Android boundaries mocked)")
 }
