@@ -5,7 +5,6 @@ import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.connectionFingerprint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -28,40 +27,6 @@ data class ParseDiagnostics(
         return copy(
             reasonCounts = reasonCounts + (normalized to ((reasonCounts[normalized] ?: 0) + count))
         )
-    }
-}
-
-internal fun parseUdpOverTcpValue(value: Any?): Pair<Boolean?, Int?> {
-    return when (value) {
-        null, JSONObject.NULL -> null to null
-        is Boolean -> value to null
-        is JSONObject -> {
-            val enabled = if (value.has("enabled")) value.optBoolean("enabled") else true
-            val version = value.optInt("version", -1).takeIf { it >= 0 }
-            enabled to version
-        }
-        is Map<*, *> -> {
-            val enabled = value.entries.firstOrNull {
-                it.key?.toString()?.equals("enabled", ignoreCase = true) == true
-            }?.value?.toString()?.toBooleanStrictOrNull() ?: true
-            val version = value.entries.firstOrNull {
-                it.key?.toString()?.equals("version", ignoreCase = true) == true
-            }?.value?.toString()?.toIntOrNull()
-            enabled to version
-        }
-        is Number -> true to value.toInt()
-        is String -> {
-            val trimmed = value.trim()
-            when {
-                trimmed.isEmpty() -> null to null
-                trimmed == "1" -> true to null
-                trimmed == "0" -> false to null
-                trimmed.equals("true", ignoreCase = true) ||
-                    trimmed.equals("false", ignoreCase = true) -> trimmed.toBoolean() to null
-                else -> true to trimmed.toIntOrNull()
-            }
-        }
-        else -> null to null
     }
 }
 

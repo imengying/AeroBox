@@ -248,6 +248,18 @@ pub async fn open_stream(
     Ok(Box::new(stream))
 }
 
+pub async fn open_connect_stream(
+    session: &client::H2ClientSession,
+) -> io::Result<Box<dyn async_stream::AsyncStream>> {
+    let request = http::Request::builder()
+        .method("CONNECT")
+        .uri("target.test:443")
+        .body(())
+        .unwrap();
+    let (_, stream) = session.reserve().open(request).await?;
+    Ok(Box::new(stream))
+}
+
 pub mod config {
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum HttpVersion {

@@ -423,8 +423,14 @@ fn app_handshake_deadlines_cancel_silent_tls_reality_and_quic_peers() {
             })
         });
         let started = std::time::Instant::now();
-        let result =
-            runtime.urltest_config(&document, "proxy", "http://192.0.2.22:18080/", 4000, None);
+        let result = runtime.urltest_config(
+            runtime.begin_probe().unwrap(),
+            &document,
+            "proxy",
+            "http://192.0.2.22:18080/",
+            4000,
+            None,
+        );
         let elapsed = started.elapsed();
         assert!(result.is_err(), "{kind}/{quic}/{early}");
         assert!(
@@ -758,6 +764,7 @@ fn app_document_can_probe_proxy_and_direct_with_and_without_active_service() {
                     runtime.start(&app_config(vacant_address()), None, Some(platform.clone()))?;
                 }
                 runtime.urltest_config(
+                    runtime.begin_probe()?,
                     document,
                     "proxy",
                     "http://192.0.2.22:18080/",
@@ -765,6 +772,7 @@ fn app_document_can_probe_proxy_and_direct_with_and_without_active_service() {
                     Some(platform.clone()),
                 )?;
                 runtime.urltest_config(
+                    runtime.begin_probe()?,
                     document,
                     "direct",
                     &format!("http://{direct_address}/"),
@@ -797,6 +805,144 @@ fn app_document_can_probe_proxy_and_direct_with_and_without_active_service() {
 }
 
 #[test]
+fn cancelling_one_host_probe_closes_its_socket_without_stopping_the_vpn_or_other_probes() {
+    use std::io::{Read, Write};
+    let _gate = LIFECYCLE_GATE.blocking_lock();
+    for running in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (ready, received) = std::sync::mpsc::channel();
+        let (closed, closed_rx) = std::sync::mpsc::channel();
+        let fixture = std::thread::spawn(move || {
+            let mut sockets = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).unwrap();
+                ready.send(()).unwrap();
+                sockets.push(stream);
+            }
+            for mut stream in sockets {
+                assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
+                closed.send(()).unwrap();
+            }
+        });
+        let runtime = aerobox::AndroidRuntime::new().unwrap();
+        let vpn_address = vacant_address();
+        if running {
+            runtime.start(&app_config(vpn_address), None, None).unwrap();
+        }
+        let document = serde_json::json!({
+            "outbounds":[{"type":"socks","tag":"probe","server":"127.0.0.1","server_port":address.port()}],
+            "route":{"final":"probe"},"inbounds":[]
+        }).to_string();
+        let first_id = runtime.begin_probe().unwrap();
+        let second_id = runtime.begin_probe().unwrap();
+        std::thread::scope(|threads| {
+            let runtime = &runtime;
+            let document = &document;
+            let (done, done_rx) = std::sync::mpsc::channel();
+            let first_done = done.clone();
+            let first = threads.spawn(move || {
+                let result = runtime.urltest_config(
+                    first_id,
+                    &document,
+                    "probe",
+                    "http://192.0.2.22/",
+                    30_000,
+                    None,
+                );
+                first_done.send(first_id).unwrap();
+                result
+            });
+            received.recv_timeout(Duration::from_secs(3)).unwrap();
+            let second = threads.spawn(move || {
+                let result = runtime.urltest_config(
+                    second_id,
+                    &document,
+                    "probe",
+                    "http://192.0.2.22/",
+                    30_000,
+                    None,
+                );
+                done.send(second_id).unwrap();
+                result
+            });
+            received.recv_timeout(Duration::from_secs(3)).unwrap();
+            runtime.cancel_probe(first_id).unwrap();
+            assert_eq!(
+                done_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+                first_id
+            );
+            closed_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
+            assert_eq!(runtime.is_running(), running);
+            runtime.cancel_probe(second_id).unwrap();
+            assert_eq!(
+                done_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+                second_id
+            );
+            closed_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(
+                first.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+            assert_eq!(
+                second.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+        });
+        fixture.join().unwrap();
+        if !running {
+            runtime.start(&app_config(vpn_address), None, None).unwrap();
+        }
+        // The active VPN and a fresh start both remain usable after probe cleanup.
+        let mut vpn = std::net::TcpStream::connect(vpn_address).unwrap();
+        vpn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        vpn.write_all(&[5, 1, 0]).unwrap();
+        let mut reply = [0; 2];
+        vpn.read_exact(&mut reply).unwrap();
+        assert_eq!(reply, [5, 0]);
+        drop(vpn);
+        runtime.stop().unwrap();
+    }
+}
+
+#[test]
+fn host_probe_cancellation_before_dispatch_does_not_leak_or_reuse_requests() {
+    let _gate = LIFECYCLE_GATE.blocking_lock();
+    let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let mut previous = 0;
+    for _ in 0..32 {
+        let id = runtime.begin_probe().unwrap();
+        assert!(id > previous);
+        previous = id;
+        runtime.cancel_probe(id).unwrap();
+        runtime.cancel_probe(id).unwrap();
+        // No document parsing or socket work should run for a cancelled ID.
+        assert_eq!(
+            runtime
+                .urltest_config(id, "invalid", "probe", "invalid", 30_000, None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+    }
+    let id = runtime.begin_probe().unwrap();
+    runtime.cancel_probe(previous).unwrap();
+    assert_ne!(
+        runtime
+            .urltest_config(id, "invalid", "probe", "invalid", 30_000, None)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
+}
+
+#[test]
 fn concurrent_standalone_probes_share_context_and_start_cancels_them() {
     use std::io::Read;
     let _gate = LIFECYCLE_GATE.blocking_lock();
@@ -826,10 +972,24 @@ fn concurrent_standalone_probes_share_context_and_start_cancels_them() {
     }).to_string();
     std::thread::scope(|threads| {
         let first = threads.spawn(|| {
-            runtime.urltest_config(&document, "probe", "http://192.0.2.22/", 30000, None)
+            runtime.urltest_config(
+                runtime.begin_probe().unwrap(),
+                &document,
+                "probe",
+                "http://192.0.2.22/",
+                30000,
+                None,
+            )
         });
         let second = threads.spawn(|| {
-            runtime.urltest_config(&document, "probe", "http://192.0.2.22/", 30000, None)
+            runtime.urltest_config(
+                runtime.begin_probe().unwrap(),
+                &document,
+                "probe",
+                "http://192.0.2.22/",
+                30000,
+                None,
+            )
         });
         received.recv_timeout(Duration::from_secs(5)).unwrap();
         received.recv_timeout(Duration::from_secs(5)).unwrap();

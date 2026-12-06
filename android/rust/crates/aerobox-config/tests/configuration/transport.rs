@@ -42,6 +42,44 @@ fn grpc_idle_ping_policy_reaches_the_runtime() {
 }
 
 #[test]
+fn unused_transport_options_are_rejected_instead_of_silently_ignored() {
+    let base = json!({
+        "type":"vmess", "tag":"proxy", "server":"proxy.test", "server_port":443,
+        "uuid":"00112233-4455-6677-8899-aabbccddeeff"
+    });
+    for (kind, key, value) in [
+        ("http", "idle_timeout", json!("1ms")),
+        ("http", "ping_timeout", json!("1m")),
+        ("http", "service_name", json!("ignored")),
+        ("httpupgrade", "service_name", json!("ignored")),
+        ("ws", "service_name", json!("ignored")),
+        ("grpc", "path", json!("/ignored")),
+        ("grpc", "method", json!("GET")),
+        ("httpupgrade", "method", json!("POST")),
+    ] {
+        let mut node = base.clone();
+        node["transport"] = json!({"type":kind,key:value});
+        assert_eq!(
+            convert_outbound(node, "$.node").unwrap_err().path,
+            format!("$.node.transport.{key}")
+        );
+    }
+    for (kind, key, value) in [
+        ("http", "idle_timeout", json!("0ms")),
+        ("http", "ping_timeout", json!("0s")),
+        ("http", "service_name", json!("")),
+        ("grpc", "path", json!("/")),
+        ("grpc", "path", json!("")),
+        ("grpc", "method", json!("POST")),
+        ("httpupgrade", "method", json!("GET")),
+    ] {
+        let mut node = base.clone();
+        node["transport"] = json!({"type":kind,key:value});
+        convert_outbound(node, "$.node").unwrap();
+    }
+}
+
+#[test]
 fn http_host_candidates_are_preserved_for_each_connection() {
     for hosts in [
         json!("one.example"),

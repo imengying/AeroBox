@@ -298,7 +298,7 @@ impl StreamReservation {
     ) -> io::Result<crate::stream_transport::LateH2Stream> {
         std::future::poll_fn(|cx| self.0.send_request.poll_ready(cx))
             .await
-            .map_err(io::Error::other)?;
+            .map_err(|error| self.errors().map(error))?;
         if self.0.driver_handle.retired.load(Ordering::SeqCst) {
             return Err(io::ErrorKind::NotConnected.into());
         }
@@ -306,12 +306,12 @@ impl StreamReservation {
             .0
             .send_request
             .send_request(request, false)
-            .map_err(io::Error::other)?;
+            .map_err(|error| self.errors().map(error))?;
         Ok(crate::stream_transport::LateH2Stream::new(
             response, send, self, grpc,
         ))
     }
-    pub(super) fn errors(&self) -> &TransportErrors {
+    pub(crate) fn errors(&self) -> &TransportErrors {
         &self.0.driver_handle.errors
     }
 

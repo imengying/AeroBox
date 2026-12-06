@@ -80,7 +80,10 @@ CI runs also select it; set `AEROBOX_TEST_HTTP2=1` for the same local check.
 Full vendored protocol/library suites are not part of the default gate. Run a
 relevant protocol suite only when its implementation changes; ordinary App work
 does not require compiling the full kernel test binary or repeating device checks.
-`rust/scripts/test-android-platform.sh` runs the focused native host tests.
+`rust/scripts/test-android-platform.sh` runs the focused native host tests,
+including compilation of the real JNI bridge without starting a JVM. Probe
+cancellation tests verify socket cleanup and isolation from the active VPN and
+other probes; Kotlin checks cover cancellation before and during a blocking call.
 `:app:testRustPlatform` runs the
 actual Kotlin platform classes with mocked Android/JNI boundaries: VPN lifecycle,
 system DNS, connection ownership and standalone probe network handover. The four

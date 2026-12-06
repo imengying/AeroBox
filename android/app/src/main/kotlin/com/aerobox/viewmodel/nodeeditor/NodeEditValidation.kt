@@ -29,9 +29,11 @@ internal object NodeEditValidation {
         }
         return when (field.key) {
             "alterId" -> if ((value.toIntOrNull() ?: -1) > 65535) R.string.node_edit_invalid_alter_id else null
+            "naiveInsecureConcurrency" -> if ((value.toIntOrNull() ?: 0) == 0) R.string.node_edit_invalid_naive_concurrency else null
             "anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout" ->
                 if (wholeSeconds(value)?.let { it in 6L..0xffffffffL } != true) R.string.node_edit_invalid_anytls_duration else null
-            "httpIdleTimeout", "httpPingTimeout" -> if (goDurationNanos(value) == null) R.string.node_edit_invalid_duration else null
+            "httpIdleTimeout", "httpPingTimeout", "transportIdleTimeout", "transportPingTimeout" ->
+                if (goDurationNanos(value) == null) R.string.node_edit_invalid_duration else null
             "tlsHandshakeTimeout" -> {
                 val nanos = goDurationNanos(value)
                 if (nanos == null || nanos % 1_000_000 != 0L || nanos / 1_000_000 > 0xffffffffL) R.string.node_edit_invalid_tls_timeout else null
@@ -81,6 +83,15 @@ internal object NodeEditValidation {
         val tls = NodeEditFields.hasTls(n)
         if (n.effectiveTransportType() == "quic" && n.type in setOf(ProxyType.VMESS, ProxyType.VLESS) && !tls) {
             error("tls", R.string.node_edit_quic_requires_tls)
+        }
+        if (n.type in setOf(ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN) &&
+            n.effectiveTransportType() in setOf("http", "h2") && !tls) {
+            for (key in listOf("transportIdleTimeout", "transportPingTimeout")) {
+                val value = NodeEditFields.byKey.getValue(key).read(n)
+                if (value.isNotBlank() && goDurationNanos(value) != 0L) {
+                    error(key, R.string.node_edit_transport_http2_timeout_required)
+                }
+            }
         }
         if (vision) {
             if (tlsVision && (!tls || n.effectiveTransportType() != null) || n.muxEnabled == true) error("flow", R.string.node_edit_vision_transport_conflict)

@@ -39,6 +39,9 @@ fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
     frame
 }
 fn make_peer(responsive: bool) -> (tokio::io::DuplexStream, Peer) {
+    make_peer_with_response(responsive, true)
+}
+fn make_peer_with_response(responsive: bool, respond: bool) -> (tokio::io::DuplexStream, Peer) {
     let (client, server) = tokio::io::duplex(8192);
     let (mut read, mut write) = tokio::io::split(server);
     let (send, mut writes) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -65,7 +68,7 @@ fn make_peer(responsive: bool) -> (tokio::io::DuplexStream, Peer) {
                 (4, 0) => {
                     let _ = tx.send(frame(4, 1, 0, &[]));
                 }
-                (1, _) => {
+                (1, _) if respond => {
                     // HPACK static entry 8 = :status: 200; no END_STREAM.
                     tx.send(frame(1, 4, 1, &[0x88])).unwrap();
                     tx.send(frame(0, 0, 1, b"R")).unwrap();
@@ -98,6 +101,189 @@ fn make_peer(responsive: bool) -> (tokio::io::DuplexStream, Peer) {
     )
 }
 
+#[derive(Debug)]
+struct CarrierFailure;
+impl std::fmt::Display for CarrierFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("carrier permission revoked")
+    }
+}
+impl std::error::Error for CarrierFailure {}
+
+#[derive(Default)]
+struct FailureSwitch {
+    failed: std::sync::atomic::AtomicBool,
+    waker: futures::task::AtomicWaker,
+}
+struct FailingCarrier {
+    io: tokio::io::DuplexStream,
+    switch: Arc<FailureSwitch>,
+}
+impl tokio::io::AsyncRead for FailingCarrier {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.switch.waker.register(cx.waker());
+        if self.switch.failed.load(Ordering::SeqCst) {
+            return std::task::Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                CarrierFailure,
+            )));
+        }
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+impl tokio::io::AsyncWrite for FailingCarrier {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+impl aerobox_http2_transport_check::async_stream::AsyncPing for FailingCarrier {
+    fn supports_ping(&self) -> bool {
+        false
+    }
+    fn poll_write_ping(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<bool>> {
+        std::task::Poll::Ready(Ok(false))
+    }
+}
+impl aerobox_http2_transport_check::async_stream::AsyncStream for FailingCarrier {}
+
+fn contains_carrier_failure(error: &std::io::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if error.is::<CarrierFailure>()
+            || error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                error
+                    .get_ref()
+                    .is_some_and(|inner| inner.is::<CarrierFailure>())
+            })
+        {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
+async fn open_test_stream(
+    session: &aerobox_http2_transport_check::client::H2ClientSession,
+    connect: bool,
+) -> std::io::Result<Box<dyn aerobox_http2_transport_check::async_stream::AsyncStream>> {
+    if connect {
+        aerobox_http2_transport_check::open_connect_stream(session).await
+    } else {
+        aerobox_http2_transport_check::open_stream(session).await
+    }
+}
+
+#[tokio::test]
+async fn tunnel_errors_preserve_the_carrier_cause_before_and_after_response_headers() {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        for connect in [false, true] {
+            for operation in ["open", "headers", "read", "write", "shutdown"] {
+                if connect && operation == "headers" {
+                    continue;
+                }
+                let (io, _peer) = make_peer_with_response(true, operation != "headers");
+                let switch = Arc::new(FailureSwitch::default());
+                let session = aerobox_http2_transport_check::client::H2ClientSession::new(
+                    Box::new(FailingCarrier {
+                        io,
+                        switch: switch.clone(),
+                    }),
+                )
+                .await
+                .unwrap();
+                let mut stream = open_test_stream(&session, connect).await.unwrap();
+                if operation != "headers" {
+                    assert_eq!(stream.read_u8().await.unwrap(), b'R');
+                }
+                switch.failed.store(true, Ordering::SeqCst);
+                switch.waker.wake();
+                while session.is_ready() {
+                    tokio::task::yield_now().await;
+                }
+                let error = match operation {
+                    "open" => open_test_stream(&session, connect).await.err().unwrap(),
+                    "headers" | "read" => stream.read_u8().await.unwrap_err(),
+                    "write" => stream
+                        .write_all(b"after carrier failure")
+                        .await
+                        .unwrap_err(),
+                    "shutdown" => stream.shutdown().await.unwrap_err(),
+                    _ => unreachable!(),
+                };
+                assert!(
+                    contains_carrier_failure(&error),
+                    "connect={connect}, {operation}: {error:?}"
+                );
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_remote_stream_reset_is_not_replaced_by_a_later_connection_timeout() {
+    let (io, peer) = make_peer(false);
+    let (session, mut stream) = aerobox_http2_transport_check::open(
+        io,
+        Some((Duration::from_secs(10), Duration::from_secs(3))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stream.read_u8().await.unwrap(), b'R');
+    peer.send.send(frame(3, 0, 1, &8u32.to_be_bytes())).unwrap();
+    let reset = stream.read_u8().await.unwrap_err();
+    assert_eq!(
+        reset
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<h2::Error>()
+            .unwrap()
+            .reason(),
+        Some(h2::Reason::CANCEL)
+    );
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    assert!(!session.is_ready());
+    for error in [
+        stream.write_all(b"after reset").await.unwrap_err(),
+        stream.shutdown().await.unwrap_err(),
+    ] {
+        assert_eq!(
+            error
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<h2::Error>()
+                .unwrap()
+                .reason(),
+            Some(h2::Reason::CANCEL)
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn configured_ping_timeout_closes_an_active_blackholed_tunnel() {
     let (io, peer) = make_peer(false);
@@ -115,12 +301,11 @@ async fn configured_ping_timeout_closes_an_active_blackholed_tunnel() {
     assert!(session.is_ready());
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(!session.is_ready());
-    assert!(
-        tokio::time::timeout(Duration::from_secs(1), stream.read_u8())
-            .await
-            .unwrap()
-            .is_err()
-    );
+    let error = tokio::time::timeout(Duration::from_secs(1), stream.read_u8())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
 }
 
 #[tokio::test(start_paused = true)]

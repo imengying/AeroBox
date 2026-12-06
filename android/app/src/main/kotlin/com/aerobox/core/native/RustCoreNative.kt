@@ -47,7 +47,9 @@ object RustCoreNative {
     @JvmStatic private external fun nativeStats(): String
     @JvmStatic private external fun nativeConnections(): String
     @JvmStatic private external fun nativeCloseConnection(id: String): String
-    @JvmStatic private external fun nativeUrlTestConfig(config: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks): String
+    @JvmStatic private external fun nativeBeginProbe(): String
+    @JvmStatic private external fun nativeCancelProbe(request: Long): String
+    @JvmStatic private external fun nativeUrlTestConfig(request: Long, config: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeDrainLogs(): String
 
     private fun value(response: String): Any? {
@@ -86,7 +88,9 @@ object RustCoreNative {
     fun stats() = value(nativeStats()) as JSONObject
     fun connections() = value(nativeConnections()) as JSONObject
     fun closeConnection(id: String) { value(nativeCloseConnection(id)) }
-    fun urlTestConfig(configJson: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks) =
-        (value(nativeUrlTestConfig(prepareConfig(configJson, platform), name, url, timeoutMs, platform)) as Number).toInt()
+    fun beginProbe() = (value(nativeBeginProbe()) as Number).toLong()
+    fun cancelProbe(request: Long) { value(nativeCancelProbe(request)) }
+    fun urlTestConfig(request: Long, configJson: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks) =
+        (value(nativeUrlTestConfig(request, prepareConfig(configJson, platform), name, url, timeoutMs, platform)) as Number).toInt()
     fun drainLogs() = value(nativeDrainLogs()) as JSONArray
 }

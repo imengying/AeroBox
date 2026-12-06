@@ -67,10 +67,20 @@ Linux 统一 CI feature 下的完整 workspace/all-targets Clippy 通过；恢�
 
 `v0.1.0` 的 Android CI、Linux CI 和独立协议互通均已通过，双端 Release 构建与发布也已通过。Android CI 约 18 分钟，Linux CI 约 33 分钟，Linux 工作区测试步骤仍占约 20 分钟。本机未执行 Android 真机验收，没有运行全部公网协议互通；真实 kTLS 卸载受宿主内核限制，不能用共用记录引擎测试代替。历史设备记录只描述当时源码与环境，不作为当前版本的通过结论。上述结果属于已发布版本，12 月 6 日使用反馈修复的验证另行记录。
 
-## 12 月 6 日使用反馈验证
+## 12 月 6 日使用反馈验证（22ed882）
 
 Android 的 Debug / Release Kotlin 编译、202 项 JVM 单测（无失败、错误或跳过）、29 组平台边界检查和 Release lint 通过；90 份生成配置继续通过同源 Rust 校验器。覆盖订阅失败后修正重试、重复提交与取消、流量采样遇到停止或会话切换，以及正常退出与真实崩溃的日志分类。删除已移除的批量选择、导出功能对应测试，保留实际配置字段与协议回归。lint 仍仅提示项目明确不支持的 ChromeOS x86 ABI；本轮未执行 Android 真机验收。
 
 Linux 的 3 项日志单测、3 项授权与日志器隔离回归、5 项诊断集成检查通过，包含默认 error 级别下真实监听启停和应用 INFO 不进入日志，而 ERROR 正常保留；取消授权或激活失败保留原连接，关闭应用回收等待中的授权进程。私有命名空间内完成实际文件授权后接入助手的回归，GUI 进程不变且各线程 capabilities 保持为空，授权期间原连接保留，随后两轮 TUN IPv4/IPv6 TCP/UDP/DNS 与清理通过。隔离 Wayland 会话的中文预编辑、提交、GUI 读取 Portal 设置与完整页面流程通过，静止页面 500 ms 内没有持续动画帧。全工作区、全部目标的 Clippy（`-D warnings`）、Rust 格式与 206 个文档相对链接检查通过。
+
+该提交的 Android CI、Linux CI 与独立协议互通检查均已通过。
+
+## 12 月 6 日 Android 内核融合复核
+
+继续由一个主代理、两个子代理检查 Kotlin 字段链路、Rust 配置与传输实现。统一 UoT、VMess alter ID、WS early data、Naive 并发的精确读取，修复 SOCKS 版本和非法并发被默认值替代的问题；不适用的传输字段明确诊断，编辑器保留切换时的隐藏草稿。协议范围仍为既有 11 种类型，模型与 Room、备份列一致，无需迁移。详见 [字段支持表](android/field-support.md)。
+
+测速取消贯通 Kotlin、JNI 和单次原生请求，实际关闭对应探测 socket，其他测速与 VPN 保持有效。JNI 适配器纳入宿主测试编译，R8 审计同步使用当前方法签名。HTTP/2 与 gRPC 保留 PING 超时的 `TimedOut` 分类及底层错误链，远端流重置不会被之后的超时覆盖。
+
+本地 212 项 JVM 单测、29 组平台边界检查、96 份同源 Rust 配置校验、73 项 Rust 配置测试、28 项宿主/DNS/会话测试及 15 项 HTTP/2 对端测试通过；Release lint 仅保留项目既定的 ChromeOS ABI 提示。Release R8 编译及输出 DEX 的 JNI 方法、签名和平台回调审计通过，207 个文档相对链接有效。新增验证覆盖调用前取消、并发测速隔离、实际连接清理、活动 VPN 继续握手，以及非法字段进入原生拒绝路径。本轮未执行 arm64 真机或全部公网服务端组合验收。
 
 本地验证日志位于 `android/build-logs/`、`android/rust/target/verification/` 和 `linux/target/verification/`；这些构建产物不随仓库提交。

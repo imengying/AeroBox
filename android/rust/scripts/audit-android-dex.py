@@ -29,7 +29,9 @@ NATIVES = {
     'nativeStats': f'(){STRING}',
     'nativeConnections': f'(){STRING}',
     'nativeCloseConnection': f'({STRING}){STRING}',
-    'nativeUrlTestConfig': f'({STRING}{STRING}{STRING}J{CALLBACK}){STRING}',
+    'nativeBeginProbe': f'(){STRING}',
+    'nativeCancelProbe': f'(J){STRING}',
+    'nativeUrlTestConfig': f'(J{STRING}{STRING}{STRING}J{CALLBACK}){STRING}',
     'nativeDrainLogs': f'(){STRING}',
     'nativeDnsQueryComplete': f'(J[BII{STRING})V',
 }

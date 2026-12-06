@@ -68,7 +68,6 @@ object RustCoreNative {
     fun connections() = JSONObject()
     fun closeConnection(id: String) {}
     fun drainLogs() = JSONArray()
-    fun urlTestConfig(config: String, tag: String, url: String, timeout: Long, platform: VpnPlatformCallbacks) = 0
     fun reset() {
         running = false; onStart = {}; onStop = {}; afterStop = {}; onRefresh = {}
         refreshes.set(0); inFlight.set(0); maxInFlight.set(0); refreshThreads.clear()

@@ -50,13 +50,15 @@ session.close()
 
 节点测速复用当前 VPN 的平台对象；未连接时，`RustCore` 通过引用计数共享临时 `PhysicalNetworkCallbacks`，最后一个探测结束就关闭。启动或停止 Rust 会取消并等待独立探测，测速失败返回 UI 的失败结果，不影响节点保存。
 
+每次测速先通过 `beginProbe()` 登记请求，`nativeProbeCall` 在进入同步 JNI 前安装协程取消回调。取消或替换测速时，`cancelProbe(id)` 只结束对应请求；开始前取消同样回收登记，ID 不会复用。运行中的 VPN 与其他测速保持有效。等待者被取消后，内核接收端关闭对应探测，Kotlin 等 JNI 返回再退出平台对象的引用计数作用域，正常取消不作为测速故障记录。
+
 ## 流量、连接与缓存
 
 `trafficCounters()` 返回当前会话的上传/下载字节，通知和界面按差值计算速度。停止轮询直接取消并等待协程，没有 gRPC 通道或关闭空实现。
 
 Rust 持续保留有容量上限的活动连接统计。连接页面在可见且亮屏时读取快照，离开时由 Compose 生命周期停止轮询；无需切换内核跟踪状态。关闭连接使用快照的 `id`。
 
-FakeIP 和远程规则缓存使用应用私有目录。默认目录在进入 Rust 前解析 Android 路径别名；显式路径仍接受 Rust 的严格校验。`checkConfig` 不打开端口或下载远程规则，报告 `deferredRemoteRules` 与 `requiresTunDescriptor`；远程内容在实际启动时验证。
+内核缓存和远程规则使用应用私有目录。默认目录在进入 Rust 前解析 Android 路径别名；显式路径仍接受 Rust 的严格校验。`checkConfig` 不打开端口或下载远程规则，报告 `deferredRemoteRules` 与 `requiresTunDescriptor`；远程内容在实际启动时验证。
 
 ## 构建与验收
 

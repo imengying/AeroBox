@@ -81,6 +81,7 @@
     <string name="node_edit_draft_error">无法读取或保存草稿，请保持页面打开并保存修改或重试。</string>
     <string name="node_edit_invalid_port">请输入 1–65535 之间的端口。</string>
     <string name="node_edit_invalid_number">请输入 0–2147483647 之间的整数。</string>
+    <string name="node_edit_invalid_naive_concurrency">并发数必须大于 0；留空使用默认值 1。</string>
     <string name="node_edit_invalid_server">请输入域名或 IP 地址，不要包含 URL 协议或路径。</string>
     <string name="node_edit_invalid_uuid">请输入有效的 UUID。</string>
     <string name="node_edit_invalid_headers">每行填写一个“名称: 值”，或填写值为字符串或字符串数组的 JSON 对象。</string>
@@ -137,7 +138,8 @@
     <string name="node_edit_invalid_chain_pin">请输入证书 DER 的 32 字节 SHA-256 摘要，使用 Base64 编码，多项以逗号或换行分隔。</string>
     <string name="node_edit_http2_header_conflict">HTTP/2 CONNECT 不能使用自定义路径或 Host 请求头。</string>
     <string name="node_edit_http2_timeout_required">非零的空闲或 PING 超时需要 HTTP/2，请选择 HTTP/2 或清空超时。</string>
-    <string name="diag_invalid_node_option">节点参数 %1$s 的类型无效或重复使用了冲突别名。</string>
+    <string name="node_edit_transport_http2_timeout_required">非零的空闲或 PING 超时需要 gRPC 或启用 TLS 的 HTTP 传输，请启用 TLS 或清空超时。</string>
+    <string name="diag_invalid_node_option">节点参数 %1$s 的值或组合无效，或重复使用了冲突别名。</string>
     <string name="node_edit_hop_interval_max">跳端口最大间隔</string>
     <string name="node_edit_disable_loss_compensation">禁用 Brutal 丢包补偿</string>
     <string name="node_edit_invalid_tls_timeout">请输入 0–4294967295ms 的整毫秒时长，如 250ms 或 1.5s；0 使用默认的 15 秒。</string>

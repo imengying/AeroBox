@@ -8,7 +8,7 @@ fn handler(kind: Kind) -> Handler {
             host: Some(Hosts::One("edge.example".into())),
             path: "/tunnel?q=1".into(),
             method: "PUT".into(),
-            service_name: "GunService".into(),
+            service_name: if kind == Kind::Grpc { "GunService" } else { "" }.into(),
             headers: serde_json::from_value(serde_json::json!({"x-route": ["one", "two"]}))
                 .unwrap(),
             idle_timeout: None,

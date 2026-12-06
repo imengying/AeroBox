@@ -118,6 +118,31 @@ fn grpc_ping_option_is_decoded_and_rejected_for_other_transports() {
 }
 
 #[test]
+fn h2_timers_and_grpc_service_names_require_the_matching_transport() {
+    use aerobox_http2_transport_check::{dial_options::DialDuration, stream_transport::Config};
+    use std::time::Duration;
+    for kind in ["grpc", "http2", "http1", "http_upgrade"] {
+        for seconds in [0, 1] {
+            let mut value: Config<()> = serde_json::from_value(config(kind)).unwrap();
+            value.idle_timeout = Some(DialDuration(Duration::from_secs(seconds)));
+            assert_eq!(
+                value.validate().is_ok(),
+                seconds == 0 || matches!(kind, "grpc" | "http2")
+            );
+            value.idle_timeout = None;
+            value.ping_timeout = Some(DialDuration(Duration::from_secs(seconds)));
+            assert_eq!(
+                value.validate().is_ok(),
+                seconds == 0 || matches!(kind, "grpc" | "http2")
+            );
+        }
+        let mut value: Config<()> = serde_json::from_value(config(kind)).unwrap();
+        value.service_name = "GunService".into();
+        assert_eq!(value.validate().is_ok(), kind == "grpc");
+    }
+}
+
+#[test]
 fn negotiated_alpn_must_match_the_http_framing() {
     for kind in ["grpc", "http2", "http1", "http_upgrade"] {
         for alpn in [

@@ -70,8 +70,13 @@ internal object UriNodeParser {
                 else -> return UriParseResult.Ignored("unsupported_uri_scheme")
             }
             val optionType = when (uri.substringBefore("://").lowercase()) {
+                "ss" -> ProxyType.SHADOWSOCKS
+                "vmess" -> ProxyType.VMESS
+                "trojan" -> ProxyType.TROJAN
                 "anytls" -> ProxyType.ANYTLS
                 "hysteria2", "hy2" -> ProxyType.HYSTERIA2
+                "naive", "naive+https", "naive+quic" -> ProxyType.NAIVE
+                "socks", "socks5" -> ProxyType.SOCKS
                 "http", "https" -> ProxyType.HTTP
                 "vless" -> ProxyType.VLESS
                 else -> null
@@ -144,8 +149,7 @@ internal object UriNodeParser {
             method = method,
             network = normalizeEnabledNetwork(params["network"]),
             plugin = pluginSpec.first,
-            pluginOpts = pluginSpec.second,
-            udpOverTcpEnabled = parseBooleanOrNull(params["uot"], params["udp_over_tcp"])
+            pluginOpts = pluginSpec.second
         ).withUriSharedOptions(params)
     }
 
@@ -175,7 +179,6 @@ internal object UriNodeParser {
             server = server,
             port = port,
             uuid = json.optString("id").ifBlank { null },
-            alterId = json.optString("aid").toIntOrNull() ?: 0,
             globalPadding = parseBooleanOrNull(
                 json.optString("global_padding"),
                 json.optString("globalPadding")
@@ -452,10 +455,6 @@ internal object UriNodeParser {
                 params["extra-headers"],
                 params["extra_headers"]
             ),
-            naiveInsecureConcurrency = parseIntField(
-                params["insecure-concurrency"],
-                params["insecure_concurrency"]
-            ),
             naiveStreamReceiveWindow = firstNonBlank(
                 params["stream-receive-window"],
                 params["stream_receive_window"]
@@ -507,8 +506,7 @@ internal object UriNodeParser {
             port = port,
             username = username,
             password = password,
-            socksVersion = "5",
-            udpOverTcpEnabled = parseBooleanOrNull(parsed.getQueryParameter("uot"))
+            socksVersion = "5"
         ).withUriSharedOptions(parseUriParams(parsed.encodedQuery))
     }
 
@@ -539,12 +537,6 @@ internal object UriNodeParser {
 
     internal fun ProxyNode.withUriTransportOptions(params: Map<String, String>): ProxyNode {
         return copy(
-            wsMaxEarlyData = uriIntParam(
-                params,
-                "ed",
-                "max_early_data",
-                "ws_max_early_data"
-            ) ?: wsMaxEarlyData,
             wsEarlyDataHeaderName = uriStringParam(
                 params,
                 "eh",
@@ -570,13 +562,6 @@ internal object UriNodeParser {
     }
 
     internal fun ProxyNode.withUriSharedOptions(params: Map<String, String>): ProxyNode {
-        val udpOverTcp = parseUdpOverTcpValue(
-            firstNonBlank(
-                params["udp_over_tcp"],
-                params["udp-over-tcp"],
-                params["uot"]
-            )
-        )
         return copy(
             bindInterface = uriStringParam(params, "bind_interface", "bind-interface", "interface_name", "interface-name")
                 ?: bindInterface,
@@ -600,8 +585,6 @@ internal object UriNodeParser {
                 "tcp_keep_alive_interval",
                 "tcp-keep-alive-interval"
             ) ?: tcpKeepAliveInterval,
-            udpOverTcpEnabled = udpOverTcp.first ?: udpOverTcpEnabled,
-            udpOverTcpVersion = udpOverTcp.second ?: udpOverTcpVersion,
             muxEnabled = uriBooleanParam(params, "mux", "smux", "multiplex", "mux_enabled", "smux_enabled")
                 ?: muxEnabled
         )
@@ -694,10 +677,6 @@ internal object UriNodeParser {
 
     internal fun uriBooleanParam(params: Map<String, String>, vararg keys: String): Boolean? {
         return parseBooleanOrNull(*keys.map { params[it] }.toTypedArray())
-    }
-
-    internal fun uriIntParam(params: Map<String, String>, vararg keys: String): Int? {
-        return parseIntField(*keys.map { params[it] }.toTypedArray())
     }
 
     internal fun resolveNaiveProtocol(

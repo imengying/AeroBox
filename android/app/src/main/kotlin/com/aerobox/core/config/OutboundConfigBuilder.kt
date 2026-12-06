@@ -153,7 +153,7 @@ internal object OutboundConfigBuilder {
                         outbound.put("quic_session_receive_window", it)
                     }
                 }
-                node.naiveInsecureConcurrency?.takeIf { it > 0 }?.let {
+                node.naiveInsecureConcurrency?.let {
                     outbound.put("insecure_concurrency", it)
                 }
                 node.naiveStreamReceiveWindow?.takeIf { it.isNotBlank() }?.let {
@@ -169,7 +169,7 @@ internal object OutboundConfigBuilder {
                 outbound.put("type", "socks")
                 node.username?.let { outbound.put("username", it) }
                 node.password?.let { outbound.put("password", it) }
-                node.socksVersion?.takeIf { it == "5" }?.let { outbound.put("version", it) }
+                node.socksVersion?.takeIf(String::isNotBlank)?.let { outbound.put("version", it) }
                 buildUdpOverTcp(node.udpOverTcpEnabled, node.udpOverTcpVersion)?.let {
                     outbound.put("udp_over_tcp", it)
                 }

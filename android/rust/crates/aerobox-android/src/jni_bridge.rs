@@ -444,6 +444,24 @@ no_args!(
     Java_com_aerobox_core_native_RustCoreNative_nativeDrainLogs,
     || Ok(json!(super::drain_logs()))
 );
+no_args!(
+    Java_com_aerobox_core_native_RustCoreNative_nativeBeginProbe,
+    || Ok(json!(runtime()?.begin_probe()?))
+);
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeCancelProbe<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    request_id: jlong,
+) -> JString<'local> {
+    emit(&mut env, || {
+        let id = u64::try_from(request_id)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative probe ID"))?;
+        runtime()?.cancel_probe(id)?;
+        Ok(Value::Null)
+    })
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeCloseConnection<'local>(
@@ -462,6 +480,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeCloseCo
 pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeUrlTestConfig<'local>(
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
+    request_id: jlong,
     config: JString<'local>,
     name: JString<'local>,
     url: JString<'local>,
@@ -480,9 +499,12 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeUrlTest
         Outcome::Panic(_) => Err(io::Error::other("JNI callback conversion failed")),
     };
     emit(&mut env, || {
+        let request_id = u64::try_from(request_id)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative probe ID"))?;
         let timeout_ms = u64::try_from(timeout_ms)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative timeout"))?;
         Ok(json!(runtime()?.urltest_config(
+            request_id,
             &config?,
             &name?,
             &url?,

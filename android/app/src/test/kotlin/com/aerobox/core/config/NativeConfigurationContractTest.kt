@@ -159,6 +159,12 @@ class NativeConfigurationContractTest {
         }
 
         for ((invalid, field) in listOf(
+            nodes.first { it.type == ProxyType.SOCKS }.copy(socksVersion = "4") to ".version",
+            nodes.first { it.type == ProxyType.SOCKS }.copy(socksVersion = "4a") to ".version",
+            nodes.first { it.type == ProxyType.NAIVE }.copy(naiveInsecureConcurrency = 0) to "Naive concurrency must be positive",
+            nodes.first { it.type == ProxyType.NAIVE }.copy(naiveInsecureConcurrency = -1) to "invalid client config group",
+            vmess.copy(alterId = -1) to "alter_id",
+            vmess.copy(wsMaxEarlyData = -1) to "invalid client config group",
             vmess.copy(muxEnabled = true, muxProtocol = "unsupported-mux") to "multiplex.protocol",
             vmess.copy(alpn = "h2") to "tls.alpn",
             vmess.copy(tlsKernelTx = true, tlsFragment = true) to "fragmentation",

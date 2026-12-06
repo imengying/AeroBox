@@ -108,7 +108,14 @@ impl AsyncWrite for H2MultiStream {
             match std::task::ready!(send.poll_capacity(cx)) {
                 Some(Ok(_)) => continue,
                 Some(Err(e)) => return Poll::Ready(Err(self.map_error(e))),
-                None => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+                None => {
+                    let error = match send.poll_reset(cx) {
+                        Poll::Ready(Ok(reason)) => io::Error::other(h2::Error::from(reason)),
+                        Poll::Ready(Err(error)) => self.map_error(error),
+                        Poll::Pending => io::ErrorKind::BrokenPipe.into(),
+                    };
+                    return Poll::Ready(Err(error));
+                }
             }
         }
     }
@@ -118,8 +125,15 @@ impl AsyncWrite for H2MultiStream {
         Poll::Ready(Ok(()))
     }
 
-    fn poll_shutdown(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         if !self.shutdown_sent {
+            match self.send.lock().poll_reset(cx) {
+                Poll::Ready(Ok(reason)) => {
+                    return Poll::Ready(Err(io::Error::other(h2::Error::from(reason))));
+                }
+                Poll::Ready(Err(error)) => return Poll::Ready(Err(self.map_error(error))),
+                Poll::Pending => {}
+            }
             let result = self.send.lock().send_data(Bytes::new(), true);
             match result {
                 Ok(()) => self.shutdown_sent = true,

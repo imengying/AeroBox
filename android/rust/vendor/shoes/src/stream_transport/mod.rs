@@ -79,6 +79,21 @@ impl<P> Config<P> {
         if self.kind != Kind::Grpc && self.permit_without_stream {
             return Err(invalid("permit_without_stream requires gRPC"));
         }
+        if matches!(self.kind, Kind::Http1 | Kind::HttpUpgrade)
+            && (self
+                .idle_timeout
+                .is_some_and(|timeout| !timeout.0.is_zero())
+                || self
+                    .ping_timeout
+                    .is_some_and(|timeout| !timeout.0.is_zero()))
+        {
+            return Err(invalid(
+                "idle_timeout and ping_timeout require HTTP/2 or gRPC",
+            ));
+        }
+        if self.kind != Kind::Grpc && !self.service_name.is_empty() {
+            return Err(invalid("service_name requires gRPC"));
+        }
         if !self.path.starts_with('/')
             || self.path.contains(['\r', '\n', ' '])
             || self.path.len() > 8192

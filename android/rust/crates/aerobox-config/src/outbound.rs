@@ -555,12 +555,21 @@ fn packet_encoding(f: &mut Fields, xudp: bool) -> Result<String> {
 fn transport(value: Value, protocol: Value, tls: bool, path: &str) -> Result<(Value, bool)> {
     let mut f = Fields::new(value, &format!("{path}.transport"))?;
     let kind = f.text("type")?;
+    if kind != "grpc" {
+        f.default_only("service_name", &[json!("")])?;
+    }
     if kind == "quic" {
         if !tls {
             return Err(error(&f.path, "QUIC requires TLS"));
         }
         f.finish()?;
         return Ok((protocol, true));
+    }
+    if kind == "grpc" {
+        f.default_only("path", &[json!(""), json!("/")])?;
+        f.default_only("method", &[json!(""), json!("POST")])?;
+    } else if kind == "httpupgrade" {
+        f.default_only("method", &[json!(""), json!("GET")])?;
     }
     let mut out = if kind == "ws" {
         json!({"type":"websocket", "protocol":protocol})
@@ -595,7 +604,14 @@ fn transport(value: Value, protocol: Value, tls: bool, path: &str) -> Result<(Va
                     if value.is_empty() {
                         return Err(error(format!("{}.{}", f.path, key), "empty duration"));
                     }
-                    // The native DialDuration validates Go-style fractions and mixed units.
+                    let duration =
+                        crate::duration::nanos(&json!(value), &format!("{}.{}", f.path, key))?;
+                    if kind == "http" && !tls && duration != 0 {
+                        return Err(error(
+                            format!("{}.{}", f.path, key),
+                            "HTTP/2 timeout requires TLS for HTTP stream transport",
+                        ));
+                    }
                     out[key] = value.into();
                 }
             }

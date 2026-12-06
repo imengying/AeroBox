@@ -178,17 +178,6 @@ object ClashParser {
             value(map, "ech_opts")
         )
         val echOptions = clashEchOptions ?: value(map, "tls", "ech")
-        val udpOverTcp = parseUdpOverTcpValue(
-            firstNonNullValue(
-                value(map, "udp-over-tcp"),
-                value(map, "udp_over_tcp"),
-                value(map, "uot")
-            )
-        )
-        val udpOverTcpVersion = value(map, "udp-over-tcp-version")?.let {
-            it.toString().toIntOrNull()?.takeIf { version -> version in 1..2 }
-                ?: return ProxyParseResult.Ignored("invalid_clash_udp_over_tcp_version")
-        } ?: udpOverTcp.second
         val upMbps = if (type == ProxyType.HYSTERIA2) firstNonNullValue(
             value(map, "up"), value(map, "up-mbps"), value(map, "up_mbps")
         )?.let {
@@ -353,7 +342,6 @@ object ClashParser {
                 stringValue(map, "tcp_keep_alive_interval")
             ),
             uuid = firstNonBlank(stringValue(map, "uuid"), stringValue(map, "id")),
-            alterId = intValue(map, "alterId") ?: intValue(map, "alter_id") ?: intValue(map, "aid") ?: 0,
             globalPadding = booleanValue(map, "global-padding")
                 ?: booleanValue(map, "global_padding"),
             authenticatedLength = booleanValue(map, "authenticated-length")
@@ -399,7 +387,6 @@ object ClashParser {
                 ?: booleanValue(map, "grpc-permit-without-stream")
                 ?: booleanValue(map, "grpc_permit_without_stream"),
             transportServiceName = transportServiceName,
-            wsMaxEarlyData = intValue(wsOpts, "max-early-data") ?: intValue(wsOpts, "max_early_data"),
             wsEarlyDataHeaderName = firstNonBlank(
                 stringValue(wsOpts, "early-data-header-name"),
                 stringValue(wsOpts, "early_data_header_name")
@@ -455,8 +442,6 @@ object ClashParser {
                 pluginOptionsValue(value(map, "plugin-opts")),
                 pluginOptionsValue(value(map, "plugin_opts"))
             ),
-            udpOverTcpEnabled = udpOverTcp.first,
-            udpOverTcpVersion = udpOverTcpVersion,
             obfsType = importedOptions.obfsType,
             obfsPassword = firstNonBlank(
                 stringValue(map, "obfs-password"),
@@ -514,8 +499,6 @@ object ClashParser {
                     value(map, "extra_headers")
                 )
             ),
-            naiveInsecureConcurrency = intValue(map, "insecure-concurrency")
-                ?: intValue(map, "insecure_concurrency"),
             naiveStreamReceiveWindow = firstNonBlank(
                 stringValue(map, "stream-receive-window"),
                 stringValue(map, "stream_receive_window")

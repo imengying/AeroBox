@@ -70,11 +70,13 @@ object RustCore {
     ): Int = withContext(Dispatchers.IO) {
         awaitReady()
         try {
-            if (platformInterface != null) {
-                RustCoreNative.urlTestConfig(configContent, outboundTag, testUrl, timeoutMs.toLong(), platformInterface)
-            } else {
-                probePlatforms.use { platform ->
-                    RustCoreNative.urlTestConfig(configContent, outboundTag, testUrl, timeoutMs.toLong(), platform)
+            nativeProbeCall(RustCoreNative::beginProbe, RustCoreNative::cancelProbe) { request ->
+                if (platformInterface != null) {
+                    RustCoreNative.urlTestConfig(request, configContent, outboundTag, testUrl, timeoutMs.toLong(), platformInterface)
+                } else {
+                    probePlatforms.use { platform ->
+                        RustCoreNative.urlTestConfig(request, configContent, outboundTag, testUrl, timeoutMs.toLong(), platform)
+                    }
                 }
             }
         } catch (error: CancellationException) { throw error }

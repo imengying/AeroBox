@@ -50,7 +50,6 @@ internal object JsonNodeParser {
             val echObject = tlsObject?.optJSONObject("ech") ?: obj.optJSONObject("ech")
             val obfsObject = obj.optJSONObject("obfs")
             val headersObject = obj.optJSONObject("headers")
-            val udpOverTcp = parseUdpOverTcpValue(obj.opt("udp_over_tcp"))
             val typeRaw = obj.optString("type", obj.optString("protocol", "")).lowercase()
             val type = when {
                 typeRaw == "ss" || typeRaw == "shadowsocks" -> {
@@ -220,11 +219,6 @@ internal object JsonNodeParser {
                     obj.opt("tcp_keep_alive_interval")
                 ),
                 uuid = obj.optString("uuid", obj.optString("id", "")).ifBlank { null },
-                alterId = UriNodeParser.parseIntField(
-                    obj.optString("alter_id", "").ifBlank { null },
-                    obj.optString("alterId", "").ifBlank { null },
-                    obj.optString("aid", "").ifBlank { null }
-                ) ?: 0,
                 globalPadding = UriNodeParser.optBooleanField(obj, "global_padding", "globalPadding"),
                 authenticatedLength = UriNodeParser.optBooleanField(
                     obj,
@@ -283,15 +277,11 @@ internal object JsonNodeParser {
                     transport?.optString("service_name", "")?.ifBlank { null },
                     transport?.optString("serviceName", "")?.ifBlank { null },
                     if (transportType == "grpc") {
-                        UriNodeParser.firstNonBlank(
-                            obj.optString("path", "").ifBlank { null },
-                            transport?.optString("path", "")?.ifBlank { null }
-                        )
+                        obj.optString("path", "").ifBlank { null }
                     } else {
                         null
                     }
                 ),
-                wsMaxEarlyData = transport?.optInt("max_early_data", -1)?.takeIf { it >= 0 },
                 wsEarlyDataHeaderName = transport?.optString("early_data_header_name", "")?.ifBlank { null },
                 alpn = UriNodeParser.firstNonBlank(
                     UriNodeParser.jsonCommaSeparatedString(obj.opt("alpn")),
@@ -368,8 +358,6 @@ internal object JsonNodeParser {
                     UriNodeParser.jsonScalarString(obj.opt("plugin_opts")),
                     UriNodeParser.jsonScalarString(obj.opt("plugin-opts"))
                 ),
-                udpOverTcpEnabled = udpOverTcp.first,
-                udpOverTcpVersion = udpOverTcp.second,
                 obfsType = UriNodeParser.firstNonBlank(
                     obfsObject?.optString("type", "")?.ifBlank { null },
                     (obj.opt("obfs") as? String)?.ifBlank { null }
@@ -429,8 +417,6 @@ internal object JsonNodeParser {
                     UriNodeParser.jsonScalarString(obj.opt("extra_headers")),
                     UriNodeParser.jsonScalarString(obj.opt("extra-headers"))
                 ),
-                naiveInsecureConcurrency = obj.optInt("insecure_concurrency", -1).takeIf { it > 0 }
-                    ?: obj.optInt("insecure-concurrency", -1).takeIf { it > 0 },
                 naiveStreamReceiveWindow = UriNodeParser.firstNonBlank(
                     UriNodeParser.jsonScalarString(obj.opt("stream_receive_window")),
                     UriNodeParser.jsonScalarString(obj.opt("stream-receive-window"))

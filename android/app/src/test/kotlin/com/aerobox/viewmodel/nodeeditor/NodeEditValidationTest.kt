@@ -21,6 +21,30 @@ class NodeEditValidationTest {
         .getJSONArray("outbounds").getJSONObject(0)
     private fun assertValid(draft: NodeEditDraft) = assertEquals(emptyMap<String, Int>(), draft.errors())
 
+    @Test fun naiveConcurrencyDoesNotTreatZeroAsTheDefault() {
+        val draft = NodeEditDraft(node.copy(type = ProxyType.NAIVE))
+        assertEquals(R.string.node_edit_invalid_naive_concurrency,
+            draft.change("naiveInsecureConcurrency", "0").errors()["naiveInsecureConcurrency"])
+        assertValid(draft.change("naiveInsecureConcurrency", ""))
+        val explicit = draft.change("naiveInsecureConcurrency", "3")
+        assertValid(explicit)
+        assertEquals(3, outbound(explicit).getInt("insecure_concurrency"))
+    }
+
+    @Test fun plaintextHttpTransportExposesInapplicableTimeoutsForCorrection() {
+        val draft = NodeEditDraft(node.copy(transportType = "http",
+            transportIdleTimeout = "5s", transportPingTimeout = "2s"))
+        for (key in listOf("transportIdleTimeout", "transportPingTimeout")) {
+            assertEquals(R.string.node_edit_transport_http2_timeout_required, draft.errors()[key])
+        }
+        assertValid(draft.change("tls", "true"))
+        assertValid(draft.change("transportType", "grpc"))
+        assertValid(draft.change("transportType", "ws"))
+        assertValid(draft.change("transportIdleTimeout", "0s").change("transportPingTimeout", ""))
+        assertEquals(R.string.node_edit_invalid_duration,
+            draft.change("tls", "true").change("transportIdleTimeout", "not-a-duration").errors()["transportIdleTimeout"])
+    }
+
     @Test fun anyTlsPoolFieldsUseTheCoreIntegerDurationRangeAndReachTheOutbound() {
         val original = node.copy(type = ProxyType.ANYTLS, password = "secret")
         val draft = NodeEditDraft(original).change("anytlsIdleSessionCheckInterval", " 1m ")

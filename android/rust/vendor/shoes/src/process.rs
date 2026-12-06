@@ -1750,12 +1750,14 @@ impl EmbeddedProcess {
                     name,
                     url,
                     timeout_ms,
-                    reply,
+                    mut reply,
                 })) => {
                     self.lifetime.spawn(async move {
-                        let result =
-                            crate::embedding::run_probe_document(configs, name, url, timeout_ms)
-                                .await;
+                        let result = tokio::select! {
+                            biased;
+                            _ = reply.closed() => return,
+                            result = crate::embedding::run_probe_document(configs, name, url, timeout_ms) => result,
+                        };
                         let _ = reply.send(result);
                     });
                 }

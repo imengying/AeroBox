@@ -5,12 +5,12 @@ use shoes::{
     embedding::{EmbeddedCore, Platform, StandaloneProbes, StartCancellation},
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io,
     sync::{Arc, Condvar, Mutex, OnceLock},
 };
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 mod jni_bridge;
 #[cfg(any(target_os = "android", test))]
 mod system_dns;
@@ -21,6 +21,13 @@ pub struct AndroidRuntime {
     executor: tokio::runtime::Runtime,
     state: Mutex<HostState>,
     changed: Condvar,
+    probe_requests: Mutex<ProbeRequests>,
+}
+
+#[derive(Default)]
+struct ProbeRequests {
+    next_id: u64,
+    requests: HashMap<u64, (StartCancellation, bool)>,
 }
 
 #[derive(Default)]
@@ -62,6 +69,7 @@ impl AndroidRuntime {
                 .build()?,
             state: Mutex::new(HostState::default()),
             changed: Condvar::new(),
+            probe_requests: Mutex::new(ProbeRequests::default()),
         })
     }
 
@@ -227,8 +235,56 @@ impl AndroidRuntime {
     pub fn close_connection(&self, id: &str) -> io::Result<()> {
         self.with_core(|core| self.executor.block_on(core.close_connection(id.to_owned())))
     }
+
+    /// Register before dispatching JNI work so cancellation also covers a call
+    /// that has not entered the executor yet. IDs are never reused.
+    pub fn begin_probe(&self) -> io::Result<u64> {
+        let mut probes = self
+            .probe_requests
+            .lock()
+            .map_err(|_| io::Error::other("probe registry lock poisoned"))?;
+        if probes.requests.len() >= 16 {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "probe concurrency limit reached",
+            ));
+        }
+        let id = probes
+            .next_id
+            .checked_add(1)
+            .filter(|id| *id <= i64::MAX as u64)
+            .ok_or_else(|| io::Error::other("probe request IDs exhausted"))?;
+        probes.next_id = id;
+        probes
+            .requests
+            .insert(id, (StartCancellation::new(), false));
+        Ok(id)
+    }
+
+    /// Signal only this probe; never stop the VPN or other concurrent probes.
+    pub fn cancel_probe(&self, id: u64) -> io::Result<()> {
+        let request = self
+            .probe_requests
+            .lock()
+            .map_err(|_| io::Error::other("probe registry lock poisoned"))?
+            .requests
+            .remove(&id);
+        if let Some((cancellation, _)) = request {
+            cancellation.cancel();
+            // Synchronize with the condition check before a caller enters wait.
+            // The registry lock was released above; never invert that lock order.
+            let _state = self
+                .state
+                .lock()
+                .map_err(|_| io::Error::other("core state lock poisoned"))?;
+            self.changed.notify_all();
+        }
+        Ok(())
+    }
+
     pub fn urltest_config(
         &self,
+        request_id: u64,
         json: &str,
         name: &str,
         url: &str,
@@ -236,17 +292,48 @@ impl AndroidRuntime {
         platform: Option<Arc<dyn Platform>>,
     ) -> io::Result<u16> {
         self.check_call_context()?;
+        let cancellation = {
+            let mut probes = self
+                .probe_requests
+                .lock()
+                .map_err(|_| io::Error::other("probe registry lock poisoned"))?;
+            let (cancellation, started) =
+                probes.requests.get_mut(&request_id).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::Interrupted, "probe request cancelled")
+                })?;
+            if *started {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "probe request already started",
+                ));
+            }
+            *started = true;
+            cancellation.clone()
+        };
+        let _request = std::mem::DropGuard::new(request_id, |id| {
+            let _ = self.cancel_probe(id);
+        });
         let configs = parse_config(serde_json::from_str(json)?, None)?;
         let name = if name == "direct" && configs.iter().any(|entry| matches!(entry, shoes::config::Config::ClientConfigGroup(group) if group.client_group == "__aerobox_direct")) { "__aerobox_direct" } else { name };
         let mut state = self
             .state
             .lock()
             .map_err(|_| io::Error::other("core state lock poisoned"))?;
-        while state.probe_closing && !state.stopping && state.starting.is_none() {
+        while state.probe_closing
+            && !state.stopping
+            && state.starting.is_none()
+            && !cancellation.is_cancelled()
+        {
             state = self
                 .changed
                 .wait(state)
                 .map_err(|_| io::Error::other("core state lock poisoned"))?;
+        }
+        if cancellation.is_cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "probe request cancelled",
+            ));
         }
         if state.stopping || state.starting.is_some() {
             return Err(io::Error::new(
@@ -256,12 +343,13 @@ impl AndroidRuntime {
         }
         if let Some(core) = state.core.clone() {
             drop(state);
-            return self.executor.block_on(core.probe_document(
-                configs,
-                name.into(),
-                url.into(),
-                timeout_ms,
-            ));
+            return self.executor.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, "probe request cancelled")),
+                    result = core.probe_document(configs, name.into(), url.into(), timeout_ms) => result,
+                }
+            });
         }
         if state.probe_users >= 16 {
             return Err(io::Error::new(
@@ -282,9 +370,13 @@ impl AndroidRuntime {
         };
         state.probe_users += 1;
         drop(state);
-        let result =
-            self.executor
-                .block_on(probes.probe(configs, name.into(), url.into(), timeout_ms));
+        let result = self.executor.block_on(async {
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, "probe request cancelled")),
+                result = probes.probe(configs, name.into(), url.into(), timeout_ms) => result,
+            }
+        });
         drop(probes);
         let mut state = self
             .state
