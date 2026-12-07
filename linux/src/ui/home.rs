@@ -28,6 +28,7 @@ pub(super) struct Dashboard {
     connections: gtk::Label,
     uptime: gtk::Label,
     memory: gtk::Label,
+    node_title: gtk::Label,
     exit_ip: gtk::Label,
     exit_ipv6: gtk::Label,
     network: gtk::Button,
@@ -78,13 +79,20 @@ impl Ui {
             if ui.jobs.get() > 0 && !running {
                 return;
             }
-            ui.button_task(
-                button,
-                if running {
-                    "停止中…"
-                } else {
-                    "启动中…"
-                },
+            let busy = if running {
+                "停止中…"
+            } else {
+                "启动中…"
+            };
+            let (content, spinner) = busy_content(None);
+            button.add_css_class("home-busy");
+            button.set_child(Some(&content));
+            button.set_sensitive(false);
+            button.update_state(&[gtk::accessible::State::Busy(true)]);
+            button.update_property(&[gtk::accessible::Property::Label(busy)]);
+            button.set_tooltip_text(Some(busy));
+            let weak_button = button.downgrade();
+            ui.task_result(
                 move |s| {
                     if running {
                         s.stop()?;
@@ -96,7 +104,14 @@ impl Ui {
                     }
                     Ok(())
                 },
-                |ui, result| {
+                move |ui, result| {
+                    spinner.stop();
+                    if let Some(button) = weak_button.upgrade() {
+                        button.remove_css_class("home-busy");
+                        let status = ui.service.status();
+                        let can_start = ui.service.home_state().can_start;
+                        sync_home_action(&button, status.running, status.running || can_start);
+                    }
                     ui.refresh(Page::Home);
                     if let Err(e) = result {
                         ui.error("操作失败", format!("{e:#}"));
@@ -122,10 +137,16 @@ impl Ui {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
         content.set_valign(gtk::Align::Fill);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        header.set_halign(gtk::Align::Start);
+        header.set_halign(gtk::Align::Fill);
         header.set_widget_name("exit-ip-title");
         header.append(&gtk::Image::from_icon_name("network-wireless-symbolic"));
-        header.append(&label("出口 IP", "section-title"));
+        let node_title = label(home_node_title(&state), "section-title");
+        node_title.set_hexpand(true);
+        node_title.set_xalign(0.0);
+        node_title.set_single_line_mode(true);
+        node_title.set_width_chars(1);
+        node_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        header.append(&node_title);
         content.append(&header);
         let exit_ip = label("—", "exit-ip");
         exit_ip.set_hexpand(true);
@@ -206,25 +227,35 @@ impl Ui {
                 if syncing.get() || !button.is_active() {
                     return;
                 }
-                if let Some(ui) = weak.upgrade()
-                    && ui.jobs.get() == 0
-                {
-                    spinner.set_opacity(1.0);
-                    spinner.start();
-                    let spinner = spinner.clone();
-                    ui.task_result(
-                        move |s| s.set_routing_mode(value),
-                        move |ui, result| {
-                            spinner.stop();
-                            spinner.set_opacity(0.0);
-                            ui.refresh(Page::Home);
-                            if let Err(e) = result {
-                                ui.error("切换失败", format!("{e:#}"));
-                            }
-                        },
-                    );
-                    ui.refresh(Page::Home);
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                if ui.jobs.get() > 0 {
+                    let active = ui.service.settings().routing_mode;
+                    syncing.set(true);
+                    if let Some(dashboard) = ui.dashboard.borrow().as_ref() {
+                        for (mode, toggle) in &dashboard.modes {
+                            toggle.set_active(*mode == active);
+                        }
+                    }
+                    syncing.set(false);
+                    return;
                 }
+                spinner.set_opacity(1.0);
+                spinner.start();
+                let spinner = spinner.clone();
+                ui.task_result(
+                    move |s| s.set_routing_mode(value),
+                    move |ui, result| {
+                        spinner.stop();
+                        spinner.set_opacity(0.0);
+                        ui.refresh(Page::Home);
+                        if let Err(e) = result {
+                            ui.error("切换失败", format!("{e:#}"));
+                        }
+                    },
+                );
+                ui.refresh(Page::Home);
             });
             modes.append(&button);
             mode_buttons.push((value, button));
@@ -268,13 +299,17 @@ impl Ui {
             switch.update_property(&[gtk::accessible::Property::Label(title)]);
             let weak = Rc::downgrade(self);
             let syncing = syncing.clone();
-            switch.connect_state_set(move |_, enabled| {
+            switch.connect_state_set(move |switch, enabled| {
                 if syncing.get() {
                     return glib::Propagation::Proceed;
                 }
-                if let Some(ui) = weak.upgrade()
-                    && ui.jobs.get() == 0
-                {
+                if let Some(ui) = weak.upgrade() {
+                    if ui.jobs.get() > 0 {
+                        syncing.set(true);
+                        switch.set_active(switch.state());
+                        syncing.set(false);
+                        return glib::Propagation::Stop;
+                    }
                     ui.task_result(
                         move |s| {
                             if system {
@@ -335,6 +370,7 @@ impl Ui {
             connections,
             uptime,
             memory,
+            node_title,
             exit_ip,
             exit_ipv6,
             network: network.clone(),
@@ -462,10 +498,19 @@ pub(super) fn smoke_cards(ui: &Rc<Ui>) -> Result<()> {
     let title = descendants(&dashboard.network)
         .into_iter()
         .find(|widget| widget.widget_name() == "exit-ip-title")
-        .context("缺少出口 IP 标题")?;
+        .context("缺少当前节点标题")?;
+    let title_bounds = title
+        .compute_bounds(&dashboard.network)
+        .context("当前节点标题没有位置")?;
+    let ip_bounds = dashboard
+        .exit_ip
+        .compute_bounds(&dashboard.network)
+        .context("出口 IP 没有位置")?;
     anyhow::ensure!(
-        title.halign() == gtk::Align::Start,
-        "出口 IP 标题没有左对齐"
+        (title_bounds.x() - ip_bounds.x()).abs() <= 2.0
+            && dashboard.node_title.xalign() == 0.0
+            && dashboard.node_title.text() == home_node_title(&ui.service.home_state()),
+        "首页节点标题未左对齐或未显示当前节点"
     );
     let text = dashboard.exit_ip.layout().pixel_size();
     let (text_x, _) = dashboard.exit_ip.layout_offsets();
@@ -552,12 +597,14 @@ pub(super) async fn smoke_controls(ui: &Rc<Ui>) -> Result<()> {
                     !matches!(label.text().as_str(), "出站模式" | "系统代理" | "虚拟网卡")
                         || label.is_sensitive()
                 })
-            }) && ui
-                .home_action
-                .borrow()
-                .as_ref()
-                .is_some_and(|b| b.is_sensitive()),
-            "切换模式使无关标题或启动按钮变灰"
+            }) && dashboard.modes.iter().all(|(_, b)| b.is_sensitive())
+                && dashboard.switches.iter().all(|(_, s)| s.is_sensitive())
+                && ui
+                    .home_action
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|b| b.is_sensitive()),
+            "切换模式使无关控件或启动按钮变灰闪烁"
         );
         let started = Instant::now();
         while ui.jobs.get() > 0 {
@@ -646,10 +693,11 @@ pub(super) async fn smoke_controls(ui: &Rc<Ui>) -> Result<()> {
         anyhow::ensure!(
             ui.service.status().generation == generation
                 && *dashboard.exit_key.borrow() == ui.detect_key()
+                && dashboard.node_title.text() == home_node_title(&ui.service.home_state())
                 && dashboard.exit_ip.text() == "—"
                 && dashboard.network.is_sensitive()
                 && ui.body.first_child().as_ref() == Some(&content),
-            "切换节点或订阅后首页仍显示旧出口 IP，或重建了页面"
+            "切换节点或订阅后首页未更新节点名称/出口 IP，或重建了页面"
         );
         ui.service.select_subscription_node(&active.id, original)?;
         dashboard.tick(ui);
@@ -876,48 +924,23 @@ impl Dashboard {
         }
     }
 
-    fn refresh_controls(&self, ui: &Ui) {
-        // Disable only the inputs. Making the card container insensitive also
-        // changes all its labels and icons for the duration of every task.
-        let sensitive = ui.jobs.get() == 0;
-        for (_, button) in &self.modes {
-            button.set_sensitive(sensitive);
-        }
-        for (_, switch) in &self.switches {
-            switch.set_sensitive(sensitive);
-        }
-    }
-
     pub(super) fn refresh(self: &Rc<Self>, ui: &Rc<Ui>) {
-        self.refresh_controls(ui);
         let state = ui.service.home_state();
         let status = ui.service.status();
+        self.node_title.set_text(home_node_title(&state));
         self.refresh_network_state(ui, status.network_state);
         if self.running.replace(status.running) != status.running
             && let Some(button) = ui.home_action.borrow().as_ref()
         {
-            let title = if status.running { "停止" } else { "启动" };
-            update_action(
-                button,
-                if status.running {
-                    "aerobox-stop-symbolic"
-                } else {
-                    "aerobox-start-symbolic"
-                },
-                title,
-            );
             // A running child can be stopped while startup waits for rules or API readiness.
-            button.set_sensitive(status.running);
-            if status.running {
-                button.add_css_class("home-running");
-            } else {
-                button.remove_css_class("home-running");
-                button.remove_css_class("secondary-action");
-                button.add_css_class("suggested-action");
-            }
+            button.remove_css_class("home-busy");
+            sync_home_action(button, status.running, status.running);
         }
         if ui.jobs.get() > 0 {
             return;
+        }
+        if let Some(button) = ui.home_action.borrow().as_ref() {
+            button.set_sensitive(status.running || state.can_start);
         }
         self.syncing.set(true);
         for (value, button) in &self.modes {
@@ -962,7 +985,6 @@ impl Dashboard {
         if ui.jobs.get() == 0 && *self.exit_key.borrow() != ui.detect_key() {
             self.refresh(ui);
         }
-        self.refresh_controls(ui);
         if let Some(button) = ui.home_action.borrow().as_ref()
             && ui.jobs.get() == 0
         {
@@ -1176,6 +1198,41 @@ impl Dashboard {
         self.upload_total.set_text("累计 —");
         self.connections
             .set_tooltip_text((!error.is_empty()).then_some(error));
+    }
+}
+
+fn home_node_title(state: &aerobox_for_linux::engine::HomeState) -> &str {
+    state
+        .selected_node
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("未选择节点")
+}
+
+fn sync_home_action(button: &gtk::Button, running: bool, sensitive: bool) {
+    let icon = if running {
+        "aerobox-stop-symbolic"
+    } else {
+        "aerobox-start-symbolic"
+    };
+    let title = if running { "停止" } else { "启动" };
+    let already_synced = !button.has_css_class("home-busy")
+        && button
+            .child()
+            .and_downcast::<gtk::Image>()
+            .and_then(|img| img.icon_name())
+            .is_some_and(|name| name == icon);
+    button.remove_css_class("home-busy");
+    if !already_synced {
+        update_action(button, icon, title);
+    }
+    button.set_sensitive(sensitive);
+    if running {
+        button.add_css_class("home-running");
+    } else {
+        button.remove_css_class("home-running");
+        button.remove_css_class("secondary-action");
+        button.add_css_class("suggested-action");
     }
 }
 

@@ -19,8 +19,9 @@ CALLBACKS = {
 }
 STRING = 'Ljava/lang/String;'
 NATIVES = {
-    'nativeInit': f'({STRING}){STRING}',
+    'nativeInit': f'({STRING}{STRING}){STRING}',
     'nativeCheck': f'({STRING}){STRING}',
+    'nativeTunOptions': f'({STRING}){STRING}',
     'nativeValidateRuleSetFile': f'({STRING}){STRING}',
     'nativeStart': f'({STRING}I{CALLBACK}){STRING}',
     'nativeStop': f'(){STRING}',
@@ -31,7 +32,7 @@ NATIVES = {
     'nativeBeginProbe': f'(){STRING}',
     'nativeCancelProbe': f'(J){STRING}',
     'nativeUrlTestConfig': f'(J{STRING}{STRING}{STRING}J{CALLBACK}){STRING}',
-    'nativeDrainLogs': f'(){STRING}',
+    'nativeDrainLogs': f'()[{STRING}',
     'nativeDnsQueryComplete': f'(J[BII{STRING})V',
 }
 

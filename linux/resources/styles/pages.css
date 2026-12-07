@@ -135,6 +135,16 @@ separator { background: alpha(#728292,.13); min-height: 0.09em; }
 .dark.aerobox-window button.home-connect:active { background: shade(@dark_primary_container, 1.28); }
 .aerobox-window button.home-connect:disabled { background: @app_disabled_bg; }
 .dark.aerobox-window button.home-connect:disabled { background: @dark_disabled_bg; }
+.aerobox-window button.home-connect.home-busy:disabled {
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+  box-shadow: 0 4px 10px alpha(#1a202a,.14), 0 1px 3px alpha(#1a202a,.10);
+}
+.dark.aerobox-window button.home-connect.home-busy:disabled {
+  background: @dark_primary_container;
+  color: @accent_fg_color;
+  box-shadow: 0 4px 10px alpha(#000000,.28), 0 1px 3px alpha(#000000,.22);
+}
 .aerobox-window button.floating-action:hover { opacity: 1; }
 
 /* Keep one compact control density across the main pages and dialogs. These

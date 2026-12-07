@@ -266,18 +266,26 @@ fn tls12_renegotiation_is_opt_in_secure_and_limited_to_once() {
 fn assert_cached_layout(path: &std::path::Path) {
     let hellos: Vec<String> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(hellos.len(), 2);
-    fn parse(s: &str) -> (Vec<u8>, Vec<(u16, Vec<u8>)>) {
+    struct ParsedHello {
+        version: Vec<u8>,
+        random: Vec<u8>,
+        body_prefix: Vec<u8>,
+        extensions: Vec<(u16, Vec<u8>)>,
+    }
+    fn parse(s: &str) -> ParsedHello {
         let bytes: Vec<u8> = s
             .as_bytes()
             .chunks_exact(2)
             .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
             .collect();
+        let version = bytes[4..6].to_vec();
+        let random = bytes[6..38].to_vec();
         let mut i = 38;
         i += 1 + bytes[i] as usize;
         let n = u16::from_be_bytes(bytes[i..i + 2].try_into().unwrap()) as usize;
         i += 2 + n;
         i += 1 + bytes[i] as usize;
-        let prefix = bytes[4..i].to_vec();
+        let body_prefix = bytes[38..i].to_vec();
         let total = u16::from_be_bytes(bytes[i..i + 2].try_into().unwrap()) as usize;
         i += 2;
         assert_eq!(i + total, bytes.len());
@@ -289,23 +297,33 @@ fn assert_cached_layout(path: &std::path::Path) {
             extensions.push((t, bytes[i..i + n].to_vec()));
             i += n;
         }
-        (prefix, extensions)
+        ParsedHello {
+            version,
+            random,
+            body_prefix,
+            extensions,
+        }
     }
-    let (a, mut ax) = parse(&hellos[0]);
-    let (b, mut bx) = parse(&hellos[1]);
-    assert_eq!(
-        a, b,
-        "pinned Chrome keeps the public random/session ID/cipher list"
+    let mut a = parse(&hellos[0]);
+    let mut b = parse(&hellos[1]);
+    assert_eq!(a.version, b.version, "pinned Chrome keeps legacy_version");
+    assert_ne!(
+        a.random, b.random,
+        "renegotiation ClientHello must generate a fresh random"
     );
-    let x = ax.iter().find(|(t, _)| *t == 65281).unwrap();
+    assert_eq!(
+        a.body_prefix, b.body_prefix,
+        "pinned Chrome keeps the session ID/cipher list"
+    );
+    let x = a.extensions.iter().find(|(t, _)| *t == 65281).unwrap();
     assert_eq!(x.1, [0]);
-    let y = bx.iter().find(|(t, _)| *t == 65281).unwrap();
+    let y = b.extensions.iter().find(|(t, _)| *t == 65281).unwrap();
     assert_eq!(y.1.len(), 13);
     assert_eq!(y.1[0], 12);
-    ax.retain(|(t, _)| *t != 65281);
-    bx.retain(|(t, _)| *t != 65281);
+    a.extensions.retain(|(t, _)| *t != 65281);
+    b.extensions.retain(|(t, _)| *t != 65281);
     assert_eq!(
-        ax, bx,
+        a.extensions, b.extensions,
         "extension order, GREASE and public key shares remain stable"
     );
 }
