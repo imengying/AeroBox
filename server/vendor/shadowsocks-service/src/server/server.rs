@@ -1,0 +1,98 @@
+//! SS2022 server instance.
+
+use std::{io, sync::Arc};
+
+use futures::future;
+use log::error;
+use shadowsocks::{config::ServerConfig, crypto::CipherKind, net::AcceptOpts};
+
+use super::{context::ServiceContext, tcprelay::TcpServer, udprelay::UdpServer};
+use crate::utils::ServerHandle;
+
+pub struct ServerBuilder {
+    svr_cfg: ServerConfig,
+    udp_capacity: Option<usize>,
+}
+
+impl ServerBuilder {
+    pub fn new(svr_cfg: ServerConfig) -> Self {
+        Self {
+            svr_cfg,
+            udp_capacity: None,
+        }
+    }
+
+    pub fn set_udp_capacity(&mut self, capacity: usize) {
+        self.udp_capacity = Some(capacity);
+    }
+
+    /// Bind both transports before starting either listener.
+    pub async fn build(self) -> io::Result<Server> {
+        if !matches!(
+            self.svr_cfg.method(),
+            CipherKind::AEAD2022_BLAKE3_AES_128_GCM
+                | CipherKind::AEAD2022_BLAKE3_AES_256_GCM
+                | CipherKind::AEAD2022_BLAKE3_CHACHA20_POLY1305
+        ) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "only SS2022 is supported",
+            ));
+        }
+        let context = Arc::new(ServiceContext::default());
+        let tcp_server = if self.svr_cfg.mode().enable_tcp() {
+            Some(
+                TcpServer::new(context.clone(), self.svr_cfg.clone(), AcceptOpts::default())
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let udp_server = if self.svr_cfg.mode().enable_udp() {
+            Some(
+                UdpServer::new(
+                    context,
+                    self.svr_cfg,
+                    self.udp_capacity,
+                    AcceptOpts::default(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        Ok(Server {
+            tcp_server,
+            udp_server,
+        })
+    }
+}
+
+pub struct Server {
+    tcp_server: Option<TcpServer>,
+    udp_server: Option<UdpServer>,
+}
+
+impl Server {
+    pub fn tcp_server(&self) -> Option<&TcpServer> {
+        self.tcp_server.as_ref()
+    }
+
+    pub fn udp_server(&self) -> Option<&UdpServer> {
+        self.udp_server.as_ref()
+    }
+
+    pub async fn run(self) -> io::Result<()> {
+        let mut listeners = Vec::new();
+        if let Some(server) = self.tcp_server {
+            listeners.push(ServerHandle(tokio::spawn(server.run())));
+        }
+        if let Some(server) = self.udp_server {
+            listeners.push(ServerHandle(tokio::spawn(server.run())));
+        }
+        if let (Err(error), ..) = future::select_all(listeners).await {
+            error!("server listener exited with error: {}", error);
+        }
+        Err(io::Error::other("server listener exited unexpectedly"))
+    }
+}

@@ -168,6 +168,22 @@ impl EmbeddedCore {
         platform: Option<Arc<dyn Platform>>,
         cancellation: StartCancellation,
     ) -> io::Result<Self> {
+        Self::start_runtime(configs, platform, cancellation, true).await
+    }
+
+    /// Start node listeners without the app's connection statistics and controls.
+    /// Listener and connection shutdown still use the same owned network lifetime.
+    #[cfg(target_os = "linux")]
+    pub async fn start_server(configs: Vec<Config>) -> io::Result<Self> {
+        Self::start_runtime(configs, None, StartCancellation::new(), false).await
+    }
+
+    async fn start_runtime(
+        configs: Vec<Config>,
+        platform: Option<Arc<dyn Platform>>,
+        cancellation: StartCancellation,
+        track_connections: bool,
+    ) -> io::Result<Self> {
         let context = PlatformContext::acquire(platform)?;
         // JNI callers may have only a 1 MiB stack. Keep the nested preparation
         // and actor futures on the heap before entering their polling frames.
@@ -175,6 +191,7 @@ impl EmbeddedCore {
             configs,
             &context,
             &cancellation,
+            track_connections,
         ))
         .await?;
         let (commands, receiver) = mpsc::channel(32);
@@ -311,11 +328,7 @@ pub(crate) struct PlatformContext {
     networks: Option<Arc<crate::network_dial::PlatformNetworks>>,
     owners: Option<Arc<owner::OwnerContext>>,
     platform: Option<Arc<dyn Platform>>,
-    #[cfg(any(
-        target_os = "android",
-        target_os = "ios",
-        all(unix, feature = "embedded-platform")
-    ))]
+    #[cfg(any(target_os = "android", feature = "embedded-platform"))]
     protector: Arc<dyn crate::tun::SocketProtector>,
     _lease: OwnedSemaphorePermit,
 }
@@ -329,11 +342,7 @@ impl PlatformContext {
                 "Android requires protect and physical-network DNS callbacks",
             ));
         }
-        #[cfg(not(any(
-            target_os = "android",
-            target_os = "ios",
-            all(unix, feature = "embedded-platform")
-        )))]
+        #[cfg(not(any(target_os = "android", feature = "embedded-platform")))]
         if platform.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -355,11 +364,7 @@ impl PlatformContext {
             .clone()
             .map(crate::network_dial::PlatformNetworks::install)
             .transpose()?;
-        #[cfg(any(
-            target_os = "android",
-            target_os = "ios",
-            all(unix, feature = "embedded-platform")
-        ))]
+        #[cfg(any(target_os = "android", feature = "embedded-platform"))]
         let protector: Arc<dyn crate::tun::SocketProtector> = {
             let platform = platform.clone();
             Arc::new(crate::tun::FnSocketProtector::new(move |fd| {
@@ -368,22 +373,14 @@ impl PlatformContext {
                     .map_or(Ok(()), |platform| platform.protect(fd))
             }))
         };
-        #[cfg(any(
-            target_os = "android",
-            target_os = "ios",
-            all(unix, feature = "embedded-platform")
-        ))]
+        #[cfg(any(target_os = "android", feature = "embedded-platform"))]
         crate::tun::set_global_socket_protector(protector.clone());
         let owners = platform.clone().map(owner::OwnerContext::install);
         Ok(Self {
             networks,
             owners,
             platform,
-            #[cfg(any(
-                target_os = "android",
-                target_os = "ios",
-                all(unix, feature = "embedded-platform")
-            ))]
+            #[cfg(any(target_os = "android", feature = "embedded-platform"))]
             protector,
             _lease: lease,
         })
@@ -440,11 +437,7 @@ impl Drop for PlatformContext {
         if let Some(previous) = previous {
             previous.resolver.retire();
         }
-        #[cfg(any(
-            target_os = "android",
-            target_os = "ios",
-            all(unix, feature = "embedded-platform")
-        ))]
+        #[cfg(any(target_os = "android", feature = "embedded-platform"))]
         crate::tun::clear_global_socket_protector_if_current(&self.protector);
     }
 }

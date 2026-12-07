@@ -211,7 +211,6 @@ fn check_dry_run_validates_all_files_without_forwarding_or_state_writes() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn managed_check_requires_literal_listener_addresses() {
     let directory = tempfile::tempdir().unwrap();
@@ -283,7 +282,6 @@ fn managed_check_requires_literal_listener_addresses() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires sudo and util-linux; isolates cleanup dispatch from host networking"]
 fn check_dry_run_does_not_dispatch_cleanup() {

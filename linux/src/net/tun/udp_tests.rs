@@ -87,9 +87,6 @@ async fn raw_fd_udp_protocol_routes_and_media_stays_on_selected_outbound() {
 }
 
 fn packet_information(ipv6: bool) -> [u8; 4] {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let protocol = if ipv6 { libc::AF_INET6 } else { libc::AF_INET } as u32;
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let protocol: u32 = if ipv6 { 0x86dd } else { 0x0800 };
     protocol.to_be_bytes()
 }

@@ -2,7 +2,6 @@ use crate::net::config::resolved::{
     ResolvedClientChain, ResolvedDnsConfig, ResolvedRuleConfig, ResolvedServerConfig,
     ResolvedWireguardClientConfig, ResolvedWireguardServerConfig,
 };
-#[cfg(unix)]
 use std::collections::HashSet;
 use std::{fmt, io, net::SocketAddr};
 
@@ -185,7 +184,6 @@ impl ResolvedWireguardClientConfig {
 }
 
 impl<C> WireguardServerRecord<C> {
-    #[cfg(unix)]
     pub(crate) fn server_id(&self) -> String {
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -290,7 +288,6 @@ pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 impl WireguardDeviceConfig {
-    #[cfg(unix)]
     pub(crate) fn can_reach_endpoint(&self, endpoint: SocketAddr) -> bool {
         can_reach_endpoint(self.listen, endpoint)
     }
@@ -332,12 +329,6 @@ struct DeviceValidation<'a> {
 
 impl DeviceValidation<'_> {
     fn validate(&self) -> io::Result<()> {
-        if !cfg!(unix) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "WireGuard requires Unix",
-            ));
-        }
         if self.peers.is_empty() || self.addresses.is_empty() {
             return Err(invalid("WireGuard requires local addresses and peers"));
         }
@@ -360,13 +351,6 @@ impl DeviceValidation<'_> {
         if self.empty_rules {
             return Err(invalid("WireGuard server requires nonempty explicit rules"));
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "fuchsia")))]
-        if self.bind_interface.is_some() {
-            return Err(invalid(
-                "WireGuard bind_interface is unsupported on this platform",
-            ));
-        }
-        #[cfg(unix)]
         {
             use gotatun::x25519::{PublicKey, StaticSecret};
             use ipnetwork::IpNetwork;
@@ -441,7 +425,6 @@ impl DeviceValidation<'_> {
     }
 }
 
-#[cfg(unix)]
 fn can_reach_endpoint(listen: Option<SocketAddr>, endpoint: SocketAddr) -> bool {
     listen.is_none_or(|listen| {
         let listen_ip = listen.ip().to_canonical();

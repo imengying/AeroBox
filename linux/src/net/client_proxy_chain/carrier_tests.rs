@@ -617,7 +617,6 @@ async fn udp_chain_preserves_preparation_order_and_ignores_intermediate_early_da
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn pinned_later_endpoint_does_not_replace_the_same_directly_dialed_hostname() {
     let calls = Arc::new(Mutex::new(Vec::new()));

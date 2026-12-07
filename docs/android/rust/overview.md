@@ -2,15 +2,24 @@
 
 # AeroBox Android Rust sources
 
-This directory is `android/rust/` in the AeroBox repository. The scope is the
-features exposed by the original Android sing-box application. Rust 2024 owns
+This directory is `android/rust/` in the AeroBox repository. Rust 2024 owns
 protocols, packet processing and cryptography; Kotlin owns the Android platform
 and UI. Product TLS/QUIC uses the explicit Rust crypto provider.
+
+The Android app ships only `arm64-v8a`. The shared `shoes` engine also builds for
+Linux amd64/arm64 with glibc or musl for `server/`; JNI and VPN callbacks are tested
+on Linux hosts with the `embedded-platform` feature. Android VPN traffic retains
+`VpnService.protect(fd)` and physical-network DNS callbacks.
 
 - `crates/aerobox-config`: validates and translates the Android configuration.
 - `crates/aerobox-android`: JNI, runtime lifecycle, probes and diagnostics.
 - `vendor/shoes`: protocol, DNS, routing and TUN runtime.
 - `crates/aerobox-crypto`, `crates/aerobox-primitives`: Rust cryptography.
+
+The adapter owns private cache paths and TUN address/route/DNS calculation.
+Kotlin passes the validated interface options to `VpnService.Builder` and keeps
+Android permissions, app selection, lockdown and network callbacks. Logs cross
+JNI as a string array without a JSON envelope or Kotlin JSON parsing.
 
 Kotlin platform sources live in `../app/src/main/kotlin/com/aerobox/core/native/`.
 From the repository root, run `cd android` before invoking Gradle; it builds the

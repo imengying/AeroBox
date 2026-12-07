@@ -356,7 +356,6 @@ fn test_chain_empty_initial_hop_panics() {
     ClientProxyChain::new(vec![], vec![]);
 }
 
-#[cfg(unix)]
 #[test]
 fn fixed_paths_borrow_connectors_without_selection_state() {
     let mut chain = ClientProxyChain::new(vec![direct_entry()], vec![vec![mock_proxy(1080, true)]]);

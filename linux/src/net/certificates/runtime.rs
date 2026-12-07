@@ -268,7 +268,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
     async fn file_watches_follow_symlink_replacement_and_release_on_stop() {
         use std::os::unix::fs::symlink;
         tokio::time::timeout(Duration::from_secs(10), async {

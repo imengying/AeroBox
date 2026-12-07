@@ -43,8 +43,9 @@ internal class PlatformDnsQueries(
                 val network = networks.networkFor(generation, handle)
                 pending[id] = query
                 submitted = true
+                // JNI creates this array for this query; no caller retains or mutates it.
                 resolver.rawQuery(
-                    network, message.copyOf(), DnsResolver.FLAG_NO_RETRY,
+                    network, message, DnsResolver.FLAG_NO_RETRY,
                     executor, query.signal,
                     object : DnsResolver.Callback<ByteArray> {
                         override fun onAnswer(answer: ByteArray, rcode: Int) {

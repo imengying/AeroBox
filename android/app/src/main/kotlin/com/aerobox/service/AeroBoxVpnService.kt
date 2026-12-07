@@ -471,7 +471,6 @@ class AeroBoxVpnService : VpnService() {
 
         val server = coreSession
         coreSession = null
-        runCatching { server?.closeService() }
         runCatching { server?.close() }
 
         coreLogJob?.cancel()

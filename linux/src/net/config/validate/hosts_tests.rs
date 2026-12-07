@@ -163,7 +163,6 @@ fn hosts_reject_hijacked_tun_endpoints_without_fake_dns() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn hosts_reject_managed_tun_endpoints_without_fake_dns() {
     for ip in ["10.233.0.1", "::ffff:10.233.0.1", "fd73::1"] {

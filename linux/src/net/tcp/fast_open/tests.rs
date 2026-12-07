@@ -53,7 +53,6 @@ async fn read_first_triggers_syn_and_receives_server_banner() {
                 .await
                 .is_err()
         );
-        #[cfg(target_os = "linux")]
         assert!(
             stream.plain_tcp().is_none(),
             "raw relay must not bypass pending TFO"

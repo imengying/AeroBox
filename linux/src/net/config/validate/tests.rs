@@ -460,7 +460,6 @@ thread_local! {
 }
 
 #[test]
-#[cfg(unix)]
 fn review_nested_carrier_validation_visits_each_client_once() {
     use base64::Engine;
     use serde_json::json;

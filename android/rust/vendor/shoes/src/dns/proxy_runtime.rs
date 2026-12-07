@@ -12,9 +12,9 @@ use hickory_resolver::net::runtime::{QuicSocketBinder, RuntimeProvider, Spawn, T
 
 use crate::address::{Address, NetLocation};
 use crate::async_stream::AsyncStream;
-use crate::atomic::AtomicU64;
 use crate::client_proxy_chain::ClientChainGroup;
 use crate::resolver::Resolver;
+use std::sync::atomic::AtomicU64;
 
 static NEXT_TRANSPORT_ID: AtomicU64 = AtomicU64::new(1);
 

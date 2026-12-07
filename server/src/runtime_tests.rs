@@ -1,0 +1,279 @@
+use super::*;
+use shadowsocks_service::shadowsocks::{
+    ProxyClientStream,
+    config::{Mode, ServerType, ServerUser, ServerUserManager},
+    context::Context as SsContext,
+    crypto::CipherKind,
+    relay::{
+        socks5::Address,
+        udprelay::{ProxySocket, options::UdpSocketControlData},
+    },
+};
+use std::{io, net::SocketAddr};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UdpSocket},
+    time::{sleep, timeout},
+};
+
+async fn assert_closed(stream: &mut TcpStream) {
+    match timeout(Duration::from_secs(2), stream.read(&mut [0; 1]))
+        .await
+        .expect("connection was not retired")
+    {
+        Ok(0) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            ) => {}
+        other => panic!("expected a closed stream: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn ss_handshake_timeout_keeps_established_streams_alive() {
+    timeout(Duration::from_secs(10), async {
+        let setup_timeout = Duration::from_millis(250);
+        let mut config = ServerConfig::new(
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+            STANDARD.encode([42; 16]),
+            CipherKind::AEAD2022_BLAKE3_AES_128_GCM,
+        )
+        .unwrap();
+        config.set_mode(Mode::TcpOnly);
+        let server = shadowsocks_builder(config.clone(), setup_timeout)
+            .build()
+            .await
+            .unwrap();
+        let proxy = server.tcp_server().unwrap().local_addr().unwrap();
+        config.set_addr(proxy);
+        let mut workers = JoinSet::new();
+        workers.spawn(async move { server.run().await.unwrap() });
+
+        let mut idle = TcpStream::connect(proxy).await.unwrap();
+        assert_closed(&mut idle).await;
+
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = echo.local_addr().unwrap();
+        workers.spawn(async move {
+            let (mut stream, _) = echo.accept().await.unwrap();
+            let (mut read, mut write) = stream.split();
+            tokio::io::copy(&mut read, &mut write).await.unwrap();
+        });
+        let mut client = ProxyClientStream::connect(
+            SsContext::new_shared(ServerType::Local),
+            &config,
+            destination,
+        )
+        .await
+        .unwrap();
+        client.write_all(b"a").await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), b'a');
+        sleep(setup_timeout * 2).await;
+        client.write_all(b"b").await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), b'b');
+        drop(client);
+        workers.shutdown().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ss_udp_users_own_their_sessions_and_replays_cannot_redirect_replies() {
+    timeout(Duration::from_secs(10), async {
+        for cipher in [
+            CipherKind::AEAD2022_BLAKE3_AES_128_GCM,
+            CipherKind::AEAD2022_BLAKE3_AES_256_GCM,
+        ] {
+            let server_key = STANDARD.encode(vec![3; cipher.key_len()]);
+            let user_keys = [
+                STANDARD.encode(vec![1; cipher.key_len()]),
+                STANDARD.encode(vec![2; cipher.key_len()]),
+            ];
+            let mut config = ServerConfig::new(
+                "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+                server_key.clone(),
+                cipher,
+            )
+            .unwrap();
+            let mut users = ServerUserManager::new();
+            for (index, key) in user_keys.iter().enumerate() {
+                users.add_user(ServerUser::with_encoded_key(index.to_string(), key).unwrap());
+            }
+            config.set_user_manager(users);
+            config.set_mode(Mode::UdpOnly);
+            let server = shadowsocks_builder(config, SS_SETUP_TIMEOUT)
+                .build()
+                .await
+                .unwrap();
+            let proxy = server.udp_server().unwrap().local_addr().unwrap();
+            let mut workers = JoinSet::new();
+            workers.spawn(async move { server.run().await.unwrap() });
+            let destination = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let address = Address::from(destination.local_addr().unwrap());
+            let context = SsContext::new_shared(ServerType::Local);
+            let mut clients = Vec::new();
+            for key in [&user_keys[0], &user_keys[1], &user_keys[0]] {
+                let config =
+                    ServerConfig::new(proxy, format!("{server_key}:{key}"), cipher).unwrap();
+                clients.push(
+                    ProxySocket::connect(context.clone(), &config)
+                        .await
+                        .unwrap(),
+                );
+            }
+            let mut control = UdpSocketControlData::default();
+            control.client_session_id = 0x12345;
+            control.packet_id = 1;
+            let mut buffer = [0; 4096];
+            let mut sources = Vec::new();
+            // Equal session AND packet IDs must remain independent across users.
+            for (client, request) in clients.iter().zip([b"user-A", b"user-B"]) {
+                client
+                    .send_with_ctrl(&address, &control, request)
+                    .await
+                    .unwrap();
+                let (length, source) =
+                    timeout(Duration::from_secs(2), destination.recv_from(&mut buffer))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(&buffer[..length], request);
+                sources.push(source);
+            }
+            assert_ne!(
+                sources[0], sources[1],
+                "users shared an outbound UDP socket"
+            );
+            for (client, source, reply) in [
+                (&clients[0], sources[0], b"reply-A"),
+                (&clients[1], sources[1], b"reply-B"),
+            ] {
+                destination.send_to(reply, source).await.unwrap();
+                let (length, _, _, _) = client.recv_with_ctrl(&mut buffer).await.unwrap();
+                assert_eq!(&buffer[..length], reply);
+            }
+
+            // Replay the first user's packet from a different UDP source port.
+            clients[2]
+                .send_with_ctrl(&address, &control, b"user-A")
+                .await
+                .unwrap();
+            assert!(
+                timeout(
+                    Duration::from_millis(200),
+                    destination.recv_from(&mut buffer)
+                )
+                .await
+                .is_err(),
+                "replayed packet was forwarded"
+            );
+            destination.send_to(b"still-A", sources[0]).await.unwrap();
+            let (length, _, _, _) = clients[0].recv_with_ctrl(&mut buffer).await.unwrap();
+            assert_eq!(&buffer[..length], b"still-A");
+            assert!(
+                timeout(
+                    Duration::from_millis(200),
+                    clients[2].recv_with_ctrl(&mut buffer)
+                )
+                .await
+                .is_err(),
+                "replay changed the reply address"
+            );
+
+            // A fresh authenticated packet may legitimately move the same user's endpoint.
+            control.packet_id = 2;
+            clients[2]
+                .send_with_ctrl(&address, &control, b"moved-A")
+                .await
+                .unwrap();
+            let (length, source) = destination.recv_from(&mut buffer).await.unwrap();
+            assert_eq!(&buffer[..length], b"moved-A");
+            assert_eq!(source, sources[0]);
+            destination.send_to(b"moved-reply", source).await.unwrap();
+            let (length, _, _, _) = clients[2].recv_with_ctrl(&mut buffer).await.unwrap();
+            assert_eq!(&buffer[..length], b"moved-reply");
+            workers.shutdown().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn vless_config(address: SocketAddr) -> shoes::config::Config {
+    serde_json::from_value(serde_json::json!({
+        "address": address.to_string(),
+        "protocol": {
+            "type": "vless",
+            "user_id": "66b8b05a-1cf3-4a9a-8633-7cc50c6f0f71"
+        }
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn server_without_app_tracking_retains_connection_and_listener_ownership() {
+    timeout(Duration::from_secs(10), async {
+        let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = reservation.local_addr().unwrap();
+        drop(reservation);
+
+        // A later listener's bind failure must release earlier sockets and the core lease.
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let invalid = vec![
+            vless_config(proxy),
+            vless_config(occupied.local_addr().unwrap()),
+        ];
+        assert!(EmbeddedCore::start_server(invalid).await.is_err());
+        drop(TcpListener::bind(proxy).await.unwrap());
+        drop(occupied);
+
+        let configs = vec![vless_config(proxy)];
+        let core = EmbeddedCore::start_server(configs.clone()).await.unwrap();
+        assert!(
+            core.stats().await.is_err(),
+            "server created app flow tracking"
+        );
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = echo.local_addr().unwrap();
+        let target = tokio::spawn(async move {
+            let (mut stream, _) = echo.accept().await.unwrap();
+            let (mut read, mut write) = stream.split();
+            tokio::io::copy(&mut read, &mut write).await.unwrap();
+        });
+        let mut client = TcpStream::connect(proxy).await.unwrap();
+        let mut request = vec![0];
+        request.extend_from_slice(
+            uuid::Uuid::parse_str("66b8b05a-1cf3-4a9a-8633-7cc50c6f0f71")
+                .unwrap()
+                .as_bytes(),
+        );
+        request.extend_from_slice(&[0, 1]);
+        request.extend_from_slice(&destination.port().to_be_bytes());
+        request.extend_from_slice(&[1, 127, 0, 0, 1, b'a']);
+        client.write_all(&request).await.unwrap();
+        let mut reply = [0; 3];
+        client.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, [0, 0, b'a']);
+
+        core.reload(configs.clone()).await.unwrap();
+        assert!(
+            core.stats().await.is_err(),
+            "reload enabled app flow tracking"
+        );
+        client.write_all(b"b").await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), b'b');
+        core.shutdown().await.unwrap();
+        assert_closed(&mut client).await;
+        target.await.unwrap();
+        drop(TcpListener::bind(proxy).await.unwrap());
+
+        let restarted = EmbeddedCore::start_server(configs).await.unwrap();
+        restarted.shutdown().await.unwrap();
+        drop(TcpListener::bind(proxy).await.unwrap());
+    })
+    .await
+    .unwrap();
+}

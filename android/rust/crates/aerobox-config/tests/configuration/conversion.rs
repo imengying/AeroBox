@@ -118,7 +118,7 @@ fn android_document_has_explicit_fail_closed_routing() {
     // Native runtime arrays must not bypass the App's supported protocol policy.
     let native = json!([{"address":"127.0.0.1:1080","protocol":{"type":"socks"}}]);
     assert!(normalize_json(&native.to_string(), None).is_err());
-    let value = json!({"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct","rules":[{"domain_suffix":["blocked.example"],"action":"reject"}]},"inbounds":[{"type":"socks","listen_port":1080}]});
+    let value = json!({"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct","rules":[{"domain_suffix":["blocked.example"],"action":"reject"}]},"inbounds":[{"type":"tun","address":["172.19.0.1/28"],"device_fd":31}]});
     let output: Value =
         serde_json::from_str(&normalize_json(&value.to_string(), None).unwrap()).unwrap();
     assert_eq!(output[1]["rules"][0]["action"], "block");

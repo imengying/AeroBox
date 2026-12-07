@@ -317,6 +317,7 @@ fun main() {
         ::androidBindingFailureIsReportedFromWorker,
         ::lockdownRejectsPerAppBeforeNativeStart,
         ::perAppWithoutLockdownStartsNormally,
+        ::invalidTunOptionsLeaveCurrentConnectionRunning,
         ::lockdownAllowsAllAppsAndIgnoresUninstalledExclusions,
         ::uninstalledIncludeDoesNotFallBackToAllApps,
         ::lockdownConflictPreservesDescriptorCloseFailure,

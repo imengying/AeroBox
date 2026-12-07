@@ -106,14 +106,12 @@ pub async fn settle<T: Debug>(
     }
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug)]
 pub struct ProcessUsage {
     pub fds: usize,
     pub rss_kib: usize,
 }
 
-#[cfg(target_os = "linux")]
 pub fn process_usage(pid: u32) -> std::io::Result<ProcessUsage> {
     let mut fds = 0;
     for entry in std::fs::read_dir(format!("/proc/{pid}/fd"))? {

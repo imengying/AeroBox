@@ -75,7 +75,6 @@ fn unsupported() -> io::Error {
 }
 
 impl Composition {
-    #[cfg(unix)]
     pub(super) fn tcp_selection_indices(&self) -> Vec<u32> {
         let mut indices = Vec::new();
         self.root.visit_tcp_counters(&mut |counter| {
@@ -84,7 +83,6 @@ impl Composition {
         indices
     }
 
-    #[cfg(unix)]
     pub(super) fn restore_tcp_selection_indices(&self, indices: &[u32]) {
         let mut count = 0;
         self.root.visit_tcp_counters(&mut |_| count += 1);
@@ -385,7 +383,6 @@ impl Node {
             static_eligible_indices: Some(eligible),
         }
     }
-    #[cfg(unix)]
     fn visit_tcp_counters(&self, visitor: &mut impl FnMut(&AtomicU32)) {
         match self {
             Self::Client(_) => {}
@@ -1324,7 +1321,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn download_rotation_resumes_nested_and_repeated_choices() {
         let config = json!([
@@ -1395,13 +1391,11 @@ mod tests {
                     ["b", "d"]
                 };
                 for udp in [false, true] {
-                    #[cfg(unix)]
                     let before = tree.tcp_selection_indices();
                     let pinned = tree.select(udp).unwrap();
                     for (hop, name) in expected.into_iter().enumerate() {
                         assert_eq!(pinned.origin(hop).unwrap().name.as_ref(), name);
                     }
-                    #[cfg(unix)]
                     if udp {
                         assert_eq!(tree.tcp_selection_indices(), before);
                     }

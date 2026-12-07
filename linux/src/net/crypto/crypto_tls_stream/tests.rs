@@ -881,7 +881,6 @@ async fn reality_shutdown_preserves_buffered_data_before_close_notify() {
     assert_eq!(received, payload);
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn raw_tcp_capability_requires_drained_io_and_open_directions() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -16,7 +16,6 @@ pub(crate) fn protects_tun_endpoints(configs: &[ResolvedConfig]) -> bool {
     })
 }
 
-#[cfg(unix)]
 pub(crate) fn source_tun_endpoint_ips(
     configs: &[super::Config],
 ) -> impl Iterator<Item = IpAddr> + '_ {
@@ -355,7 +354,6 @@ mod tests {
                     .contains("NTP server")
             );
         }
-        #[cfg(target_os = "linux")]
         for endpoint in ["10.233.0.1:123", "[::ffff:10.233.0.1]:123", "[fd73::1]:123"] {
             let config = serde_json::json!([
                 {"global_settings": {"ntp": {"server": endpoint}}},
@@ -367,7 +365,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn managed_bootstrap_rejects_active_and_retained_fake_ranges() {
         use serde_json::json;
@@ -586,7 +583,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn private_socket_identities_preserve_non_utf8_path_bytes() {
         use std::ffi::OsString;

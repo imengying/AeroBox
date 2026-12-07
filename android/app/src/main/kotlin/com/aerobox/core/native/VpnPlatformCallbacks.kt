@@ -54,9 +54,6 @@ class VpnPlatformCallbacks(
         ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
         return true
     }
-
-    override fun storageDirectory() = java.io.File(service.noBackupFilesDir, "rust-core").absolutePath
-
     override fun dnsServers(): String {
         val network = checkNotNull(underlying.get()) { "No physical network" }
         return JSONArray(network.dnsServers().map { it.hostAddress }).toString()

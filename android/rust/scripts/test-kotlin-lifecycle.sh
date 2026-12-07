@@ -16,6 +16,7 @@ java -Xmx256m -cp "$gradle_lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   "${sources[@]}" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/RustVpnSession.kt" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/RustTunController.kt" \
+  "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/RustTunOptions.kt" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/TrafficCounters.kt" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/TrackedConnection.kt" \
   "$project_dir/../app/src/main/kotlin/com/aerobox/core/native/VpnPlatformCallbacks.kt" \

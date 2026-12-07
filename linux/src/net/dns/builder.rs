@@ -105,7 +105,6 @@ impl DnsRegistry {
         self.default_resolver = None;
     }
 
-    #[cfg(unix)]
     pub(crate) fn for_rule_bootstrap(
         configs: &[crate::net::config::Config],
         retained_ranges: &[IpNetwork],

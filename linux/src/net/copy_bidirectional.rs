@@ -33,7 +33,6 @@ struct CopyBuffer {
 }
 
 impl CopyBuffer {
-    #[cfg(target_os = "linux")]
     fn can_handoff(&self) -> bool {
         !self.read_done && self.cache_length == 0 && !self.need_flush && !self.need_write_ping
     }
@@ -212,7 +211,6 @@ enum TransferState {
 
 enum CopyOutcome {
     Complete,
-    #[cfg(target_os = "linux")]
     Splice,
 }
 
@@ -224,7 +222,6 @@ struct CopyBidirectional<'a, A: ?Sized, B: ?Sized> {
     a_to_b: TransferState,
     b_to_a: TransferState,
     sleep_future: Option<Pin<Box<tokio::time::Sleep>>>,
-    #[cfg(target_os = "linux")]
     allow_splice: bool,
 }
 
@@ -256,7 +253,6 @@ impl<'a, A: AsyncStream + ?Sized, B: AsyncStream + ?Sized> CopyBidirectional<'a,
             a_to_b: TransferState::Running,
             b_to_a: TransferState::Running,
             sleep_future,
-            #[cfg(target_os = "linux")]
             allow_splice: false,
         }
     }
@@ -318,7 +314,6 @@ where
             a_to_b,
             b_to_a,
             sleep_future,
-            #[cfg(target_os = "linux")]
             allow_splice,
         } = &mut *self;
 
@@ -353,7 +348,6 @@ where
 
         // A final transition read/flush can return Pending without another
         // packet to wake us. Recheck after both directions have been polled.
-        #[cfg(target_os = "linux")]
         if *allow_splice
             && matches!(a_to_b, TransferState::Running)
             && matches!(b_to_a, TransferState::Running)
@@ -419,7 +413,6 @@ async fn copy_bidirectional_inner<A: AsyncStream + ?Sized, B: AsyncStream + ?Siz
     a_need_initial_flush: bool,
     b_need_initial_flush: bool,
 ) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
     if let (Some(a_tcp), Some(b_tcp)) = (a.plain_tcp(), b.plain_tcp()) {
         // Raw Tokio sockets have no userspace output to flush.
         return crate::net::splice::copy_bidirectional_tracked(
@@ -439,14 +432,12 @@ async fn copy_bidirectional_inner<A: AsyncStream + ?Sized, B: AsyncStream + ?Siz
         DEFAULT_BUF_SIZE,
         DEFAULT_BUF_SIZE,
     );
-    #[cfg(target_os = "linux")]
     let copy = CopyBidirectional {
         allow_splice: true,
         ..copy
     };
     match copy.await? {
         CopyOutcome::Complete => Ok(()),
-        #[cfg(target_os = "linux")]
         CopyOutcome::Splice => {
             // The buffered stage may have exhausted its byte quota in this poll.
             tokio::task::yield_now().await;

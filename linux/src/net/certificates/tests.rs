@@ -55,7 +55,6 @@ fn file_updates_are_atomic_and_recover() {
     assert!(!format!("{source:?}").contains("PRIVATE KEY"));
 }
 
-#[cfg(unix)]
 #[test]
 fn symlink_replacement_and_expiry() {
     use std::os::unix::fs::symlink;

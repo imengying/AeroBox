@@ -148,7 +148,6 @@ fn default_dns_validates_even_when_no_listener_uses_it() {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn default_dns_reserves_raw_bootstrap_ranges_and_state_paths() {
     let dir = tempfile::tempdir().unwrap();

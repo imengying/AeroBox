@@ -286,7 +286,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn settings_cache_directory_is_anchored_to_declaring_file_without_creating_it() {
         let dir = tempfile::tempdir().unwrap();

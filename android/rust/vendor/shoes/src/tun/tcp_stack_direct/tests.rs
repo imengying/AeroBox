@@ -23,35 +23,27 @@ fn dropped_framed_writes_are_not_counted_as_transmitted() {
 }
 
 #[test]
-fn eio_writes_are_packet_drops_only_on_linux_kernels() {
+fn interface_down_eio_writes_are_packet_drops() {
     for header in [&[][..], &[0; 4][..], &[0; 10][..]] {
         let mut attempts = 0;
         let result = write_framed_packet_with(b"packet", header, |_, _| {
             attempts += 1;
             Err(io::Error::from_raw_os_error(libc::EIO))
         });
-        if cfg!(any(target_os = "linux", target_os = "android")) {
-            assert!(!result.unwrap());
-        } else {
-            assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EIO));
-        }
+        assert!(!result.unwrap());
         assert_eq!(attempts, 1);
     }
 }
 
 #[test]
-fn enospc_writes_are_packet_drops_only_on_apple_kernels() {
+fn enospc_writes_are_errors() {
     for header in [&[][..], &[0; 4][..], &[0; 10][..]] {
         let mut attempts = 0;
         let result = write_framed_packet_with(b"packet", header, |_, _| {
             attempts += 1;
             Err(io::Error::from_raw_os_error(libc::ENOSPC))
         });
-        if cfg!(any(target_os = "macos", target_os = "ios")) {
-            assert!(!result.unwrap());
-        } else {
-            assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::ENOSPC));
-        }
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::ENOSPC));
         assert_eq!(attempts, 1);
     }
 }
@@ -62,7 +54,7 @@ fn interface_forwards_ipv4_segmentation_and_keeps_ipv6_mtu() {
         let (peer, tun) = UnixDatagram::pair().unwrap();
         let frame_capacity =
             super::super::offload::HEADER_LEN + super::super::offload::MAX_PACKET_LEN;
-        // macOS defaults cannot hold a full offloaded datagram.
+        // Ensure the test socket can hold a full offloaded datagram.
         socket2::SockRef::from(&tun)
             .set_send_buffer_size(frame_capacity)
             .unwrap();
@@ -731,7 +723,7 @@ fn time_wait_cleanup_does_not_depend_on_egress_progress() {
 #[test]
 fn closed_socket_keeps_its_pending_reset_until_a_complete_egress_sweep() {
     let (peer, tun) = UnixDatagram::pair().unwrap();
-    // A full sweep must fit before reads start, including on macOS's smaller default queue.
+    // A full sweep must fit before reads start.
     socket2::SockRef::from(&peer)
         .set_recv_buffer_size(256 * 1024)
         .unwrap();
@@ -1095,7 +1087,7 @@ fn disabled_tcp_and_udp_do_not_reach_async_handlers() {
 #[test]
 fn udp_ingress_buffers_a_burst_before_the_async_reader_runs() {
     let (peer, tun) = UnixDatagram::pair().unwrap();
-    // Keeps the fixture's kernel queue from limiting the ingress burst on macOS.
+    // Keeps the fixture's kernel queue from limiting the ingress burst.
     socket2::SockRef::from(&tun)
         .set_recv_buffer_size(256 * 1024)
         .unwrap();

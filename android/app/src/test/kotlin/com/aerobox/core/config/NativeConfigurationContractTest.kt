@@ -1,7 +1,7 @@
 package com.aerobox.core.config
 
 import com.aerobox.core.subscription.ProtocolRoundTripTest
-import com.aerobox.core.`native`.prepareRustConfig
+import com.aerobox.core.`native`.RustTunOptions
 import com.aerobox.data.model.CustomRuleSet
 import com.aerobox.data.model.IPv6Mode
 import com.aerobox.data.model.ProxyNode
@@ -30,10 +30,9 @@ class NativeConfigurationContractTest {
 
         var count = 0
         fun check(label: String, document: String, tun: Boolean, rejectedField: String? = null) {
-            val process = ProcessBuilder(checker).redirectErrorStream(true).start()
+            val process = ProcessBuilder(checker, "--storage", storage.root.absolutePath).redirectErrorStream(true).start()
             try {
-                val prepared = prepareRustConfig(document) { storage.root.absolutePath }
-                process.outputStream.bufferedWriter().use { it.write(prepared) }
+                process.outputStream.bufferedWriter().use { it.write(document) }
                 assertTrue("$label: native validation timed out", process.waitFor(15, TimeUnit.SECONDS))
                 val output = process.inputStream.bufferedReader().use { it.readText() }
                 if (rejectedField != null) {
@@ -43,7 +42,22 @@ class NativeConfigurationContractTest {
                     return
                 }
                 assertEquals("$label: $output", 0, process.exitValue())
-                assertEquals(label, tun, JSONObject(output).getBoolean("requiresTunDescriptor"))
+                val report = JSONObject(output)
+                assertEquals(label, tun, report.getBoolean("requiresTunDescriptor"))
+                if (tun) {
+                    val options = RustTunOptions.fromJson(report.getJSONObject("tun"))
+                    val expected = JSONObject(document).getJSONArray("inbounds").getJSONObject(0).getJSONArray("address")
+                    assertEquals(label, expected.length(), options.addresses.size)
+                    assertEquals(label, 9000, options.mtu)
+                    for (index in 0 until expected.length()) {
+                        val prefix = expected.getString(index).split('/')
+                        assertEquals(label, java.net.InetAddress.getByName(prefix[0]), options.addresses[index].address)
+                        assertEquals(label, prefix[1].toInt(), options.addresses[index].length)
+                    }
+                    assertEquals(label, options.addresses.map { it.address.address.size }.toSet(),
+                        options.dnsServers.map { it.address.size }.toSet())
+                    assertTrue(label, options.dnsServers.none { dns -> options.addresses.any { it.address == dns } })
+                }
                 count++
             } finally {
                 if (process.isAlive) process.destroyForcibly().waitFor()

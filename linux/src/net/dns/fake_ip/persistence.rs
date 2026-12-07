@@ -193,7 +193,6 @@ impl SnapshotStore {
         ));
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true);
-        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
@@ -215,7 +214,6 @@ impl SnapshotStore {
                 if file.metadata()?.len() > limit {
                     return Err(invalid("fake DNS snapshot exceeds configured bound"));
                 }
-                #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     if file.metadata()?.permissions().mode() & 0o077 != 0 {
@@ -258,7 +256,6 @@ impl SnapshotStore {
         ));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
@@ -271,7 +268,6 @@ impl SnapshotStore {
             drop(writer);
             file.sync_all()?;
             std::fs::rename(&path, &self.path)?;
-            #[cfg(unix)]
             File::open(self.path.parent().unwrap())?.sync_all()?;
             Ok(())
         })();

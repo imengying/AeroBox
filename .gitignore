@@ -17,8 +17,6 @@
 /android/**/.externalNativeBuild
 /android/**/.cxx
 /android/app/build
-/android/**/.codex
-/android/**/.claude
 /android/build-logs/
 
 # android/rust

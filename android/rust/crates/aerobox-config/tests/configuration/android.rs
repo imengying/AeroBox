@@ -6,28 +6,27 @@ fn generated() -> Value {
         "dns":{"servers":[
             {"type":"https","tag":"dns-remote","server":"cloudflare-dns.com","server_port":443,"path":"/dns-query","detour":"proxy","domain_resolver":{"server":"dns-direct","strategy":"prefer_ipv4"}},
             {"type":"https","tag":"dns-direct","server":"dns.alidns.com","server_port":443,"path":"/dns-query","domain_resolver":{"server":"dns-local","strategy":"prefer_ipv4"}},
-            {"type":"local","tag":"dns-local"},
-            {"type":"fakeip","tag":"dns-fake","inet4_range":"198.18.0.0/15","inet6_range":"fc00::/18"}
+            {"type":"local","tag":"dns-local"}
         ],"final":"dns-remote","strategy":"prefer_ipv6","rules":[
             {"domain":["proxy.example"],"action":"route","server":"dns-direct"},
             {"rule_set":["geosite-cn"],"action":"route","server":"dns-direct"},
             {"domain_suffix":[".lan",".local",".home.arpa"],"action":"route","server":"dns-direct"},
-            {"inbound":["tun-in"],"query_type":["A","AAAA"],"action":"route","server":"dns-fake"},
+            {"inbound":["tun-in"],"query_type":["A","AAAA"],"action":"route","server":"dns-remote"},
             {"inbound":["tun-in"],"query_type":["HTTPS","SVCB"],"action":"predefined","rcode":"NOERROR"}
         ]},
         "outbounds":[{"type":"socks","tag":"proxy","server":"proxy.example","server_port":1080,"domain_resolver":{"server":"dns-direct","strategy":"prefer_ipv4"}},{"type":"direct","tag":"direct"}],
-        "inbounds":[{"type":"tun","tag":"tun-in","interface_name":"tun0","address":["172.19.0.1/28","fdfe:dcba:9876::1/126"],"mtu":9000,"auto_route":true,"stack":"mixed"},{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":2080}],
+        "inbounds":[{"type":"tun","tag":"tun-in","interface_name":"tun0","address":["172.19.0.1/28","fdfe:dcba:9876::1/126"],"mtu":9000,"auto_route":true,"stack":"mixed"}],
         "route":{"auto_detect_interface":true,"final":"proxy","rule_set":[{"type":"local","tag":"geosite-cn","format":"binary","path":"/data/user/0/com.aerobox/files/geosite-cn.srs"}],"rules":[
             {"action":"sniff"},{"action":"resolve","strategy":"prefer_ipv6"},
             {"port":[53],"action":"hijack-dns"},{"protocol":"dns","action":"hijack-dns"},
             {"ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"},{"source_ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"},
             {"network":["udp"],"port":[443],"action":"reject"},{"rule_set":["geosite-cn"],"action":"route","outbound":"direct"}
         ]},
-        "experimental":{"cache_file":{"enabled":true,"store_fakeip":true,"path":"/data/user/0/com.aerobox/files/rust-core/cache"}}
+        "experimental":{"cache_file":{"enabled":true,"path":"/data/user/0/com.aerobox/files/rust-core/cache"}}
     })
 }
 #[test]
-fn android_document_preserves_dns_split_bootstrap_fakeip_and_tun_ownership() {
+fn android_document_preserves_dns_split_bootstrap_rules_and_tun_ownership() {
     let output: Vec<Value> =
         serde_json::from_str(&normalize_json(&generated().to_string(), Some(31)).unwrap()).unwrap();
     let named = |key: &str, value: &str| output.iter().find(|entry| entry[key] == value).unwrap();
@@ -41,15 +40,15 @@ fn android_document_preserves_dns_split_bootstrap_fakeip_and_tun_ownership() {
         policy["routing"]["rules"][1]["conditions"]["rule_source_group"],
         "geosite-cn"
     );
-    assert_eq!(policy["routing"]["rules"][3]["fake_ip"], true);
+    assert_eq!(policy["routing"]["rules"][3]["server"], "dns-remote");
+    assert!(output.iter().all(|entry| entry.get("fake_ip").is_none()));
     assert_eq!(
-        policy["fake_ip"]["state_file"],
-        "/data/user/0/com.aerobox/files/rust-core/cache.fakeip"
+        output
+            .iter()
+            .find_map(|entry| entry.pointer("/global_settings/rule_cache_dir"))
+            .unwrap(),
+        "/data/user/0/com.aerobox/files/rust-core/cache.rules"
     );
-    let socks = named("name", "socks-in");
-    let socks_dns = named("dns_group", socks["dns"]["servers"].as_str().unwrap());
-    assert!(socks_dns.get("fake_ip").is_none());
-    assert_eq!(socks_dns["routing"]["rules"].as_array().unwrap().len(), 3);
     assert_eq!(
         named("dns_group", "dns-remote")["dns_servers"][0]["client_chain"],
         "proxy"
@@ -121,4 +120,70 @@ fn urltest_document_accepts_no_inbounds_and_preserves_named_resolvers() {
         named("dns_group", "dns-direct")["dns_servers"][0]["bootstrap_url"],
         "dns-local"
     );
+}
+
+#[test]
+fn android_rejects_proxy_inbounds_and_unimplemented_tun_stacks() {
+    for kind in ["socks", "http", "mixed", "vless"] {
+        let mut document = generated();
+        document["inbounds"] =
+            json!([{ "type": kind, "listen": "127.0.0.1", "listen_port": 2080 }]);
+        assert_eq!(
+            normalize_json(&document.to_string(), None)
+                .unwrap_err()
+                .path,
+            "$.inbounds[0].type"
+        );
+    }
+    for stack in ["system", "gvisor", "unknown"] {
+        let mut document = generated();
+        document["inbounds"][0]["stack"] = stack.into();
+        assert_eq!(
+            normalize_json(&document.to_string(), Some(31))
+                .unwrap_err()
+                .path,
+            "$.inbounds[0].stack"
+        );
+    }
+    let mut document = generated();
+    document["inbounds"][0]["address"] = "172.19.0.1/28".into();
+    assert_eq!(
+        normalize_json(&document.to_string(), Some(31))
+            .unwrap_err()
+            .path,
+        "$.inbounds[0].address"
+    );
+    let mut document = generated();
+    let mut tun = document["inbounds"][0].clone();
+    tun["device_fd"] = 31.into();
+    document["inbounds"] = json!([tun, tun]);
+    for fd in [None, Some(31)] {
+        assert_eq!(
+            normalize_json(&document.to_string(), fd).unwrap_err().path,
+            "$.inbounds[1]"
+        );
+    }
+}
+
+#[test]
+fn android_rejects_fakeip_dns_and_persistence_fields() {
+    let mut document = generated();
+    document["dns"]["servers"][0] =
+        json!({"type":"fakeip","tag":"dns-remote","inet4_range":"198.18.0.0/15"});
+    assert_eq!(
+        normalize_json(&document.to_string(), Some(31))
+            .unwrap_err()
+            .path,
+        "$.dns.servers[0].type"
+    );
+    for enabled in [false, true] {
+        let mut document = generated();
+        document["experimental"]["cache_file"]["store_fakeip"] = enabled.into();
+        assert_eq!(
+            normalize_json(&document.to_string(), Some(31))
+                .unwrap_err()
+                .path,
+            "$.experimental.cache_file.store_fakeip"
+        );
+    }
 }

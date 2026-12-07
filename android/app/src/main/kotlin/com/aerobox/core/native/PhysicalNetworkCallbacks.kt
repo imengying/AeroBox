@@ -1,6 +1,5 @@
 package com.aerobox.core.`native`
 
-import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -10,7 +9,6 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** For standalone latency probes before VpnService is active. */
 class PhysicalNetworkCallbacks(
-    private val context: Context,
     private val connectivity: ConnectivityManager,
     network: Network,
 ) : RustCoreNative.PlatformCallbacks, AutoCloseable {
@@ -33,8 +31,6 @@ class PhysicalNetworkCallbacks(
         networks.setDefaultNetwork(network)
     }
     fun startNetworkMonitoring() = networks.start()
-    fun stopNetworkMonitoring() = networks.stop()
-    fun setNetworkChangeListener(listener: (() -> Unit)?) = networks.setChangeListener(listener)
     override fun close() {
         try { dnsQueries.close() } finally { networks.close() }
     }
@@ -58,5 +54,4 @@ class PhysicalNetworkCallbacks(
         val links = checkNotNull(connectivity.getLinkProperties(network)) { "Physical network disappeared" }
         return JSONArray(links.dnsServers.map { it.hostAddress }).toString()
     }
-    override fun storageDirectory() = java.io.File(context.noBackupFilesDir, "rust-core").absolutePath
 }

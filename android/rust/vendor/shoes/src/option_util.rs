@@ -21,12 +21,6 @@ impl<T> NoneOrOne<T> {
             _ => None,
         }
     }
-
-    // Used on non-Linux platforms (macOS, Windows, iOS) for bind_interface validation
-    #[allow(dead_code)]
-    pub fn is_one(&self) -> bool {
-        matches!(self, NoneOrOne::One(_))
-    }
 }
 
 #[derive(Default, Debug, Clone, Deserialize, Serialize)]

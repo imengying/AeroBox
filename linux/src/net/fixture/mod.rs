@@ -38,7 +38,6 @@ fn print_usage_and_exit(arg0: String) -> ! {
     eprintln!("COMMANDS:");
     eprintln!("    check <config.yaml>                            Validate configuration and exit");
     eprintln!("    version                                        Print version information");
-    #[cfg(target_os = "linux")]
     eprintln!(
         "    cleanup-tun                                    Recover owned managed-TUN state in this network namespace"
     );
@@ -318,7 +317,6 @@ fn run() -> i32 {
         .expect("Could not build tokio runtime");
 
     let result = runtime.block_on(async {
-        #[cfg(target_os = "linux")]
         if !dry_run && args.len() == 1 && args[0] == "cleanup-tun" {
             return crate::net::desktop::cleanup().await;
         }

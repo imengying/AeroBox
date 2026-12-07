@@ -2,6 +2,7 @@ use shoes::embedding::{EmbeddedCore, Platform};
 use std::{
     io,
     net::SocketAddr,
+    os::{fd::AsRawFd, unix::net::UnixDatagram},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -97,11 +98,10 @@ async fn physical_network_switch_and_service_restart_replace_bindings_and_pooled
         });
         let proxy = vacant_address();
         let document = serde_json::json!({
-            "inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":proxy.port()}],
             "outbounds":[{"type":"direct","tag":"direct","network_strategy":"fallback"}],
             "route":{"final":"direct","auto_detect_interface":true}
         });
-        let config = aerobox_config::normalize_json(&document.to_string(), None).unwrap();
+        let config = native_socks_fixture(document, proxy);
         let platform = Arc::new(MultiNetworkPlatform::new());
         EmbeddedCore::check_json(&config).await.unwrap();
         let core = EmbeddedCore::start_json(&config, Some(platform.clone()))
@@ -156,12 +156,93 @@ fn config(address: SocketAddr) -> String {
     serde_json::json!([{ "address": address.to_string(), "protocol": {"type": "socks"}, "name": "local-socks" }]).to_string()
 }
 
-fn app_config(address: SocketAddr) -> String {
+fn tun_document() -> serde_json::Value {
     serde_json::json!({
         "outbounds":[{"type":"direct","tag":"direct"}],
         "route":{"final":"direct"},
-        "inbounds":[{"type":"socks","tag":"local-socks","listen":address.ip().to_string(),"listen_port":address.port()}]
-    }).to_string()
+        "inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/28"],"stack":"mixed","mtu":9000}]
+    })
+}
+
+// VpnService lends an IP-packet descriptor. A datagram pair exercises that
+// production boundary on the host without a privileged kernel TUN device.
+struct TunFixture {
+    device: UnixDatagram,
+    wire: UnixDatagram,
+}
+
+impl TunFixture {
+    fn new() -> Self {
+        let (wire, device) = UnixDatagram::pair().unwrap();
+        wire.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        Self { device, wire }
+    }
+
+    fn config(&self) -> String {
+        let mut document = tun_document();
+        document["inbounds"][0]["device_fd"] = self.device.as_raw_fd().into();
+        document.to_string()
+    }
+
+    fn echo(&self, payload: &[u8]) {
+        let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut packet = vec![0; 28 + payload.len()];
+        packet[0] = 0x45;
+        packet[2..4].copy_from_slice(&((28 + payload.len()) as u16).to_be_bytes());
+        packet[8] = 64;
+        packet[9] = 17;
+        packet[12..16].copy_from_slice(&[172, 19, 0, 1]);
+        packet[16..20].copy_from_slice(&[127, 0, 0, 1]);
+        let mut checksum: u32 = packet[..20]
+            .chunks_exact(2)
+            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]) as u32)
+            .sum();
+        while checksum > u16::MAX as u32 {
+            checksum = (checksum & 0xffff) + (checksum >> 16);
+        }
+        packet[10..12].copy_from_slice(&(!(checksum as u16)).to_be_bytes());
+        packet[20..22].copy_from_slice(&12000u16.to_be_bytes());
+        packet[22..24].copy_from_slice(&peer.local_addr().unwrap().port().to_be_bytes());
+        packet[24..26].copy_from_slice(&((8 + payload.len()) as u16).to_be_bytes());
+        packet[28..].copy_from_slice(payload);
+        // An IPv4 UDP checksum of zero is valid.
+        self.wire.send(&packet).unwrap();
+        let mut received = [0; 2048];
+        let (len, address) = peer.recv_from(&mut received).unwrap();
+        assert_eq!(&received[..len], payload);
+        peer.send_to(&received[..len], address).unwrap();
+        let len = self.wire.recv(&mut received).unwrap();
+        assert_eq!(len, 28 + payload.len());
+        assert_eq!(&received[12..20], &[127, 0, 0, 1, 172, 19, 0, 1]);
+        assert_eq!(
+            &received[20..22],
+            &peer.local_addr().unwrap().port().to_be_bytes()
+        );
+        assert_eq!(&received[22..24], &12000u16.to_be_bytes());
+        assert_eq!(&received[28..len], payload);
+    }
+}
+
+// Protocol interoperability fixtures inject a native SOCKS listener only after
+// converting the App's TUN policy. SOCKS is not an Android document capability.
+fn native_socks_fixture(mut document: serde_json::Value, address: SocketAddr) -> String {
+    document["inbounds"] = tun_document()["inbounds"].clone();
+    let mut output = aerobox_config::normalize_value(document, Some(0)).unwrap();
+    let listener = output
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry.get("device_fd").is_some())
+        .unwrap();
+    let listener = listener.as_object_mut().unwrap();
+    listener.remove("device_fd");
+    listener.remove("addresses");
+    listener.remove("mtu");
+    listener.remove("auto_route");
+    listener.insert("address".into(), address.to_string().into());
+    listener.insert("protocol".into(), serde_json::json!({"type":"socks"}));
+    output.to_string()
 }
 
 fn vacant_address() -> SocketAddr {
@@ -235,14 +316,13 @@ async fn app_connections_report_actual_outbounds_rules_and_close_independently()
         });
         let inbound = vacant_address();
         let document = serde_json::json!({
-            "inbounds":[{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":inbound.port()}],
             "outbounds":[
                 {"type":"http","tag":"proxy","server":"127.0.0.1","server_port":remote_address.port()},
                 {"type":"direct","tag":"direct"}
             ],
             "route":{"final":"proxy","rules":[{"port":[direct_address.port()],"outbound":"direct"}]}
         });
-        let config = aerobox_config::normalize_json(&document.to_string(), None).unwrap();
+        let config = native_socks_fixture(document, inbound);
         let core = EmbeddedCore::start_json(&config, None).await.unwrap();
         let mut direct = socks(inbound, direct_address).await;
         echo(&mut direct).await;
@@ -340,9 +420,22 @@ fn synchronous_facade_validates_without_starting_service() {
             .check(&config("127.0.0.1:19080".parse().unwrap()))
             .is_err()
     );
-    runtime
-        .check(&app_config("127.0.0.1:19080".parse().unwrap()))
-        .unwrap();
+    runtime.check(&tun_document().to_string()).unwrap();
+    for kind in ["socks", "http", "mixed"] {
+        let mut unsupported = tun_document();
+        unsupported["inbounds"] = serde_json::json!([{ "type": kind, "listen_port": 2080 }]);
+        let source = unsupported.to_string();
+        assert!(runtime.check(&source).is_err(), "{kind}");
+        assert!(runtime.start(&source, None, None).is_err(), "{kind}");
+    }
+    for stack in ["system", "gvisor"] {
+        let mut unsupported = tun_document();
+        unsupported["inbounds"][0]["stack"] = stack.into();
+        assert!(runtime.check(&unsupported.to_string()).is_err(), "{stack}");
+    }
+    let mut unsupported = tun_document();
+    unsupported["dns"] = serde_json::json!({"servers":[{"type":"fakeip","tag":"fake","inet4_range":"198.18.0.0/15"}],"final":"fake"});
+    assert!(runtime.check(&unsupported.to_string()).is_err());
     assert!(!runtime.is_running());
     assert_eq!(runtime.traffic_counters().unwrap(), None);
     runtime.stop().unwrap();
@@ -352,33 +445,16 @@ fn synchronous_facade_validates_without_starting_service() {
 fn traffic_samples_preserve_closed_flow_bytes_and_reset_after_restart() {
     let _gate = LIFECYCLE_GATE.blocking_lock();
     let runtime = aerobox::AndroidRuntime::new().unwrap();
-    let proxy = vacant_address();
-    let document = app_config(proxy);
+    let tun = TunFixture::new();
+    let document = tun.config();
     assert_eq!(runtime.traffic_counters().unwrap(), None);
     runtime.start(&document, None, None).unwrap();
     assert_eq!(runtime.traffic_counters().unwrap(), Some([0, 0]));
 
-    let fixture = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    fixture.block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let target = listener.local_addr().unwrap();
-            let peer = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let (mut read, mut write) = stream.split();
-                tokio::io::copy(&mut read, &mut write).await.unwrap();
-            });
-            let mut stream = socks(proxy, target).await;
-            echo(&mut stream).await;
-            drop(stream);
-            peer.await.unwrap();
-        })
-        .await
-        .expect("traffic fixture timed out");
-    });
+    tun.echo(b"lifecycle-bytes");
+    let connections = runtime.connections().unwrap();
+    assert_eq!(connections.len(), 1);
+    runtime.close_connection(&connections[0].id).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while !runtime.connections().unwrap().is_empty() {
         assert!(std::time::Instant::now() < deadline, "flow did not close");
@@ -546,7 +622,8 @@ fn synchronous_android_lifecycle_fits_a_one_megabyte_caller_stack() {
         .spawn(|| {
             eprintln!("small-stack lifecycle: construct");
             let runtime = aerobox::AndroidRuntime::new().unwrap();
-            let source = app_config(vacant_address());
+            let tun = TunFixture::new();
+            let source = tun.config();
             eprintln!("small-stack lifecycle: check");
             runtime.check(&source).unwrap();
             eprintln!("small-stack lifecycle: start");
@@ -665,12 +742,10 @@ fn stop_cancels_first_download_while_start_is_blocked() {
         let _ = socket.write_all(b"closed");
     });
     let runtime = aerobox::AndroidRuntime::new().unwrap();
-    let proxy = vacant_address();
-    let document = serde_json::json!({
-        "outbounds":[{"type":"direct","tag":"direct"}],
-        "inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":proxy.port()}],
-        "route":{"final":"direct","rule_set":[{"type":"remote","tag":"remote","url":format!("http://{address}/rules.json"),"format":"source","download_detour":"direct"}],"rules":[{"rule_set":["remote"],"action":"reject"}]}
-    }).to_string();
+    let tun = TunFixture::new();
+    let mut document: serde_json::Value = serde_json::from_str(&tun.config()).unwrap();
+    document["route"] = serde_json::json!({"final":"direct","rule_set":[{"type":"remote","tag":"remote","url":format!("http://{address}/rules.json"),"format":"source","download_detour":"direct"}],"rules":[{"rule_set":["remote"],"action":"reject"}]});
+    let document = document.to_string();
     std::thread::scope(|threads| {
         let startup = threads.spawn(|| runtime.start(&document, None, None));
         started.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -681,9 +756,7 @@ fn stop_cancels_first_download_while_start_is_blocked() {
     });
     fixture.join().unwrap();
     assert!(!runtime.is_running());
-    runtime
-        .start(&app_config(vacant_address()), None, None)
-        .unwrap();
+    runtime.start(&tun.config(), None, None).unwrap();
     runtime.stop().unwrap();
 }
 
@@ -799,6 +872,7 @@ fn app_document_can_probe_proxy_and_direct_with_and_without_active_service() {
         }));
     }
     let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let tun = TunFixture::new();
     // Match ConfigGenerator.generateUrlTestConfig's Android document, including
     // its proxy/direct tags. Handwritten native groups miss adapter collisions.
     let document = serde_json::json!({
@@ -832,7 +906,7 @@ fn app_document_can_probe_proxy_and_direct_with_and_without_active_service() {
             for running in [false, true] {
                 let platform = Arc::new(MultiNetworkPlatform::new());
                 if running {
-                    runtime.start(&app_config(vacant_address()), None, Some(platform.clone()))?;
+                    runtime.start(&tun.config(), None, Some(platform.clone()))?;
                 }
                 runtime.urltest_config(
                     runtime.begin_probe()?,
@@ -877,7 +951,7 @@ fn app_document_can_probe_proxy_and_direct_with_and_without_active_service() {
 
 #[test]
 fn cancelling_one_host_probe_closes_its_socket_without_stopping_the_vpn_or_other_probes() {
-    use std::io::{Read, Write};
+    use std::io::Read;
     let _gate = LIFECYCLE_GATE.blocking_lock();
     for running in [false, true] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -902,9 +976,9 @@ fn cancelling_one_host_probe_closes_its_socket_without_stopping_the_vpn_or_other
             }
         });
         let runtime = aerobox::AndroidRuntime::new().unwrap();
-        let vpn_address = vacant_address();
+        let tun = TunFixture::new();
         if running {
-            runtime.start(&app_config(vpn_address), None, None).unwrap();
+            runtime.start(&tun.config(), None, None).unwrap();
         }
         let document = serde_json::json!({
             "outbounds":[{"type":"socks","tag":"probe","server":"127.0.0.1","server_port":address.port()}],
@@ -968,16 +1042,10 @@ fn cancelling_one_host_probe_closes_its_socket_without_stopping_the_vpn_or_other
         });
         fixture.join().unwrap();
         if !running {
-            runtime.start(&app_config(vpn_address), None, None).unwrap();
+            runtime.start(&tun.config(), None, None).unwrap();
         }
         // The active VPN and a fresh start both remain usable after probe cleanup.
-        let mut vpn = std::net::TcpStream::connect(vpn_address).unwrap();
-        vpn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        vpn.write_all(&[5, 1, 0]).unwrap();
-        let mut reply = [0; 2];
-        vpn.read_exact(&mut reply).unwrap();
-        assert_eq!(reply, [5, 0]);
-        drop(vpn);
+        tun.echo(b"after-cancellation");
         runtime.stop().unwrap();
     }
 }
@@ -1037,6 +1105,7 @@ fn concurrent_standalone_probes_share_context_and_start_cancels_them() {
         }
     });
     let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let tun = TunFixture::new();
     let document = serde_json::json!({
         "outbounds":[{"type":"socks","tag":"probe","server":"127.0.0.1","server_port":address.port()}],
         "route":{"final":"probe"},"inbounds":[]
@@ -1065,9 +1134,7 @@ fn concurrent_standalone_probes_share_context_and_start_cancels_them() {
         received.recv_timeout(Duration::from_secs(5)).unwrap();
         received.recv_timeout(Duration::from_secs(5)).unwrap();
         let began = std::time::Instant::now();
-        runtime
-            .start(&app_config(vacant_address()), None, None)
-            .unwrap();
+        runtime.start(&tun.config(), None, None).unwrap();
         assert!(began.elapsed() < Duration::from_secs(3));
         assert!(first.join().unwrap().is_err());
         assert!(second.join().unwrap().is_err());
@@ -1078,9 +1145,7 @@ fn concurrent_standalone_probes_share_context_and_start_cancels_them() {
     });
     fixture.join().unwrap();
     assert!(!runtime.is_running());
-    runtime
-        .start(&app_config(vacant_address()), None, None)
-        .unwrap();
+    runtime.start(&tun.config(), None, None).unwrap();
     runtime.stop().unwrap();
 }
 
@@ -1119,19 +1184,21 @@ async fn app_vless_encryption_and_vision_cross_tcp_and_websocket() {
                         "decryption":format!("mlkem768x25519plus.{mode}.600s.100-35-35.{PRIVATE}"),
                         "vision":vision});
                     if websocket {
-                        outbound["transport"] = serde_json::json!({"type":"ws","path":"/encrypted"});
+                        outbound["transport"] =
+                            serde_json::json!({"type":"ws","path":"/encrypted"});
                         protocol = serde_json::json!({"type":"websocket","targets":[
                             {"matching_path":"/encrypted","protocol":protocol}]});
                     }
                     let app = serde_json::json!({
-                        "outbounds":[outbound], "route":{"final":"proxy"},
-                        "inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":local.port()}]
+                        "outbounds":[outbound], "route":{"final":"proxy"}
                     });
-                    let normalized = aerobox_config::normalize_json(&app.to_string(), None).unwrap();
+                    let normalized = native_socks_fixture(app, local);
                     let mut configs: serde_json::Value = serde_json::from_str(&normalized).unwrap();
                     configs.as_array_mut().unwrap().push(serde_json::json!({
                         "address":server.to_string(),"protocol":protocol}));
-                    let core = EmbeddedCore::start_json(&configs.to_string(), None).await.unwrap();
+                    let core = EmbeddedCore::start_json(&configs.to_string(), None)
+                        .await
+                        .unwrap();
                     // A second connection also exercises encrypted session tickets.
                     for _ in 0..2 {
                         let mut stream = socks(local, target).await;
@@ -1143,7 +1210,9 @@ async fn app_vless_encryption_and_vision_cross_tcp_and_websocket() {
         }
         echo_task.abort();
         let _ = echo_task.await;
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 // Exercise the real config -> VLESS -> mux pool path. Count TCP carriers at a

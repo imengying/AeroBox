@@ -5,7 +5,7 @@ use super::{
     udp::{UdpConnection, UdpControl},
     wake::{Wake, WakeReceiver},
 };
-use crate::net::{atomic::AtomicU64, config::tun::TunResourceLimits, resources::Budget};
+use crate::net::{config::tun::TunResourceLimits, resources::Budget};
 use parking_lot::Mutex;
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
@@ -14,6 +14,7 @@ use smoltcp::{
     time::Instant,
     wire::{HardwareAddress, IpCidr, IpProtocol, Ipv4Packet, Ipv6Packet, TcpPacket, UdpPacket},
 };
+use std::sync::atomic::AtomicU64;
 use std::{
     collections::HashMap,
     io,

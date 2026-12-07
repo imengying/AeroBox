@@ -358,7 +358,6 @@ pub(crate) async fn start_tun_server_with_fd_ownership(
     start_tun(config, resolver, close_fd_on_drop, None).await
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) async fn start_tun_server_retained(
     config: ResolvedTunConfig,
     resolver: Arc<dyn Resolver>,
@@ -791,7 +790,6 @@ mod tests {
         assert!(unsafe { libc::fcntl(device.as_raw_fd(), libc::F_GETFD) } >= 0);
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn startup_propagates_device_creation_failure() {
         let config = compiled_config(&format!(

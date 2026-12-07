@@ -6,7 +6,7 @@ Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工�
 
 ## 功能范围
 
-以原 sing-box App 的 `ProxyNode`、节点编辑器及 `ConfigGenerator`、`OutboundConfigBuilder`、`DnsConfigBuilder`、`RouteConfigBuilder` 为准。保留其 11 种节点类型、已有传输与 TLS 选项、普通 DNS、SRS 与自定义规则、分应用、测速、连接管理、日志、流量、备份和订阅。Android 只通过系统 VPN 提供代理，不开放 SOCKS/HTTP 入站或局域网代理，不生成 FakeIP 配置。界面与通知固定使用简体中文，没有语言选择或系统应用语言入口。SOCKS/HTTP 出站节点继续支持。原 App 拒绝的 ShadowTLS、不提供的协议和服务器功能不作为新增目标。
+Android 支持 11 种节点类型、对应传输与 TLS 选项、普通 DNS、SRS 与自定义规则、分应用、测速、连接管理、日志、流量、备份和订阅。代理流量只通过系统 VPN 接入，不支持 SOCKS/HTTP 入站、局域网代理或 FakeIP。界面与通知固定使用简体中文，不支持语言选择或系统应用语言入口。SOCKS/HTTP 出站节点继续支持。节点字段以当前 `ProxyNode`、编辑器和 Rust 配置转换实现为准，不支持 ShadowTLS 和服务端功能。
 
 按全新项目维护，只使用当前接口与配置。实现以简洁、高效为准，不增加旧版本兼容、历史数据迁移或旧内核接口。依赖升级须同步检查编译器、插件和实际调用的 API。
 

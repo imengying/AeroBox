@@ -6,7 +6,6 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpStream, UdpSocket};
 
-#[cfg(target_family = "unix")]
 use tokio::net::UnixStream;
 
 use crate::net::address::NetLocation;
@@ -206,7 +205,6 @@ pub trait AsyncStream: AsyncRead + AsyncWrite + AsyncPing + Unpin + Send + Sync 
     }
     /// All remaining I/O is raw socket I/O, with no buffered bytes or wrapper side effects.
     /// May become available after a protocol transition and its buffered I/O have drained.
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&TcpStream> {
         None
     }
@@ -293,7 +291,6 @@ impl AsyncStream for TcpStream {
     fn peer_addr(&self) -> Option<std::net::SocketAddr> {
         TcpStream::peer_addr(self).ok()
     }
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&TcpStream> {
         Some(self)
     }
@@ -313,7 +310,6 @@ impl AsyncPing for tokio::io::DuplexStream {
 #[cfg(test)]
 impl AsyncStream for tokio::io::DuplexStream {}
 
-#[cfg(target_family = "unix")]
 impl AsyncPing for UnixStream {
     fn supports_ping(&self) -> bool {
         false
@@ -324,7 +320,6 @@ impl AsyncPing for UnixStream {
     }
 }
 
-#[cfg(target_family = "unix")]
 impl AsyncStream for UnixStream {}
 
 impl AsyncPing for UdpSocket {
@@ -559,7 +554,6 @@ impl<T: ?Sized + AsyncStream + Unpin> AsyncStream for Box<T> {
     fn flow(&self) -> Option<&std::sync::Arc<crate::net::control::flows::FlowEntry>> {
         (**self).flow()
     }
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&TcpStream> {
         (**self).plain_tcp()
     }
@@ -581,7 +575,6 @@ impl<T: ?Sized + AsyncStream + Unpin> AsyncStream for &mut T {
     fn flow(&self) -> Option<&std::sync::Arc<crate::net::control::flows::FlowEntry>> {
         (**self).flow()
     }
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&TcpStream> {
         (**self).plain_tcp()
     }

@@ -10,7 +10,6 @@ use crate::net::config::{BindLocation, ClashApiConfig};
 
 pub(super) enum Bound {
     Tcp(tokio::net::TcpListener, Arc<ClashApiConfig>),
-    #[cfg(unix)]
     Unix(tokio::net::UnixListener, Arc<ClashApiConfig>, SocketOwner),
 }
 
@@ -49,7 +48,6 @@ pub(super) async fn bind(configs: &[ClashApiConfig]) -> io::Result<Vec<Bound>> {
                     ));
                 }
             }
-            #[cfg(unix)]
             BindLocation::Path(path) => {
                 if bound.len() >= 16 {
                     return Err(io::Error::new(
@@ -77,7 +75,6 @@ pub(super) async fn serve(bound: Bound, state: Arc<ApiState>) {
             let accepted = tokio::select! { _ = state.cancel.cancelled() => break, result = listener.accept() => result };
             admit(accepted.map(|(stream, _)| stream), "TCP", &config, &state).await;
         },
-        #[cfg(unix)]
         Bound::Unix(listener, config, _owner) => loop {
             let accepted = tokio::select! { _ = state.cancel.cancelled() => break, result = listener.accept() => result };
             admit(accepted.map(|(stream, _)| stream), "Unix", &config, &state).await;
@@ -139,7 +136,6 @@ async fn connection<T>(
     tokio::select! { _ = cancelled.cancelled() => {}, _ = builder.serve_connection(TokioIo::new(stream),service).with_upgrades() => {} }
 }
 
-#[cfg(unix)]
 pub(super) struct SocketOwner {
     path: std::path::PathBuf,
     lock: std::fs::File,
@@ -147,7 +143,6 @@ pub(super) struct SocketOwner {
     inode: u64,
 }
 
-#[cfg(unix)]
 impl SocketOwner {
     async fn bind(path: &std::path::Path) -> io::Result<(tokio::net::UnixListener, Self)> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -218,7 +213,6 @@ impl SocketOwner {
     }
 }
 
-#[cfg(unix)]
 impl Drop for SocketOwner {
     fn drop(&mut self) {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};

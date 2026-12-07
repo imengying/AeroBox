@@ -627,7 +627,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn remote_download_pem_paths_in_server_rules_and_overrides_are_embedded() {
         use std::os::unix::fs::PermissionsExt;

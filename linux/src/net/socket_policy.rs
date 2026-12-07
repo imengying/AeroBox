@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use crate::net::resolver::Resolver;
 
-#[cfg(target_os = "linux")]
 #[derive(Debug)]
 struct Policy {
     interface: String,
@@ -14,13 +13,10 @@ struct Policy {
     bootstrap_endpoints: Vec<std::net::SocketAddr>,
 }
 
-#[cfg(target_os = "linux")]
 static POLICY: parking_lot::RwLock<Option<Policy>> = parking_lot::RwLock::new(None);
 
-#[cfg(target_os = "linux")]
 pub(crate) struct SocketPolicy(());
 
-#[cfg(target_os = "linux")]
 impl SocketPolicy {
     pub(crate) fn refresh_bootstrap(&self) -> io::Result<()> {
         let endpoints = bootstrap_endpoints()
@@ -70,7 +66,6 @@ impl SocketPolicy {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl Drop for SocketPolicy {
     fn drop(&mut self) {
         // Resolver destruction must not hold the global policy lock.
@@ -80,23 +75,17 @@ impl Drop for SocketPolicy {
 }
 
 pub(crate) fn bootstrap() -> Option<Arc<dyn Resolver>> {
-    #[cfg(target_os = "linux")]
-    return POLICY
+    POLICY
         .read()
         .as_ref()
-        .map(|policy| policy.bootstrap.clone());
-    #[cfg(not(target_os = "linux"))]
-    None
+        .map(|policy| policy.bootstrap.clone())
 }
 
 pub(crate) fn bootstrap_endpoints() -> Option<Vec<std::net::SocketAddr>> {
-    #[cfg(target_os = "linux")]
-    return POLICY
+    POLICY
         .read()
         .as_ref()
-        .map(|policy| policy.bootstrap_endpoints.clone());
-    #[cfg(not(target_os = "linux"))]
-    None
+        .map(|policy| policy.bootstrap_endpoints.clone())
 }
 
 pub(crate) fn apply(socket: socket2::SockRef<'_>, interface: Option<&str>) -> io::Result<()> {
@@ -117,7 +106,6 @@ pub(crate) async fn apply_async(
 }
 
 fn socket_mark(socket: &socket2::SockRef<'_>, interface: Option<&str>) -> io::Result<Option<u32>> {
-    #[cfg(target_os = "linux")]
     if let Some(policy) = POLICY.read().as_ref() {
         if interface == Some(policy.interface.as_str()) {
             return Err(io::Error::new(
@@ -129,8 +117,6 @@ fn socket_mark(socket: &socket2::SockRef<'_>, interface: Option<&str>) -> io::Re
             (socket.mark()? & !policy.mark_mask) | policy.bypass_mark,
         ));
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (socket, interface);
     Ok(None)
 }
 
@@ -145,7 +131,6 @@ pub(crate) fn check_native_hostname() -> io::Result<()> {
 }
 
 pub(crate) fn check_dns_endpoint(address: std::net::IpAddr) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
     if let Some(policy) = POLICY.read().as_ref() {
         let address = address.to_canonical();
         if address.is_loopback()
@@ -160,12 +145,10 @@ pub(crate) fn check_dns_endpoint(address: std::net::IpAddr) -> io::Result<()> {
             ));
         }
     }
-    let _ = address;
     Ok(())
 }
 
 pub(crate) fn check_outbound_address(address: std::net::IpAddr) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
     if POLICY.read().as_ref().is_some_and(|policy| {
         policy
             .addresses
@@ -177,11 +160,9 @@ pub(crate) fn check_outbound_address(address: std::net::IpAddr) -> io::Result<()
             "managed TUN subnet cannot be an outbound target",
         ));
     }
-    let _ = address;
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn local_address(address: std::net::IpAddr) -> io::Result<bool> {
     struct Addresses(*mut libc::ifaddrs);
     impl Drop for Addresses {
@@ -223,7 +204,7 @@ fn local_address(address: std::net::IpAddr) -> io::Result<bool> {
     Ok(false)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

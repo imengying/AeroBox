@@ -1,14 +1,31 @@
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(target_env = "gnu", target_env = "musl")
+)))]
+compile_error!("AeroBox Server supports Linux x86_64/aarch64 with glibc or musl");
+
 mod config;
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use shadowsocks_service::server::ServerBuilder;
+use shadowsocks_service::shadowsocks::ServerConfig;
 use shoes::embedding::EmbeddedCore;
-use std::{ffi::OsStr, path::Path, process::ExitCode};
+use std::{ffi::OsStr, path::Path, process::ExitCode, time::Duration};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 
 const USAGE: &str = "aerobox-server run -c config.json\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption|ss2022-128|ss2022-256\naerobox-server --version";
+const SS_SETUP_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn shadowsocks_builder(mut config: ServerConfig, setup_timeout: Duration) -> ServerBuilder {
+    // Bound authentication and outbound connect, not the established stream's lifetime.
+    config.set_timeout(setup_timeout);
+    let mut builder = ServerBuilder::new(config);
+    builder.set_udp_capacity(1024);
+    builder
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -82,10 +99,8 @@ async fn execute() -> Result<()> {
     let mut servers = Vec::new();
     for config in listeners.shadowsocks {
         let address = config.addr().to_string();
-        let mut builder = ServerBuilder::new(config);
-        builder.set_udp_capacity(1024);
         servers.push(
-            builder
+            shadowsocks_builder(config, SS_SETUP_TIMEOUT)
                 .build()
                 .await
                 .with_context(|| format!("监听 SS2022 {address}"))?,
@@ -95,7 +110,7 @@ async fn execute() -> Result<()> {
         None
     } else {
         Some(
-            EmbeddedCore::start(listeners.vless, None)
+            EmbeddedCore::start_server(listeners.vless)
                 .await
                 .context("启动 VLESS 入站")?,
         )
@@ -126,3 +141,6 @@ async fn execute() -> Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+mod runtime_tests;

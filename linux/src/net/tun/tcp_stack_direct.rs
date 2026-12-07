@@ -979,13 +979,6 @@ fn set_nonblocking(fd: RawFd) -> io::Result<()> {
 
 fn packet_header(first_byte: u8) -> io::Result<[u8; 4]> {
     let version = first_byte >> 4;
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let protocol = match version {
-        4 => libc::AF_INET as u32,
-        6 => libc::AF_INET6 as u32,
-        _ => 0,
-    };
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let protocol: u32 = match version {
         4 => 0x0800,
         6 => 0x86dd,
@@ -1088,15 +1081,8 @@ fn write_framed_packet_with(
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             // Linux rejects writes to an administratively down TUN with EIO.
-            #[cfg(any(target_os = "linux", target_os = "android"))]
             Err(error) if error.raw_os_error() == Some(libc::EIO) => {
                 trace!("TUN interface down, packet dropped");
-                return Ok(false);
-            }
-            // Apple netif-mode utun reports a full input queue as ENOSPC.
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            Err(error) if error.raw_os_error() == Some(libc::ENOSPC) => {
-                trace!("TUN input queue full, packet dropped");
                 return Ok(false);
             }
             Err(error)

@@ -12,7 +12,7 @@ use shadowsocks_service::shadowsocks::{
     config::{Mode, ServerUser, ServerUserManager},
     crypto::CipherKind,
 };
-use shoes::config::Config;
+use shoes::{config::Config, dial_options::DialDuration};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -39,7 +39,7 @@ enum Inbound {
         listen: Option<IpAddr>,
         listen_port: u16,
         users: Vec<VlessUser>,
-        tls: Option<Tls>,
+        tls: Option<Box<Tls>>,
         decryption: Option<String>,
     },
     Shadowsocks {
@@ -68,12 +68,21 @@ struct VlessUser {
 struct Tls {
     #[serde(default)]
     enabled: bool,
+    certificate: Option<Pem>,
     certificate_path: Option<PathBuf>,
+    key: Option<Pem>,
     key_path: Option<PathBuf>,
     #[serde(default)]
     alpn: Vec<String>,
     server_name: Option<String>,
     reality: Option<Reality>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Pem {
+    Text(String),
+    Lines(Vec<String>),
 }
 
 #[derive(Deserialize)]
@@ -83,6 +92,7 @@ struct Reality {
     private_key: String,
     short_id: ShortIds,
     handshake: Handshake,
+    max_time_difference: Option<DialDuration>,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +146,7 @@ impl Listeners {
             vless: Vec::new(),
             shadowsocks: Vec::new(),
         };
-        let mut bindings = HashSet::new();
+        let mut bindings = Vec::new();
         let mut tags = HashSet::new();
         for inbound in doc.inbounds {
             let (tag, ip, port, tcp, udp) = match &inbound {
@@ -169,21 +179,28 @@ impl Listeners {
             ensure!(*port > 0, "listen_port 不能为 0");
             let address = SocketAddr::new(ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)), *port);
             for (enabled, transport) in [(tcp, "tcp"), (udp, "udp")] {
-                ensure!(
-                    !enabled || bindings.insert((address, transport)),
-                    "重复的监听地址 {address}/{transport}"
-                );
+                if enabled {
+                    ensure!(
+                        !bindings.iter().any(|&(other, kind)| {
+                            transport == kind && overlaps(address, other)
+                        }),
+                        "监听地址冲突 {address}/{transport}"
+                    );
+                    bindings.push((address, transport));
+                }
             }
             match inbound {
                 Inbound::Vless {
+                    tag,
                     users,
                     tls,
                     decryption,
                     ..
                 } => listeners.vless.push(vless(
                     address,
+                    tag,
                     users,
-                    tls,
+                    tls.map(|tls| *tls),
                     decryption,
                     path.parent().unwrap_or(Path::new(".")),
                 )?),
@@ -204,6 +221,7 @@ impl Listeners {
 
 fn vless(
     address: SocketAddr,
+    name: Option<String>,
     users: Vec<VlessUser>,
     tls: Option<Tls>,
     decryption: Option<String>,
@@ -249,6 +267,7 @@ fn vless(
         ensure!(!vision || encrypted, "Vision 需要 TLS 或 VLESS decryption");
     }
     serde_json::from_value(json!({
+        "name": name,
         "address": address.to_string(),
         "protocol": protocol,
     }))
@@ -257,7 +276,11 @@ fn vless(
 
 impl Tls {
     fn cert_settings_empty(&self) -> bool {
-        self.certificate_path.is_none() && self.key_path.is_none() && self.alpn.is_empty()
+        self.certificate.is_none()
+            && self.certificate_path.is_none()
+            && self.key.is_none()
+            && self.key_path.is_none()
+            && self.alpn.is_empty()
     }
 
     fn wrap(
@@ -290,20 +313,38 @@ impl Tls {
                         && id.bytes().all(|b| b.is_ascii_hexdigit())),
                 "无效的 REALITY short_id"
             );
+            let max_time_diff = reality
+                .max_time_difference
+                .map(|value| value.0)
+                .filter(|value| !value.is_zero())
+                .map(|value| {
+                    ensure!(
+                        value.subsec_nanos() % 1_000_000 == 0,
+                        "max_time_difference 最小精度为 1ms"
+                    );
+                    Ok::<_, anyhow::Error>(value.as_millis() as u64)
+                })
+                .transpose()?;
             let target = json!({
                 "private_key": reality.private_key,
                 "dest": dest,
                 "short_ids": ids,
+                "max_time_diff": max_time_diff,
                 "vision": vision,
                 "protocol": protocol,
             });
             return Ok(json!({"type": "tls", "reality_targets": {name: target}}));
         }
-        let cert = directory.join(self.certificate_path.context("tls 缺少 certificate_path")?);
-        let key = directory.join(self.key_path.context("tls 缺少 key_path")?);
+        let cert = pem(
+            self.certificate,
+            self.certificate_path,
+            directory,
+            "certificate",
+        )?;
+        let key = pem(self.key, self.key_path, directory, "key")?;
         let target = json!({
-            "cert": std::fs::read_to_string(cert).context("读取 TLS 证书失败")?,
-            "key": std::fs::read_to_string(key).context("读取 TLS 私钥失败")?,
+            "cert": cert,
+            "key": key,
             "alpn_protocols": self.alpn,
             "vision": vision,
             "protocol": protocol,
@@ -312,6 +353,36 @@ impl Tls {
             Some(name) => json!({"type": "tls", "tls_targets": {(dns_name(&name)?): target}}),
             None => json!({"type": "tls", "default_tls_target": target}),
         })
+    }
+}
+
+fn pem(
+    inline: Option<Pem>,
+    path: Option<PathBuf>,
+    directory: &Path,
+    field: &str,
+) -> Result<String> {
+    let text = match (inline, path) {
+        (Some(Pem::Text(text)), None) => text,
+        (Some(Pem::Lines(lines)), None) => lines.join("\n"),
+        (None, Some(path)) if !path.as_os_str().is_empty() => {
+            std::fs::read_to_string(directory.join(path))
+                .with_context(|| format!("读取 TLS {field}_path 失败"))?
+        }
+        _ => anyhow::bail!("tls 需要且只能设置 {field} 或 {field}_path 之一"),
+    };
+    ensure!(!text.trim().is_empty(), "tls.{field} 不能为空");
+    Ok(text)
+}
+
+fn overlaps(a: SocketAddr, b: SocketAddr) -> bool {
+    if a.port() != b.port() {
+        return false;
+    }
+    match (a.ip().to_canonical(), b.ip().to_canonical()) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => a == b || a.is_unspecified() || b.is_unspecified(),
+        (IpAddr::V6(a), IpAddr::V6(b)) => a == b || a.is_unspecified() || b.is_unspecified(),
+        (IpAddr::V6(v6), IpAddr::V4(_)) | (IpAddr::V4(_), IpAddr::V6(v6)) => v6.is_unspecified(),
     }
 }
 
@@ -370,4 +441,60 @@ fn shadowsocks(
         config.set_user_manager(manager);
     }
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shoes::config::ServerProxyConfig;
+
+    #[test]
+    fn reality_time_policy_reaches_native_server_without_inheriting_client_defaults() {
+        for (input, expected) in [
+            (None, None),
+            (Some("0"), None),
+            (Some("1m30.5s"), Some(90_500)),
+        ] {
+            let mut document = json!({
+                "enabled": true,
+                "server_name": "EXAMPLE.COM",
+                "reality": {
+                    "enabled": true,
+                    "private_key": "test-key",
+                    "short_id": "1234",
+                    "handshake": {"server": "127.0.0.1", "server_port": 443}
+                }
+            });
+            if let Some(input) = input {
+                document["reality"]["max_time_difference"] = json!(input);
+            }
+            let tls: Tls = serde_json::from_value(document).unwrap();
+            let user = VlessUser {
+                _name: None,
+                uuid: Uuid::new_v4(),
+                flow: Some("xtls-rprx-vision".into()),
+            };
+            let Config::Server(server) = vless(
+                "127.0.0.1:8443".parse().unwrap(),
+                Some("node".into()),
+                vec![user],
+                Some(tls),
+                None,
+                Path::new("."),
+            )
+            .unwrap() else {
+                panic!("expected a server");
+            };
+            assert_eq!(server.name.as_deref(), Some("node"));
+            let ServerProxyConfig::Tls {
+                reality_targets, ..
+            } = server.protocol
+            else {
+                panic!("expected a REALITY listener");
+            };
+            let target = &reality_targets["example.com"];
+            assert_eq!(target.max_time_diff, expected);
+            assert!(target.vision);
+        }
+    }
 }

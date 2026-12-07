@@ -1,10 +1,10 @@
-use crate::net::atomic::AtomicU64;
 use crate::net::ip_stack::{packet::PacketBuffer, wake::Wake};
 use gotatun::{
     packet::{Ip, Packet, PacketBufPool},
     tun::{IpRecv, IpSend, MtuWatcher},
     udp::{UdpRecv, UdpSend, UdpTransportFactory, UdpTransportFactoryParams},
 };
+use std::sync::atomic::AtomicU64;
 use std::{
     io,
     net::SocketAddr,

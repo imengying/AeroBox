@@ -1,3 +1,6 @@
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+compile_error!("AeroBox for Linux supports only x86_64 Linux");
+
 pub mod backup;
 pub mod config;
 pub mod engine;

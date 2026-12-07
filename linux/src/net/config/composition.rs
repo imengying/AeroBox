@@ -231,7 +231,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn group_origins_do_not_enter_wireguard_carriers_or_include_builtin_direct() {
         let mut wireguard = crate::net::wireguard::test_support::client(51820);
@@ -412,7 +411,6 @@ mod tests {
         assert!(error.to_string().contains("16384 nodes"), "{error}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn expansion_budget_includes_nested_wireguard_carriers() {
         let mut groups = vec![json!({"client_group":"g0","client_chains":["direct"]})];

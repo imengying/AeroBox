@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
-use crate::atomic::AtomicI64;
 use parking_lot::RwLock;
 use rustls::pki_types::UnixTime;
 use rustls::time_provider::TimeProvider;
+use std::sync::atomic::AtomicI64;
 
 static CURRENT: RwLock<Option<Arc<Publication>>> = RwLock::new(None);
 

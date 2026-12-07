@@ -72,7 +72,6 @@ fn private_file(file: &File) -> io::Result<()> {
     if !metadata.is_file() {
         return Err(invalid("selection cache and lock must be regular files"));
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.mode() & 0o077 != 0 || metadata.uid() != unsafe { libc::geteuid() } {
@@ -86,18 +85,11 @@ fn private_file(file: &File) -> io::Result<()> {
 
 fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     options
 }
@@ -213,7 +205,6 @@ impl SelectionStore {
             replaced = true;
             #[cfg(test)]
             self.fail(FailPoint::DirectorySync)?;
-            #[cfg(unix)]
             File::open(self.path.parent().unwrap())?.sync_all()?;
             Ok(())
         })();
@@ -260,7 +251,6 @@ mod tests {
         BTreeMap::from([("outbound".into(), value.into())])
     }
 
-    #[cfg(unix)]
     #[test]
     fn fifo_cache_is_rejected_without_waiting_for_a_writer() {
         use std::os::unix::ffi::OsStrExt;
@@ -356,7 +346,6 @@ mod tests {
         assert_eq!(restored, valid.selected);
     }
 
-    #[cfg(unix)]
     #[test]
     fn rejects_symlink_targets_and_locks() {
         use std::os::unix::fs::symlink;

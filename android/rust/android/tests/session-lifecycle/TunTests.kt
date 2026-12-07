@@ -42,8 +42,25 @@ internal fun perAppWithoutLockdownStartsNormally() {
             check(!service.establishedTunnels.single().closed)
             check(service.lastBuilder?.allowedApplications == applications.include)
             check(service.lastBuilder?.disallowedApplications == applications.exclude)
+            val builder = checkNotNull(service.lastBuilder)
+            check(builder.configuredMtu == 9000)
+            check(builder.addresses.single() == (java.net.InetAddress.getByAddress(byteArrayOf(10, 7, 0, 1)) to 30))
+            check(builder.routes.single() == (java.net.InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0)) to 0))
+            check(builder.dnsServers.single() == java.net.InetAddress.getByAddress(byteArrayOf(10, 7, 0, 2)))
         }
         check(service.establishedTunnels.single().closed)
+    }
+}
+
+internal fun invalidTunOptionsLeaveCurrentConnectionRunning() {
+    RustCoreNative.reset()
+    val service = VpnService()
+    session(service).use { vpn ->
+        vpn.startOrReloadService(TUN_CONFIG)
+        val descriptor = service.establishedTunnels.single()
+        check(runCatching { vpn.startOrReloadService("invalid") }.isFailure)
+        check(RustCoreNative.running && !descriptor.closed)
+        check(service.establishedTunnels.size == 1)
     }
 }
 

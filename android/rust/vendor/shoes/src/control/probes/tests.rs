@@ -1253,8 +1253,6 @@ async fn probe_wrapped_errors(h2_proxy: bool) {
     }
 }
 
-
-
 #[derive(Debug, Default)]
 struct TrackedAnswers {
     started: Arc<std::sync::atomic::AtomicUsize>,
@@ -1535,7 +1533,7 @@ async fn url_test_automatic_resume_after_abandoned_activation_uses_committed_gen
 #[tokio::test]
 async fn url_test_automatic_real_proxy_probes_select_fast_sticky_recovered_member_without_listener()
 {
-    use crate::atomic::AtomicU64;
+    use std::sync::atomic::AtomicU64;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     async fn peer() -> (
         String,
@@ -2070,8 +2068,6 @@ async fn group_capacity_exhaustion_does_not_record_probe_failures() {
     assert!(generation.probes.history.lock().is_empty());
 }
 
-
-
 #[tokio::test]
 async fn trusted_https_probe_sends_head_and_checks_status_without_following_redirects() {
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -2361,8 +2357,6 @@ async fn cached_connectors_reject_forbidden_hostname_candidates() {
             .is_err()
     );
 }
-
-
 
 #[tokio::test]
 async fn cached_http2_reuse_checks_each_requests_resolver() {

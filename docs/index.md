@@ -8,6 +8,7 @@
 | --- | --- |
 | 项目结构、CI 与统一发布 | [项目说明](../README.md) |
 | 节点服务端配置与构建 | [服务端说明](../README.md#节点服务端) |
+| 节点服务端依赖与协议补丁 | [依赖来源](server/third-party.md) |
 | Android 构建与测试 | [构建说明](android/building.md) |
 | Android 前端与内核开发 | [Rust + Kotlin 开发](android/rust.md) |
 | Android 协议及字段支持 | [字段支持表](android/field-support.md) |

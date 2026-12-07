@@ -24,20 +24,14 @@ impl Ui {
             return;
         }
         let service = self.service.clone();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(service.update_due_subscriptions());
-        });
+        let update = background(move || service.update_due_subscriptions());
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(200), move || {
-            let Some(ui) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                _ => {
-                    ui.subscription_update_pending.set(false);
-                    glib::ControlFlow::Break
+        glib::spawn_future_local(async move {
+            let result = update.await;
+            if let Some(ui) = weak.upgrade() {
+                ui.subscription_update_pending.set(false);
+                if let Err(error) = result {
+                    ui.service.log_error(format!("自动更新订阅失败: {error:#}"));
                 }
             }
         });
@@ -955,6 +949,7 @@ pub(super) fn smoke_import(ui: &Rc<Ui>, step: u32) -> Result<()> {
 
 #[cfg(feature = "ui-smoke")]
 pub(super) async fn smoke_dialog_release(ui: &Rc<Ui>) -> Result<()> {
+    editors::smoke_pending_editor_close(&ui.window).await?;
     let mut retained = Vec::<glib::WeakRef<glib::Object>>::new();
     let app = ui.window.application().context("缺少应用")?;
     ui.navigate(Page::Subscriptions);

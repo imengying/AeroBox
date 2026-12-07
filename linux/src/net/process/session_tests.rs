@@ -241,7 +241,6 @@ async fn accepted_offline_reload_stays_pending_until_its_listeners_can_activate(
     .unwrap();
 }
 
-#[cfg(unix)]
 fn remote_configs(
     address: std::net::SocketAddr,
     members: &[&str],
@@ -261,7 +260,6 @@ fn remote_configs(
     .unwrap()
 }
 
-#[cfg(unix)]
 async fn pending_rules(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
     let (mut stream, _) = listener.accept().await.unwrap();
     let mut request = Vec::new();
@@ -272,7 +270,6 @@ async fn pending_rules(listener: &tokio::net::TcpListener) -> tokio::net::TcpStr
     stream
 }
 
-#[cfg(unix)]
 async fn release_rules(mut stream: tokio::net::TcpStream) {
     let body = br#"{"version":1,"rules":[{"domain":["blocked.invalid"]}]}"#;
     stream
@@ -288,7 +285,6 @@ async fn release_rules(mut stream: tokio::net::TcpStream) {
     stream.write_all(body).await.unwrap();
 }
 
-#[cfg(unix)]
 async fn responsive_queries(session: &Session) {
     tokio::time::timeout(Duration::from_secs(1), async {
         session.stats().await.unwrap();
@@ -298,7 +294,6 @@ async fn responsive_queries(session: &Session) {
     .expect("a slow network transaction blocked session queries");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn slow_reload_keeps_queries_responsive_and_orders_mutations_after_rollback() {
     const NAME: &str = "net::process::session_tests::slow_reload_keeps_queries_responsive_and_orders_mutations_after_rollback";
@@ -378,7 +373,6 @@ async fn slow_reload_keeps_queries_responsive_and_orders_mutations_after_rollbac
     }).await.unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn slow_reload_discards_cancelled_queue_entries_and_shutdown_cancels_preparation() {
     const NAME: &str = "net::process::session_tests::slow_reload_discards_cancelled_queue_entries_and_shutdown_cancels_preparation";
@@ -434,7 +428,6 @@ async fn slow_reload_discards_cancelled_queue_entries_and_shutdown_cancels_prepa
     }).await.unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn slow_recovery_answers_queries_and_shutdown_cancels_activation() {
     const NAME: &str = "net::process::session_tests::slow_recovery_answers_queries_and_shutdown_cancels_activation";

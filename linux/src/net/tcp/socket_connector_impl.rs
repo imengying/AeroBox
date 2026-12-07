@@ -273,7 +273,6 @@ impl SocketConnectorImpl {
         limits: crate::net::config::GlobalLimits,
     ) -> std::io::Result<Self> {
         config.validate_quic_key_exchange(true)?;
-        config.dial_options.validate()?;
         crate::net::ss_plugin::quic::validate_resolved(config, true)?;
         let bind_interface = config.bind_interface.clone().into_option();
 

@@ -11,9 +11,6 @@
 //!
 //! - **Android**: Requires a file descriptor from `VpnService.Builder.establish()`.
 //!   The VPN configuration (routes, DNS, etc.) is handled by the Android VpnService.
-//!
-//! - **iOS**: Requires a file descriptor from `NEPacketTunnelProvider.packetFlow`.
-//!   Use `packet_information: true` if using the socket FD directly.
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -184,16 +181,10 @@ mod tests {
 }
 
 fn default_mtu() -> u16 {
-    // Platform-specific MTU defaults based on sing-box research:
-    // - iOS Network Extension: 4064 max (4096 - 32 byte UTUN_IF_HEADROOM_SIZE)
-    //   Performance drops significantly above this value
-    // - Android: 9000 (some devices report ENOBUFS with 65535)
-    // - Other platforms: 1500 (standard Ethernet MTU)
-    #[cfg(target_os = "ios")]
-    return 4064;
+    // Android uses 9000; Linux uses the standard Ethernet MTU.
     #[cfg(target_os = "android")]
     return 9000;
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(target_os = "linux")]
     return 1500;
 }
 
@@ -203,7 +194,7 @@ fn default_mtu() -> u16 {
 /// devices are fundamentally different from TCP/UDP servers:
 /// - No bind address (binds to a virtual network device, not a socket)
 /// - No transport layer (receives raw IP packets)
-/// - Platform-specific device creation (Linux name/address vs iOS/Android raw_fd)
+/// - Platform-specific device creation (Linux name/address vs Android raw_fd)
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: Deserialize<'de>, D: Deserialize<'de>"))]
@@ -242,25 +233,24 @@ pub struct TunRecord<R, D> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packet_information: Option<bool>,
     /// TUN device name (Linux only, e.g., "tun0").
-    /// Ignored on iOS/Android where the device is provided via device_fd.
+    /// Ignored on Android where the device is provided via device_fd.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
 
-    /// Raw file descriptor for the TUN device (iOS/Android).
+    /// Raw file descriptor for an existing TUN device.
     /// - **Android**: from `VpnService.Builder.establish()`
-    /// - **iOS**: from `NEPacketTunnelProvider.packetFlow`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_fd: Option<i32>,
 
     /// TUN device IP address (e.g., "10.0.0.1").
     /// - **Linux**: Sets the device's IP address
-    /// - **iOS/Android**: Informational only (address is set by VPN service)
+    /// - **Android**: Informational only (address is set by VPN service)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<IpAddr>,
 
     /// TUN device netmask (e.g., "255.255.255.0").
     /// - **Linux**: Sets the device's netmask
-    /// - **iOS/Android**: Informational only
+    /// - **Android**: Informational only
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub netmask: Option<IpAddr>,
 

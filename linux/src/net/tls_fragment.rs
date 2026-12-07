@@ -131,7 +131,6 @@ impl FragmentStream {
     }
 
     fn set_nodelay(&mut self) -> io::Result<()> {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
         if self.original_nodelay.is_none()
             && let Some(tcp) = self.inner.plain_tcp()
         {
@@ -143,7 +142,6 @@ impl FragmentStream {
     }
 
     fn restore_nodelay(&mut self) -> io::Result<()> {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
         if let Some(original) = self.original_nodelay.take()
             && let Some(tcp) = self.inner.plain_tcp()
         {
@@ -389,7 +387,6 @@ impl AsyncStream for FragmentStream {
     fn flow(&self) -> Option<&std::sync::Arc<crate::net::control::flows::FlowEntry>> {
         self.inner.flow()
     }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn plain_tcp(&self) -> Option<&tokio::net::TcpStream> {
         if self.hello_phase == HelloPhase::Complete
             && self.pending.is_none()
@@ -403,7 +400,6 @@ impl AsyncStream for FragmentStream {
 }
 
 fn unacked_segments(stream: &dyn AsyncStream) -> io::Result<Option<u32>> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Some(tcp) = stream.plain_tcp() {
         use std::os::fd::AsRawFd;
         // Linux UAPI tcp_info has eight u8 fields, then rto/ato/snd_mss/rcv_mss,
@@ -431,8 +427,6 @@ fn unacked_segments(stream: &dyn AsyncStream) -> io::Result<Option<u32>> {
         }
         return Ok(Some(u32::from_ne_bytes(info[24..28].try_into().unwrap())));
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let _ = stream;
     Ok(None)
 }
 

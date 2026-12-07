@@ -105,7 +105,7 @@
     <string name="import_failed">导入失败：%1$s</string>
     <string name="node_empty_content">节点内容为空</string>
     <string name="node_content_use_subscription_entry">订阅链接请使用\u201C订阅链接\u201D入口导入</string>
-    <string name="local_file_too_large">本地文件过大，暂不支持超过 8 MB 的配置</string>
+    <string name="local_file_too_large">本地文件不能超过 8 MB</string>
     <string name="subscription_response_too_large">订阅内容过大，不支持超过 8 MB 的配置</string>
     <string name="cannot_read_local_file">无法读取本地文件</string>
     <string name="import_local_file_failed">导入本地文件失败：%1$s</string>
@@ -127,11 +127,11 @@
 
     <!-- Parse diagnostics hints -->
     <string name="diag_unsupported_subscription_content">订阅内容不是受支持的 sing-box、Clash 或节点链接格式</string>
-    <string name="diag_unsupported_type_or_scheme">订阅里包含当前暂不支持的节点类型或链接协议</string>
-    <string name="diag_unsupported_transport">订阅里包含当前暂不支持的传输配置</string>
+    <string name="diag_unsupported_type_or_scheme">订阅里包含当前不支持的节点类型或链接协议</string>
+    <string name="diag_unsupported_transport">订阅里包含当前不支持的传输配置</string>
     <string name="diag_missing_endpoint">部分节点缺少服务器地址或端口</string>
     <string name="diag_invalid_item">订阅里的部分节点条目格式不正确</string>
-    <string name="diag_invalid_uri">节点链接格式不正确，或包含当前暂不支持的参数</string>
+    <string name="diag_invalid_uri">节点链接格式不正确，或包含当前不支持的参数</string>
 
     <!-- Settings failure prefixes + composed messages -->
     <string name="perapp_setting_failed">应用分应用代理设置失败</string>

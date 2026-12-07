@@ -819,7 +819,6 @@ async fn equivalent_pool_ranges_reuse_live_mappings_on_reload() {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn equivalent_snapshot_parent_paths_reuse_the_open_store_on_reload() {
     let directory = tempfile::tempdir().unwrap();
@@ -1443,7 +1442,6 @@ async fn test_plan_group_pools_equivalent_specs_with_distinct_runtime_objects() 
     );
 }
 
-#[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
 #[tokio::test]
 async fn selector_identity_prevents_dns_pooling_of_identical_members() {
     let configs = serde_yaml::from_str(

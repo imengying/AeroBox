@@ -781,6 +781,78 @@ fn selected_nodes_subscriptions_and_modes_change_actual_traffic() {
 }
 
 #[test]
+fn desktop_preferences_reuse_live_rules_and_keep_node_switching_working() {
+    let _serial = runtime_lock();
+    let app = App::new();
+    let (node_a, _) = support::socks_http(b"node A".to_vec());
+    let (node_b, _) = support::socks_http(b"node B".to_vec());
+    let (origin, _) = support::http(b"direct".to_vec());
+    let url = format!("http://{}/preferences", origin.address);
+    let subscription = app.import(
+        "settings",
+        vec![
+            socks_node("A", node_a.address),
+            socks_node("B", node_b.address),
+        ],
+    );
+    app.service.set_routing_mode("rule").unwrap();
+    let source = app.dir.path().join("imported.srs");
+    fs::write(&source, include_bytes!("fixtures/dns-routing.srs")).unwrap();
+    let rule = RuleSet {
+        name: "local rules".into(),
+        binary: true,
+        source: source.to_str().unwrap().into(),
+        ..RuleSet::default()
+    };
+    let cache = app
+        .dir
+        .path()
+        .join("rules")
+        .join(format!("{}.srs", rule.id));
+    app.service.save_ruleset(rule).unwrap();
+    app.service.start().unwrap();
+    let generation = app.service.status().generation;
+    assert_eq!(request(&app.service, &url).unwrap(), "node A");
+
+    // The running session owns its immutable rule copy. Losing the import
+    // source or download staging copy must not block unrelated desktop edits.
+    fs::remove_file(&source).unwrap();
+    fs::remove_file(cache).unwrap();
+    let mut settings = app.service.settings();
+    settings.theme = "dark".into();
+    settings.font_size = 14;
+    settings.log_level = "warn".into();
+    settings.auto_detect_ip = false;
+    settings.test_url = "https://example.test/probe".into();
+    settings.test_timeout = 1234;
+    app.service.apply_settings(settings.clone()).unwrap();
+    assert_eq!(app.service.settings(), settings);
+    assert_eq!(
+        Store::open(Some(app.dir.path().into()))
+            .unwrap()
+            .state
+            .settings,
+        settings
+    );
+    assert_eq!(app.service.status().generation, generation);
+    assert_eq!(request(&app.service, &url).unwrap(), "node A");
+
+    // Reused configuration must carry the new preferences into the next
+    // selection; otherwise it would spuriously rebuild and reopen the source.
+    app.service
+        .select_subscription_node(&subscription, "B")
+        .unwrap();
+    assert_eq!(request(&app.service, &url).unwrap(), "node B");
+    assert_eq!(app.service.status().generation, generation);
+
+    let mut network_edit = settings.clone();
+    network_edit.sniff = !network_edit.sniff;
+    assert!(app.service.apply_settings(network_edit).is_err());
+    assert_eq!(app.service.settings(), settings);
+    assert_eq!(request(&app.service, &url).unwrap(), "node B");
+}
+
+#[test]
 fn failed_persistence_restores_runtime_selection_modes_and_settings() {
     let _serial = runtime_lock();
     let app = App::new();

@@ -143,7 +143,6 @@ mod fallback_tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn fallback_rejects_symlink_escape() {
         let dir = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();

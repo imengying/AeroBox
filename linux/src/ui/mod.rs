@@ -545,20 +545,8 @@ impl Ui {
         work: impl FnOnce(&Service) -> Result<T> + Send + 'static,
         done: impl FnOnce(&Rc<Self>, Result<T>) + 'static,
     ) {
-        let (tx, rx) = tokio::sync::oneshot::channel();
         let service = self.service.clone();
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&service)))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")));
-            let _ = tx.send(result);
-        });
-        self.task_future(
-            async move {
-                rx.await
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")))
-            },
-            done,
-        );
+        self.task_future(background(move || work(&service)), done);
     }
 
     fn task_future<T: 'static>(
@@ -1269,6 +1257,22 @@ impl Ui {
                 }
             },
         );
+    }
+}
+
+/// Notify GTK when blocking work finishes; no timer is needed while it waits.
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> impl std::future::Future<Output = Result<T>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")));
+        let _ = tx.send(result);
+    });
+    async move {
+        rx.await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务意外结束")))
     }
 }
 

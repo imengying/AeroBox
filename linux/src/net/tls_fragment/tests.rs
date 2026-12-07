@@ -499,7 +499,6 @@ async fn reality_and_vision_authenticate_the_original_client_hello_transcript() 
         .unwrap();
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 #[tokio::test]
 async fn packet_fragment_restores_caller_nodelay_setting() {
     tokio::time::timeout(Duration::from_secs(3), async {

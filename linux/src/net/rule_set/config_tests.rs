@@ -278,7 +278,6 @@ fn source_group_work_budget_counts_repeated_references_and_caller_compositions()
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn managed_cache_namespace_rejects_dangling_local_aliases() {
     let dir = tempfile::tempdir().unwrap();

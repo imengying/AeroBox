@@ -1,6 +1,6 @@
 //! shoes - A high-performance multi-protocol proxy server.
 //!
-//! This library provides the proxy engine used by AeroBox's Android backend.
+//! This library provides the proxy engine used by AeroBox's Android backend and Linux server.
 //!
 //! # Features
 //!
@@ -17,14 +17,22 @@
 //!
 //! # Platform Support
 //!
-//! - Linux (x86_64, aarch64)
-//! - Android (arm64-v8a, armeabi-v7a, x86_64, x86)
+//! - Linux (x86_64, aarch64; glibc or musl)
+//! - Android (arm64-v8a)
+
+#[cfg(not(any(
+    all(target_os = "android", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+)))]
+compile_error!("AeroBox supports Android arm64 and Linux amd64/arm64");
 
 // This module tree backs the shoes binary and AeroBox's embedded engine.
 mod address;
 mod anytls;
 mod async_stream;
-mod atomic;
 mod buf_reader;
 mod certificates;
 mod clash_api;
@@ -66,7 +74,6 @@ pub mod resolver;
 pub mod resources;
 mod routing;
 pub mod rule_set;
-#[cfg(unix)]
 mod rule_updater;
 pub mod rules;
 mod rustls_config_util;
@@ -114,10 +121,10 @@ pub mod config;
 pub mod logging;
 
 /// TUN device support for VPN mode.
-#[cfg(unix)]
+#[cfg(feature = "tun")]
 pub mod tun;
 
-#[cfg(unix)]
+#[cfg(feature = "tun")]
 pub(crate) mod ip_stack;
 
 pub mod packet_encoding;

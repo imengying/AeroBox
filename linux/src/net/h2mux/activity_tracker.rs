@@ -3,8 +3,8 @@
 //! Tracks the last time activity occurred on a connection to support idle timeout.
 //! Uses atomic operations to share activity timestamps.
 
-use crate::net::atomic::AtomicU64;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 

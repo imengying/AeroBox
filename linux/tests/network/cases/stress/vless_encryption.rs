@@ -61,7 +61,6 @@ async fn probe(proxy: u16, target: u16) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-#[cfg(target_os = "linux")]
 fn high_water_kib(pid: u32) -> usize {
     std::fs::read_to_string(format!("/proc/{pid}/status"))
         .unwrap()
@@ -168,7 +167,6 @@ async fn run() {
         })
         .await
         .unwrap();
-        #[cfg(target_os = "linux")]
         let initial_memory = high_water_kib(process.id());
 
         let mut failures = 0;
@@ -243,7 +241,6 @@ async fn run() {
                 .unwrap()
                 .contains("VLESS encryption cache capacity reached")
         );
-        #[cfg(target_os = "linux")]
         {
             let peak = high_water_kib(process.id());
             eprintln!(

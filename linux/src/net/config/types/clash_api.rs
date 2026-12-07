@@ -88,9 +88,6 @@ impl<'de> Deserialize<'de> for ClashApiConfig {
                 BindLocation::Address(addresses)
             }
             (None, Some(path)) if path.is_absolute() && path.file_name().is_some() => {
-                if !cfg!(unix) {
-                    return Err(Error::custom("clash_api_path requires a Unix platform"));
-                }
                 BindLocation::Path(path)
             }
             _ => {
@@ -280,7 +277,6 @@ mod tests {
         assert!(create_server_configs(configs).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn clash_api_unix_socket_roundtrips() {
         let config: ClashApiConfig =

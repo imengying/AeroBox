@@ -23,10 +23,6 @@
 //! - **Android**: Accepts raw FD from `VpnService.Builder.establish()`. The
 //!   VPN configuration (routes, DNS, etc.) is handled by the Android VpnService.
 //!   You must pass the FD via `TunServerConfig::raw_fd()`.
-//!
-//! - **iOS/macOS**: Accepts raw FD from `NEPacketTunnelProvider.packetFlow`.
-//!   Use `TunServerConfig::packet_information(true)` if using the socket FD
-//!   directly, or `false` if using the readPackets/writePackets API.
 
 mod offload;
 mod retained;
@@ -45,29 +41,15 @@ use crate::ip_stack::test_gate;
 mod udp_tests;
 
 // Socket protection for mobile targets and embedded Unix hosts.
-#[cfg(any(
-    target_os = "android",
-    target_os = "ios",
-    feature = "embedded-platform"
-))]
+#[cfg(any(target_os = "android", feature = "embedded-platform"))]
 #[cfg_attr(
-    all(
-        feature = "embedded-platform",
-        not(any(target_os = "android", target_os = "ios"))
-    ),
+    all(feature = "embedded-platform", not(target_os = "android")),
     allow(dead_code)
 )]
 mod platform;
-#[cfg(any(
-    target_os = "android",
-    target_os = "ios",
-    feature = "embedded-platform"
-))]
+#[cfg(any(target_os = "android", feature = "embedded-platform"))]
 #[cfg_attr(
-    all(
-        feature = "embedded-platform",
-        not(any(target_os = "android", target_os = "ios"))
-    ),
+    all(feature = "embedded-platform", not(target_os = "android")),
     allow(unused_imports)
 )]
 pub use platform::{
@@ -181,11 +163,7 @@ async fn run_tun_server_inner(
     };
 
     // Creates the direct TCP stack in a dedicated thread.
-    let mut stack_config = config.clone();
-    if config.raw_fd.is_none() && cfg!(any(target_os = "macos", target_os = "ios")) {
-        stack_config.packet_information = true;
-    }
-    let mut tcp_stack = TcpStackDirect::with_offload(fd, stack_config, offload, admission)?;
+    let mut tcp_stack = TcpStackDirect::with_offload(fd, config.clone(), offload, admission)?;
 
     // Get UDP receiver (stack thread filters UDP and sends here)
     let udp_from_stack_rx = tcp_stack.take_udp_rx().expect("udp_rx already taken");
@@ -517,10 +495,6 @@ async fn run_tun_from_config_inner(
     }
     if let Some(fd) = config.device_fd {
         tun_server_config = tun_server_config.raw_fd(fd);
-        #[cfg(any(target_os = "ios", target_os = "macos"))]
-        {
-            tun_server_config = tun_server_config.packet_information(true);
-        }
         println!("Starting TUN server from device FD {}", fd);
     }
     if let Some(addr) = config.address {

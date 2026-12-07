@@ -831,20 +831,19 @@ fn tls_config(
         }
     }
     if let Some(groups) = f.take("curve_preferences") {
-        if !groups.as_array().is_some_and(Vec::is_empty) {
-            // Public TLS names differ from the native provider's enum names.
-            out["key_exchange_groups"] =
-                crate::singbox::strings(groups, &format!("{}.curve_preferences", f.path))?
-                    .into_iter()
-                    .map(|group| match group.as_str() {
-                        "P256" => "SecP256r1".into(),
-                        "P384" => "SecP384r1".into(),
-                        "P521" => "SecP521r1".into(),
-                        _ => group,
-                    })
-                    .collect::<Vec<String>>()
-                    .into();
-        }
+        // Public TLS names differ from the native provider's enum names.
+        // Keep explicit empty lists so native validation rejects them.
+        out["key_exchange_groups"] =
+            crate::singbox::strings(groups, &format!("{}.curve_preferences", f.path))?
+                .into_iter()
+                .map(|group| match group.as_str() {
+                    "P256" => "SecP256r1".into(),
+                    "P384" => "SecP384r1".into(),
+                    "P521" => "SecP521r1".into(),
+                    _ => group,
+                })
+                .collect::<Vec<String>>()
+                .into();
     }
     for (inline, file, target) in [
         ("client_certificate", "client_certificate_path", "cert"),

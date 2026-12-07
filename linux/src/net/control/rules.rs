@@ -292,7 +292,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn remote_rule_and_connection_projections_omit_delivery_secrets() {
         use crate::net::config::Config;

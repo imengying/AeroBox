@@ -24,17 +24,16 @@ PROJECT_PACKAGES = {
     "aerobox-tls-cert-policy",
     "shoes",  # Its complete license is copied separately by package.sh.
 }
-LOCAL = {"ml-dsa": ROOT / "android/rust/vendor/ml-dsa"}
+LOCAL = {
+    "ml-dsa": ROOT / "android/rust/vendor/ml-dsa",
+    "shadowsocks-service": SERVER / "vendor/shadowsocks-service",
+}
 # These published crates omit their repository-root license files. Fetch the
 # exact source revision recorded in their .cargo_vcs_info.json, never HEAD.
 UPSTREAM = {
     ("alloc-stdlib", "0.2.4"): (
         "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE",
         "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
-    ),
-    ("shadowsocks-service", "1.25.0"): (
-        "https://raw.githubusercontent.com/shadowsocks/shadowsocks-rust/ab388c7466d21f979430e33cc9ef10e22fb05955/LICENSE",
-        "b453481258ecf6dbe1ec0fb2efa621de6035fcddbee0868cb71b8ffc4c0c4782",
     ),
     ("yamux", "0.14.1"): (
         "https://raw.githubusercontent.com/paritytech/yamux/cc3d0e89f615ef4f329f7a246c95a8ff1e8cc12d/LICENSE-MIT",

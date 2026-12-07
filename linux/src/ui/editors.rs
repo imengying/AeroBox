@@ -68,6 +68,18 @@ impl EditorWindow {
     }
 }
 
+/// A closed editor drops its pending UI continuation immediately. The worker
+/// still owns any in-flight save, so dismissing a window cannot interrupt it.
+fn editor_task(
+    window: glib::WeakRef<adw::Window>,
+    work: impl std::future::Future<Output = ()> + 'static,
+) {
+    if let Some(window) = window.upgrade() {
+        let task = glib::spawn_future_local(work);
+        window.connect_destroy(move |_| task.abort());
+    }
+}
+
 fn explain(text: &str) -> gtk::Label {
     let label = gtk::Label::builder()
         .label(text)
@@ -162,9 +174,7 @@ impl SourceEditor {
 
 fn source_theme(buffer: &sourceview::Buffer, dark: bool) {
     let manager = sourceview::StyleSchemeManager::default();
-    let scheme = manager
-        .scheme(if dark { "Adwaita-dark" } else { "Adwaita" })
-        .or_else(|| manager.scheme(if dark { "oblivion" } else { "classic" }));
+    let scheme = manager.scheme(if dark { "Adwaita-dark" } else { "Adwaita" });
     buffer.set_style_scheme(scheme.as_ref());
 }
 
@@ -271,25 +281,21 @@ pub fn subscription(
         };
         let saving = saving.clone();
         let button = button.downgrade();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let result = (|| -> Result<()> {
-                ensure!(!name.is_empty(), "请填写订阅名称");
-                let mut next = original.clone();
-                next.name = name;
-                let updated_source = if input.contains("://") {
-                    let parsed = aerobox_for_linux::subscription::import_input(&input)?;
-                    ensure!(!parsed.source.is_empty(), "这里需要订阅地址");
-                    parsed.source
-                } else {
-                    input
-                };
-                next.source = updated_source;
-                next.auto_update = auto_update && !next.source.is_empty();
-                next.update_interval_minutes = update_interval_minutes;
-                service.save_subscription(&original, next)
-            })();
-            let _ = tx.send(result);
+        let work = background(move || {
+            ensure!(!name.is_empty(), "请填写订阅名称");
+            let mut next = original.clone();
+            next.name = name;
+            let updated_source = if input.contains("://") {
+                let parsed = aerobox_for_linux::subscription::import_input(&input)?;
+                ensure!(!parsed.source.is_empty(), "这里需要订阅地址");
+                parsed.source
+            } else {
+                input
+            };
+            next.source = updated_source;
+            next.auto_update = auto_update && !next.source.is_empty();
+            next.update_interval_minutes = update_interval_minutes;
+            service.save_subscription(&original, next)
         });
         let weak = weak.clone();
         let saving = saving.clone();
@@ -297,20 +303,10 @@ pub fn subscription(
         let cancel = cancel.clone();
         let body = body.clone();
         let on_saved = on_saved.clone();
-        glib::timeout_add_local(Duration::from_millis(40), move || {
-            let result = match rx.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => {
-                    return if weak.upgrade().is_some() {
-                        glib::ControlFlow::Continue
-                    } else {
-                        glib::ControlFlow::Break
-                    };
-                }
-                Err(_) => Err(anyhow::anyhow!("保存任务意外结束")),
-            };
+        editor_task(weak.clone(), async move {
+            let result = work.await;
             let Some(window) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
+                return;
             };
             saving.set(false);
             spinner.stop();
@@ -331,7 +327,6 @@ pub fn subscription(
                 }
                 Err(error_text) => show_error(&error, error_text),
             }
-            glib::ControlFlow::Break
         });
     });
     editor.window.present();
@@ -583,10 +578,7 @@ pub fn ruleset(
                     body.set_sensitive(false);
                 }
                 let service = service.clone();
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let _ = tx.send(service.save_ruleset(next));
-                });
+                let work = background(move || service.save_ruleset(next));
                 let weak = weak.clone();
                 let error = error.clone();
                 let button = button.downgrade();
@@ -594,18 +586,8 @@ pub fn ruleset(
                 let body = body.clone();
                 let saving = saving.clone();
                 let on_saved = on_saved.clone();
-                glib::timeout_add_local(Duration::from_millis(40), move || {
-                    let result = match rx.try_recv() {
-                        Ok(result) => result,
-                        Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            return if weak.upgrade().is_some() {
-                                glib::ControlFlow::Continue
-                            } else {
-                                glib::ControlFlow::Break
-                            };
-                        }
-                        Err(_) => Err(anyhow::anyhow!("保存任务意外结束")),
-                    };
+                editor_task(weak.clone(), async move {
+                    let result = work.await;
                     saving.set(false);
                     spinner.stop();
                     if let Some(button) = button.upgrade() {
@@ -627,7 +609,6 @@ pub fn ruleset(
                         }
                         Err(error_text) => show_error(&error, error_text),
                     }
-                    glib::ControlFlow::Break
                 });
             }
             Err(err) => show_error(&error, err),
@@ -699,10 +680,7 @@ pub fn code(
             }
             let text = source.text();
             let work = save.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(work(text));
-            });
+            let work = background(move || work(text));
             let weak = weak.clone();
             let err = err.clone();
             let saving = saving.clone();
@@ -710,18 +688,8 @@ pub fn code(
             let body = body.clone();
             let button = button.clone();
             let on_saved = on_saved.clone();
-            glib::timeout_add_local(Duration::from_millis(40), move || {
-                let result = match rx.try_recv() {
-                    Ok(result) => result,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        return if weak.upgrade().is_some() {
-                            glib::ControlFlow::Continue
-                        } else {
-                            glib::ControlFlow::Break
-                        };
-                    }
-                    Err(_) => Err(anyhow::anyhow!("保存任务意外结束")),
-                };
+            editor_task(weak.clone(), async move {
+                let result = work.await;
                 saving.set(false);
                 spinner.stop();
                 button.set_child(original.as_ref());
@@ -741,7 +709,6 @@ pub fn code(
                     }
                     Err(error) => show_error(&err, error),
                 }
-                glib::ControlFlow::Break
             });
         });
     } else {
@@ -792,116 +759,89 @@ pub fn rule_content(
         .vexpand(true)
         .build();
     editor.body.append(&loading);
-    let (send, recv) = std::sync::mpsc::channel();
     let work = service.clone();
     let id = item.id.clone();
-    std::thread::spawn(move || {
-        let _ = send.send(work.rule_source(&id));
-    });
+    let work = background(move || work.rule_source(&id));
     let body = editor.body.clone();
     let error = editor.error.clone();
     let save = editor.save.clone();
     let cancel = editor.cancel.clone();
     let saving = editor.saving.clone();
     let weak = editor.window.downgrade();
-    glib::timeout_add_local(Duration::from_millis(30), move || {
+    editor_task(weak.clone(), async move {
+        let result = work.await;
         if weak.upgrade().is_none() {
-            return glib::ControlFlow::Break;
+            return;
         }
-        match recv.try_recv() {
-            Ok(result) => {
-                body.remove(&loading);
-                match result {
-                    Ok(text) => {
-                        let source =
-                            SourceEditor::new(&text, "json", true, "修改后保存为 JSON 规则。");
-                        body.append(&source.root);
-                        save.set_sensitive(true);
-                        let service = service.clone();
-                        let id = item.id.clone();
-                        let on_saved = on_saved.clone();
-                        let error = error.clone();
-                        let weak = weak.clone();
-                        let cancel = cancel.clone();
-                        let saving = saving.clone();
-                        save.connect_clicked(move |button| {
-                            let text = source.text();
-                            if let Err(e) = serde_json::from_str::<Value>(&text)
-                                .context("JSON 格式错误")
-                                .and_then(|v| validate_rules(&v))
-                            {
-                                show_error(&error, e);
-                                return;
-                            }
-                            let original = button.child();
-                            button.set_sensitive(false);
-                            let (progress, spinner) = busy_content(Some("保存中…"));
-                            button.set_child(Some(&progress));
-                            cancel.set_sensitive(false);
-                            source.root.set_sensitive(false);
-                            saving.set(true);
-                            error.set_visible(false);
-                            let work = service.clone();
-                            let id = id.clone();
-                            let (send, recv) = std::sync::mpsc::channel();
-                            std::thread::spawn(move || {
-                                let _ = send.send(work.save_rule_source(&id, &text));
-                            });
-                            let weak = weak.clone();
-                            let error_label = error.clone();
-                            let button = button.downgrade();
-                            let cancel = cancel.downgrade();
-                            let source_root = source.root.downgrade();
-                            let saving = saving.clone();
-                            let on_saved = on_saved.clone();
-                            glib::timeout_add_local(Duration::from_millis(30), move || {
-                                let result = match recv.try_recv() {
-                                    Ok(result) => result,
-                                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                                        return if weak.upgrade().is_some() {
-                                            glib::ControlFlow::Continue
-                                        } else {
-                                            glib::ControlFlow::Break
-                                        };
-                                    }
-                                    Err(_) => Err(anyhow::anyhow!("保存任务意外结束")),
-                                };
-                                let Some(window) = weak.upgrade() else {
-                                    return glib::ControlFlow::Break;
-                                };
-                                saving.set(false);
-                                spinner.stop();
-                                if let Some(button) = button.upgrade() {
-                                    button.set_sensitive(true);
-                                    button.set_child(original.as_ref());
-                                }
-                                if let Some(cancel) = cancel.upgrade() {
-                                    cancel.set_sensitive(true);
-                                }
-                                if let Some(source_root) = source_root.upgrade() {
-                                    source_root.set_sensitive(true);
-                                }
-                                match result {
-                                    Ok(()) => {
-                                        on_saved();
-                                        window.close();
-                                    }
-                                    Err(error) => show_error(&error_label, error),
-                                }
-                                glib::ControlFlow::Break
-                            });
-                        });
+        body.remove(&loading);
+        match result {
+            Ok(text) => {
+                let source = SourceEditor::new(&text, "json", true, "修改后保存为 JSON 规则。");
+                body.append(&source.root);
+                save.set_sensitive(true);
+                let service = service.clone();
+                let id = item.id.clone();
+                let on_saved = on_saved.clone();
+                let error = error.clone();
+                let weak = weak.clone();
+                let cancel = cancel.clone();
+                let saving = saving.clone();
+                save.connect_clicked(move |button| {
+                    let text = source.text();
+                    if let Err(e) = serde_json::from_str::<Value>(&text)
+                        .context("JSON 格式错误")
+                        .and_then(|v| validate_rules(&v))
+                    {
+                        show_error(&error, e);
+                        return;
                     }
-                    Err(e) => show_error(&error, e),
-                };
-                glib::ControlFlow::Break
+                    let original = button.child();
+                    button.set_sensitive(false);
+                    let (progress, spinner) = busy_content(Some("保存中…"));
+                    button.set_child(Some(&progress));
+                    cancel.set_sensitive(false);
+                    source.root.set_sensitive(false);
+                    saving.set(true);
+                    error.set_visible(false);
+                    let work = service.clone();
+                    let id = id.clone();
+                    let work = background(move || work.save_rule_source(&id, &text));
+                    let weak = weak.clone();
+                    let error_label = error.clone();
+                    let button = button.downgrade();
+                    let cancel = cancel.downgrade();
+                    let source_root = source.root.downgrade();
+                    let saving = saving.clone();
+                    let on_saved = on_saved.clone();
+                    editor_task(weak.clone(), async move {
+                        let result = work.await;
+                        let Some(window) = weak.upgrade() else {
+                            return;
+                        };
+                        saving.set(false);
+                        spinner.stop();
+                        if let Some(button) = button.upgrade() {
+                            button.set_sensitive(true);
+                            button.set_child(original.as_ref());
+                        }
+                        if let Some(cancel) = cancel.upgrade() {
+                            cancel.set_sensitive(true);
+                        }
+                        if let Some(source_root) = source_root.upgrade() {
+                            source_root.set_sensitive(true);
+                        }
+                        match result {
+                            Ok(()) => {
+                                on_saved();
+                                window.close();
+                            }
+                            Err(error) => show_error(&error_label, error),
+                        }
+                    });
+                });
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(_) => {
-                show_error(&error, "读取任务意外结束");
-                glib::ControlFlow::Break
-            }
-        }
+            Err(e) => show_error(&error, e),
+        };
     });
     editor.window.present();
 }
@@ -920,6 +860,36 @@ fn validate_rules(value: &Value) -> Result<()> {
         "规则需要包含 rules 数组"
     );
     ensure!(value["version"].as_u64().is_some(), "规则需要填写 version");
+    Ok(())
+}
+
+#[cfg(feature = "ui-smoke")]
+pub(super) async fn smoke_pending_editor_close(parent: &adw::ApplicationWindow) -> Result<()> {
+    let editor = EditorWindow::new(parent, "正在读取规则", "", DialogLayout::Source);
+    let retained = Rc::new(());
+    let released = Rc::downgrade(&retained);
+    let (send, pending) = tokio::sync::oneshot::channel::<()>();
+    let window = editor.window.downgrade();
+    editor_task(window.clone(), async move {
+        let _retained = retained;
+        let _ = pending.await;
+    });
+    editor.window.present();
+    glib::timeout_future(Duration::from_millis(20)).await;
+    editor.window.close();
+    drop(editor);
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while (released.upgrade().is_some() || window.upgrade().is_some())
+        && std::time::Instant::now() < deadline
+    {
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    ensure!(
+        released.upgrade().is_none(),
+        "关闭编辑器后仍保留后台界面回调"
+    );
+    ensure!(window.upgrade().is_none(), "等待后台任务的编辑器未释放");
+    ensure!(send.send(()).is_err(), "关闭编辑器后仍等待后台结果");
     Ok(())
 }
 

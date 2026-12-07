@@ -36,7 +36,6 @@ object RustCoreNative {
         fun connectionOwner(ipProtocol: Int, source: String, sourcePort: Int, destination: String, destinationPort: Int): String
         fun physicalNetworks(): String
         fun protectOnNetwork(fd: Int, generation: Long, handle: Long): Boolean
-        fun storageDirectory(): String
     }
     @Volatile var running = false
     @Volatile var onStart: () -> Unit = {}
@@ -47,7 +46,14 @@ object RustCoreNative {
     val inFlight = AtomicInteger()
     val maxInFlight = AtomicInteger()
     val refreshThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
-    fun checkConfig(config: String, platform: VpnPlatformCallbacks) = JSONObject()
+    fun tunOptions(config: String): RustTunOptions {
+        check(config == TUN_CONFIG) { "Invalid TUN configuration" }
+        fun ip(vararg bytes: Int) = java.net.InetAddress.getByAddress(ByteArray(bytes.size) { bytes[it].toByte() })
+        return RustTunOptions(9000,
+            listOf(RustTunOptions.Prefix(ip(10, 7, 0, 1), 30)),
+            listOf(RustTunOptions.Prefix(ip(0, 0, 0, 0), 0)),
+            listOf(ip(10, 7, 0, 2)))
+    }
     fun start(config: String, fd: Int, platform: VpnPlatformCallbacks) { onStart(); running = true }
     fun stop() { onStop(); running = false; afterStop() }
     fun networkChanged() {
@@ -61,7 +67,7 @@ object RustCoreNative {
     fun trafficCounters(): TrafficCounters? = if (running) TrafficCounters(0L, 0L) else null
     fun connections(): List<TrackedConnection> = emptyList()
     fun closeConnection(id: String) {}
-    fun drainLogs() = JSONArray()
+    fun drainLogs(): Array<String> = emptyArray()
     fun reset() {
         running = false; onStart = {}; onStop = {}; afterStop = {}; onRefresh = {}
         refreshes.set(0); inFlight.set(0); maxInFlight.set(0); refreshThreads.clear()

@@ -10,10 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 const DIRECTORY_SEARCH: i32 = libc::O_PATH;
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-const DIRECTORY_SEARCH: i32 = libc::O_RDONLY;
 
 pub(crate) fn cache_file(path: &Path, lease: Option<&CacheLease>) -> io::Result<File> {
     let (directory, name) = cache_path(path, lease)?;
@@ -758,7 +755,6 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn execute_only_ancestors_allow_cache_reads_and_installs() {
         let dir = tempfile::tempdir().unwrap();

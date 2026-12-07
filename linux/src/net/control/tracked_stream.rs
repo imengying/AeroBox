@@ -157,7 +157,6 @@ impl AsyncStream for TrackedStream {
     fn flow(&self) -> Option<&Arc<FlowEntry>> {
         Some(&self.guard.entry)
     }
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&tokio::net::TcpStream> {
         self.inner.plain_tcp()
     }
@@ -512,7 +511,6 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn raw_splice_keeps_live_payload_counts_and_cancellation() {
         crate::net::splice::TEST_SPLICED_BYTES.set(0);

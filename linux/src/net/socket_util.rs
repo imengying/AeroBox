@@ -357,7 +357,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn capped_udp_buffers_do_not_prevent_socket_use() {
         let receive_max: usize = std::fs::read_to_string("/proc/sys/net/core/rmem_max")
@@ -404,10 +403,7 @@ mod tests {
 
     #[test]
     fn hostname_socket_fallback_is_limited_to_family_errors() {
-        #[cfg(unix)]
         let unavailable = libc::EAFNOSUPPORT;
-        #[cfg(windows)]
-        let unavailable = 10047;
         let mut attempts = Vec::new();
         let socket = prefer_ipv6_socket(|ipv6| {
             attempts.push(ipv6);

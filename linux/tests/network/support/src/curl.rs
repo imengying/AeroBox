@@ -455,7 +455,6 @@ pub async fn curl_post_https_tls12_via_proxy(
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     fn run_fake_curl_child(name: &str, marker: &str, script_contents: &str) {
         use std::os::unix::fs::PermissionsExt;
 
@@ -500,7 +499,6 @@ mod tests {
         assert_eq!(output.stdout, payload);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn cancellation_terminates_curl_during_output_and_stdin_waits() {
         use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
@@ -601,7 +599,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn post_stdin_failure_terminates_and_reaps_curl() {
         use std::time::{Duration, Instant};

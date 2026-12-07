@@ -10,6 +10,10 @@ toolchain and removed components are not the current server build manifest.
 SS2022 uses shadowsocks-rust under the MIT license, reproduced in
 licenses/shadowsocks.txt. The dependency source versions are recorded in
 server/Cargo.lock in the corresponding AeroBox source release.
+The shadowsocks-service 1.25.0 service layer is vendored from upstream revision
+ab388c7466d21f979430e33cc9ef10e22fb05955 with patches preserving zero-length UDP
+payloads, isolating authenticated users' UDP sessions, and retaining reply addresses
+when a replay is rejected. Source and patch details are in docs/server/third-party.md.
 
 licenses/dependencies.txt preserves the embedded core's dependency notices.
 licenses/server-dependencies.txt adds the locked server dependencies that are

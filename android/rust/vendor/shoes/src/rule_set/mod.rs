@@ -283,9 +283,6 @@ impl<C> RuleSource<C> {
             ));
         }
         self.interval()?;
-        #[cfg(not(unix))]
-        return Err(invalid("remote rule updates require Unix"));
-        #[cfg(unix)]
         Ok(Some(url))
     }
 }
@@ -471,7 +468,7 @@ pub(crate) fn validate_remote_paths(configs: &mut [Config], extra: &[PathBuf]) -
         Ok(std::path::absolute(path)?.starts_with(&directory)
             || source_identity(path)?.starts_with(&directory_identity))
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(all(feature = "tun", target_os = "linux"))]
     if directory_identity == source_identity(Path::new(crate::desktop::MANAGED_STATE_DIRECTORY))? {
         return Err(invalid(
             "rule_cache_dir overlaps the managed TUN state directory",
@@ -732,7 +729,6 @@ fn read_source(source: &RuleSource, compiler: &mut Compiler) -> io::Result<Arc<P
             "rule source path must be absolute for string configs; file configs anchor paths to their declaring file",
         ));
     }
-    #[cfg(unix)]
     if source.url.is_some() || compiler.remote_files.contains_key(&source.path) {
         let file = crate::rule_updater::cache_file(&source.path, None)
         .map_err(|error| {
@@ -758,7 +754,6 @@ fn read_source(source: &RuleSource, compiler: &mut Compiler) -> io::Result<Arc<P
     }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         // A concurrent replacement with a FIFO must not strand the compiler worker.

@@ -221,7 +221,6 @@ impl AsyncStream for SudokuStream {
     fn flow(&self) -> Option<&Arc<crate::net::control::flows::FlowEntry>> {
         self.inner.flow()
     }
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&tokio::net::TcpStream> {
         // Vision DIRECT may bypass encryption, never this wire transform.
         None
@@ -888,7 +887,6 @@ mod tests {
         assert_eq!(buf.filled(), b"x");
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn never_exposes_the_underlying_tcp_socket_for_splice() {
         let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();

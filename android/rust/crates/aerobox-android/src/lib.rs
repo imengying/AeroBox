@@ -1,21 +1,22 @@
 //! AeroBox's synchronous host facade and Android JNI adapter.
 
-use shoes::{
-    config::Config,
-    embedding::{EmbeddedCore, Platform, StandaloneProbes, StartCancellation},
-};
+use shoes::embedding::{EmbeddedCore, Platform, StandaloneProbes, StartCancellation};
 use std::{
     collections::{HashMap, VecDeque},
     io,
+    path::PathBuf,
     sync::{Arc, Condvar, Mutex, OnceLock},
 };
 
+mod configuration;
 mod connections;
 #[cfg(any(target_os = "android", test))]
 mod jni_bridge;
 #[cfg(any(target_os = "android", test))]
 mod system_dns;
+mod tun;
 pub use connections::TrackedConnection;
+pub use tun::TunOptions;
 
 /// Owns the executor and the embedded service. Lifecycle transitions are
 /// serialized; statistics and probes can run concurrently with shutdown.
@@ -24,6 +25,7 @@ pub struct AndroidRuntime {
     state: Mutex<HostState>,
     changed: Condvar,
     probe_requests: Mutex<ProbeRequests>,
+    storage_directory: OnceLock<PathBuf>,
 }
 
 #[derive(Default)]
@@ -42,25 +44,6 @@ struct HostState {
     probe_closing: bool,
 }
 
-fn parse_config(value: serde_json::Value, tun_fd: Option<i32>) -> io::Result<Vec<Config>> {
-    let value = aerobox_config::normalize_value(value, tun_fd).map_err(io::Error::other)?;
-    let configs: Vec<Config> = serde_json::from_value(value)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    if let Some(fd) = tun_fd {
-        let count = configs
-            .iter()
-            .filter(|config| matches!(config, Config::TunServer(_)))
-            .count();
-        if fd < 0 || count != 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a supplied TUN descriptor requires a nonnegative fd and exactly one TUN entry",
-            ));
-        }
-    }
-    Ok(configs)
-}
-
 impl AndroidRuntime {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
@@ -72,6 +55,7 @@ impl AndroidRuntime {
             state: Mutex::new(HostState::default()),
             changed: Condvar::new(),
             probe_requests: Mutex::new(ProbeRequests::default()),
+            storage_directory: OnceLock::new(),
         })
     }
 
@@ -84,7 +68,7 @@ impl AndroidRuntime {
         platform: Option<Arc<dyn Platform>>,
     ) -> io::Result<()> {
         self.check_call_context()?;
-        let configs = parse_config(serde_json::from_str(json)?, tun_fd)?;
+        let configs = self.parse_config(serde_json::from_str(json)?, tun_fd)?;
         let cancellation = StartCancellation::new();
         {
             let mut state = self
@@ -146,36 +130,6 @@ impl AndroidRuntime {
         state.starting = None;
         self.changed.notify_all();
         result
-    }
-
-    pub fn check(&self, json: &str) -> io::Result<()> {
-        self.check_details(json).map(|_| ())
-    }
-
-    pub fn check_details(&self, json: &str) -> io::Result<serde_json::Value> {
-        self.check_call_context()?;
-        let mut value: serde_json::Value = serde_json::from_str(json).map_err(io::Error::other)?;
-        let mut requires_tun = false;
-        if let Some(inbounds) = value
-            .get_mut("inbounds")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for inbound in inbounds {
-                if inbound["type"] == "tun" && inbound.get("device_fd").is_none() {
-                    // Check only compiles this local copy; it never opens or
-                    // duplicates the placeholder descriptor.
-                    inbound["device_fd"] = 0.into();
-                    requires_tun = true;
-                }
-            }
-        }
-        let configs = parse_config(value, None)?;
-        let deferred = self
-            .executor
-            .block_on(EmbeddedCore::check_document(configs))?;
-        Ok(
-            serde_json::json!({"deferredRemoteRules": deferred, "requiresTunDescriptor": requires_tun}),
-        )
     }
 
     /// May run concurrently with start; cancels startup before waiting for it.
@@ -363,7 +317,7 @@ impl AndroidRuntime {
         let _request = std::mem::DropGuard::new(request_id, |id| {
             let _ = self.cancel_probe(id);
         });
-        let configs = parse_config(serde_json::from_str(json)?, None)?;
+        let configs = self.parse_config(serde_json::from_str(json)?, None)?;
         let name = if name == "direct" && configs.iter().any(|entry| matches!(entry, shoes::config::Config::ClientConfigGroup(group) if group.client_group == "__aerobox_direct")) { "__aerobox_direct" } else { name };
         let mut state = self
             .state
@@ -538,11 +492,14 @@ pub fn initialize_logs(level: &str) -> io::Result<()> {
         .map_err(|error| io::Error::other(error.clone()))
 }
 
-pub fn drain_logs() -> Vec<String> {
-    LOGS.get()
-        .and_then(|logs| logs.lock().ok())
-        .map(|mut lines| lines.drain(..).collect())
-        .unwrap_or_default()
+pub fn drain_logs() -> io::Result<Vec<String>> {
+    let Some(logs) = LOGS.get() else {
+        return Ok(Vec::new());
+    };
+    let mut lines = logs
+        .lock()
+        .map_err(|_| io::Error::other("native log buffer lock poisoned"))?;
+    Ok(lines.drain(..).collect())
 }
 
 #[cfg(test)]

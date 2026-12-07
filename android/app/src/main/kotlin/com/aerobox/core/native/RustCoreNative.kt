@@ -13,20 +13,15 @@ object RustCoreNative {
         fun protect(fd: Int): Boolean
         /** JSON array of physical-network DNS IPs or IP:port endpoints. */
         fun dnsServers(): String
-        fun supportsSystemDns(): Boolean = false
-        fun startDnsQuery(id: Long, generation: Long, networkHandle: Long, message: ByteArray): Unit =
-            throw UnsupportedOperationException("Platform DNS transport is unavailable")
-        fun cancelDnsQuery(id: Long): Unit =
-            throw UnsupportedOperationException("Platform DNS transport is unavailable")
+        fun supportsSystemDns(): Boolean
+        fun startDnsQuery(id: Long, generation: Long, networkHandle: Long, message: ByteArray)
+        fun cancelDnsQuery(id: Long)
         /** Original TUN tuple. Diagnostic JSON null or {uid, packages}; never resolve hostnames. */
         fun connectionOwner(ipProtocol: Int, source: String, sourcePort: Int, destination: String, destinationPort: Int): String = "null"
         /** Coherent non-VPN inventory; u64 handles/generations are JSON integers. */
-        fun physicalNetworks(): String = throw UnsupportedOperationException("Physical network inventory is unavailable")
+        fun physicalNetworks(): String
         /** Long arguments carry the exact u64 bit pattern returned in the inventory. */
-        fun protectOnNetwork(fd: Int, generation: Long, handle: Long): Boolean =
-            throw UnsupportedOperationException("Physical network binding is unavailable")
-        /** Private persistent storage for DNS mappings and downloaded rules. */
-        fun storageDirectory(): String = ""
+        fun protectOnNetwork(fd: Int, generation: Long, handle: Long): Boolean
     }
 
     // One-way DNS completion is allowed from platform callback threads. It only
@@ -37,8 +32,9 @@ object RustCoreNative {
     internal fun completeDnsQuery(id: Long, answer: ByteArray?, rcode: Int, errno: Int, message: String?) =
         nativeDnsQueryComplete(id, answer, rcode, errno, message)
 
-    @JvmStatic private external fun nativeInit(level: String): String
+    @JvmStatic private external fun nativeInit(level: String, storageDirectory: String): String
     @JvmStatic private external fun nativeCheck(config: String): String
+    @JvmStatic private external fun nativeTunOptions(config: String): String
     @JvmStatic private external fun nativeValidateRuleSetFile(path: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
@@ -49,7 +45,7 @@ object RustCoreNative {
     @JvmStatic private external fun nativeBeginProbe(): String
     @JvmStatic private external fun nativeCancelProbe(request: Long): String
     @JvmStatic private external fun nativeUrlTestConfig(request: Long, config: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks): String
-    @JvmStatic private external fun nativeDrainLogs(): String
+    @JvmStatic private external fun nativeDrainLogs(): Array<String>
 
     private fun value(response: String): Any? {
         val json = JSONObject(response)
@@ -57,29 +53,19 @@ object RustCoreNative {
         return json.opt("value").takeUnless { it === JSONObject.NULL }
     }
 
-    @Volatile private var storageDirectory: String = ""
-
     /** Match the App's error-only log policy; storage also allows offline configuration checks. */
-    fun initialize(level: String = "error", storage: java.io.File? = null): JSONObject {
-        if (storage != null) storageDirectory = storage.absolutePath
-        return value(nativeInit(level)) as JSONObject
-    }
-
-    private fun prepareConfig(configJson: String, platform: PlatformCallbacks? = null): String =
-        prepareRustConfig(configJson) {
-            platform?.storageDirectory()?.takeIf { it.isNotBlank() } ?: storageDirectory
-        }
+    fun initialize(level: String = "error", storage: java.io.File): JSONObject =
+        value(nativeInit(level, storage.absolutePath)) as JSONObject
 
     /** Reports deferredRemoteRules; their contents are checked during start. */
-    fun checkConfig(configJson: String, platform: PlatformCallbacks? = null): JSONObject =
-        value(nativeCheck(prepareConfig(configJson, platform))) as JSONObject
+    fun checkConfig(configJson: String): JSONObject = value(nativeCheck(configJson)) as JSONObject
+    fun tunOptions(configJson: String): RustTunOptions =
+        RustTunOptions.fromJson(value(nativeTunOptions(configJson)) as JSONObject)
     /** Fully parse and compile an SRS file; run on IO before installing it. */
     fun validateRuleSetFile(file: java.io.File) { value(nativeValidateRuleSetFile(file.absolutePath)) }
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
-        val prepared = prepareConfig(configJson, platform)
-        value(nativeStart(prepared, tunFd, platform))
-        storageDirectory = platform.storageDirectory()
+        value(nativeStart(configJson, tunFd, platform))
     }
     fun stop() { value(nativeStop()) }
     fun networkChanged() { value(nativeNetworkChanged()) }
@@ -93,6 +79,6 @@ object RustCoreNative {
     fun beginProbe() = (value(nativeBeginProbe()) as Number).toLong()
     fun cancelProbe(request: Long) { value(nativeCancelProbe(request)) }
     fun urlTestConfig(request: Long, configJson: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks) =
-        (value(nativeUrlTestConfig(request, prepareConfig(configJson, platform), name, url, timeoutMs, platform)) as Number).toInt()
-    fun drainLogs() = value(nativeDrainLogs()) as JSONArray
+        (value(nativeUrlTestConfig(request, configJson, name, url, timeoutMs, platform)) as Number).toInt()
+    fun drainLogs(): Array<String> = nativeDrainLogs()
 }

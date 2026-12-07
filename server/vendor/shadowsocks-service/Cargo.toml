@@ -1,0 +1,30 @@
+# AeroBox's Linux SS2022 server subset of shadowsocks-service 1.25.0.
+# Upstream provenance and local changes: docs/server/third-party.md.
+
+[package]
+name = "shadowsocks-service"
+version = "1.25.0"
+edition = "2024"
+rust-version = "1.100"
+authors = ["Shadowsocks Contributors"]
+publish = false
+license = "MIT"
+repository = "https://github.com/shadowsocks/shadowsocks-rust"
+description = "Linux SS2022 server service used by AeroBox"
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[dependencies]
+bytes = "1.7"
+futures = "0.3"
+log = "0.4"
+lru_time_cache = "0.11"
+rand = "0.10"
+shadowsocks = { version = "1.25.0", default-features = false, features = ["aead-cipher-2022"] }
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1.38", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[lints.clippy]
+uninlined_format_args = "allow"

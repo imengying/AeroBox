@@ -579,7 +579,6 @@ pub(crate) fn local_failure(error: &io::Error) -> bool {
 }
 
 fn local_io_failure(error: &io::Error) -> bool {
-    #[cfg(unix)]
     if error.raw_os_error().is_some_and(|code| {
         matches!(
             code,

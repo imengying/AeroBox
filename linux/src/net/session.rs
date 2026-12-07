@@ -29,7 +29,6 @@ pub enum NetworkState {
 }
 
 /// An immutable lease/path snapshot for application-owned cache collection.
-#[cfg(unix)]
 #[derive(Clone)]
 pub(crate) struct RuleCacheState {
     pub(crate) lease: Option<Arc<crate::net::rule_updater::CacheLease>>,
@@ -39,7 +38,6 @@ pub(crate) struct RuleCacheState {
 type Reply<T> = oneshot::Sender<io::Result<T>>;
 pub(crate) enum Command {
     Reload(Vec<Config>, Reply<()>),
-    #[cfg(unix)]
     RuleCacheState(Reply<RuleCacheState>),
     Stats(Reply<Stats>),
     Connections(Reply<ConnectionsSnapshot>),
@@ -166,7 +164,6 @@ impl Session {
     pub async fn reload(&self, configs: Vec<Config>) -> io::Result<()> {
         self.request(|reply| Command::Reload(configs, reply)).await
     }
-    #[cfg(unix)]
     pub(crate) async fn rule_cache_state(&self) -> io::Result<RuleCacheState> {
         self.request(Command::RuleCacheState).await
     }

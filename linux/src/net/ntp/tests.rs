@@ -618,7 +618,6 @@ async fn clock_steps_reject_samples_but_cannot_mask_correlated_refusals() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn ntp_managed_resolution_failure_does_not_fall_back_to_native() {
     const CHILD: &str = "AEROBOX_NTP_BOOTSTRAP_CHILD";
@@ -664,7 +663,6 @@ async fn ntp_managed_resolution_failure_does_not_fall_back_to_native() {
     assert_eq!(server.requests(), 0);
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test(start_paused = true)]
 async fn ntp_deadline_cancels_pending_dns_resolution() {
     const CHILD: &str = "AEROBOX_NTP_DNS_DEADLINE_CHILD";
@@ -730,7 +728,6 @@ async fn ntp_deadline_cancels_pending_dns_resolution() {
     assert!(resolver.cancelled.load(Ordering::Relaxed));
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn ntp_resolved_tun_subnet_is_rejected_before_socket_creation() {
     const CHILD: &str = "AEROBOX_NTP_TUN_GUARD_CHILD";

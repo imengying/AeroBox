@@ -1,17 +1,14 @@
 use super::*;
 
-#[cfg(unix)]
 use hickory_resolver::proto::{
     op::Message,
     rr::{RData, Record, rdata},
 };
 
-#[cfg(unix)]
 fn signal(signal: i32) {
     assert_eq!(unsafe { libc::kill(std::process::id() as i32, signal) }, 0);
 }
 
-#[cfg(unix)]
 fn loopback_dns_reply(request: Message) -> Vec<u8> {
     let mut reply = request.into_response();
     reply.add_answer(Record::from_rdata(
@@ -22,7 +19,6 @@ fn loopback_dns_reply(request: Message) -> Vec<u8> {
     reply.to_vec().unwrap()
 }
 
-#[cfg(unix)]
 async fn ntp_reply(
     socket: &tokio::net::UdpSocket,
     request: [u8; 48],
@@ -41,7 +37,6 @@ async fn ntp_reply(
     socket.send_to(&response, peer).await.unwrap();
 }
 
-#[cfg(unix)]
 async fn wait_for_socks(address: std::net::SocketAddr) -> tokio::net::TcpStream {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -73,7 +68,6 @@ async fn wait_for_socks(address: std::net::SocketAddr) -> tokio::net::TcpStream 
     }
 }
 
-#[cfg(unix)]
 async fn connect_socks_name(
     mut stream: tokio::net::TcpStream,
     hostname: &str,
@@ -97,7 +91,6 @@ async fn connect_socks_name(
     Ok(stream)
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn network_reconciliation_does_not_cancel_inflight_refresh() {
     use std::os::unix::fs::PermissionsExt;
@@ -166,7 +159,6 @@ async fn underlay_change_interrupts_the_wait_without_consuming_a_reload() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn reconnect_loop_defers_offline_reload_and_accepts_repairs_after_failed_start() {
     const NAME: &str = "net::process::tests::reconnect_loop_defers_offline_reload_and_accepts_repairs_after_failed_start";
@@ -300,7 +292,6 @@ async fn reconnect_loop_defers_offline_reload_and_accepts_repairs_after_failed_s
     .unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn reconnect_respects_dns_deadlines_and_remains_shutdown_cancellable() {
     const NAME: &str =
@@ -436,7 +427,6 @@ async fn reconnect_respects_dns_deadlines_and_remains_shutdown_cancellable() {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn recovery_retry_restores_runtime_before_dns_bootstrap() {
     const NAME: &str = "net::process::tests::recovery_retry_restores_runtime_before_dns_bootstrap";
@@ -638,7 +628,6 @@ async fn network_reset_keeps_controller_generation_and_explicit_selection() {
     control.shutdown().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn repair_reload_restores_runtime_and_checks_underlay_before_publication() {
     const NAME: &str = "net::process::tests::repair_reload_restores_runtime_and_checks_underlay_before_publication";
@@ -885,7 +874,6 @@ async fn load_validated(
     validate_configs(paths, configs, discovered).await
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn runtime_reload_retains_a_lost_lease_without_reacquiring_it() {
     for replace_root in [false, true] {
@@ -1006,7 +994,6 @@ async fn unchanged_tcp_socket_queues_connections_between_generations() {
     .unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn rejected_or_cancelled_activation_does_not_admit_candidate_dns_flows() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1221,7 +1208,6 @@ async fn dependencies_are_discovered_before_the_candidate_reads_them() {
     assert!(error.to_string().contains("rule source"), "{error}");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn rejected_candidate_and_recovery_watches_exclude_managed_caches() {
     let directory = tempfile::tempdir().unwrap();
@@ -1282,7 +1268,6 @@ async fn reload_debounce_includes_candidate_recovery_events() {
     task.await.unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn fake_dns_rejected_reload_keeps_inherited_guards_without_freezing_live_pool() {
     let directory = tempfile::tempdir().unwrap();

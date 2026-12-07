@@ -625,7 +625,6 @@ mod tests {
         assert_eq!(protocol_type(&protocol), "Socks5");
     }
 
-    #[cfg(unix)]
     #[test]
     fn unused_catalog_leaves_are_normalized_without_activating_wireguard() {
         use base64::Engine;

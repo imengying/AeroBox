@@ -23,6 +23,7 @@ name = "aerobox-android"
 version = "0.1.0"
 dependencies = [
  "aerobox-config",
+ "ipnetwork",
  "jni",
  "log",
  "serde",
@@ -3126,7 +3127,6 @@ dependencies = [
  "notify",
  "parking_lot",
  "percent-encoding",
- "portable-atomic",
  "prost",
  "quinn",
  "quinn-proto",

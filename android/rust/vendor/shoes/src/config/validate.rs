@@ -175,6 +175,12 @@ pub(super) fn create_server_configs_with_memory(
                 server_configs.push(server_config);
             }
             Config::TunServer(tun_config) => {
+                if !cfg!(feature = "tun") {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "TUN is not supported by this build",
+                    ));
+                }
                 tun_configs.push(tun_config);
             }
             Config::NamedPem(pem) => {
@@ -1690,14 +1696,6 @@ pub(super) fn resolve_client_config(
         validate_client_certificates(cert.as_deref(), key.as_deref())?;
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "fuchsia", target_os = "linux")))]
-    if client_config.bind_interface.is_one() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "bind_interface is only available on Android, Fuchsia, or Linux.",
-        ));
-    }
-
     validate_client_proxy_structure(&client_config.protocol)?;
     validate_client_proxy_config(
         &mut client_config.protocol,
@@ -2530,15 +2528,6 @@ fn resolve_tun_config(
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "TUN on Android requires 'device_fd' from VpnService.Builder.establish()",
-            ));
-        }
-    }
-    #[cfg(target_os = "ios")]
-    {
-        if config.device_fd.is_none() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "TUN on iOS requires 'device_fd' from NEPacketTunnelProvider.packetFlow",
             ));
         }
     }

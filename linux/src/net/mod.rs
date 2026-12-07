@@ -4,7 +4,6 @@
 pub(crate) mod address;
 mod anytls;
 mod async_stream;
-mod atomic;
 mod buf_reader;
 mod certificates;
 mod clash_api;
@@ -45,7 +44,6 @@ pub mod resolver;
 pub mod resources;
 mod routing;
 pub mod rule_set;
-#[cfg(unix)]
 pub(crate) mod rule_updater;
 pub mod rules;
 mod rustls_config_util;
@@ -61,7 +59,6 @@ mod socket_policy;
 mod socket_util;
 mod socks5_udp_relay;
 mod socks_handler;
-#[cfg(target_os = "linux")]
 mod splice;
 pub mod ss_plugin;
 mod stream_reader;
@@ -95,12 +92,9 @@ pub mod config;
 pub mod logging;
 
 /// TUN device support for VPN mode.
-#[cfg(unix)]
 pub mod tun;
 
-#[cfg(unix)]
 pub(crate) mod ip_stack;
-#[cfg(unix)]
 pub(crate) mod wireguard;
 
 mod xhttp;

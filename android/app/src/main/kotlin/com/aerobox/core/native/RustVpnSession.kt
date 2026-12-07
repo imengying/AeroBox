@@ -46,6 +46,7 @@ class RustVpnSession(
         lifecycle.withLock {
             check(!closed.get()) { "VPN session is closed" }
             stopping.set(false)
+            val tunOptions = RustCoreNative.tunOptions(config)
             platform.setNetworkChangeListener(null)
             retireNetworkWorker()
             RustCoreNative.stop()
@@ -53,10 +54,9 @@ class RustVpnSession(
             synchronized(networkLock) { active = false }
             descriptor?.close()
             descriptor = null
-            RustCoreNative.checkConfig(config, platform)
             check(!stopping.get()) { "VPN start cancelled" }
             val startedOnRevision = networkRevision.get()
-            val tun = tunnels.establish(config, applications, network?.network)
+            val tun = tunnels.establish(tunOptions, applications, network?.network)
             try {
                 check(!stopping.get()) { "VPN start cancelled" }
                 platform.setNetworkChangeListener(::candidateNetworksChanged)
@@ -223,7 +223,6 @@ class RustVpnSession(
 
     fun closeTrackedConnection(id: String) = RustCoreNative.closeConnection(id)
     fun drainLogs(accept: (String) -> Unit) {
-        val lines = RustCoreNative.drainLogs()
-        for (index in 0 until lines.length()) accept(lines.getString(index))
+        RustCoreNative.drainLogs().forEach(accept)
     }
 }

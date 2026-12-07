@@ -69,14 +69,6 @@ Declared license: BSD-3-Clause
 Repository: https://github.com/dropbox/rust-alloc-no-stdlib
 License text: c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae (LICENSE)
 
-Package: arc-swap 1.9.5
-Source: https://crates.io/crates/arc-swap/1.9.5
-Crate checksum: 84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5
-Declared license: MIT OR Apache-2.0
-Repository: https://github.com/vorner/arc-swap
-License text: a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 (LICENSE-APACHE)
-License text: ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5 (LICENSE-MIT)
-
 Package: base16ct 0.2.0
 Source: https://crates.io/crates/base16ct/0.2.0
 Crate checksum: 4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf
@@ -186,30 +178,6 @@ Declared license: MIT OR Apache-2.0
 Repository: https://github.com/RustCrypto/block-modes
 License text: a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 (LICENSE-APACHE)
 License text: 63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68 (LICENSE-MIT)
-
-Package: defmt 1.2.0
-Source: https://crates.io/crates/defmt/1.2.0
-Crate checksum: e4a0795ac740cb54d7b3775c9c17345f6aaecf884c01733b39d6017738e0e3e1
-Declared license: MIT OR Apache-2.0
-Repository: https://github.com/knurling-rs/defmt
-License text: 8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90 (LICENSE-APACHE)
-License text: 2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50 (LICENSE-MIT)
-
-Package: defmt-macros 1.2.0
-Source: https://crates.io/crates/defmt-macros/1.2.0
-Crate checksum: 840bb056bd99c495c9188198a258ab787c79f306d864db3e6e8451442d6d8366
-Declared license: MIT OR Apache-2.0
-Repository: https://github.com/knurling-rs/defmt
-License text: 8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90 (LICENSE-APACHE)
-License text: 2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50 (LICENSE-MIT)
-
-Package: defmt-parser 1.1.0
-Source: https://crates.io/crates/defmt-parser/1.1.0
-Crate checksum: 71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0
-Declared license: MIT OR Apache-2.0
-Repository: https://github.com/knurling-rs/defmt
-License text: 8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90 (LICENSE-APACHE)
-License text: 2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50 (LICENSE-MIT)
 
 Package: der 0.7.10
 Source: https://crates.io/crates/der/0.7.10
@@ -337,20 +305,6 @@ Declared license: MIT OR Apache-2.0
 Repository: https://github.com/RustCrypto/utils
 License text: a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5 (LICENSE-APACHE)
 License text: a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c (LICENSE-MIT)
-
-Package: iprange 0.6.7
-Source: https://crates.io/crates/iprange/0.6.7
-Crate checksum: 37209be0ad225457e63814401415e748e2453a5297f9b637338f5fb8afa4ec00
-Declared license: MIT
-Repository: https://github.com/sticnarf/iprange-rs
-License text: 9272059e029315cb132c9af7f4b91a35d238103d2e350875853977975257e1a0 (LICENSE)
-
-Package: json5 1.3.8
-Source: https://crates.io/crates/json5/1.3.8
-Crate checksum: 6c1d229cedc4e210dd2e2a6cdc59e36ce28e7338fb69367d0d2566e26de7d599
-Declared license: MIT
-Repository: https://github.com/callum-oakley/json5-rs
-License text: c931dca796a7d87513e1cf3b7b92d5228c901328eb999d353f3923f29815b7c7 (LICENSE)
 
 Package: libm 0.2.16
 Source: https://crates.io/crates/libm/0.2.16
@@ -692,8 +646,7 @@ Repository: https://github.com/shadowsocks/shadowsocks-crypto
 License text: fbceed46c12ff19e132ca7a8bb8fd5ed92d0baea3f2ef7db67aee774c01b3849 (LICENSE)
 
 Package: shadowsocks-service 1.25.0
-Source: https://raw.githubusercontent.com/shadowsocks/shadowsocks-rust/ab388c7466d21f979430e33cc9ef10e22fb05955/LICENSE
-Crate checksum: 999a4b33e1e211604bf7d8bd67e58d56701ebdf5adfdd2d1141105e61c76d641
+Source: server/vendor/shadowsocks-service
 Declared license: MIT
 Repository: https://github.com/shadowsocks/shadowsocks-rust
 License text: b453481258ecf6dbe1ec0fb2efa621de6035fcddbee0868cb71b8ffc4c0c4782 (LICENSE)
@@ -774,14 +727,6 @@ Declared license: MIT OR Apache-2.0
 Repository: https://github.com/rust-lang/impl-trait-utils
 License text: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 (LICENSE-APACHE)
 License text: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3 (LICENSE-MIT)
-
-Package: ucd-trie 0.1.8
-Source: https://crates.io/crates/ucd-trie/0.1.8
-Crate checksum: 8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6
-Declared license: MIT OR Apache-2.0
-Repository: https://github.com/BurntSushi/ucd-generate
-License text: a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2 (LICENSE-APACHE)
-License text: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f (LICENSE-MIT)
 
 Package: universal-hash 0.6.1
 Source: https://crates.io/crates/universal-hash/0.6.1
@@ -1219,31 +1164,6 @@ DEALINGS IN THE SOFTWARE.
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
-
-
-===== License text: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f =====
-
-The MIT License (MIT)
-
-Copyright (c) 2015 Andrew Gallant
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 
 
 ===== License text: 14d6bb24e71abf7a96a713ec5ba69ebce5ab2e21ca4eb5a2517f84d3f7f0562c =====
@@ -1840,34 +1760,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-
-===== License text: 2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50 =====
-
-Copyright (c) Ferrous Systems
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ===== License text: 2d1c57bff28344b9e698f51063bc8509799cc4c99a4e0cf2aa3f7e7c3e1f9a9d =====
 
@@ -4806,31 +4698,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-===== License text: 9272059e029315cb132c9af7f4b91a35d238103d2e350875853977975257e1a0 =====
-
-MIT License
-
-Copyright (c) 2017 Yilin Chen
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
 ===== License text: 950d712c518a02fcb7cff96950aee304a1cc5283361712c980ea21e8d6d669a5 =====
 
 Copyright (c) 2016-2025 RustCrypto Developers
@@ -6346,31 +6213,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-===== License text: c931dca796a7d87513e1cf3b7b92d5228c901328eb999d353f3923f29815b7c7 =====
-
-MIT License
-
-Copyright (c) 2025 Callum Oakley
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
 ===== License text: c995204cc6bad2ed67dd41f7d89bb9f1a9d48e0edd745732b30640d7912089a4 =====
 
 Copyright (c) 2021-2023 The RustCrypto Project Developers
@@ -6879,34 +6721,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-
-===== License text: ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5 =====
-
-Copyright (c) 2017 arc-swap developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 

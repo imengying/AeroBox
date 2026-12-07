@@ -1,12 +1,10 @@
 package com.aerobox.core.`native`
 
-import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 
 /** One platform per overlapping batch; each new probe publishes the current underlay. */
 internal class StandaloneProbePlatforms(
-    private val context: Context,
     private val connectivity: ConnectivityManager,
 ) {
     private val lock = Any()
@@ -23,7 +21,7 @@ internal class StandaloneProbePlatforms(
             // sockets on the previous default while this request fails.
             platform?.setUnderlyingNetwork(network)
             checkNotNull(network) { "No physical network available for latency test" }
-            val current = platform ?: PhysicalNetworkCallbacks(context, connectivity, network).also {
+            val current = platform ?: PhysicalNetworkCallbacks(connectivity, network).also {
                 try { it.startNetworkMonitoring() }
                 catch (failure: Throwable) {
                     runCatching { it.close() }.exceptionOrNull()?.let(failure::addSuppressed)

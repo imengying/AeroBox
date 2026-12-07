@@ -75,7 +75,6 @@ async fn test_tun_device_creation() {
         .mtu(1500)
         .up();
 
-    #[cfg(target_os = "linux")]
     config.platform_config(|p| {
         p.ensure_root_privileges(true);
     });

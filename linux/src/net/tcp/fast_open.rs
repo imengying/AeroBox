@@ -192,7 +192,6 @@ impl AsyncStream for FastOpenStream {
     fn peer_addr(&self) -> Option<SocketAddr> {
         self.stream.as_ref()?.peer_addr().ok()
     }
-    #[cfg(target_os = "linux")]
     fn plain_tcp(&self) -> Option<&TcpStream> {
         self.deadline
             .is_none()

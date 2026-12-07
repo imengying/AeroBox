@@ -11,7 +11,6 @@ class ParcelFileDescriptor(val fd: Int = 9) : AutoCloseable {
     }
     companion object { fun fromFd(fd: Int) = ParcelFileDescriptor(fd) }
 }
-object Build { object VERSION { const val SDK_INT = 31 } }
 interface ParcelCreator<T> { fun createFromParcel(parcel: Parcel): T }
 class Parcel private constructor() {
     var value: Any? = null

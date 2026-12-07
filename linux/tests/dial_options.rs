@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 mod support;
 
 use aerobox_for_linux::{engine::Service, protocol, subscription};

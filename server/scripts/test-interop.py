@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -25,7 +26,7 @@ METHODS = [
 ]
 
 
-def echo(sock, datagram=False):
+def echo(sock, datagram=False, tls=None):
     if datagram:
         while True:
             data, addr = sock.recvfrom(4096)
@@ -33,6 +34,8 @@ def echo(sock, datagram=False):
     else:
         while True:
             client, _ = sock.accept()
+            if tls is not None:
+                client = tls.wrap_socket(client, server_side=True)
             with client:
                 while data := client.recv(4096):
                     client.sendall(data)
@@ -48,19 +51,24 @@ def exact(sock, size):
     return bytes(data)
 
 
-def address(port, domain=False):
+def address(port, domain=False, host=HOST):
     if domain:
         return b"\x03\x09localhost" + struct.pack("!H", port)
-    return b"\x01" + socket.inet_aton(HOST) + struct.pack("!H", port)
+    if ":" in host:
+        return (
+            b"\x04" + socket.inet_pton(socket.AF_INET6, host) + struct.pack("!H", port)
+        )
+    return b"\x01" + socket.inet_aton(host) + struct.pack("!H", port)
 
 
-def exchange(port, target, udp, domain=False):
+def exchange(port, target, udp, domain=False, payload=PAYLOAD, tls=None, host=HOST):
     with socket.create_connection((HOST, port), timeout=3) as control:
         control.sendall(b"\x05\x01\x00")
         assert exact(control, 2) == b"\x05\x00"
         command = 3 if udp else 1
         control.sendall(
-            bytes([5, command, 0]) + address(0 if udp else target, domain=domain)
+            bytes([5, command, 0])
+            + address(0 if udp else target, domain=domain, host=host)
         )
         header = exact(control, 4)
         assert header[0] == 5 and header[2] == 0, header
@@ -72,8 +80,25 @@ def exchange(port, target, udp, domain=False):
         if udp:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.settimeout(4)
-                sock.sendto(bytes(3) + address(target) + PAYLOAD, (HOST, relay))
-                assert sock.recv(4096) == bytes(3) + address(target) + PAYLOAD
+                sock.sendto(
+                    bytes(3) + address(target, domain=domain, host=host) + payload,
+                    (HOST, relay),
+                )
+                response = sock.recv(4096)
+                expected = bytes(3) + address(target, host=host) + payload
+                if domain:
+                    assert response in [
+                        expected,
+                        bytes(3) + address(target, host="::1") + payload,
+                        bytes(3) + address(target, domain=True) + payload,
+                    ]
+                else:
+                    assert response == expected
+        elif tls is not None:
+            with tls.wrap_socket(control, server_hostname="localhost") as secure:
+                assert secure.version() == "TLSv1.3"
+                secure.sendall(TCP_PAYLOAD)
+                assert exact(secure, len(TCP_PAYLOAD)) == TCP_PAYLOAD
         else:
             control.sendall(TCP_PAYLOAD)
             assert exact(control, len(TCP_PAYLOAD)) == TCP_PAYLOAD
@@ -228,6 +253,21 @@ def test(server, sing, xray, directory):
             ),
         ]
     )
+    inline = dict(
+        vless,
+        tag="inline-tls",
+        listen_port=port(),
+        tls={
+            "enabled": True,
+            "server_name": "localhost",
+            "certificate": cert.read_text().splitlines(),
+            "key": (directory / "key.pem").read_text(),
+        },
+    )
+    inbounds.append(inline)
+    outbounds.append(
+        dict(outbounds[0], tag="inline-tls", server_port=inline["listen_port"])
+    )
     reality_keys = dict(
         line.split(": ", 1) for line in generate("reality-keypair").splitlines()
     )
@@ -243,6 +283,7 @@ def test(server, sing, xray, directory):
                 "private_key": reality_keys["private_key"],
                 "short_id": ["1223344556677889"],
                 "handshake": {"server": HOST, "server_port": vless["listen_port"]},
+                "max_time_difference": "1m",
             },
         },
     )
@@ -307,6 +348,15 @@ def test(server, sing, xray, directory):
     # A TCP VLESS listener and a UDP SS listener can share an address and port.
     inbounds[-1]["listen_port"] = plain["listen_port"]
     outbounds[-1]["server_port"] = plain["listen_port"]
+    for base_tag in ["plain", "ss-0"]:
+        base_in = next(item for item in inbounds if item["tag"] == base_tag)
+        base_out = next(item for item in outbounds if item["tag"] == base_tag)
+        tag = base_tag + "-ipv6"
+        ipv6_in = dict(base_in, tag=tag, listen="::1", listen_port=port())
+        inbounds.append(ipv6_in)
+        outbounds.append(
+            dict(base_out, tag=tag, server="::1", server_port=ipv6_in["listen_port"])
+        )
     valid_count = len(outbounds)
     outbounds.extend(rejected)
     config_path = directory / "check.json"
@@ -323,6 +373,13 @@ def test(server, sing, xray, directory):
         dict(vless, tls=dict(vless["tls"], alpn=[""])),
         dict(vless, tls=dict(vless["tls"], alpn=["x" * 256])),
         dict(vless, tls=dict(vless["tls"], alpn=["x" * 255] * 256)),
+        dict(inline, tls=dict(inline["tls"], certificate_path="cert.pem")),
+        dict(inline, tls=dict(inline["tls"], key_path="key.pem")),
+        dict(inline, tls=dict(inline["tls"], certificate=[])),
+        dict(inline, tls=dict(inline["tls"], key="")),
+        dict(inline, tls=dict(inline["tls"], key=cert.read_text())),
+        dict(inline, tls=dict(inline["tls"], enabled=False)),
+        dict(reality, tls=dict(reality["tls"], certificate=cert.read_text())),
         dict(
             reality,
             tls=dict(
@@ -336,12 +393,65 @@ def test(server, sing, xray, directory):
         dict(inbounds[-1], method="aes-128-gcm"),
         dict(inbounds[-1], network="quic"),
     ]
+    for value in ["-1s", "1us", "forever"]:
+        invalid_cases.append(
+            dict(
+                reality,
+                tls=dict(
+                    reality["tls"],
+                    reality=dict(reality["tls"]["reality"], max_time_difference=value),
+                ),
+            )
+        )
     for invalid in invalid_cases:
         config_path.write_text(json.dumps({"inbounds": [invalid]}))
         result = subprocess.run(
             [server, "check", "-c", config_path], capture_output=True
         )
         assert result.returncode and invalid_key.encode() not in result.stderr
+
+    # Different protocols may share a port, overlapping sockets may not.
+    for a, b in [
+        (HOST, "0.0.0.0"),
+        ("::1", "::"),
+        (HOST, "::"),
+        (HOST, "::ffff:127.0.0.1"),
+    ]:
+        config_path.write_text(
+            json.dumps(
+                {
+                    "inbounds": [
+                        dict(plain, listen=a),
+                        dict(plain, listen=b, tag="conflict"),
+                    ]
+                }
+            )
+        )
+        result = subprocess.run(
+            [server, "check", "-c", config_path], capture_output=True
+        )
+        assert result.returncode, f"overlapping listeners accepted: {a}, {b}"
+    config_path.write_text(
+        json.dumps(
+            {
+                "inbounds": [
+                    dict(plain, listen=HOST),
+                    dict(plain, listen="::1", tag="ipv6"),
+                ]
+            }
+        )
+    )
+    subprocess.run([server, "check", "-c", config_path], check=True)
+    for field in ["outbounds", "dns", "route", "experimental"]:
+        config_path.write_text(json.dumps({"inbounds": [plain], field: {}}))
+        result = subprocess.run(
+            [server, "check", "-c", config_path], capture_output=True
+        )
+        assert result.returncode, f"client-only root field accepted: {field}"
+    config_path.write_text(json.dumps({"inbounds": [{"type": "tun"}]}))
+    assert subprocess.run(
+        [server, "check", "-c", config_path], capture_output=True
+    ).returncode
 
     socks = [
         dict(type="socks", tag="in-" + out["tag"], listen=HOST, listen_port=port())
@@ -407,6 +517,40 @@ def test(server, sing, xray, directory):
                 sock.listen()
             threading.Thread(target=echo, args=(sock, datagram), daemon=True).start()
             targets.append(sock.getsockname()[1])
+            if datagram:
+                # localhost may resolve to ::1 first. Serve the same UDP target
+                # on both loopbacks so the fixture doesn't assume DNS ordering.
+                loopback6 = stack.enter_context(
+                    socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+                )
+                loopback6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                loopback6.bind(("::1", targets[-1]))
+                threading.Thread(
+                    target=echo, args=(loopback6, True), daemon=True
+                ).start()
+        ipv6_targets = []
+        for datagram in [False, True]:
+            sock = stack.enter_context(
+                socket.socket(
+                    socket.AF_INET6,
+                    socket.SOCK_DGRAM if datagram else socket.SOCK_STREAM,
+                )
+            )
+            sock.bind(("::1", 0))
+            if not datagram:
+                sock.listen()
+            threading.Thread(target=echo, args=(sock, datagram), daemon=True).start()
+            ipv6_targets.append(sock.getsockname()[1])
+        tls_server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_server.load_cert_chain(cert, directory / "key.pem")
+        tls_client = ssl.create_default_context(cafile=str(cert))
+        tls_client.minimum_version = ssl.TLSVersion.TLSv1_3
+        tls_origin = stack.enter_context(socket.socket())
+        tls_origin.bind((HOST, 0))
+        tls_origin.listen()
+        threading.Thread(
+            target=echo, args=(tls_origin, False, tls_server), daemon=True
+        ).start()
         stack.enter_context(
             running(
                 [server, "run", "-c"],
@@ -429,12 +573,34 @@ def test(server, sing, xray, directory):
                 exchange(sock["listen_port"], targets[0], False)
             if tag != "ss-tcp":
                 exchange(sock["listen_port"], targets[1], True)
+                if tag.startswith("ss-"):
+                    exchange(sock["listen_port"], targets[1], True, payload=b"")
             if tag in ["plain", "ss-0"]:
                 exchange(sock["listen_port"], targets[0], False, domain=True)
+                exchange(sock["listen_port"], targets[1], True, domain=True)
+            if tag.endswith("-ipv6"):
+                exchange(sock["listen_port"], ipv6_targets[0], False, host="::1")
+                exchange(sock["listen_port"], ipv6_targets[1], True, host="::1")
+                if tag.startswith("ss-"):
+                    exchange(
+                        sock["listen_port"],
+                        ipv6_targets[1],
+                        True,
+                        host="::1",
+                        payload=b"",
+                    )
+            if tag in ["vision", "reality", "inline-tls"]:
+                exchange(
+                    sock["listen_port"],
+                    tls_origin.getsockname()[1],
+                    False,
+                    tls=tls_client,
+                )
             print(tag, "OK", flush=True)
         for xport in xports:
             exchange(xport, targets[0], False)
             exchange(xport, targets[1], True)
+            exchange(xport, tls_origin.getsockname()[1], False, tls=tls_client)
         print("VLESS Encryption + Vision, two users, TCP + UDP OK", flush=True)
         for sock in socks[valid_count:]:
             try:
@@ -448,7 +614,10 @@ def test(server, sing, xray, directory):
         config_path.write_text(json.dumps({"inbounds": inbounds}))
         subprocess.run([server, "check", "-c", config_path], check=True, timeout=10)
         # A partial start must exit and release the SS listeners it reserved first.
-        partial = dict(inbounds[-2], listen_port=port())
+        partial = dict(
+            next(item for item in inbounds if item["tag"] == "ss-tcp"),
+            listen_port=port(),
+        )
         config_path.write_text(json.dumps({"inbounds": [partial, vless]}))
         result = subprocess.run(
             [server, "run", "-c", config_path], capture_output=True, timeout=10

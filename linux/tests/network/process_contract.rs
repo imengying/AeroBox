@@ -94,14 +94,8 @@ fn wireguard_check_validates_outer_udp_without_dns_or_listeners() {
                 "address": "unresolvable.invalid:443", "protocol": protocol,
                 "transport": transport,
             }]);
-            if cfg!(any(
-                target_os = "android",
-                target_os = "fuchsia",
-                target_os = "linux"
-            )) {
-                endpoint["client_chains"][0]["protocol"]["peer_client_chain"][0]["bind_interface"] =
-                    json!("shoes-missing-interface");
-            }
+            endpoint["client_chains"][0]["protocol"]["peer_client_chain"][0]["bind_interface"] =
+                json!("shoes-missing-interface");
             let config = json!([server, endpoint]);
             std::fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
             let output = Command::new(env!("CARGO_BIN_EXE_aerobox-network-fixture"))
@@ -626,7 +620,6 @@ impl Drop for Process {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn coverage_process_graceful_stop() {
     let directory = tempfile::tempdir().unwrap();
@@ -1183,9 +1176,7 @@ async fn rejected_reload_preserves_traffic_and_valid_reload_drains_tcp() {
         mismatched_identity,
     ];
     invalid_configs.extend(invalid_protocol_configs(address));
-    if cfg!(target_os = "linux") {
-        invalid_configs.push(format!("{valid}\n- dns_group: failing\n  dns_servers:\n    - url: udp://127.0.0.1\n      client_chain:\n        address: '127.0.0.1:443'\n        transport: quic\n        bind_interface: shoes-missing-interface\n        protocol: {{type: socks}}\n"));
-    }
+    invalid_configs.push(format!("{valid}\n- dns_group: failing\n  dns_servers:\n    - url: udp://127.0.0.1\n      client_chain:\n        address: '127.0.0.1:443'\n        transport: quic\n        bind_interface: shoes-missing-interface\n        protocol: {{type: socks}}\n"));
     for invalid in invalid_configs {
         std::fs::write(&path, invalid).unwrap();
         child.signal(libc::SIGHUP);
@@ -1373,7 +1364,6 @@ async fn atomic_replace_keeps_serving_through_debounce() {
     assert_eq!(child.exit().await.code(), Some(0));
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 #[tokio::test]
 async fn hard_link_updates_trigger_reload() {
     let directory = tempfile::tempdir().unwrap();

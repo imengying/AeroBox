@@ -14,10 +14,7 @@ use crate::option_util::OneOrSome;
 use crate::resources;
 use crate::tcp::tcp_server::TcpListeners;
 
-#[cfg(unix)]
 use crate::rule_updater::CacheLease;
-#[cfg(not(unix))]
-type CacheLease = std::fs::File;
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_secs(5);
 
@@ -69,7 +66,6 @@ async fn load_candidate(
                 "changing rule_cache_dir requires a restart",
             ));
         }
-        #[cfg(unix)]
         if for_runtime
             && cache_lease.is_none()
             && let Some(directory) = cache_dir
@@ -83,11 +79,8 @@ async fn load_candidate(
                 .map_err(io::Error::other)??,
             ));
         }
-        #[cfg(not(unix))]
-        let _ = (cache_lease, retained_ranges);
         let (mut configs, _) = config::convert_cert_paths(configs).await?;
         let mut memory = crate::rule_set::MemorySources::new();
-        #[cfg(unix)]
         if for_runtime {
             (configs, memory) = crate::rule_updater::bootstrap(
                 configs,
@@ -128,10 +121,9 @@ async fn load_candidate(
 
 struct PreparedServers {
     ntp: crate::ntp::Prepared,
-    #[cfg(target_os = "linux")]
+    #[cfg(all(feature = "tun", target_os = "linux"))]
     managed: Option<std::sync::Arc<crate::desktop::Ingress>>,
     cache_lease: Option<std::sync::Arc<CacheLease>>,
-    #[cfg(unix)]
     remote_rules: crate::rule_updater::Refresh,
     generation: Option<std::sync::Arc<crate::control::runtime::Generation>>,
     certificates: crate::certificates::Registry,
@@ -139,7 +131,7 @@ struct PreparedServers {
     dns: DnsRegistry,
     tcp: TcpListeners,
 
-    #[cfg(unix)]
+    #[cfg(feature = "tun")]
     tun_fds: std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>,
 }
 
@@ -202,7 +194,7 @@ async fn prepare_tracking_mode(
     discovered: &mut DiscoverDependencies<'_>,
     control: &mut Option<crate::control::runtime::ControlService>,
     network: &crate::desktop::NetworkTopology,
-    embedded: bool,
+    track_connections: bool,
 ) -> io::Result<PreparedServers> {
     let mut cache_lease = previous_servers.and_then(|previous| previous.cache_lease.clone());
     let (mut validated, snapshot, memory) = load_candidate(
@@ -224,7 +216,7 @@ async fn prepare_tracking_mode(
             tun.dns_hijack = Some(true);
         }
     }
-    if control.is_none() && (embedded || validated.catalog.is_some()) {
+    if control.is_none() && (track_connections || validated.catalog.is_some()) {
         if previous.is_some()
             && (!validated.control.listeners.is_empty()
                 || validated.control.cache_file_path.is_some())
@@ -241,7 +233,7 @@ async fn prepare_tracking_mode(
     let control_generation = match control {
         Some(control) => {
             let (id, mut rules) = control.runtime.prepare(&mut validated).await?;
-            if embedded {
+            if track_connections {
                 rules = crate::control::rules::attach(
                     &mut validated,
                     id,
@@ -345,7 +337,7 @@ async fn prepare_tracking_mode(
     } else {
         None
     };
-    #[cfg(unix)]
+    #[cfg(feature = "tun")]
     let tun_fds = validated
         .configs
         .iter()
@@ -362,10 +354,9 @@ async fn prepare_tracking_mode(
             validated.ntp.clone(),
             previous_servers.map(|previous| &previous.ntp),
         ),
-        #[cfg(target_os = "linux")]
+        #[cfg(all(feature = "tun", target_os = "linux"))]
         managed: network.ingress(),
         cache_lease: cache_lease.clone(),
-        #[cfg(unix)]
         remote_rules: crate::rule_updater::Refresh::new(
             snapshot,
             &validated.remote_rules,
@@ -378,7 +369,7 @@ async fn prepare_tracking_mode(
         validated,
         dns,
         tcp: TcpListeners::default(),
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         tun_fds,
     })
 }
@@ -387,7 +378,7 @@ async fn prepare_tracking_mode(
 struct RunningServers {
     ntp: Option<crate::ntp::Running>,
     listeners: Vec<JoinHandle<()>>,
-    #[cfg(unix)]
+    #[cfg(feature = "tun")]
     tun: Vec<JoinHandle<io::Result<()>>>,
     reporter: Option<resources::ResourceReporter>,
     dns_snapshots: Option<dns::DnsSnapshotTask>,
@@ -451,7 +442,7 @@ impl RunningServers {
         }
     }
     async fn tun_failure(&mut self) -> io::Error {
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         if !self.tun.is_empty() {
             let (result, index, _) = futures::future::select_all(self.tun.iter_mut()).await;
             drop(self.tun.swap_remove(index));
@@ -484,7 +475,7 @@ impl RunningServers {
         if let Some(ntp) = &mut self.ntp {
             ntp.stop().await;
         }
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         {
             for task in &self.tun {
                 task.abort();
@@ -527,9 +518,9 @@ impl RunningServers {
                 ResolvedConfig::TunServer(tun) => tun.dns.as_ref(),
             };
             let resolver = prepared.dns.get_for_server(dns_ref);
-            #[cfg(unix)]
+            #[cfg(feature = "tun")]
             if let ResolvedConfig::TunServer(config) = config {
-                #[cfg(target_os = "linux")]
+                #[cfg(all(feature = "tun", target_os = "linux"))]
                 if config.auto_route {
                     let ingress = prepared
                         .managed
@@ -648,7 +639,7 @@ impl RunningServers {
         // Candidate-only sockets can overlap addresses the previous listeners rebind.
         candidate.tcp = TcpListeners::default();
         // Rejected reloads retain inherited descriptors for a corrected configuration.
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         for (fd, descriptor) in candidate.tun_fds.drain() {
             previous.tun_fds.entry(fd).or_insert(descriptor);
         }
@@ -664,7 +655,7 @@ impl RunningServers {
 
 impl Drop for RunningServers {
     fn drop(&mut self) {
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         for task in &self.tun {
             task.abort();
         }
@@ -682,8 +673,6 @@ struct ConfigWatches {
     recovery: Vec<PathBuf>,
     watcher: Option<RecommendedWatcher>,
     recovery_watcher: Option<RecommendedWatcher>,
-    events: crate::file_watcher::EventFilter,
-    recovery_events: crate::file_watcher::EventFilter,
     tx: mpsc::Sender<()>,
     recovery_tx: mpsc::Sender<()>,
     recovery_changes: mpsc::Receiver<()>,
@@ -701,8 +690,6 @@ impl ConfigWatches {
             recovery: Vec::new(),
             watcher: None,
             recovery_watcher: None,
-            events: crate::file_watcher::EventFilter::default(),
-            recovery_events: crate::file_watcher::EventFilter::default(),
             tx,
             recovery_tx,
             recovery_changes,
@@ -725,7 +712,6 @@ impl ConfigWatches {
                 &paths,
                 self.tx.clone(),
                 self.cache_dir.as_deref(),
-                cfg!(target_os = "macos").then_some(&self.events),
             )?);
             self.recovery_watcher = if self.recovery.is_empty() {
                 None
@@ -734,7 +720,6 @@ impl ConfigWatches {
                     &self.recovery,
                     self.recovery_tx.clone(),
                     self.cache_dir.as_deref(),
-                    cfg!(target_os = "macos").then_some(&self.recovery_events),
                 )?)
             };
         }
@@ -758,7 +743,6 @@ impl ConfigWatches {
         // Late callbacks and queued identity-only events belong to the candidate,
         // not the active generation. Preserve the separate config/reload queue.
         (self.recovery_tx, self.recovery_changes) = mpsc::channel(1);
-        self.recovery_events = crate::file_watcher::EventFilter::default();
         if let Err(error) = self.refresh() {
             log::warn!("Could not refresh config dependency watches: {error}");
         }
@@ -782,13 +766,11 @@ impl ConfigWatches {
     }
 }
 
-#[cfg(unix)]
 struct ShutdownSignals {
     interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
 }
 
-#[cfg(unix)]
 impl ShutdownSignals {
     fn new() -> io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
@@ -806,39 +788,19 @@ impl ShutdownSignals {
     }
 }
 
-#[cfg(windows)]
-struct ShutdownSignals(tokio::signal::windows::CtrlC);
-
-#[cfg(windows)]
-impl ShutdownSignals {
-    fn new() -> io::Result<Self> {
-        tokio::signal::windows::ctrl_c().map(Self)
-    }
-    async fn recv(&mut self) {
-        self.0.recv().await;
-    }
-}
-
 struct ReloadSignal {
-    #[cfg(unix)]
     signal: tokio::signal::unix::Signal,
 }
 
 impl ReloadSignal {
     fn new() -> io::Result<Self> {
         Ok(Self {
-            #[cfg(unix)]
             signal: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?,
         })
     }
 
     async fn recv(&mut self) {
-        #[cfg(unix)]
-        {
-            self.signal.recv().await;
-        }
-        #[cfg(not(unix))]
-        std::future::pending::<()>().await;
+        self.signal.recv().await;
     }
 }
 
@@ -914,7 +876,7 @@ async fn run_inner(
         result = Box::pin(lifetime.scope(prepare_tracking(&paths, configs, None, None, &mut discovered, control, &topology))) => result?,
     };
     network.prepare_network().await?;
-    #[cfg(target_os = "linux")]
+    #[cfg(all(feature = "tun", target_os = "linux"))]
     {
         prepared.managed = network.ingress();
     }
@@ -1309,16 +1271,10 @@ fn wait_with_reconciliation<'a, T: 'a>(
     }
 }
 async fn remote_rule_change(prepared: &mut PreparedServers) {
-    #[cfg(unix)]
     prepared
         .remote_rules
         .changed(&prepared.dns, prepared.validated.global_limits)
         .await;
-    #[cfg(not(unix))]
-    {
-        let _ = prepared;
-        std::future::pending::<()>().await;
-    }
 }
 
 pub(crate) async fn check_embedded(configs: Vec<Config>) -> io::Result<()> {
@@ -1363,21 +1319,25 @@ pub(crate) struct EmbeddedProcess {
     network: crate::desktop::NetworkSession,
     control: Option<crate::control::runtime::ControlService>,
     api: Option<crate::clash_api::ApiService>,
+    track_connections: bool,
     reconnecting: bool,
     failed: bool,
 }
 
 impl EmbeddedProcess {
     pub(crate) async fn start(
-        mut configs: Vec<Config>,
+        configs: Vec<Config>,
         platform: &crate::embedding::PlatformContext,
         cancellation: &crate::embedding::StartCancellation,
+        track_connections: bool,
     ) -> io::Result<Self> {
         let cancelled = || io::Error::new(io::ErrorKind::Interrupted, "embedded startup cancelled");
         if cancellation.is_cancelled() {
             return Err(cancelled());
         }
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
+        let mut configs = configs;
+        #[cfg(feature = "tun")]
         let descriptors = duplicate_embedded_tun_fds(&mut configs)?;
         let lifetime = crate::network_tasks::NetworkLifetime::default();
         let prepared_network = tokio::select! {
@@ -1407,13 +1367,13 @@ impl EmbeddedProcess {
                     &mut |_, _, _| {},
                     &mut control,
                     &network.topology(),
-                    true,
+                    track_connections,
                 )
                 .await?;
-                #[cfg(unix)]
+                #[cfg(feature = "tun")]
                 prepared.tun_fds.extend(descriptors);
                 network.prepare_network().await?;
-                #[cfg(target_os = "linux")]
+                #[cfg(all(feature = "tun", target_os = "linux"))]
                 {
                     prepared.managed = network.ingress();
                 }
@@ -1445,6 +1405,7 @@ impl EmbeddedProcess {
             network,
             control,
             api: None,
+            track_connections,
             reconnecting: false,
             failed: false,
         };
@@ -1481,15 +1442,15 @@ impl EmbeddedProcess {
         Ok(process)
     }
 
-    async fn reload(&mut self, mut configs: Vec<Config>, duplicate: bool) -> io::Result<()> {
-        #[cfg(unix)]
-        let descriptors = if duplicate {
+    async fn reload(&mut self, configs: Vec<Config>, _duplicate_tun_fds: bool) -> io::Result<()> {
+        #[cfg(feature = "tun")]
+        let mut configs = configs;
+        #[cfg(feature = "tun")]
+        let descriptors = if _duplicate_tun_fds {
             duplicate_embedded_tun_fds(&mut configs)?
         } else {
             self.prepared.tun_fds.clone()
         };
-        #[cfg(not(unix))]
-        let _ = duplicate;
         let mut candidate = self
             .lifetime
             .scope(prepare_tracking_mode(
@@ -1500,10 +1461,10 @@ impl EmbeddedProcess {
                 &mut |_, _, _| {},
                 &mut self.control,
                 &self.network.topology(),
-                true,
+                self.track_connections,
             ))
             .await?;
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         candidate.tun_fds.extend(descriptors);
         candidate.tcp = TcpListeners::prepare(
             &candidate.validated.configs,
@@ -1781,7 +1742,7 @@ impl EmbeddedProcess {
     }
 }
 
-#[cfg(unix)]
+#[cfg(feature = "tun")]
 fn duplicate_embedded_tun_fds(
     configs: &mut [Config],
 ) -> io::Result<std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>>

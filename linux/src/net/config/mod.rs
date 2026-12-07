@@ -28,17 +28,14 @@ pub(crate) mod test_support;
 mod tests;
 mod types;
 mod validate;
-#[cfg(unix)]
 mod wireguard_devices;
 
-#[cfg(unix)]
 pub(crate) use fake_dns::source_tun_endpoint_ips;
 pub(crate) use fake_dns::{protects_tun_endpoints, tun_endpoint_ips, validate_tun_endpoints};
 pub use pem::convert_cert_paths;
 pub(crate) use pem::{is_pem_file_path, pem_candidate_dependencies, pem_reload_dependencies};
 pub use resolved::*;
 pub use types::*;
-#[cfg(unix)]
 pub(crate) use validate::validate_rule_bootstrap;
 pub use validate::{ValidatedConfigs, create_server_configs, validate_client_config};
 pub(crate) use validate::{
@@ -148,15 +145,4 @@ pub(crate) async fn blocking_compile<T: Send + 'static>(
     })
     .await
     .map_err(std::io::Error::other)?
-}
-
-/// Load config from a string (used by FFI targets)
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub fn load_config_str(config_str: &str) -> std::io::Result<Vec<Config>> {
-    parse_config_yaml(config_str).map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("Could not parse config string as config YAML: {e}"),
-        )
-    })
 }

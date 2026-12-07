@@ -21,14 +21,11 @@ struct Snapshot {
 
 fn sample() -> Snapshot {
     let resources = resources::snapshot();
-    #[cfg(target_os = "linux")]
     let fds = Some(
         aerobox_test_support::measure::process_usage(std::process::id())
             .unwrap()
             .fds,
     );
-    #[cfg(not(target_os = "linux"))]
-    let fds = None;
     Snapshot {
         tasks: tokio::runtime::Handle::current()
             .metrics()
@@ -42,14 +39,11 @@ fn sample() -> Snapshot {
 
 async fn restored(label: &str, expected: &Snapshot) {
     let actual = settle(label, CLEANUP, sample, |value| value == expected).await;
-    #[cfg(target_os = "linux")]
     let rss = Some(
         aerobox_test_support::measure::process_usage(std::process::id())
             .unwrap()
             .rss_kib,
     );
-    #[cfg(not(target_os = "linux"))]
-    let rss: Option<usize> = None;
     println!("state={label} {actual:?} rss_kib={rss:?} (informational)");
 }
 

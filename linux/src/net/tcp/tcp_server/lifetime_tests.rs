@@ -68,7 +68,6 @@ async fn tcp_preparation_defers_live_automatic_ports_without_retaining_them() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn tcp_preparation_defers_ipv4_mapped_listener_transitions() {
     use tokio::io::AsyncReadExt;

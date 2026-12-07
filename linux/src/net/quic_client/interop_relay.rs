@@ -115,7 +115,6 @@ async fn forward(impaired: bool, packets: &mut usize, dropped: &AtomicUsize) -> 
     true
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn relay_survives_a_peer_that_starts_after_the_first_packet() {
     tokio::time::timeout(Duration::from_secs(5), async {

@@ -242,9 +242,6 @@ impl<C> RuleSource<C> {
             ));
         }
         self.interval()?;
-        #[cfg(not(unix))]
-        return Err(invalid("remote rule updates require Unix"));
-        #[cfg(unix)]
         Ok(Some(url))
     }
 }
@@ -419,18 +416,11 @@ pub(crate) fn validate_remote_paths(configs: &mut [Config], extra: &[PathBuf]) -
     let Some(directory) = cache_directory(configs)? else {
         return Ok(());
     };
-    if !cfg!(unix) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "rule_cache_dir requires Unix",
-        ));
-    }
     let directory_identity = source_identity(&directory)?;
     let overlaps_cache = |path: &Path| -> io::Result<bool> {
         Ok(std::path::absolute(path)?.starts_with(&directory)
             || source_identity(path)?.starts_with(&directory_identity))
     };
-    #[cfg(target_os = "linux")]
     if directory_identity == source_identity(&crate::net::session::state_directory())? {
         return Err(invalid(
             "rule_cache_dir overlaps the managed TUN state directory",
@@ -678,7 +668,6 @@ fn read_source(source: &RuleSource, compiler: &mut Compiler) -> io::Result<Arc<P
             "rule source path must be absolute for string configs; file configs anchor paths to their declaring file",
         ));
     }
-    #[cfg(unix)]
     if source.url.is_some() || compiler.remote_files.contains_key(&source.path) {
         let file = crate::net::rule_updater::cache_file(&source.path, None)
         .map_err(|error| {
@@ -704,7 +693,6 @@ fn read_source(source: &RuleSource, compiler: &mut Compiler) -> io::Result<Arc<P
     }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         // A concurrent replacement with a FIFO must not strand the compiler worker.

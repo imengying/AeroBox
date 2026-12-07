@@ -1,10 +1,10 @@
 use super::{packet::PacketBuffer, wake::Wake};
-use crate::net::atomic::AtomicU64;
 use crate::net::{
     async_stream::*,
     resources::{Budget, BudgetPermit},
 };
 use parking_lot::Mutex;
+use std::sync::atomic::AtomicU64;
 use std::{
     collections::VecDeque,
     io,

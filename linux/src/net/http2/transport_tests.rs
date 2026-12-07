@@ -445,7 +445,6 @@ pub(crate) fn peer(
 pub(crate) fn cases() -> Vec<(fn() -> io::Error, bool)> {
     vec![
         (crate::net::resources::exhausted, true),
-        #[cfg(unix)]
         (|| io::Error::from_raw_os_error(libc::EMFILE), true),
         (|| io::ErrorKind::ConnectionReset.into(), false),
     ]

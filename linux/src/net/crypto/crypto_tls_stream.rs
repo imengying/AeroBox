@@ -721,7 +721,6 @@ impl<IO: AsyncStream> AsyncStream for CryptoTlsStream<IO> {
     fn peer_addr(&self) -> Option<std::net::SocketAddr> {
         self.io.peer_addr()
     }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn plain_tcp(&self) -> Option<&tokio::net::TcpStream> {
         if self.state != TlsState::Stream
             || !matches!(&self.input, TlsInput::Raw(pending) if pending.is_empty())

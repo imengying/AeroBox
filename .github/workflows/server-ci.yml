@@ -96,6 +96,7 @@ jobs:
         run: |
           cargo fmt --check
           cargo build --locked
+          cargo test --locked -- --test-threads=1
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o sing-box.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
           echo '6e8f1df4be5a483351e55a2e6ab24e21b7a2c804d2d787a7899c7a969ee9f9b7  sing-box.tar.gz' | sha256sum -c

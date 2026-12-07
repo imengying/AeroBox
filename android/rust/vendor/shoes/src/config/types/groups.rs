@@ -749,7 +749,7 @@ impl<'de> serde::de::Deserialize<'de> for Config {
         let has_pem = map.contains_key(Value::String("pem".to_string()));
 
         // Check if this is a TUN config
-        // TUN configs have 'device_name' (Linux) or 'device_fd' (iOS/Android)
+        // TUN configs have 'device_name' (Linux) or 'device_fd' (Android)
         // These fields are unique to TUN and don't appear in other config types
         let has_device_name = map.contains_key(Value::String("device_name".to_string()));
         let has_device_fd = map.contains_key(Value::String("device_fd".to_string()));

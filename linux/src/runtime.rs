@@ -43,11 +43,13 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    /// Reuse validated transports when only the active selector has changed.
+    /// Reuse validated transports for selection and desktop preference changes.
     /// Compare every runtime input, including inactive rules, before taking this
     /// path so callers which edit the store directly cannot leave stale routes.
     pub fn with_selection(&self, state: &State) -> Option<Self> {
-        if self.settings != state.settings || self.rulesets != state.rulesets {
+        if !same_network_settings(&self.settings, &state.settings)
+            || self.rulesets != state.rulesets
+        {
             return None;
         }
         let sub = state
@@ -74,6 +76,7 @@ impl Prepared {
         };
         let tag = &self.nodes.get(&selected)?.tag;
         let mut next = self.clone();
+        next.settings = state.settings.clone();
         next.selected_node = Some(selected);
         for entry in &mut next.config {
             if let Config::ClientConfigGroup(group) = entry
@@ -100,6 +103,23 @@ impl Prepared {
     pub fn same_config(&self, other: &Self) -> bool {
         self.same_transports(other) && self.selected_node == other.selected_node
     }
+}
+
+/// These settings feed the network configuration or require a session restart.
+/// Appearance, logging, exit-IP detection, probe options and the desktop proxy
+/// are applied separately and must not reopen rule files or rebuild every node.
+fn same_network_settings(a: &Settings, b: &Settings) -> bool {
+    a.active_subscription == b.active_subscription
+        && a.routing_mode == b.routing_mode
+        && a.ipv6 == b.ipv6
+        && a.tun_enabled == b.tun_enabled
+        && a.tun_mtu == b.tun_mtu
+        && a.sniff == b.sniff
+        && a.dns_hijack == b.dns_hijack
+        && a.dns_cache == b.dns_cache
+        && a.direct_dns == b.direct_dns
+        && a.remote_dns == b.remote_dns
+        && a.bypass_lan == b.bypass_lan
 }
 
 pub(crate) fn executor() -> &'static tokio::runtime::Runtime {

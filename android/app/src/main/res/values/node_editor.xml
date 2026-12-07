@@ -123,7 +123,7 @@
     <string name="node_edit_grpc_permit_without_stream">无活动流时发送 gRPC 保活</string>
     <string name="node_edit_brutal_bandwidth_required">TCP Brutal 的上传和下载速率都必须大于 0 Mbps。</string>
     <string name="node_edit_brutal_debug">TCP Brutal 调试（不支持）</string>
-    <string name="diag_unsupported_node_option">Android 暂不支持节点参数 %1$s。</string>
+    <string name="diag_unsupported_node_option">Android 不支持节点参数 %1$s。</string>
     <string name="diag_invalid_node_number">节点参数 %1$s 必须是支持范围内的整数。</string>
     <string name="node_edit_anytls_client_metadata">客户端元数据</string>
     <string name="node_edit_anytls_disable_reuse">禁用会话复用</string>

@@ -11,7 +11,6 @@ const VIRTIO_NET_HDR_GSO_NONE: u8 = 0;
 const VIRTIO_NET_HDR_GSO_TCPV4: u8 = 1;
 const TCP_CHECKSUM_OFFSET: u16 = 16;
 
-#[cfg(target_os = "linux")]
 pub(super) fn configure(fd: std::os::fd::RawFd) -> io::Result<()> {
     let size: libc::c_int = HEADER_LEN as _;
     let little_endian: libc::c_int = 1;
@@ -123,7 +122,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn negotiation_failure_preserves_descriptor_ownership() {
         use std::os::fd::AsRawFd;
         let (peer, device) = std::os::unix::net::UnixDatagram::pair().unwrap();

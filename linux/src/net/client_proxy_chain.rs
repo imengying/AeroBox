@@ -109,7 +109,6 @@ impl std::fmt::Debug for ClientProxyChain {
 }
 
 impl ClientProxyChain {
-    #[cfg(unix)]
     pub(crate) fn tcp_selection_indices(&self) -> Vec<u32> {
         match &self.plan {
             ChainPlan::Fixed(_) => Vec::new(),
@@ -117,7 +116,6 @@ impl ClientProxyChain {
         }
     }
 
-    #[cfg(unix)]
     pub(crate) fn restore_tcp_selection_indices(&mut self, indices: &[u32]) {
         match &self.plan {
             ChainPlan::Fixed(_) => assert!(indices.is_empty()),
@@ -1061,5 +1059,5 @@ mod tests;
 #[path = "../../tests/network/benches/path_measurement.rs"]
 mod path_measurement;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod lifecycle_tests;

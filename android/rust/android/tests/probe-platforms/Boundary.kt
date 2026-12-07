@@ -43,6 +43,5 @@ object RustCoreNative {
         fun protectOnNetwork(fd: Int, generation: Long, handle: Long): Boolean
         fun protect(fd: Int): Boolean
         fun dnsServers(): String
-        fun storageDirectory(): String
     }
 }

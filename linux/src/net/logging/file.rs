@@ -1,8 +1,8 @@
-use crate::net::atomic::AtomicU64;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -58,11 +58,6 @@ impl FileLogWriter {
 
     pub(crate) fn from_file(file: File) -> io::Result<Self> {
         Self::with_writer(file)
-    }
-
-    #[cfg(all(test, target_os = "ios"))]
-    pub(crate) fn with_test_writer(writer: impl Write + Send + 'static) -> io::Result<Self> {
-        Self::with_writer(writer)
     }
 
     fn with_writer(writer: impl Write + Send + 'static) -> io::Result<Self> {

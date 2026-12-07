@@ -285,7 +285,6 @@ fn url_test_remote_authentication_failures_are_not_local_policy_denials() {
         io::ErrorKind::InvalidInput,
         "SOCKS server rejected auth method",
     )));
-    #[cfg(unix)]
     for code in [
         libc::EMFILE,
         libc::ENFILE,
@@ -1190,7 +1189,6 @@ async fn probe_wrapped_errors(h2_proxy: bool) {
             false,
         ),
         (|| io::ErrorKind::OutOfMemory.into(), true),
-        #[cfg(unix)]
         (|| io::Error::from_raw_os_error(libc::EMFILE), true),
         (|| io::ErrorKind::Unsupported.into(), true),
         (|| io::Error::other(ProbePolicyDenied), true),
@@ -1605,7 +1603,7 @@ async fn url_test_automatic_resume_after_abandoned_activation_uses_committed_gen
 #[tokio::test]
 async fn url_test_automatic_real_proxy_probes_select_fast_sticky_recovered_member_without_listener()
 {
-    use crate::net::atomic::AtomicU64;
+    use std::sync::atomic::AtomicU64;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     async fn peer() -> (
         String,
@@ -2140,7 +2138,6 @@ async fn group_capacity_exhaustion_does_not_record_probe_failures() {
     assert!(generation.probes.history.lock().is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn inactive_wireguard_member_only_fails_when_selected() {
     tokio::time::timeout(Duration::from_secs(3), async {

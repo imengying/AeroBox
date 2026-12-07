@@ -12,7 +12,8 @@ Linux 的导入与配置转换实现用作对照，但两端没有完全相同�
 
 订阅和 URI 先转换为 `ProxyNode`，编辑器通过 `NodeEditDraft` 修改同一模型。
 `OutboundConfigBuilder` 生成配置，`aerobox-config` 转换后交给 JNI 使用的
-`AndroidRuntime.check_details` 校验。调用 JNI 前的 `prepareRustConfig` 为持久化 DNS 和规则补充 App 私有缓存路径。
+`AndroidRuntime.check_details` 校验。Rust 在初始化时接收 App 私有目录，在检查、启动和测速的同一次 JSON 解析中补充规则缓存路径；Kotlin 不再重编码配置。
+Rust 同时校验 TUN 地址和 MTU，并计算默认路由与不占用接口地址的 DNS 地址；Kotlin 只把这些值交给 `VpnService.Builder`，处理授权、分应用规则和 lockdown。启动前保留一次原生配置检查，VPN 会话不再重复完整检查。
 保存节点时仍需通过原生校验；编辑器的提前提示不能替代它。
 
 | 范围 | 已接通的主要字段 | 约束 |
@@ -109,7 +110,8 @@ AEROBOX_TEST_TLS=1 AEROBOX_TEST_HTTP2=1 \
 该脚本编译宿主 `check-config`，将真实 Kotlin 配置生成器的输出送入 JNI 同源的原生校验。
 矩阵覆盖每种节点的 VPN、测速、TCP-only 配置，浏览器指纹与各 HTTP 传输、PEM/mTLS、曲线、
 明确拒绝的字段，以及路由模式 × IPv6 的 VPN 配置。Android 仅生成 TUN 入口和普通 DNS，
-配置回归同时检查不存在 SOCKS/HTTP 入站及 FakeIP 配置；出站代理协议保持支持。
+配置生成与原生入口回归同时验证不支持 SOCKS/HTTP/Mixed 入站、FakeIP DNS 及 `store_fakeip` 字段；出站代理协议保持支持。
+Android 配置入口只接受单个 TUN 入站，测速配置可使用空入站。SOCKS、HTTP、Mixed 入站会直接报错；TUN `stack` 只支持 `mixed`（省略时使用该实现），`address` 只接受 IP 前缀数组，不接受单字符串或原生 `addresses` 别名。
 另有导入/编辑/备份行为测试、启动中修改设置的交错测试，真实本地 HTTP/2/AnyTLS 对端的保活、降级、元数据和会话复用测试，
 以及 Android 宿主入口对静默 TCP/UDP 对端的握手超时与取消测试。证书链测试运行真实 TLS 握手，包含无关证书附加可信 CA 的拒绝路径。
 HTTP/2 对端测试检查 PING 超时保留 `TimedOut` 和底层错误链，覆盖建流、响应头、读写与关闭；远端流重置不会被后续连接超时覆盖。

@@ -1,8 +1,6 @@
 use std::io;
-#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
-#[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt;
 
 pub(crate) struct RetainedDevice {
@@ -11,7 +9,6 @@ pub(crate) struct RetainedDevice {
 }
 
 impl RetainedDevice {
-    #[cfg(target_os = "linux")]
     pub(crate) fn create(name: &str, requested_offload: Option<bool>) -> io::Result<Self> {
         if name.is_empty() || name.len() >= libc::IFNAMSIZ || name.as_bytes().contains(&0) {
             return Err(io::Error::new(

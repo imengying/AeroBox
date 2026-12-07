@@ -1,5 +1,4 @@
-//! Per-outbound socket policy. Android uses the same Linux socket options;
-//! unsupported requested capabilities fail before a connection is created.
+//! Per-outbound Linux socket options.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
@@ -98,32 +97,15 @@ impl DialOptions {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
-    pub fn validate(&self) -> io::Result<()> {
-        #[cfg(not(target_os = "linux"))]
-        if self.tcp_fast_open || self.tcp_multi_path || self.udp_fragment.is_some() {
-            return Err(unsupported("socket options require Linux"));
-        }
-        Ok(())
-    }
     pub fn apply_tcp(&self, socket: SockRef<'_>) -> io::Result<()> {
-        self.validate()?;
-        #[cfg(target_os = "linux")]
         if self.tcp_fast_open {
             set_int(&socket, libc::IPPROTO_TCP, libc::TCP_FASTOPEN_CONNECT, 1)?;
         }
         Ok(())
     }
     pub fn tcp_socket(&self, is_ipv6: bool) -> io::Result<Socket> {
-        self.validate()?;
         let protocol = if self.tcp_multi_path {
-            #[cfg(target_os = "linux")]
-            {
-                Protocol::from(libc::IPPROTO_MPTCP)
-            }
-            #[cfg(not(target_os = "linux"))]
-            return Err(unsupported(
-                "MPTCP sockets are unavailable on this platform",
-            ));
+            Protocol::from(libc::IPPROTO_MPTCP)
         } else {
             Protocol::TCP
         };
@@ -138,8 +120,6 @@ impl DialOptions {
     }
 
     pub fn apply_udp(&self, socket: SockRef<'_>, is_ipv6: bool) -> io::Result<()> {
-        self.validate()?;
-        #[cfg(target_os = "linux")]
         {
             let discovery = if self.udp_fragment.unwrap_or(false) {
                 libc::IP_PMTUDISC_DONT
@@ -163,8 +143,6 @@ impl DialOptions {
                 )?;
             }
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (socket, is_ipv6);
         Ok(())
     }
 
@@ -175,7 +153,6 @@ impl DialOptions {
         &self,
         socket: std::net::UdpSocket,
     ) -> io::Result<std::sync::Arc<dyn quinn::AsyncUdpSocket>> {
-        self.validate()?;
         let Some(fragmentation) = self.udp_fragment else {
             return quinn::Runtime::wrap_udp_socket(&quinn::TokioRuntime, socket);
         };
@@ -227,12 +204,6 @@ impl quinn::AsyncUdpSocket for QuicPolicySocket {
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
-#[cfg(not(target_os = "linux"))]
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message)
-}
-
-#[cfg(target_os = "linux")]
 fn set_int(
     socket: &SockRef<'_>,
     level: libc::c_int,
@@ -258,7 +229,7 @@ fn set_int(
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::fd::AsRawFd;

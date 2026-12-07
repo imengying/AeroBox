@@ -59,7 +59,6 @@ async fn relay_errors_identify_the_direction_without_changing_the_error_kind() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn handoff_requires_empty_open_buffers_without_flush_or_ping_debt() {
     let mut buffer = CopyBuffer::new(16, true);

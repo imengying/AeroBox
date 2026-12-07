@@ -192,7 +192,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(target_os = "linux")]
     #[ignore = "requires CAP_NET_ADMIN and /dev/net/tun"]
     fn public_device_factory_preserves_unframed_packets() {
         use std::os::fd::AsRawFd;
@@ -216,7 +215,7 @@ mod tests {
     #[test]
     fn offload_selection_never_mutates_provided_descriptors() {
         let owned = TunServerConfig::new();
-        assert_eq!(owned.offload_enabled().unwrap(), cfg!(target_os = "linux"));
+        assert!(owned.offload_enabled().unwrap());
         assert!(
             !owned
                 .clone()

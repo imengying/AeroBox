@@ -7,7 +7,6 @@ import java.io.FileDescriptor
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 
-class IpPrefix(address: InetAddress, prefixLength: Int)
 data class Network(val id: Int = 1) {
     val networkHandle: Long get() = id.toLong()
     fun bindSocket(fd: FileDescriptor) { bindings.add(id) }
@@ -84,16 +83,18 @@ class VpnService {
     inner class Builder {
         val allowedApplications = mutableSetOf<String>()
         val disallowedApplications = mutableSetOf<String>()
+        val addresses = mutableListOf<Pair<InetAddress, Int>>()
+        val routes = mutableListOf<Pair<InetAddress, Int>>()
+        val dnsServers = mutableListOf<InetAddress>()
+        var configuredMtu = 0
         init { lastBuilder = this }
         fun setSession(name: String) = this
-        fun setMtu(mtu: Int) = this
-        fun addAddress(address: InetAddress, prefixLength: Int) = this
+        fun setMtu(mtu: Int) = apply { configuredMtu = mtu }
+        fun addAddress(address: InetAddress, prefixLength: Int) = apply { addresses.add(address to prefixLength) }
         fun setMetered(metered: Boolean) = this
         fun setUnderlyingNetworks(networks: Array<Network>) = this
-        fun addRoute(address: String, prefixLength: Int) = this
-        fun addRoute(address: InetAddress, prefixLength: Int) = this
-        fun excludeRoute(prefix: IpPrefix) = this
-        fun addDnsServer(address: InetAddress) = this
+        fun addRoute(address: InetAddress, prefixLength: Int) = apply { routes.add(address to prefixLength) }
+        fun addDnsServer(address: InetAddress) = apply { dnsServers.add(address) }
         fun addAllowedApplication(packageName: String) = apply {
             if (packageName !in installedPackages) throw PackageManager.NameNotFoundException(packageName)
             allowedApplications.add(packageName)

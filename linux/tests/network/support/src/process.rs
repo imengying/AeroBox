@@ -1,31 +1,22 @@
-use std::ffi::{OsStr, OsString};
-#[cfg(target_os = "linux")]
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-#[cfg(target_os = "linux")]
 use std::thread;
 use std::time::Duration;
-#[cfg(target_os = "linux")]
 use std::time::Instant;
 
-#[cfg(target_os = "linux")]
 const PROCESS_GROUP_TERM_TIMEOUT: Duration = Duration::from_secs(1);
-#[cfg(target_os = "linux")]
 const PROCESS_GROUP_KILL_TIMEOUT: Duration = Duration::from_secs(1);
-#[cfg(target_os = "linux")]
 const PROCESS_GROUP_POLL_INTERVAL: Duration = Duration::from_millis(50);
-#[cfg(target_os = "linux")]
 const PRIVILEGED_START_TIMEOUT: Duration = Duration::from_secs(5);
-#[cfg(target_os = "linux")]
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// When set, guards stop children with SIGTERM before SIGKILL on Linux, so instrumented
 /// binaries can write coverage profiles on exit.
 const GRACEFUL_STOP_ENV: &str = "AEROBOX_TEST_GRACEFUL_STOP";
 
-#[cfg(target_os = "linux")]
 const PRIVILEGED_SESSION_SCRIPT: &str = r#"
 set -eu
 pid_file=$1
@@ -54,7 +45,6 @@ while :; do
 done
 "#;
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Copy)]
 enum CleanupTarget {
     Child,
@@ -65,7 +55,6 @@ enum CleanupTarget {
 pub struct ProcessGuard {
     process: Option<Child>,
     name: String,
-    #[cfg(target_os = "linux")]
     cleanup_target: CleanupTarget,
 }
 
@@ -78,7 +67,6 @@ impl ProcessGuard {
         self.child_mut().try_wait()
     }
 
-    #[cfg(target_os = "linux")]
     pub fn process_group_id(&self) -> Option<i32> {
         match self.cleanup_target {
             CleanupTarget::ProcessGroup { id, .. } => Some(id),
@@ -92,12 +80,10 @@ impl ProcessGuard {
         Self {
             process: Some(process),
             name,
-            #[cfg(target_os = "linux")]
             cleanup_target: CleanupTarget::Child,
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn with_process_group(
         process: Child,
         name: impl Into<String>,
@@ -125,7 +111,7 @@ impl ProcessGuard {
         self.process.as_mut().expect("process guard has no child")
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     fn disarm_process_group(&mut self) {
         self.cleanup_target = CleanupTarget::Child;
     }
@@ -143,12 +129,10 @@ impl Drop for ProcessGuard {
             self.name, pid
         );
 
-        #[cfg(target_os = "linux")]
         let process_group = match self.cleanup_target {
             CleanupTarget::ProcessGroup { id, use_sudo } => Some((id, use_sudo)),
             CleanupTarget::Child => None,
         };
-        #[cfg(target_os = "linux")]
         if let Some((id, use_sudo)) = process_group {
             terminate_process_group(id, use_sudo, &self.name);
         }
@@ -165,7 +149,6 @@ impl Drop for ProcessGuard {
         if let Err(error) = process.wait() {
             eprintln!("[GUARD] Could not reap {}: {}", self.name, error);
         }
-        #[cfg(target_os = "linux")]
         if let Some((id, use_sudo)) = process_group {
             report_lingering_process_group(id, use_sudo, &self.name);
         }
@@ -174,12 +157,9 @@ impl Drop for ProcessGuard {
 
 /// Stops an owned, unreaped child; the caller must check liveness first and reap it.
 pub fn stop_child(process: &mut Child, graceful: bool, name: &str) {
-    #[cfg(target_os = "linux")]
     if graceful && terminate_child(process, GRACEFUL_STOP_TIMEOUT) {
         return;
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = graceful;
     if let Err(error) = process.kill()
         && error.kind() != io::ErrorKind::InvalidInput
     {
@@ -187,7 +167,6 @@ pub fn stop_child(process: &mut Child, graceful: bool, name: &str) {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn terminate_child(process: &mut Child, timeout: Duration) -> bool {
     let Ok(process_id) = libc::pid_t::try_from(process.id()) else {
         return false;
@@ -205,7 +184,6 @@ fn terminate_child(process: &mut Child, timeout: Duration) -> bool {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub fn spawn_privileged_process(
     program: &Path,
     name: impl Into<String>,
@@ -249,19 +227,6 @@ pub fn spawn_privileged_process(
     Ok(guard)
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn spawn_privileged_process(
-    _program: &Path,
-    _name: impl Into<String>,
-    _configure: impl FnOnce(&mut Command),
-) -> io::Result<ProcessGuard> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "privileged test processes are supported only on Linux",
-    ))
-}
-
-#[cfg(target_os = "linux")]
 fn wait_for_startup_marker(
     supervisor: &mut Child,
     path: &Path,
@@ -290,7 +255,6 @@ fn wait_for_startup_marker(
     }
 }
 
-#[cfg(target_os = "linux")]
 fn terminate_and_reap_child(process: &mut Child) {
     if process.try_wait().ok().flatten().is_none() {
         let _ = process.kill();
@@ -298,12 +262,10 @@ fn terminate_and_reap_child(process: &mut Child) {
     let _ = process.wait();
 }
 
-#[cfg(target_os = "linux")]
 fn cancel_privileged_start(process: &mut Child, acknowledgement_file: &Path) {
     cancel_privileged_start_with_timeout(process, acknowledgement_file, PRIVILEGED_START_TIMEOUT);
 }
 
-#[cfg(target_os = "linux")]
 fn cancel_privileged_start_with_timeout(
     process: &mut Child,
     acknowledgement_file: &Path,
@@ -325,14 +287,12 @@ fn cancel_privileged_start_with_timeout(
     terminate_and_reap_child(process);
 }
 
-#[cfg(target_os = "linux")]
 fn publish_startup_acknowledgement(path: &Path, value: &str) -> io::Result<()> {
     let pending_path = path.with_extension("pending");
     fs::write(&pending_path, format!("{value}\n"))?;
     fs::rename(pending_path, path)
 }
 
-#[cfg(target_os = "linux")]
 fn child_exited_without_reaping(process_id: i32) -> io::Result<bool> {
     let mut information = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
     let result = unsafe {
@@ -350,7 +310,6 @@ fn child_exited_without_reaping(process_id: i32) -> io::Result<bool> {
     Ok(unsafe { information.si_pid() } != 0)
 }
 
-#[cfg(target_os = "linux")]
 fn wait_for_session_process_group(
     supervisor: &mut Child,
     process_group_file: &Path,
@@ -401,7 +360,6 @@ fn wait_for_session_process_group(
     }
 }
 
-#[cfg(target_os = "linux")]
 fn terminate_process_group(process_group_id: i32, use_sudo: bool, name: &str) {
     if let Err(error) = signal_process_group(process_group_id, libc::SIGTERM, use_sudo)
         && process_group_exists(process_group_id, use_sudo).unwrap_or(true)
@@ -420,14 +378,12 @@ fn terminate_process_group(process_group_id: i32, use_sudo: bool, name: &str) {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn report_lingering_process_group(process_group_id: i32, use_sudo: bool, name: &str) {
     if !wait_for_process_group_exit(process_group_id, use_sudo, PROCESS_GROUP_KILL_TIMEOUT) {
         eprintln!("[GUARD] Process group {process_group_id} for {name} still exists after cleanup");
     }
 }
 
-#[cfg(target_os = "linux")]
 fn signal_process_group(process_group_id: i32, signal: i32, use_sudo: bool) -> io::Result<()> {
     if use_sudo {
         let signal = match signal {
@@ -453,7 +409,6 @@ fn signal_process_group(process_group_id: i32, signal: i32, use_sudo: bool) -> i
     }
 }
 
-#[cfg(target_os = "linux")]
 fn process_group_exists(process_group_id: i32, use_sudo: bool) -> io::Result<bool> {
     if use_sudo {
         let output = sudo_kill(&["-0", "--", &format!("-{process_group_id}")])?;
@@ -484,7 +439,6 @@ fn process_group_exists(process_group_id: i32, use_sudo: bool) -> io::Result<boo
     }
 }
 
-#[cfg(target_os = "linux")]
 fn sudo_kill(arguments: &[&str]) -> io::Result<std::process::Output> {
     Command::new("sudo")
         .args(["-n", "kill"])
@@ -493,7 +447,6 @@ fn sudo_kill(arguments: &[&str]) -> io::Result<std::process::Output> {
         .output()
 }
 
-#[cfg(target_os = "linux")]
 fn wait_for_process_group_exit(process_group_id: i32, use_sudo: bool, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
@@ -763,25 +716,13 @@ pub async fn start_mihomo_server_with_env(
 
     let startup_directory = tempfile::tempdir()?;
     let ready_file = startup_directory.path().join("ready");
-    let (post_up, ready_path) = if cfg!(windows) {
-        // Go escapes argument quotes for a CRT parser, but cmd.exe needs literal quotes.
-        let mut quoted_path = OsString::from("\"");
-        quoted_path.push(&ready_file);
-        quoted_path.push("\"");
-        ("echo ready>%AEROBOX_TEST_MIHOMO_READY%", quoted_path)
-    } else {
-        (
-            "printf ready > \"$AEROBOX_TEST_MIHOMO_READY\"",
-            ready_file.as_os_str().to_owned(),
-        )
-    };
     // Mihomo accepts SOCKS connections before enabling routing; post-up runs afterward.
     let child = Command::new(find_mihomo_binary()?)
         .envs(environment.iter().copied())
         .arg("-f")
         .arg(config_file.path())
-        .args(["-post-up", post_up])
-        .env("AEROBOX_TEST_MIHOMO_READY", ready_path)
+        .args(["-post-up", "printf ready > \"$AEROBOX_TEST_MIHOMO_READY\""])
+        .env("AEROBOX_TEST_MIHOMO_READY", &ready_file)
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()?;
@@ -820,7 +761,7 @@ async fn wait_for_mihomo_startup(
     })?
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::BufRead;

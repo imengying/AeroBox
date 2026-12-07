@@ -18,18 +18,6 @@
 //!     .raw_fd(fd)
 //!     .mtu(1500);
 //! ```
-//!
-//! ## iOS
-//! On iOS, you must provide the FD from `NEPacketTunnelProvider`:
-//! ```ignore
-//! // In Swift/Objective-C:
-//! // let fd = packetFlow.value(forKeyPath: "socket.fileDescriptor") as! Int32
-//!
-//! let config = TunServerConfig::new()
-//!     .raw_fd(fd)
-//!     .packet_information(true)  // Set based on how you obtained the FD
-//!     .mtu(1500);
-//! ```
 
 use std::net::IpAddr;
 
@@ -38,7 +26,7 @@ use tun::{Configuration as TunConfiguration, Device};
 
 /// Configuration for the TUN server.
 ///
-/// This struct supports all platforms (Linux, Android, iOS) with platform-specific
+/// This struct supports Linux and Android with platform-specific
 /// options. See module-level documentation for usage examples.
 #[derive(Clone, Debug)]
 pub struct TunServerConfig {
@@ -46,7 +34,7 @@ pub struct TunServerConfig {
     pub segmentation_offload: Option<bool>,
     pub resource_limits: crate::config::tun::TunResourceLimits,
     /// MTU size for the TUN interface.
-    /// Default: platform-specific (iOS: 4064, Android: 9000, others: 1500)
+    /// Default: Android 9000, Linux 1500
     pub mtu: u16,
     /// Enable TCP connection handling.
     /// Default: true
@@ -59,51 +47,39 @@ pub struct TunServerConfig {
     pub icmp_enabled: bool,
     /// TUN device name.
     /// - **Linux**: Used to name the TUN device (e.g., "tun0")
-    /// - **Android/iOS**: Ignored (device is provided via FD)
+    /// - **Android**: Ignored (device is provided via FD)
     pub tun_name: Option<String>,
     /// TUN device address.
     /// - **Linux**: Sets the device's IP address
-    /// - **Android/iOS**: Informational only (address is set by VPN service)
+    /// - **Android**: Informational only (address is set by VPN service)
     pub address: Option<IpAddr>,
     /// TUN device netmask.
     /// - **Linux**: Sets the device's netmask
-    /// - **Android/iOS**: Informational only
+    /// - **Android**: Informational only
     pub netmask: Option<IpAddr>,
     /// TUN device destination/gateway.
     /// - **Linux**: Sets the device's destination address
-    /// - **Android/iOS**: Not used
+    /// - **Android**: Not used
     pub destination: Option<IpAddr>,
     /// Raw file descriptor for the TUN device.
     /// - **Linux**: Optional (if not set, creates a new TUN device)
     /// - **Android**: Required (from `VpnService.Builder.establish()`)
-    /// - **iOS**: Required (from `NEPacketTunnelProvider.packetFlow`)
     pub raw_fd: Option<i32>,
     /// Whether to close the FD when the device is dropped.
     /// Default: true
     ///
     /// Set to `false` if the FD is owned by the platform (e.g., Android VpnService).
-    #[allow(dead_code)] // Used on non-Linux platforms
     pub close_fd_on_drop: bool,
-    /// Enable packet information header.
-    /// - **iOS**: Set to `true` if using socket FD from `NEPacketTunnelProvider.packetFlow`,
-    ///   `false` if using `readPackets`/`writePackets` API
-    /// - **Linux/Android**: Not used
-    #[allow(dead_code)] // Used on iOS
+    /// Whether the supplied descriptor includes the Linux TUN packet information header.
     pub packet_information: bool,
 }
 
 impl Default for TunServerConfig {
     fn default() -> Self {
-        // Platform-specific MTU defaults based on sing-box research:
-        // - iOS Network Extension: 4064 max (4096 - 32 byte UTUN_IF_HEADROOM_SIZE)
-        //   Performance drops significantly above this value
-        // - Android: 9000 (some devices report ENOBUFS with 65535)
-        // - Other platforms: 1500 (standard Ethernet MTU)
-        #[cfg(target_os = "ios")]
-        let default_mtu = 4064;
+        // Android uses 9000; Linux uses the standard Ethernet MTU.
         #[cfg(target_os = "android")]
         let default_mtu = 9000;
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(target_os = "linux")]
         let default_mtu = 1500;
 
         Self {
@@ -180,12 +156,7 @@ impl TunServerConfig {
         self
     }
 
-    /// Set a raw file descriptor to use (iOS/Android).
-    ///
-    /// On iOS, this should be the FD from:
-    /// ```objc
-    /// int32_t tunFd = [[packetFlow valueForKeyPath:@"socket.fileDescriptor"] intValue];
-    /// ```
+    /// Set a raw file descriptor to use.
     ///
     /// On Android, this should be the FD from `VpnService.Builder.establish()`.
     pub fn raw_fd(mut self, fd: i32) -> Self {
@@ -194,17 +165,12 @@ impl TunServerConfig {
     }
 
     /// Set whether to close the FD on drop.
-    #[allow(dead_code)] // Used on non-Linux platforms
     pub fn close_fd_on_drop(mut self, close: bool) -> Self {
         self.close_fd_on_drop = close;
         self
     }
 
-    /// Set whether packet information header is present (iOS only).
-    ///
-    /// - `true` if using socket FD from `NEPacketTunnelProvider.packetFlow`
-    /// - `false` if using `readPackets`/`writePackets` API
-    #[allow(dead_code)] // Used on iOS
+    /// Set whether the supplied descriptor includes a Linux TUN packet information header.
     pub fn packet_information(mut self, pi: bool) -> Self {
         self.packet_information = pi;
         self
@@ -263,13 +229,6 @@ impl TunServerConfig {
             config.up();
         }
 
-        #[cfg(target_os = "ios")]
-        {
-            config.platform_config(|p| {
-                p.packet_information(self.packet_information);
-            });
-        }
-
         #[cfg(target_os = "android")]
         {
             // Android requires raw_fd from VpnService.Builder.establish()
@@ -288,17 +247,8 @@ impl TunServerConfig {
 
         if let Some(fd) = self.raw_fd {
             info!("Creating TUN device from raw FD: {}", fd);
-            #[cfg(unix)]
-            {
-                config.raw_fd(fd);
-                config.close_fd_on_drop(self.close_fd_on_drop);
-            }
-            #[cfg(not(unix))]
-            {
-                return Err(std::io::Error::other(
-                    "raw_fd is only supported on Unix platforms",
-                ));
-            }
+            config.raw_fd(fd);
+            config.close_fd_on_drop(self.close_fd_on_drop);
         }
 
         tun::create(&config)

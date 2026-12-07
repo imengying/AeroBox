@@ -2,7 +2,7 @@ use super::AndroidRuntime;
 use jni::sys::{jint, jlong};
 use jni::{
     EnvUnowned, Outcome,
-    objects::{Global, JByteArray, JClass, JLongArray, JObject, JString, JValue},
+    objects::{Global, JByteArray, JClass, JLongArray, JObject, JObjectArray, JString, JValue},
 };
 use serde_json::{Value, json};
 use shoes::embedding::{
@@ -360,11 +360,13 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeInit<'l
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     level: JString<'local>,
+    storage_directory: JString<'local>,
 ) -> JString<'local> {
     let level = read_string(&mut env, &level);
+    let storage_directory = read_string(&mut env, &storage_directory);
     emit(&mut env, || {
         super::initialize_logs(&level?)?;
-        runtime()?;
+        runtime()?.set_storage_directory(std::path::Path::new(&storage_directory?))?;
         Ok(json!({"version": env!("CARGO_PKG_VERSION"), "backend": "shoes-rustcrypto"}))
     })
 }
@@ -400,6 +402,16 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeCheck<'
 ) -> JString<'local> {
     let config = read_string(&mut env, &config);
     emit(&mut env, || runtime()?.check_details(&config?))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeTunOptions<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    config: JString<'local>,
+) -> JString<'local> {
+    let config = read_string(&mut env, &config);
+    emit_serialized(&mut env, || AndroidRuntime::tun_options(&config?))
 }
 
 #[unsafe(no_mangle)]
@@ -470,10 +482,31 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeConnect
 ) -> JString<'local> {
     emit_serialized(&mut env, || runtime()?.connections())
 }
-no_args!(
-    Java_com_aerobox_core_native_RustCoreNative_nativeDrainLogs,
-    || Ok(json!(super::drain_logs()))
-);
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeDrainLogs<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+) -> JObjectArray<'local, JString<'local>> {
+    env.with_env(
+        |env| -> jni::errors::Result<JObjectArray<'local, JString<'local>>> {
+            let lines = match super::drain_logs() {
+                Ok(lines) => lines,
+                Err(error) => {
+                    env.throw(error.to_string())?;
+                    return Ok(JObjectArray::<JString>::null());
+                }
+            };
+            let array = JObjectArray::<JString>::new(env, lines.len(), JString::null())?;
+            for (index, line) in lines.into_iter().enumerate() {
+                let line = env.new_string(line)?;
+                array.set_element(env, index, &line)?;
+                env.delete_local_ref(line);
+            }
+            Ok(array)
+        },
+    )
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
 no_args!(
     Java_com_aerobox_core_native_RustCoreNative_nativeBeginProbe,
     || Ok(json!(runtime()?.begin_probe()?))

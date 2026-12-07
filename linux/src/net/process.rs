@@ -17,10 +17,7 @@ use crate::net::tcp::tcp_server::TcpListeners;
 
 mod requests;
 
-#[cfg(unix)]
 use crate::net::rule_updater::CacheLease;
-#[cfg(not(unix))]
-type CacheLease = std::fs::File;
 
 #[cfg(any(test, feature = "network-fixtures"))]
 const RELOAD_DEBOUNCE: Duration = Duration::from_secs(5);
@@ -74,7 +71,6 @@ async fn load_candidate(
                 "changing rule_cache_dir requires a restart",
             ));
         }
-        #[cfg(unix)]
         if for_runtime
             && cache_lease.is_none()
             && let Some(directory) = cache_dir
@@ -88,11 +84,8 @@ async fn load_candidate(
                 .map_err(io::Error::other)??,
             ));
         }
-        #[cfg(not(unix))]
-        let _ = (cache_lease, retained_ranges);
         let (mut configs, _) = config::convert_cert_paths(configs).await?;
         let mut memory = crate::net::rule_set::MemorySources::new();
-        #[cfg(unix)]
         if !for_runtime
             && !persistent_cache
             && let Some(previous) = previous_servers
@@ -101,7 +94,6 @@ async fn load_candidate(
             // attempts bootstrap, transport setup or network fetches.
             memory = previous.remote_rules.memory.clone();
         }
-        #[cfg(unix)]
         if for_runtime {
             (configs, memory) = crate::net::rule_updater::bootstrap(
                 configs,
@@ -145,19 +137,15 @@ async fn load_candidate(
 
 struct PreparedServers {
     ntp: crate::net::ntp::Prepared,
-    #[cfg(target_os = "linux")]
     managed: Option<std::sync::Arc<crate::net::desktop::Ingress>>,
     cache_lease: Option<std::sync::Arc<CacheLease>>,
-    #[cfg(unix)]
     remote_rules: crate::net::rule_updater::Refresh,
     generation: Option<std::sync::Arc<crate::net::control::runtime::Generation>>,
     certificates: crate::net::certificates::Registry,
     validated: ValidatedConfigs,
     dns: DnsRegistry,
     tcp: TcpListeners,
-    #[cfg(unix)]
     wireguard: crate::net::wireguard::Prepared,
-    #[cfg(unix)]
     tun_fds: std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>,
 }
 
@@ -285,7 +273,6 @@ async fn prepare_tracking_mode(
                 )
             })?;
     }
-    #[cfg(unix)]
     let wireguard = if let Some(previous) = previous {
         crate::net::wireguard::Prepared::with_forbidden(&mut validated, previous.forbidden_ranges())
             .await?
@@ -356,7 +343,6 @@ async fn prepare_tracking_mode(
     } else {
         None
     };
-    #[cfg(unix)]
     let tun_fds = validated
         .configs
         .iter()
@@ -373,10 +359,8 @@ async fn prepare_tracking_mode(
             validated.ntp.clone(),
             previous_servers.map(|previous| &previous.ntp),
         ),
-        #[cfg(target_os = "linux")]
         managed: network.ingress(),
         cache_lease: cache_lease.clone(),
-        #[cfg(unix)]
         remote_rules: crate::net::rule_updater::Refresh::new(
             snapshot,
             &validated.remote_rules,
@@ -389,9 +373,7 @@ async fn prepare_tracking_mode(
         validated,
         dns,
         tcp: TcpListeners::default(),
-        #[cfg(unix)]
         wireguard,
-        #[cfg(unix)]
         tun_fds,
     })
 }
@@ -400,12 +382,10 @@ async fn prepare_tracking_mode(
 struct RunningServers {
     ntp: Option<crate::net::ntp::Running>,
     listeners: Vec<JoinHandle<()>>,
-    #[cfg(unix)]
     tun: Vec<JoinHandle<io::Result<()>>>,
     reporter: Option<resources::ResourceReporter>,
     dns_snapshots: Option<dns::DnsSnapshotTask>,
     quic_retirements: crate::net::listener_tasks::QuicRetirements,
-    #[cfg(unix)]
     wireguard: crate::net::wireguard::Running,
 }
 
@@ -419,7 +399,6 @@ impl RunningServers {
         if let (Some(control), Some(generation)) = (control, &prepared.generation) {
             control.runtime.begin_activation(generation).await?;
         }
-        #[cfg(unix)]
         self.wireguard.cancel();
         lifetime.cancel();
         self.stop().await;
@@ -438,7 +417,6 @@ impl RunningServers {
         self.configure_runtime(prepared).await?;
         network.refresh_bootstrap()?;
         prepared.dns = build_runtime_dns(&prepared.validated, Some(&prepared.dns)).await?;
-        #[cfg(unix)]
         match tokio::time::timeout(Duration::from_secs(3), prepared.wireguard.refresh_peers()).await
         {
             Ok(Ok(())) => {}
@@ -479,7 +457,6 @@ impl RunningServers {
         }
     }
     async fn tun_failure(&mut self) -> io::Error {
-        #[cfg(unix)]
         if !self.tun.is_empty() {
             let (result, index, _) = futures::future::select_all(self.tun.iter_mut()).await;
             drop(self.tun.swap_remove(index));
@@ -512,7 +489,6 @@ impl RunningServers {
         if let Some(ntp) = &mut self.ntp {
             ntp.stop().await;
         }
-        #[cfg(unix)]
         {
             for task in &self.tun {
                 task.abort();
@@ -527,7 +503,6 @@ impl RunningServers {
         for task in self.listeners.drain(..) {
             let _ = task.await;
         }
-        #[cfg(unix)]
         self.wireguard.stop().await;
         self.reporter = None;
         self.dns_snapshots = None;
@@ -549,7 +524,6 @@ impl RunningServers {
         self.configure_runtime(prepared).await?;
         self.reporter = Some(resources::ResourceReporter::start());
         self.dns_snapshots = Some(prepared.dns.snapshot_task());
-        #[cfg(unix)]
         if let Err(error) = prepared
             .wireguard
             .start(&mut prepared.dns, &mut self.wireguard)
@@ -564,9 +538,7 @@ impl RunningServers {
                 ResolvedConfig::TunServer(tun) => tun.dns.as_ref(),
             };
             let resolver = prepared.dns.get_for_server(dns_ref);
-            #[cfg(unix)]
             if let ResolvedConfig::TunServer(config) = config {
-                #[cfg(target_os = "linux")]
                 if config.auto_route {
                     let ingress = prepared
                         .managed
@@ -685,7 +657,6 @@ impl RunningServers {
         // Candidate-only sockets can overlap addresses the previous listeners rebind.
         candidate.tcp = TcpListeners::default();
         // Rejected reloads retain inherited descriptors for a corrected configuration.
-        #[cfg(unix)]
         for (fd, descriptor) in candidate.tun_fds.drain() {
             previous.tun_fds.entry(fd).or_insert(descriptor);
         }
@@ -701,7 +672,6 @@ impl RunningServers {
 
 impl Drop for RunningServers {
     fn drop(&mut self) {
-        #[cfg(unix)]
         for task in &self.tun {
             task.abort();
         }
@@ -720,8 +690,6 @@ struct ConfigWatches {
     recovery: Vec<PathBuf>,
     watcher: Option<RecommendedWatcher>,
     recovery_watcher: Option<RecommendedWatcher>,
-    events: crate::net::file_watcher::EventFilter,
-    recovery_events: crate::net::file_watcher::EventFilter,
     tx: mpsc::Sender<()>,
     recovery_tx: mpsc::Sender<()>,
     recovery_changes: mpsc::Receiver<()>,
@@ -740,8 +708,6 @@ impl ConfigWatches {
             recovery: Vec::new(),
             watcher: None,
             recovery_watcher: None,
-            events: crate::net::file_watcher::EventFilter::default(),
-            recovery_events: crate::net::file_watcher::EventFilter::default(),
             tx,
             recovery_tx,
             recovery_changes,
@@ -764,7 +730,6 @@ impl ConfigWatches {
                 &paths,
                 self.tx.clone(),
                 self.cache_dir.as_deref(),
-                cfg!(target_os = "macos").then_some(&self.events),
             )?);
             self.recovery_watcher = if self.recovery.is_empty() {
                 None
@@ -773,7 +738,6 @@ impl ConfigWatches {
                     &self.recovery,
                     self.recovery_tx.clone(),
                     self.cache_dir.as_deref(),
-                    cfg!(target_os = "macos").then_some(&self.recovery_events),
                 )?)
             };
         }
@@ -797,7 +761,6 @@ impl ConfigWatches {
         // Late callbacks and queued identity-only events belong to the candidate,
         // not the active generation. Preserve the separate config/reload queue.
         (self.recovery_tx, self.recovery_changes) = mpsc::channel(1);
-        self.recovery_events = crate::net::file_watcher::EventFilter::default();
         if let Err(error) = self.refresh() {
             log::warn!("Could not refresh config dependency watches: {error}");
         }
@@ -823,14 +786,12 @@ impl ConfigWatches {
     }
 }
 
-#[cfg(unix)]
 #[cfg(any(test, feature = "network-fixtures"))]
 struct ShutdownSignals {
     interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
 }
 
-#[cfg(unix)]
 #[cfg(any(test, feature = "network-fixtures"))]
 impl ShutdownSignals {
     fn new() -> io::Result<Self> {
@@ -849,24 +810,8 @@ impl ShutdownSignals {
     }
 }
 
-#[cfg(windows)]
-#[cfg(any(test, feature = "network-fixtures"))]
-struct ShutdownSignals(tokio::signal::windows::CtrlC);
-
-#[cfg(windows)]
-#[cfg(any(test, feature = "network-fixtures"))]
-impl ShutdownSignals {
-    fn new() -> io::Result<Self> {
-        tokio::signal::windows::ctrl_c().map(Self)
-    }
-    async fn recv(&mut self) {
-        self.0.recv().await;
-    }
-}
-
 #[cfg(any(test, feature = "network-fixtures"))]
 struct ReloadSignal {
-    #[cfg(unix)]
     signal: tokio::signal::unix::Signal,
 }
 
@@ -874,18 +819,14 @@ struct ReloadSignal {
 impl ReloadSignal {
     fn new() -> io::Result<Self> {
         Ok(Self {
-            #[cfg(unix)]
             signal: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?,
         })
     }
 
     async fn recv(&mut self) {
-        #[cfg(unix)]
         {
             self.signal.recv().await;
         }
-        #[cfg(not(unix))]
-        std::future::pending::<()>().await;
     }
 }
 
@@ -915,16 +856,10 @@ async fn wait_with_reconciliation<T>(
 }
 
 async fn remote_rule_change(prepared: &mut PreparedServers) {
-    #[cfg(unix)]
     prepared
         .remote_rules
         .changed(&prepared.dns, prepared.validated.global_limits)
         .await;
-    #[cfg(not(unix))]
-    {
-        let _ = prepared;
-        std::future::pending::<()>().await;
-    }
 }
 
 pub(crate) async fn check_session(configs: Vec<Config>) -> io::Result<()> {
@@ -1018,7 +953,6 @@ struct PendingReload {
     configs: Vec<Config>,
     dependencies: Vec<PathBuf>,
     selection: Option<std::sync::Arc<crate::net::control::selection::SelectionView>>,
-    #[cfg(unix)]
     descriptors:
         std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>,
 }
@@ -1049,7 +983,6 @@ impl NetworkProcess {
         network_state: tokio::sync::watch::Sender<crate::net::session::NetworkState>,
         source: ConfigSource,
     ) -> io::Result<Self> {
-        #[cfg(unix)]
         let descriptors = duplicate_tun_fds(&mut configs)?;
         let lifetime = crate::net::network_tasks::NetworkLifetime::default();
         let prepared_network = lifetime
@@ -1089,10 +1022,8 @@ impl NetworkProcess {
                     _ = cancelled.cancelled() => return Err(io::Error::new(io::ErrorKind::Interrupted,"startup cancelled")),
                     result = preparation => result?,
                 };
-                #[cfg(unix)]
                 prepared.tun_fds.extend(descriptors);
                 network.prepare_network().await?;
-                #[cfg(target_os = "linux")]
                 {
                     prepared.managed = network.ingress();
                 }
@@ -1204,19 +1135,15 @@ impl NetworkProcess {
     }
 
     async fn reload(&mut self, mut configs: Vec<Config>, duplicate: bool) -> io::Result<()> {
-        #[cfg(unix)]
         let descriptors = if duplicate {
             duplicate_tun_fds(&mut configs)?
         } else {
             self.prepared.tun_fds.clone()
         };
-        #[cfg(not(unix))]
-        let _ = duplicate;
         let mut pending = PendingReload {
             configs,
             dependencies: Vec::new(),
             selection: None,
-            #[cfg(unix)]
             descriptors,
         };
         if self.reconnecting {
@@ -1259,7 +1186,6 @@ impl NetworkProcess {
     async fn apply_reload(&mut self, pending: PendingReload) -> io::Result<()> {
         let PendingReload {
             configs,
-            #[cfg(unix)]
             descriptors,
             ..
         } = pending;
@@ -1293,7 +1219,6 @@ impl NetworkProcess {
                 return Err(error);
             }
         };
-        #[cfg(unix)]
         candidate.tun_fds.extend(descriptors);
         candidate.tcp =
             TcpListeners::prepare(&candidate.validated.configs, &self.prepared.tcp, &[])?;
@@ -1427,7 +1352,6 @@ impl NetworkProcess {
             configs: pending.configs.clone(),
             dependencies: pending.dependencies.clone(),
             selection: pending.selection.clone(),
-            #[cfg(unix)]
             descriptors: pending.descriptors.clone(),
         });
         let result = lifetime
@@ -1513,7 +1437,6 @@ impl NetworkProcess {
         stopped.and(network)
     }
 
-    #[cfg(unix)]
     fn rule_cache_state(&self) -> crate::net::session::RuleCacheState {
         let mut paths = self.prepared.validated.reload_files.clone();
         paths.extend(
@@ -1540,12 +1463,11 @@ impl NetworkProcess {
         command: crate::net::session::Command,
         control: Option<&crate::net::control::runtime::ControlService>,
         lifetime: &crate::net::network_tasks::NetworkLifetime,
-        #[cfg(unix)] cache: &crate::net::session::RuleCacheState,
+        cache: &crate::net::session::RuleCacheState,
     ) -> Option<crate::net::session::Command> {
         use crate::net::session::Command;
         let command = requests::query(command, control.map(|control| &control.runtime))?;
         match command {
-            #[cfg(unix)]
             Command::RuleCacheState(reply) => {
                 let _ = reply.send(Ok(cache.clone()));
             }
@@ -1618,7 +1540,6 @@ impl NetworkProcess {
             let mut retry_at = tokio::time::Instant::now() + Duration::from_secs(2);
             loop {
                 let event = {
-                    #[cfg(unix)]
                     let cache = self.rule_cache_state();
                     // Keep the same download future across dashboard queries and
                     // irrelevant network notifications. Recreating it on every
@@ -1648,7 +1569,6 @@ impl NetworkProcess {
                                     command,
                                     self.control.as_ref(),
                                     &self.lifetime,
-                                    #[cfg(unix)]
                                     &cache,
                                 ) {
                                     break Event::Command(Some(command));
@@ -1801,7 +1721,6 @@ impl NetworkProcess {
     }
 }
 
-#[cfg(unix)]
 fn duplicate_tun_fds(
     configs: &mut [Config],
 ) -> io::Result<std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>>

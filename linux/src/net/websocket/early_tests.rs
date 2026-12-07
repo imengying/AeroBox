@@ -1576,7 +1576,6 @@ async fn transport_metadata_survives_upgrade_and_prefix_wrapping() {
         assert_eq!(stream.local_addr(), Some("127.0.0.1:4321".parse().unwrap()));
         assert_eq!(stream.peer_addr(), Some("127.0.0.1:1234".parse().unwrap()));
         assert!(Arc::ptr_eq(stream.flow().unwrap(), &flow));
-        #[cfg(target_os = "linux")]
         assert!(stream.plain_tcp().is_none());
     };
     check(&stream);

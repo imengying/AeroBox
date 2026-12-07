@@ -15,11 +15,12 @@ getrandom = { version = "0.4", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
-shoes = { path = "../android/rust/vendor/shoes" }
-shadowsocks-service = { version = "=1.25.0", default-features = false, features = ["server", "aead-cipher-2022", "aead-cipher-2022-extra"] }
+shoes = { path = "../android/rust/vendor/shoes", default-features = false }
+shadowsocks-service = { version = "=1.25.0", default-features = false }
 uuid = { version = "1", features = ["serde", "v4"] }
 
 [patch.crates-io]
+shadowsocks-service = { path = "vendor/shadowsocks-service" }
 h2 = { path = "../android/rust/vendor/h2" }
 rustls = { path = "../android/rust/vendor/rustls/rustls" }
 blake3 = { path = "../android/rust/vendor/blake3" }
@@ -28,8 +29,6 @@ h3-quinn = { path = "../android/rust/vendor/h3/h3-quinn" }
 hickory-net = { path = "../android/rust/vendor/hickory-dns/crates/net" }
 hickory-proto = { path = "../android/rust/vendor/hickory-dns/crates/proto" }
 hickory-resolver = { path = "../android/rust/vendor/hickory-dns/crates/resolver" }
-nix = { path = "../android/rust/vendor/nix" }
-smoltcp = { path = "../android/rust/vendor/smoltcp" }
 quinn = { path = "../android/rust/vendor/quinn" }
 quinn-proto = { path = "../android/rust/vendor/quinn-proto" }
 rcgen = { path = "../android/rust/vendor/rcgen" }

@@ -54,7 +54,6 @@ impl DeferredCommands {
                 | Command::Shutdown(reply) => {
                     let _ = reply.send(Err(busy()));
                 }
-                #[cfg(unix)]
                 Command::RuleCacheState(reply) => {
                     let _ = reply.send(Err(busy()));
                 }
@@ -82,7 +81,6 @@ pub(super) fn cancelled(command: &Command) -> bool {
         | Command::Select(_, _, reply)
         | Command::Close(_, reply)
         | Command::CloseAll(reply) => reply.is_closed(),
-        #[cfg(unix)]
         Command::RuleCacheState(reply) => reply.is_closed(),
         Command::Stats(reply) => reply.is_closed(),
         Command::Connections(reply) => reply.is_closed(),

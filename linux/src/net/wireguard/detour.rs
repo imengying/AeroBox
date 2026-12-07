@@ -1,4 +1,4 @@
-use crate::net::atomic::AtomicU64;
+use std::sync::atomic::AtomicU64;
 use std::{
     collections::{HashMap, hash_map::Entry},
     future::Future,

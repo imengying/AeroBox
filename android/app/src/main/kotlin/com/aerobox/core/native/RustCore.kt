@@ -19,14 +19,13 @@ import java.io.File
 object RustCore {
     private const val TAG = "AeroBoxRustCore"
     @Volatile private var initialization: Deferred<Unit>? = null
-    private lateinit var applicationContext: Context
     private val _version = MutableStateFlow("...")
     val version = _version.asStateFlow()
 
     @Synchronized
     fun initialize(context: Context, scope: CoroutineScope) {
         if (initialization != null) return
-        applicationContext = context.applicationContext
+        val applicationContext = context.applicationContext
         initialization = scope.async(Dispatchers.IO) {
             try {
                 CrashDiagnostics.setCoreVersion("initializing")
@@ -58,7 +57,7 @@ object RustCore {
     }
 
     private val probePlatforms by lazy {
-        StandaloneProbePlatforms(applicationContext, AeroBoxApplication.connectivity)
+        StandaloneProbePlatforms(AeroBoxApplication.connectivity)
     }
 
     suspend fun urlTestOutbound(

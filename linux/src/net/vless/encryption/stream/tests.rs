@@ -193,7 +193,6 @@ fn required_stream_bounds() {
     >();
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_splice_requires_both_direct_directions_drained_unmasked_tcp() {
     for masked in [false, true] {

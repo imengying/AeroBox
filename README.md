@@ -10,6 +10,8 @@ AeroBox 包含 Android、Linux 代理客户端和独立的节点服务端。客�
 | Linux | GNOME 51+ / Wayland，Intel 或 AMD x86_64 | Rust / GTK4 / libadwaita | `AeroBoxForLinux-linux-amd64.tar.gz` |
 | 节点服务端 | Linux，amd64 或 arm64，glibc 或 musl | Rust 命令行 | `AeroBoxServer-linux-<架构>-<libc>.tar.gz` |
 
+各端只维护表中列出的原生平台与架构，构建时直接检查目标。共享 Rust 内核服务于 Android 和 Linux，Linux 开发机上的 JNI 测试入口用于验证 Android 平台回调。
+
 当前版本从 `0.1.0` 开始，开发阶段沿 `0.x` 迭代，功能完善后再进入 `1.0.0`。
 
 ## 下载
@@ -49,7 +51,7 @@ Android 还支持 Shadowsocks 2022；节点高级设置包括 AnyTLS 空闲会�
 
 Clash 的证书指纹、ClientHello 指纹和客户端证书/私钥分别导入并保留对应字段；整证书固定校验使用 AeroBox 的 `tls.certificate_sha256` 字段。Hysteria 2 带宽按整数 Mbps 存储，带单位的 Clash 带宽会精确换算，无法精确表示的值会报告导入错误。
 
-Android 仅通过系统 VPN 提供代理，不开放 SOCKS/HTTP 入站或局域网代理，也不提供 FakeIP 域名兼容模式；SOCKS/HTTP 出站节点仍可使用。
+Android 仅通过系统 VPN 提供代理，不支持 SOCKS/HTTP 入站、局域网代理或 FakeIP；SOCKS/HTTP 出站节点仍可使用。
 
 日志只展示错误与异常退出诊断；正常停止、用户结束应用或权限变化导致的退出不记为错误。
 
@@ -121,6 +123,8 @@ TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开�
 
 服务端入口为 `aerobox-server`，支持 VLESS、TLS / REALITY、XTLS Vision、VLESS Encryption，以及 Shadowsocks 2022 的 TCP 与 UDP 转发。JSON 入站字段参考 sing-box v1.14.8，配置支持范围见下表，未知字段会在检查时报告错误。[VLESS 入站](https://sing-box.sagernet.org/configuration/inbound/vless/) · [Shadowsocks 入站](https://sing-box.sagernet.org/configuration/inbound/shadowsocks/)
 
+这是直接转发到目标的节点服务端，只接受下列入站字段。不支持 TUN、系统代理、订阅、测速、规则分流、客户端连接统计或管理 API。VLESS 使用原生 TCP，可叠加 TLS、REALITY 或 VLESS Encryption；不支持 WebSocket、gRPC、HTTP Upgrade、XHTTP 和 `multiplex` 配置，填写时会报错。域名目标使用服务器的系统 DNS。
+
 ### 安装与配置
 
 按服务器架构选择 `amd64` 或 `arm64`。glibc 包在 Ubuntu 24.04 构建，musl 包为静态可执行文件。以 amd64 musl 包为例，解压后生成节点凭据。
@@ -147,17 +151,19 @@ chmod 600 config.json
 | --- | --- |
 | 根对象 | `log` 和 `inbounds`，入站数组至少包含一项 |
 | 日志 | `log.level`、`log.disabled` |
-| 所有入站 | `type`、`tag`、`listen`、`listen_port`，已设置的 `tag` 必须唯一 |
+| 所有入站 | `type`、`tag`、`listen`、`listen_port`，已设置的 `tag` 必须唯一；检查同一传输上的监听地址重叠 |
 | VLESS | `users`、`tls`、`decryption`，每个用户包含 `name`、标准 UUID 格式的 `uuid`、`flow` |
 | VLESS flow | 留空或 `xtls-rprx-vision`，同一入站的用户使用相同 flow |
-| TLS | `enabled`、`server_name`、`certificate_path`、`key_path`、`alpn`、`reality` |
-| REALITY | `enabled`、`private_key`、`short_id`、`handshake.server`、`handshake.server_port`，`short_id` 接受字符串或数组 |
+| TLS | `enabled`、`server_name`、`certificate`／`certificate_path`、`key`／`key_path`、`alpn`、`reality` |
+| REALITY | `enabled`、`private_key`、`short_id`、`handshake.server`、`handshake.server_port`、`max_time_difference`，`short_id` 接受字符串或数组 |
 | SS2022 | `method`、`password`、`users`、`network`，省略 `network` 同时监听 TCP 和 UDP，也可指定 `tcp` 或 `udp` |
 | SS2022 用户 | `name`、`password`，AES-GCM 方法支持多用户 |
 
 ### VLESS 凭据与传输
 
-普通 TLS 使用 PEM 证书与私钥。设置 `flow: "xtls-rprx-vision"` 后启用 Vision。REALITY 使用 `generate reality-keypair` 生成密钥对，服务端填写私钥，客户端填写公钥，并配置 `tls.reality.handshake` 与 `tls.server_name`。握手目标支持域名或 IP，`server_name` 填写目标支持的域名。`short_id` 使用最多 16 位、长度为偶数的十六进制字符串。
+普通 TLS 使用 PEM 证书与私钥，可以分别通过文件路径或内联 `certificate`／`key` 提供；内联值接受字符串或逐行数组，每项必须在内联与路径之间二选一。设置 `flow: "xtls-rprx-vision"` 后启用 Vision。REALITY 使用 `generate reality-keypair` 生成密钥对，服务端填写私钥，客户端填写公钥，并配置 `tls.reality.handshake` 与 `tls.server_name`。握手目标支持域名或 IP，`server_name` 填写目标支持的域名。`short_id` 使用最多 16 位、长度为偶数的十六进制字符串。
+
+REALITY 的 `max_time_difference` 接受 `"1m"`、`"30s"` 等非负时间，最小精度为毫秒；省略或设为 `"0"` 关闭时间差检查，与 sing-box 的字段语义一致。普通 TLS 和 REALITY 的参数分开校验，禁用 TLS 时不能留下未生效的 TLS 参数。VLESS 的用户 `name` 作为配置标注，不提供按用户流量统计或配额。
 
 ```sh
 ./aerobox-server generate reality-keypair
@@ -175,6 +181,8 @@ VLESS Encryption 使用生成结果中的 `decryption` 作为入站字段，客�
 | `2022-blake3-chacha20-poly1305` | 32 字节 | `aerobox-server generate ss2022-256` |
 
 `password` 填写命令输出的 Base64 密钥。AES 多用户模式在入站 `password` 中填写服务端密钥，在 `users` 中为每个用户配置独立的 `name` 与 `password`。客户端的 `password` 按 `服务端密钥:用户密钥` 组合，两部分使用同一加密方法要求的长度。
+
+SS2022 的 TCP 认证握手和目标连接各限时 60 秒，已建立的连接不受该时限限制。每个入站最多保留 1024 个 UDP 会话，空闲 5 分钟后回收。
 
 ## 本地构建与开发
 
@@ -215,7 +223,7 @@ cargo build --release --locked
 target/release/aerobox-server --version
 ```
 
-服务端通过库复用 `android/rust/vendor/shoes` 中的 VLESS 实现，SS2022 TCP / UDP 使用 `shadowsocks-service`。CI 使用独立的 sing-box 与 Xray 客户端验证协议互通。四种发布目标为 `x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`，分别在对应架构的 runner 上构建。musl 目标安装 `musl-tools` 并静态链接，打包时核验版本、CPU 架构和 ELF 链接方式。
+服务端通过库复用 `android/rust/vendor/shoes` 中的 VLESS 实现，使用专用启动入口，不启用客户端连接统计；构建关闭 TUN feature，不编译虚拟网卡、IP 栈和路由管理依赖。SS2022 TCP / UDP 使用裁剪后的 `shadowsocks-service` 服务端子集，来源和补丁见 [服务端依赖说明](docs/server/third-party.md)。CI 使用独立的 sing-box 与 Xray 客户端验证协议互通，包括 TLS 1.3 内层大载荷和 SS2022 空 UDP 数据报。四种发布目标为 `x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`，分别在对应架构的 runner 上构建。musl 目标安装 `musl-tools` 并静态链接，打包时核验版本、CPU 架构和 ELF 链接方式。
 
 服务端打包还需要 Python 3.11 或更新版本，用于离线核验依赖许可证。更新 `server/Cargo.lock` 后，从仓库根目录运行 `python3 server/scripts/licenses.py --generate` 补齐许可证；该更新命令会按锁文件校验下载来源，常规打包不联网。
 

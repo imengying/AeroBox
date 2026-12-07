@@ -208,13 +208,13 @@ fn filter_endpoints(config: &mut ResolverConfig, forbidden: &[IpNetwork]) -> io:
     Ok(())
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(target_os = "linux")]
 fn discover() -> io::Result<(hickory_resolver::config::ResolverConfig, ResolverOpts)> {
     hickory_resolver::system_conf::read_system_conf()
         .map_err(|error| io::Error::other(error.to_string()))
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 fn discover() -> io::Result<(hickory_resolver::config::ResolverConfig, ResolverOpts)> {
     Err(io::Error::new(
         io::ErrorKind::NotFound,

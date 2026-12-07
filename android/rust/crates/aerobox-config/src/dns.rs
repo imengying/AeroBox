@@ -38,7 +38,6 @@ pub(crate) struct Plan {
     rules: Vec<Value>,
     final_server: String,
     strategy: String,
-    fake: Option<(String, Value)>,
 }
 impl Plan {
     pub fn parse(value: Value, outbounds: &HashSet<String>) -> Result<Self> {
@@ -81,28 +80,11 @@ impl Plan {
         }
         f.finish()?;
         let mut entries = Vec::new();
-        let mut fake = None;
         for (index, server) in servers.iter().enumerate() {
             let path = format!("$.dns.servers[{index}]");
             let mut f = Fields::new(server.clone(), &path)?;
             let kind = f.text("type")?;
             let tag = f.text("tag")?;
-            if kind == "fakeip" {
-                if fake.is_some() {
-                    return Err(error(&path, "only one FakeIP pool is supported"));
-                }
-                let ipv4 = f.string("inet4_range")?;
-                let ipv6 = f.string("inet6_range")?;
-                if ipv4.is_none() && ipv6.is_none() {
-                    return Err(error(&path, "FakeIP requires an address range"));
-                }
-                fake = Some((
-                    tag,
-                    json!({"ipv4_range":ipv4,"ipv6_range":ipv6,"missing_family":"nodata"}),
-                ));
-                f.finish()?;
-                continue;
-            }
             let mut spec = if kind == "local" {
                 json!({"url":"system","ip_strategy":"ipv4_and_ipv6"})
             } else {
@@ -166,24 +148,16 @@ impl Plan {
             f.finish()?;
             entries.push(json!({"dns_group":tag,"dns_servers":[spec]}));
         }
-        if fake.as_ref().is_some_and(|(name, _)| name == &final_server) {
-            return Err(error(
-                "$.dns.final",
-                "default resolver must provide real addresses",
-            ));
-        }
         Ok(Self {
             entries,
             tags,
             rules,
             final_server,
             strategy: policy,
-            fake,
         })
     }
     pub fn for_inbound(&self, tag: Option<&str>, index: usize) -> Result<Value> {
         let mut rules = Vec::new();
-        let mut fake_used = false;
         for (i, value) in self.rules.iter().enumerate() {
             let path = format!("$.dns.rules[{i}]");
             let mut f = Fields::new(value.clone(), &path)?;
@@ -237,12 +211,7 @@ impl Plan {
                     if !self.tags.contains(&server) {
                         return Err(error(format!("{path}.server"), "unknown DNS server"));
                     }
-                    if self.fake.as_ref().is_some_and(|(name, _)| name == &server) {
-                        rule["fake_ip"] = true.into();
-                        fake_used |= selected;
-                    } else {
-                        rule["server"] = server.into();
-                    }
+                    rule["server"] = server.into();
                 }
                 "predefined" => {
                     let rcode = f.string("rcode")?.unwrap_or("NOERROR".into());
@@ -272,10 +241,8 @@ impl Plan {
             }
         }
         let name = format!("__aerobox_dns_{index}");
-        let mut entry = json!({"dns_group":name,"routing":{"final_server":self.final_server,"ip_strategy":self.strategy,"rules":rules}});
-        if fake_used {
-            entry["fake_ip"] = self.fake.as_ref().unwrap().1.clone();
-        }
-        Ok(entry)
+        Ok(
+            json!({"dns_group":name,"routing":{"final_server":self.final_server,"ip_strategy":self.strategy,"rules":rules}}),
+        )
     }
 }

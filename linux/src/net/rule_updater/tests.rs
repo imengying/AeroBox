@@ -618,7 +618,6 @@ async fn bootstrap_preflights_later_synthetic_endpoints_before_any_download() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn bootstrap_preflights_managed_system_dns_before_any_download() {
     const CHILD: &str = "AEROBOX_BOOTSTRAP_PREFLIGHT_TEST";
@@ -3341,7 +3340,6 @@ async fn namespace_preflight_rejects_unresolved_parent_traversal_before_creating
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn managed_tun_state_cannot_be_used_as_a_rule_cache() {
     let dir = directory();
     let root = crate::net::session::state_directory();

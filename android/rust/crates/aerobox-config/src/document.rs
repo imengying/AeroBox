@@ -1,4 +1,4 @@
-use crate::{Fields, Result, address, convert_outbound, error};
+use crate::{Fields, Result, convert_outbound, error};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -115,88 +115,73 @@ pub fn normalize_value(value: Value, tun_fd: Option<i32>) -> Result<Value> {
         .as_array()
         .ok_or_else(|| error("$.inbounds", "expected array"))?;
     // Empty listeners are used by the Android URL-test configuration.
-    let mut tun_count = 0;
     for (i, value) in inbounds.iter().enumerate() {
         let path = format!("$.inbounds[{i}]");
         let mut f = Fields::new(value.clone(), &path)?;
-        let kind = f.text("type")?;
+        if f.text("type")? != "tun" {
+            return Err(error(
+                format!("{path}.type"),
+                "Android supports only TUN inbounds",
+            ));
+        }
+        if i != 0 {
+            return Err(error(&path, "exactly one Android TUN inbound is supported"));
+        }
         let tag = f.string("tag")?;
         let mut entry = json!({"rules":route.rules});
         if let Some(tag) = &tag {
             entry["name"] = tag.clone().into();
         }
         entry["sniff"] = f.boolean("sniff", route.sniff)?.into();
-        if kind == "tun" {
-            tun_count += 1;
-            if tun_count > 1 && tun_fd.is_some() {
-                return Err(error(
-                    &path,
-                    "one borrowed TUN descriptor cannot back multiple inbounds",
-                ));
+        let fd = tun_fd.map(Value::from).or_else(|| f.take("device_fd"));
+        f.take("device_fd");
+        // Android's VpnService owns the interface and passes its descriptor.
+        f.string("interface_name")?;
+        if let Some(fd) = fd {
+            if !fd
+                .as_i64()
+                .is_some_and(|n| (0..=i32::MAX as i64).contains(&n))
+            {
+                return Err(error(format!("{path}.device_fd"), "invalid TUN descriptor"));
             }
-            let fd = tun_fd.map(Value::from).or_else(|| f.take("device_fd"));
-            f.take("device_fd");
-            // Android's VpnService owns the interface and passes its descriptor.
-            f.string("interface_name")?;
-            if let Some(fd) = fd {
-                if !fd
-                    .as_i64()
-                    .is_some_and(|n| (0..=i32::MAX as i64).contains(&n))
-                {
-                    return Err(error(format!("{path}.device_fd"), "invalid TUN descriptor"));
-                }
-                entry["device_fd"] = fd;
-            } else {
-                return Err(error(
-                    format!("{path}.device_fd"),
-                    "borrowed TUN descriptor required",
-                ));
-            }
-            if let Some(stack) = f.string("stack")? {
-                if !["mixed", "system", "gvisor"].contains(&stack.as_str()) {
-                    return Err(error(format!("{path}.stack"), "unknown stack"));
-                }
-            }
-            if let Some(addresses) = f.take("address") {
-                if addresses.is_array() {
-                    entry["addresses"] = addresses;
-                } else {
-                    entry["address"] = addresses;
-                }
-            }
-            f.boolean("auto_route", false)?;
-            entry["auto_route"] = false.into();
-            entry["dns_hijack"] = f.boolean("dns_hijack", route.hijack)?.into();
-            for key in [
-                "mtu",
-                "netmask",
-                "tcp_enabled",
-                "udp_enabled",
-                "icmp_enabled",
-                "packet_information",
-                "resource_limits",
-                "addresses",
-                "bootstrap_dns",
-            ] {
-                f.copy(key, &mut entry, key);
-            }
-        } else if ["socks", "http", "mixed"].contains(&kind.as_str()) {
-            let host = f.string("listen")?.unwrap_or("127.0.0.1".into());
-            let port = f
-                .required("listen_port")?
-                .as_u64()
-                .ok_or_else(|| error(format!("{path}.listen_port"), "expected port"))?;
-            entry["address"] = address(&host, port, &path)?.into();
-            let mut protocol = json!({"type":kind});
-            for key in ["username", "password", "udp_enabled"] {
-                f.copy(key, &mut protocol, key);
-            }
-            entry["protocol"] = protocol;
-            if route.hijack {
-                entry["dns_hijack"] = true.into();
-            }
+            entry["device_fd"] = fd;
         } else {
-            return Err(error(format!("{path}.type"), "unsupported inbound"));
+            return Err(error(
+                format!("{path}.device_fd"),
+                "borrowed TUN descriptor required",
+            ));
+        }
+        if let Some(stack) = f.string("stack")? {
+            if stack != "mixed" {
+                return Err(error(
+                    format!("{path}.stack"),
+                    "Android supports only the mixed TUN stack",
+                ));
+            }
+        }
+        if let Some(addresses) = f.take("address") {
+            if !addresses.is_array() {
+                return Err(error(
+                    format!("{path}.address"),
+                    "expected array of IP prefixes",
+                ));
+            }
+            entry["addresses"] = addresses;
+        }
+        f.boolean("auto_route", false)?;
+        entry["auto_route"] = false.into();
+        entry["dns_hijack"] = f.boolean("dns_hijack", route.hijack)?.into();
+        for key in [
+            "mtu",
+            "netmask",
+            "tcp_enabled",
+            "udp_enabled",
+            "icmp_enabled",
+            "packet_information",
+            "resource_limits",
+            "bootstrap_dns",
+        ] {
+            f.copy(key, &mut entry, key);
         }
         if let Some(plan) = &plan {
             let mut dns = plan.for_inbound(tag.as_deref(), i)?;
@@ -278,7 +263,6 @@ fn experimental_settings(value: Value, entries: &mut Vec<Value>) -> Result<()> {
     if let Some(value) = f.take("cache_file") {
         let mut c = Fields::new(value, "$.experimental.cache_file")?;
         let enabled = c.boolean("enabled", false)?;
-        let store = c.boolean("store_fakeip", false)?;
         let path = c.string("path")?;
         c.finish()?;
         if enabled {
@@ -288,13 +272,6 @@ fn experimental_settings(value: Value, entries: &mut Vec<Value>) -> Result<()> {
                         "$.experimental.cache_file.path",
                         "cache path must be absolute",
                     ));
-                }
-                for entry in entries.iter_mut() {
-                    if store {
-                        if let Some(fake) = entry.get_mut("fake_ip") {
-                            fake["state_file"] = format!("{path}.fakeip").into();
-                        }
-                    }
                 }
                 if let Some(global) = entries
                     .iter_mut()
@@ -309,7 +286,7 @@ fn experimental_settings(value: Value, entries: &mut Vec<Value>) -> Result<()> {
             } else {
                 return Err(error(
                     "$.experimental.cache_file.path",
-                    "persistent FakeIP requires an explicit app-private file path",
+                    "persistent rule cache requires an explicit app-private path",
                 ));
             }
         }

@@ -1,6 +1,5 @@
 package com.aerobox.core.`native`
 
-import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import java.util.concurrent.CountDownLatch
@@ -10,7 +9,7 @@ import kotlin.concurrent.thread
 
 private class Fixture {
     val connectivity = ConnectivityManager().apply { select(Network(1)) }
-    val platforms = StandaloneProbePlatforms(Context(), connectivity)
+    val platforms = StandaloneProbePlatforms(connectivity)
 }
 private fun CountDownLatch.ready() = check(await(3, TimeUnit.SECONDS)) { "test synchronization timed out" }
 private fun rejects(block: () -> Unit) = check(runCatching(block).isFailure)

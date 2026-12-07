@@ -20,7 +20,7 @@ use crate::resolver::Resolver;
 use crate::routing::{ServerStream, run_udp_routing};
 use crate::socket_util::{new_tcp_listener, set_tcp_keepalive};
 use crate::tcp::tcp_handler::{TcpClientSetupResult, TcpServerHandler, TcpServerSetupResult};
-#[cfg(unix)]
+#[cfg(feature = "tun")]
 use crate::tun::start_tun_server;
 use crate::util::write_all;
 
@@ -92,7 +92,6 @@ async fn run_tcp_server(
     }
 }
 
-#[cfg(target_family = "unix")]
 async fn run_unix_server(
     listener: tokio::net::UnixListener,
     resolver: Arc<dyn Resolver>,
@@ -439,7 +438,7 @@ pub async fn run_udp_copy<S: AsyncMessageStream, C: AsyncMessageStream>(
     copy_result
 }
 
-#[cfg(any(test, target_os = "android", target_os = "ios", feature = "embedded-platform"))]
+#[cfg(any(test, target_os = "android", feature = "embedded-platform"))]
 pub async fn start_servers(
     config: ResolvedConfig,
     resolver: Arc<dyn Resolver>,
@@ -561,7 +560,7 @@ pub(crate) async fn start_servers_with_listeners(
     listeners: &mut TcpListeners,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
     match config {
-        #[cfg(unix)]
+        #[cfg(feature = "tun")]
         ResolvedConfig::TunServer(tun_config) => {
             let task = tokio_util::task::AbortOnDropHandle::new(
                 start_tun_server(tun_config, resolver).await?,
@@ -575,10 +574,10 @@ pub(crate) async fn start_servers_with_listeners(
                 }
             })])
         }
-        #[cfg(not(unix))]
+        #[cfg(not(feature = "tun"))]
         ResolvedConfig::TunServer(_) => Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            "TUN server is not supported on this platform",
+            "TUN is not supported by this build",
         )),
         ResolvedConfig::Server(server_config) => {
             start_tcp_or_quic_servers(server_config, resolver, listeners).await
@@ -637,7 +636,12 @@ async fn start_tcp_servers(
     let tcp_config = tcp_settings.unwrap_or_else(TcpConfig::default);
 
     let client_proxy_selector = Arc::new(
-        create_tcp_client_proxy_selector(rules.clone(), resolver.clone())?.with_sniff(sniff).with_dns_interception(resolver.clone(), dns_hijack || resolver.fake_dns_context().is_some()),
+        create_tcp_client_proxy_selector(rules.clone(), resolver.clone())?
+            .with_sniff(sniff)
+            .with_dns_interception(
+                resolver.clone(),
+                dns_hijack || resolver.fake_dns_context().is_some(),
+            ),
     );
 
     let mut handles = vec![];
@@ -696,37 +700,27 @@ async fn start_tcp_servers(
             }
         }
         BindLocation::Path(path_buf) => {
-            #[cfg(target_family = "unix")]
-            {
-                if tokio::fs::symlink_metadata(&path_buf).await.is_ok() {
-                    println!(
-                        "WARNING: replacing file at socket path {}",
-                        path_buf.display()
-                    );
-                    tokio::fs::remove_file(&path_buf).await?;
+            if tokio::fs::symlink_metadata(&path_buf).await.is_ok() {
+                println!(
+                    "WARNING: replacing file at socket path {}",
+                    path_buf.display()
+                );
+                tokio::fs::remove_file(&path_buf).await?;
+            }
+            let listener = crate::socket_util::new_unix_listener(path_buf, 4096)?;
+            let tcp_handler: Arc<dyn TcpServerHandler> =
+                create_tcp_server_handler(protocol, &client_proxy_selector, &resolver, None)?
+                    .into();
+            let admission = sockets.admission.clone();
+            let handle = crate::network_tasks::spawn(async move {
+                if let Some(admission) = admission {
+                    admission.cancelled().await;
                 }
-                let listener = crate::socket_util::new_unix_listener(path_buf, 4096)?;
-                let tcp_handler: Arc<dyn TcpServerHandler> =
-                    create_tcp_server_handler(protocol, &client_proxy_selector, &resolver, None)?
-                        .into();
-                let admission = sockets.admission.clone();
-                let handle = crate::network_tasks::spawn(async move {
-                    if let Some(admission) = admission {
-                        admission.cancelled().await;
-                    }
-                    if let Err(error) = run_unix_server(listener, resolver, tcp_handler).await {
-                        error!("Unix listener stopped: {error}");
-                    }
-                });
-                handles.push(handle);
-            }
-            #[cfg(not(target_family = "unix"))]
-            {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    "Unix sockets are not supported on this platform",
-                ));
-            }
+                if let Err(error) = run_unix_server(listener, resolver, tcp_handler).await {
+                    error!("Unix listener stopped: {error}");
+                }
+            });
+            handles.push(handle);
         }
     }
 

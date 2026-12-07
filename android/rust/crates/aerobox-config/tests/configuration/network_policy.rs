@@ -8,7 +8,7 @@ fn network_policy_follows_route_order_without_restricting_dns_or_probes() {
         let document = json!({
             "outbounds":[node, {"type":"direct","tag":"direct"}],
             "dns":{"servers":[{"type":"udp","tag":"dns-remote","server":"203.0.113.53","detour":"proxy"}],"final":"dns-remote"},
-            "inbounds":[{"type":"socks","listen_port":2080}],
+            "inbounds":[{"type":"tun","address":["172.19.0.1/28"],"device_fd":31}],
             "route":{"final":"proxy","rules":[
                 {"domain_suffix":["local.test"],"outbound":"direct"},
                 {"domain_suffix":["proxy.test"],"outbound":"proxy"}
@@ -16,10 +16,7 @@ fn network_policy_follows_route_order_without_restricting_dns_or_probes() {
         });
         let output = normalize_value(document.clone(), None).unwrap();
         let entries = output.as_array().unwrap();
-        let inbound = entries
-            .iter()
-            .find(|v| v["protocol"]["type"] == "socks")
-            .unwrap();
+        let inbound = entries.iter().find(|v| v["device_fd"] == 31).unwrap();
         let rules = inbound["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 5);
         assert_eq!(rules[0]["client_chain"], "__aerobox_direct");

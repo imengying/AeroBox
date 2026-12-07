@@ -374,7 +374,6 @@ async fn quic_reload_disconnects_old_connections_and_allows_reconnect()
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn process_usage(pid: u32) -> io::Result<(usize, usize)> {
     let descriptors = std::fs::read_dir(format!("/proc/{pid}/fd"))?.count();
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
@@ -390,7 +389,6 @@ fn process_usage(pid: u32) -> io::Result<(usize, usize)> {
     Ok((descriptors, resident_kib))
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn quiet_udp_association_churn_releases_descriptors_and_bounds_rss() -> io::Result<()> {
     let mut ports = PortHelper::new();
