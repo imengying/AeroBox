@@ -1,5 +1,6 @@
 //! Bounded, private application diagnostics. Credentials are removed before
 //! either the UI or the rotating files see a record.
+use parking_lot::Mutex;
 use regex::Regex;
 use std::{
     collections::VecDeque,
@@ -7,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
 };
 
 const RECORDS: usize = 2000;
@@ -19,6 +20,7 @@ struct Buffer {
     lines: VecDeque<Record>,
     disk: Option<Disk>,
     level: log::LevelFilter,
+    revision: u64,
 }
 struct Record {
     level: log::Level,
@@ -148,19 +150,37 @@ impl Logs {
                 None
             }
         };
-        Self(Mutex::new(Buffer { lines, disk, level }))
+        Self(Mutex::new(Buffer {
+            lines,
+            disk,
+            level,
+            revision: 1,
+        }))
     }
     pub fn set_level(&self, level: log::LevelFilter) {
-        self.0.lock().unwrap().level = level;
+        let mut buffer = self.0.lock();
+        if buffer.level != level {
+            buffer.level = level;
+            buffer.revision = buffer.revision.wrapping_add(1);
+        }
+    }
+    pub fn revision(&self) -> u64 {
+        self.0.lock().revision
     }
     pub fn push(&self, level: log::Level, text: &str) {
-        let mut buffer = self.0.lock().unwrap();
-        if level > buffer.level {
-            return;
+        {
+            let buffer = self.0.lock();
+            if level > buffer.level {
+                return;
+            }
         }
         let text = redact(text);
         let timestamp = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
         let line = format!("{timestamp} {level} {text}");
+        let mut buffer = self.0.lock();
+        if level > buffer.level {
+            return;
+        }
         if let Some(disk) = &mut buffer.disk
             && let Err(error) = disk.append(&line)
         {
@@ -176,9 +196,10 @@ impl Logs {
         while buffer.lines.len() > RECORDS {
             buffer.lines.pop_front();
         }
+        buffer.revision = buffer.revision.wrapping_add(1);
     }
     pub fn text(&self) -> String {
-        let buffer = self.0.lock().unwrap();
+        let buffer = self.0.lock();
         buffer
             .lines
             .iter()
@@ -188,7 +209,7 @@ impl Logs {
             .join("\n")
     }
     pub fn clear(&self) {
-        let mut buffer = self.0.lock().unwrap();
+        let mut buffer = self.0.lock();
         buffer.lines.clear();
         if let Some(disk) = &mut buffer.disk
             && let Err(error) = disk.clear()
@@ -198,14 +219,15 @@ impl Logs {
                 text: format!("WARN 清理日志文件失败：{error}"),
             });
         }
+        buffer.revision = buffer.revision.wrapping_add(1);
     }
 }
 
 fn redact(text: &str) -> String {
     static URL: OnceLock<Regex> = OnceLock::new();
     static SECRET: OnceLock<Regex> = OnceLock::new();
-    let url = URL.get_or_init(|| Regex::new(r#"(?i-u:\b(?:https?|socks5?|ss|ssr|vmess|vless|trojan|hy2?|hysteria2?|tuic))://[^ \t\r\n<>"']+"#).unwrap());
-    let secret = SECRET.get_or_init(|| Regex::new(r#"(["']?(?i-u:\b(?:password|passwd|token|secret|uuid|authorization|private[_-]?key|subscription[_-]?url))["']?[ \t]*[:=][ \t]*)(?:"[^"]*"|'[^']*'|[^ \t\r\n,;]+)"#).unwrap());
+    let url = URL.get_or_init(|| Regex::new(r#"(?i-u:\b(?:https?|socks(?:4a?|5h?)?|ss|ssr|vmess|vless|trojan|anytls|hy2?|hysteria2?|tuic|naive(?:\+(?:https|quic))?|quic|tls))://[^ \t\r\n<>"']+"#).unwrap());
+    let secret = SECRET.get_or_init(|| Regex::new(r#"(["']?(?i-u:\b(?:password|passwd|token|secret|uuid|user_id|authorization|private[_-]?key|public[_-]?key|short[_-]?id|obfs[_-]?password|salamander|psk|api[_-]?key|cookie|auth|subscription[_-]?url))["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^ \t\r\n,;]+)"#).unwrap());
     let text = url.replace_all(text, "[URL已隐藏]");
     let text = secret.replace_all(&text, "${1}[已隐藏]");
     let mut output = text.replace(['\r', '\n'], " ⏎ ");

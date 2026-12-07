@@ -437,10 +437,10 @@ object ClashParser {
             username = stringValue(map, "username"),
             socksVersion = if (type == ProxyType.SOCKS) stringValue(map, "version") else null,
             allowInsecure = insecure,
-            plugin = stringValue(map, "plugin"),
+            plugin = normalizeClashPluginName(stringValue(map, "plugin")),
             pluginOpts = firstNonBlank(
-                pluginOptionsValue(value(map, "plugin-opts")),
-                pluginOptionsValue(value(map, "plugin_opts"))
+                pluginOptionsValue(stringValue(map, "plugin"), value(map, "plugin-opts")),
+                pluginOptionsValue(stringValue(map, "plugin"), value(map, "plugin_opts"))
             ),
             obfsType = importedOptions.obfsType,
             obfsPassword = firstNonBlank(
@@ -585,7 +585,9 @@ object ClashParser {
                 ?: booleanValue(map, "ech_enabled"),
             echConfig = firstNonBlank(
                 multiLineValue(clashEchOptions, "config")?.let { config ->
-                    "-----BEGIN ECH CONFIGS-----\n$config\n-----END ECH CONFIGS-----"
+                    val trimmed = config.trim()
+                    if (trimmed.startsWith("-----BEGIN ")) trimmed
+                    else "-----BEGIN ECH CONFIGS-----\n$trimmed\n-----END ECH CONFIGS-----"
                 },
                 multiLineValue(map, "tls", "ech", "config"),
                 multiLineValue(map, "ech-config"),
@@ -751,15 +753,47 @@ object ClashParser {
         }
     }
 
-    private fun pluginOptionsValue(value: Any?): String? {
+    private fun normalizeClashPluginName(plugin: String?): String? {
+        val trimmed = plugin?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (trimmed.equals("obfs", ignoreCase = true)) "obfs-local" else trimmed
+    }
+
+    private fun escapeSip003(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            if (ch == '\\' || ch == ';' || ch == '=') append('\\')
+            append(ch)
+        }
+    }
+
+    private fun pluginOptionsValue(rawPlugin: String?, value: Any?): String? {
+        val isClashObfs = rawPlugin?.trim().equals("obfs", ignoreCase = true)
         return when (value) {
             null -> null
             is String -> value.trim().takeIf { it.isNotEmpty() }
             is Map<*, *> -> value.entries
                 .mapNotNull { (key, raw) ->
-                    val optionKey = key?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                    val optionValue = raw?.toString()?.trim().orEmpty()
-                    if (optionValue.isEmpty()) optionKey else "$optionKey=$optionValue"
+                    val rawKey = key?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    val mappedKey = if (isClashObfs) {
+                        when (rawKey.lowercase()) {
+                            "mode" -> "obfs"
+                            "host" -> "obfs-host"
+                            else -> rawKey
+                        }
+                    } else rawKey
+                    val optionKey = escapeSip003(mappedKey)
+                    when (raw) {
+                        null -> null
+                        is Boolean -> if (raw) optionKey else null
+                        else -> {
+                            val optionValue = raw.toString().trim()
+                            when {
+                                optionValue.isEmpty() -> optionKey
+                                optionKey.equals("tls", ignoreCase = true) && optionValue.equals("false", ignoreCase = true) -> null
+                                optionKey.equals("tls", ignoreCase = true) && optionValue.equals("true", ignoreCase = true) -> optionKey
+                                else -> "$optionKey=${escapeSip003(optionValue)}"
+                            }
+                        }
+                    }
                 }
                 .takeIf { it.isNotEmpty() }
                 ?.joinToString(";")

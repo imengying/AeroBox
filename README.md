@@ -20,7 +20,7 @@ AeroBox 包含 Android、Linux 代理客户端和独立的节点服务端。客�
 
 日常提交生成的测试产物保留 3 天。Android CI 提供 `aerobox-android-ci-arm64-v8a`，Linux CI 提供 `linux-ci-amd64`，Server CI 提供 `aerobox-server-ci-amd64-glibc`。下载入口位于对应工作流的运行页面。
 
-Android 的 CI 与发布包目前均使用临时测试签名。安装不同签名的构建时，需要先卸载旧版，请先备份需要保留的数据。
+Android 正式 Release 发布包使用仓库配置的正式签名密钥签名，并随发布附带 `SHA256SUMS` 校验清单；日常 CI 测试产物仍使用临时测试签名，在正式版与 CI 测试版之间切换安装前需先卸载旧版并备份数据。
 
 ## 功能与协议
 
@@ -163,7 +163,7 @@ chmod 600 config.json
 
 普通 TLS 使用 PEM 证书与私钥，可以分别通过文件路径或内联 `certificate`／`key` 提供；内联值接受字符串或逐行数组，每项必须在内联与路径之间二选一。设置 `flow: "xtls-rprx-vision"` 后启用 Vision。REALITY 使用 `generate reality-keypair` 生成密钥对，服务端填写私钥，客户端填写公钥，并配置 `tls.reality.handshake` 与 `tls.server_name`。握手目标支持域名或 IP，`server_name` 填写目标支持的域名。`short_id` 使用最多 16 位、长度为偶数的十六进制字符串。
 
-REALITY 的 `max_time_difference` 接受 `"1m"`、`"30s"` 等非负时间，最小精度为毫秒；省略或设为 `"0"` 关闭时间差检查，与 sing-box 的字段语义一致。普通 TLS 和 REALITY 的参数分开校验，禁用 TLS 时不能留下未生效的 TLS 参数。VLESS 的用户 `name` 作为配置标注，不提供按用户流量统计或配额。
+REALITY 的 `max_time_difference` 默认采用 60 秒安全窗口，接受至少 1 秒的整秒非负时长（如 `"1m"`、`"30s"`）；仅在显式设为 `"0"` 时关闭时间差检查。服务端默认拦截回环地址（`127.0.0.0/8`、`::1`）、链路本地/云元数据地址（`169.254.0.0/16`、`fe80::/10`）及组播/未指定地址出站，并启用默认连接与流数量上限；本地环回调试可使用 `aerobox-server run -c config.json --allow-loopback`。普通 TLS 和 REALITY 的参数分开校验，禁用 TLS 时不能留下未生效的 TLS 参数。VLESS 的用户 `name` 作为配置标注，不提供按用户流量统计或配额。
 
 ```sh
 ./aerobox-server generate reality-keypair
@@ -182,7 +182,7 @@ VLESS Encryption 使用生成结果中的 `decryption` 作为入站字段，客�
 
 `password` 填写命令输出的 Base64 密钥。AES 多用户模式在入站 `password` 中填写服务端密钥，在 `users` 中为每个用户配置独立的 `name` 与 `password`。客户端的 `password` 按 `服务端密钥:用户密钥` 组合，两部分使用同一加密方法要求的长度。
 
-SS2022 的 TCP 认证握手和目标连接各限时 60 秒，已建立的连接不受该时限限制。每个入站最多保留 1024 个 UDP 会话，空闲 5 分钟后回收。
+SS2022 的 TCP 认证握手和目标连接各限时 15 秒，已建立的连接不受该时限限制。每个入站最多保留 1024 个 UDP 会话（多用户模式下单用户上限 256 个），空闲 5 分钟后回收。
 
 ## 本地构建与开发
 
@@ -215,7 +215,7 @@ cargo xtask package
 
 ### 服务端构建
 
-需要 Rust stable、C/C++ 编译工具、CMake、pkg-config 和 binutils，使用 Rust 2024 edition。使用 rustup 时，进入 `server/` 会按目录内的工具链文件选择 stable。从仓库根目录执行以下命令，产物位于 `server/target/release/`。
+需要 Rust 1.100、C/C++ 编译工具、CMake、pkg-config 和 binutils，使用 Rust 2024 edition。进入 `server/` 会按目录内的工具链文件选择 `1.100.0`。从仓库根目录执行以下命令，产物位于 `server/target/release/`。
 
 ```sh
 cd server
@@ -249,7 +249,7 @@ Linux CI 的单元、进程、命名空间和界面检查共用一组开发 feat
 
 日常功能回归留在 CI，发布检查版本、打包、安装及 JNI 接口。Android CI 使用 Beta 变体，发布使用 Release 变体，各自编译与 lint 一次；原生源码未变时复用精确匹配的 JNI 缓存，变化时复用 Rust 依赖缓存。打包前检查 JNI 库的提交、构建类型和 SHA-256，打包后审计 R8/JNI 接口。
 
-CI 测试包与诊断日志保留 3 天，发布产物通过保留 1 天的临时 Artifact 汇总。发布使用仓库的 `GITHUB_TOKEN`，当前 Android 临时测试签名无需配置签名 secrets。
+CI 测试包与诊断日志保留 3 天，发布产物通过保留 1 天的临时 Artifact 汇总。发布使用仓库的 `GITHUB_TOKEN`，正式版 Android APK 使用仓库 secrets（`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`）签名，并始终从源码重新编译并审计 arm64 JNI 库。
 
 ## 来源与许可
 

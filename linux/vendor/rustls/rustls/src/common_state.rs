@@ -339,7 +339,7 @@ impl CommonState {
                 payload,
             );
 
-        Ok(self.write_fragments(outgoing_tls, fragments))
+        self.write_fragments(outgoing_tls, fragments)
     }
 
     // Changing the keys must not span any fragmented handshake
@@ -364,7 +364,9 @@ impl CommonState {
             .message_fragmenter
             .fragment_message(&m);
         for m in iter {
-            self.send_single_fragment(m);
+            if self.send_single_fragment(m).is_err() {
+                break;
+            }
         }
     }
 
@@ -404,7 +406,7 @@ impl CommonState {
         // that a write crossing the limit is not sent in part.
         if let Some(last) = (iter.len() as u64).checked_sub(1) {
             if !self.check_pre_encrypt_action(last) {
-                return len;
+                return 0;
             }
         }
 
@@ -422,27 +424,28 @@ impl CommonState {
                 return sent;
             }
 
-            sent += m.payload.len();
-            self.send_single_fragment(m);
+            let fragment_len = m.payload.len();
+            if self.send_single_fragment(m).is_err() {
+                return sent;
+            }
+            sent += fragment_len;
         }
 
-        len
+        sent
     }
 
-    fn send_single_fragment(&mut self, m: OutboundPlainMessage<'_>) {
-        if m.typ == ContentType::Alert {
-            // Alerts are always sendable -- never quashed by a PreEncryptAction.
-            let em = self.record_layer.encrypt_outgoing(m);
-            self.queue_tls_message(em);
-            return;
+    fn send_single_fragment(&mut self, m: OutboundPlainMessage<'_>) -> Result<(), Error> {
+        self.record_layer
+            .check_encryption_error()?;
+        if m.typ != ContentType::Alert && !self.check_pre_encrypt_action(0) {
+            return Err(self
+                .record_layer
+                .set_encryption_error(Error::EncryptError));
         }
 
-        if !self.check_pre_encrypt_action(0) {
-            return;
-        }
-
-        let em = self.record_layer.encrypt_outgoing(m);
+        let em = self.record_layer.encrypt_outgoing(m)?;
         self.queue_tls_message(em);
+        Ok(())
     }
 
     /// Take the remedial action needed before encrypting the record `add` records after the next.
@@ -716,8 +719,12 @@ impl CommonState {
         outgoing_tls: &mut [u8],
     ) -> Result<usize, EncryptError> {
         self.send_close_notify();
+        if self.record_layer.check_encryption_error().is_err() {
+            outgoing_tls.fill(0);
+            return Err(EncryptError::EncryptExhausted);
+        }
         self.check_required_size(outgoing_tls, [].into_iter())?;
-        Ok(self.write_fragments(outgoing_tls, [].into_iter()))
+        self.write_fragments(outgoing_tls, [].into_iter())
     }
 
     fn send_warning_alert_no_log(&mut self, desc: AlertDescription) {
@@ -749,7 +756,7 @@ impl CommonState {
         &mut self,
         outgoing_tls: &mut [u8],
         fragments: impl Iterator<Item = OutboundPlainMessage<'a>>,
-    ) -> usize {
+    ) -> Result<usize, EncryptError> {
         let mut written = 0;
 
         // Any pre-existing encrypted messages in `sendable_tls` must
@@ -761,17 +768,20 @@ impl CommonState {
         }
 
         for m in fragments {
-            let em = self
-                .record_layer
-                .encrypt_outgoing(m)
-                .encode();
+            let em = match self.record_layer.encrypt_outgoing(m) {
+                Ok(em) => em.encode(),
+                Err(_) => {
+                    outgoing_tls[written..].fill(0);
+                    return Err(EncryptError::EncryptExhausted);
+                }
+            };
 
             let len = em.len();
             outgoing_tls[written..written + len].copy_from_slice(&em);
             written += len;
         }
 
-        written
+        Ok(written)
     }
 
     pub(crate) fn set_max_fragment_size(&mut self, new: Option<usize>) -> Result<(), Error> {
@@ -837,11 +847,12 @@ impl CommonState {
 
     pub(crate) fn enqueue_key_update_notification(&mut self) {
         let message = PlainMessage::from(Message::build_key_update_notify());
-        self.queued_key_update_message = Some(
-            self.record_layer
-                .encrypt_outgoing(message.borrow_outbound())
-                .encode(),
-        );
+        if let Ok(encrypted) = self
+            .record_layer
+            .encrypt_outgoing(message.borrow_outbound())
+        {
+            self.queued_key_update_message = Some(encrypted.encode());
+        }
     }
 
     pub(crate) fn received_tls13_change_cipher_spec(&mut self) -> Result<(), Error> {
@@ -862,6 +873,13 @@ impl CommonState {
         payload: OutboundChunks<'_>,
         sendable_plaintext: &mut ChunkVecBuffer,
     ) -> usize {
+        if self
+            .record_layer
+            .check_encryption_error()
+            .is_err()
+        {
+            return 0;
+        }
         self.perhaps_write_key_update();
         self.send_plain(payload, Limit::Yes, sendable_plaintext)
     }

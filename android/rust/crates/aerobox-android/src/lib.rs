@@ -40,6 +40,7 @@ struct HostState {
     starting: Option<StartCancellation>,
     stopping: bool,
     probes: Option<Arc<StandaloneProbes>>,
+    probe_initializing: bool,
     probe_users: usize,
     probe_closing: bool,
 }
@@ -75,7 +76,7 @@ impl AndroidRuntime {
                 .state
                 .lock()
                 .map_err(|_| io::Error::other("core state lock poisoned"))?;
-            while state.stopping || state.probe_closing {
+            while state.stopping || state.probe_closing || state.probe_initializing {
                 state = self
                     .changed
                     .wait(state)
@@ -91,13 +92,20 @@ impl AndroidRuntime {
             if let Some(probes) = &state.probes {
                 probes.cancel();
             }
-            while state.probe_users != 0 || state.probe_closing {
+            while state.probe_users != 0 || state.probe_closing || state.probe_initializing {
                 state = self
                     .changed
                     .wait(state)
                     .map_err(|_| io::Error::other("core state lock poisoned"))?;
             }
         }
+        // Always release `starting` and wake waiters even if `shoes` unwinds on panic.
+        let _starting_guard = std::mem::DropGuard::new((), |()| {
+            if let Ok(mut state) = self.state.lock() {
+                state.starting = None;
+                self.changed.notify_all();
+            }
+        });
         let started = self.executor.block_on(EmbeddedCore::start_cancellable(
             configs,
             platform,
@@ -127,8 +135,8 @@ impl AndroidRuntime {
             }
             Err(error) => Err(error),
         };
-        state.starting = None;
-        self.changed.notify_all();
+        drop(state);
+        drop(_starting_guard);
         result
     }
 
@@ -156,7 +164,11 @@ impl AndroidRuntime {
             if let Some(probes) = &state.probes {
                 probes.cancel();
             }
-            while state.starting.is_some() || state.probe_users != 0 || state.probe_closing {
+            while state.starting.is_some()
+                || state.probe_users != 0
+                || state.probe_closing
+                || state.probe_initializing
+            {
                 state = self
                     .changed
                     .wait(state)
@@ -164,16 +176,17 @@ impl AndroidRuntime {
             }
             state.core.take()
         };
+        let _stopping_guard = std::mem::DropGuard::new((), |()| {
+            if let Ok(mut state) = self.state.lock() {
+                state.stopping = false;
+                self.changed.notify_all();
+            }
+        });
         let result = match service {
             Some(service) => self.executor.block_on(service.shutdown()),
             None => Ok(()),
         };
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| io::Error::other("core state lock poisoned"))?;
-        state.stopping = false;
-        self.changed.notify_all();
+        drop(_stopping_guard);
         result
     }
 
@@ -319,61 +332,120 @@ impl AndroidRuntime {
         });
         let configs = self.parse_config(serde_json::from_str(json)?, None)?;
         let name = if name == "direct" && configs.iter().any(|entry| matches!(entry, shoes::config::Config::ClientConfigGroup(group) if group.client_group == "__aerobox_direct")) { "__aerobox_direct" } else { name };
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| io::Error::other("core state lock poisoned"))?;
-        while state.probe_closing
-            && !state.stopping
-            && state.starting.is_none()
-            && !cancellation.is_cancelled()
-        {
-            state = self
-                .changed
-                .wait(state)
+        let probes = loop {
+            let mut state = self
+                .state
+                .lock()
                 .map_err(|_| io::Error::other("core state lock poisoned"))?;
-        }
-        if cancellation.is_cancelled() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "probe request cancelled",
-            ));
-        }
-        if state.stopping || state.starting.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "core lifecycle transition in progress",
-            ));
-        }
-        if let Some(core) = state.core.clone() {
+            while (state.probe_closing || state.probe_initializing)
+                && !state.stopping
+                && state.starting.is_none()
+                && !cancellation.is_cancelled()
+            {
+                state = self
+                    .changed
+                    .wait(state)
+                    .map_err(|_| io::Error::other("core state lock poisoned"))?;
+            }
+            if cancellation.is_cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "probe request cancelled",
+                ));
+            }
+            if state.stopping || state.starting.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "core lifecycle transition in progress",
+                ));
+            }
+            if let Some(core) = state.core.clone() {
+                drop(state);
+                return self.executor.block_on(async {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, "probe request cancelled")),
+                        result = core.probe_document(configs, name.into(), url.into(), timeout_ms) => result,
+                    }
+                });
+            }
+            if state.probe_users >= 16 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "probe concurrency limit reached",
+                ));
+            }
+            if let Some(probes) = state.probes.clone() {
+                state.probe_users += 1;
+                break probes;
+            }
+            // Release `self.state` before constructing StandaloneProbes so JNI
+            // network/DNS callbacks never run while holding the lifecycle mutex.
+            state.probe_initializing = true;
             drop(state);
-            return self.executor.block_on(async {
-                tokio::select! {
-                    biased;
-                    _ = cancellation.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, "probe request cancelled")),
-                    result = core.probe_document(configs, name.into(), url.into(), timeout_ms) => result,
+            let init_guard = std::mem::DropGuard::new((), |()| {
+                if let Ok(mut state) = self.state.lock() {
+                    state.probe_initializing = false;
+                    self.changed.notify_all();
                 }
             });
-        }
-        if state.probe_users >= 16 {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "probe concurrency limit reached",
-            ));
-        }
-        let probes = match &state.probes {
-            Some(probes) => probes.clone(),
-            None => {
-                let probes = Arc::new(
-                    self.executor
-                        .block_on(async { StandaloneProbes::new(platform) })?,
-                );
-                state.probes = Some(probes.clone());
-                probes
+            let created = self
+                .executor
+                .block_on(async { StandaloneProbes::new(platform.clone()) })
+                .map(Arc::new);
+            let probes = match created {
+                Ok(probes) => probes,
+                Err(error) => {
+                    drop(init_guard);
+                    return Err(error);
+                }
+            };
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| io::Error::other("core state lock poisoned"))?;
+            if cancellation.is_cancelled()
+                || state.stopping
+                || state.starting.is_some()
+                || state.core.is_some()
+                || state.probe_users >= 16
+            {
+                drop(state);
+                self.executor.block_on(probes.shutdown());
+                drop(probes);
+                drop(init_guard);
+                continue;
             }
+            state.probes = Some(probes.clone());
+            state.probe_users += 1;
+            state.probe_initializing = false;
+            self.changed.notify_all();
+            std::mem::forget(init_guard);
+            break probes;
         };
-        state.probe_users += 1;
-        drop(state);
+        let _probe_user_guard = std::mem::DropGuard::new(Some(probes.clone()), |probe_ref| {
+            drop(probe_ref);
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            state.probe_users = state.probe_users.saturating_sub(1);
+            if state.probe_users == 0 {
+                if let Some(probes) = state.probes.take() {
+                    state.probe_closing = true;
+                    drop(state);
+                    let _closing_guard = std::mem::DropGuard::new((), |()| {
+                        if let Ok(mut state) = self.state.lock() {
+                            state.probe_closing = false;
+                            self.changed.notify_all();
+                        }
+                    });
+                    self.executor.block_on(probes.shutdown());
+                    drop(probes);
+                    return;
+                }
+            }
+            self.changed.notify_all();
+        });
         let result = self.executor.block_on(async {
             tokio::select! {
                 biased;
@@ -382,24 +454,7 @@ impl AndroidRuntime {
             }
         });
         drop(probes);
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| io::Error::other("core state lock poisoned"))?;
-        state.probe_users -= 1;
-        if state.probe_users == 0 {
-            state.probe_closing = true;
-            let probes = state.probes.take().expect("active probes have a context");
-            drop(state);
-            self.executor.block_on(probes.shutdown());
-            drop(probes);
-            state = self
-                .state
-                .lock()
-                .map_err(|_| io::Error::other("core state lock poisoned"))?;
-            state.probe_closing = false;
-        }
-        self.changed.notify_all();
+        drop(_probe_user_guard);
         result
     }
 

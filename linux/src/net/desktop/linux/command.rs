@@ -47,6 +47,8 @@ pub(crate) async fn run(
     let mut command = tokio::process::Command::new(executable);
     command
         .args(args)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .env("LC_ALL", "C")
         .env("SYSTEMD_PAGER", "cat")
         .stdin(Stdio::piped())

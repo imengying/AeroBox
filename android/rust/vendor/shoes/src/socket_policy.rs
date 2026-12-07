@@ -1,7 +1,42 @@
 use std::io;
+use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::resolver::Resolver;
+
+const SSRF_POLICY_DISABLED: u8 = 0;
+const SSRF_POLICY_BLOCK_LOOPBACK: u8 = 1;
+const SSRF_POLICY_ALLOW_LOOPBACK: u8 = 2;
+
+static OUTBOUND_SSRF_POLICY: AtomicU8 = AtomicU8::new(SSRF_POLICY_DISABLED);
+
+/// RAII guard for server-side outbound SSRF filtering.
+#[derive(Debug)]
+pub struct ServerSsrfPolicyGuard {
+    previous: u8,
+}
+
+impl Drop for ServerSsrfPolicyGuard {
+    fn drop(&mut self) {
+        OUTBOUND_SSRF_POLICY.store(self.previous, Ordering::Release);
+    }
+}
+
+/// Installs the server-side outbound SSRF filter for this process.
+///
+/// When active, outbound dials reject unspecified, link-local (including cloud
+/// metadata `169.254.0.0/16` and `fe80::/10`), multicast, broadcast, and—unless
+/// `allow_loopback` is true—loopback destinations (including IPv4-mapped IPv6).
+pub fn install_server_ssrf_policy(allow_loopback: bool) -> ServerSsrfPolicyGuard {
+    let mode = if allow_loopback {
+        SSRF_POLICY_ALLOW_LOOPBACK
+    } else {
+        SSRF_POLICY_BLOCK_LOOPBACK
+    };
+    let previous = OUTBOUND_SSRF_POLICY.swap(mode, Ordering::AcqRel);
+    ServerSsrfPolicyGuard { previous }
+}
 
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
@@ -153,19 +188,45 @@ pub(crate) fn check_dns_endpoint(address: std::net::IpAddr) -> io::Result<()> {
 }
 
 pub(crate) fn check_outbound_address(address: std::net::IpAddr) -> io::Result<()> {
+    let canonical = address.to_canonical();
+    match OUTBOUND_SSRF_POLICY.load(Ordering::Acquire) {
+        SSRF_POLICY_DISABLED => {}
+        mode => {
+            let allow_loopback = mode == SSRF_POLICY_ALLOW_LOOPBACK;
+            let blocked = match canonical {
+                IpAddr::V4(v4) => {
+                    (!allow_loopback && v4.is_loopback())
+                        || v4.is_unspecified()
+                        || v4.is_link_local()
+                        || v4.is_multicast()
+                        || v4.is_broadcast()
+                }
+                IpAddr::V6(v6) => {
+                    (!allow_loopback && v6.is_loopback())
+                        || v6.is_unspecified()
+                        || v6.is_unicast_link_local()
+                        || v6.is_multicast()
+                }
+            };
+            if blocked {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "outbound destination is blocked by server SSRF policy",
+                ));
+            }
+        }
+    }
     #[cfg(target_os = "linux")]
-    if POLICY.read().as_ref().is_some_and(|policy| {
-        policy
-            .addresses
-            .iter()
-            .any(|range| range.contains(address.to_canonical()))
-    }) {
+    if POLICY
+        .read()
+        .as_ref()
+        .is_some_and(|policy| policy.addresses.iter().any(|range| range.contains(canonical)))
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "managed TUN subnet cannot be an outbound target",
         ));
     }
-    let _ = address;
     Ok(())
 }
 

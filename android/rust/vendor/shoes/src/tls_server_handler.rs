@@ -102,7 +102,11 @@ impl TcpServerHandler for TlsServerHandler {
 
         let name = parsed_client_hello.requested_server_name.as_deref();
         let mut target = name
-            .and_then(|name| self.sni_targets.get(name))
+            .and_then(|name| {
+                self.sni_targets
+                    .get(name)
+                    .or_else(|| self.sni_targets.get(&name.to_ascii_lowercase()))
+            })
             .or(self.default_target.as_ref());
         // Case-insensitive ACME lookup must not change REALITY routing.
         if parsed_client_hello.acme_alpn
@@ -112,6 +116,25 @@ impl TcpServerHandler for TlsServerHandler {
                 .and_then(|name| self.sni_targets.get(&name.to_ascii_lowercase()))
                 .filter(|target| matches!(target, TlsServerTarget::Tls { .. }))
                 .or(target);
+        }
+        // When a REALITY-only listener receives a missing or mismatched SNI probe,
+        // transparently mirror it to the REALITY dest rather than dropping immediately.
+        if target.is_none()
+            && !self.sni_targets.is_empty()
+            && self
+                .sni_targets
+                .values()
+                .all(|t| matches!(t, TlsServerTarget::Reality(_)))
+            && let Some(TlsServerTarget::Reality(fallback_reality)) =
+                self.sni_targets.values().next()
+        {
+            return crate::reality::forward_probe_to_dest(
+                server_stream,
+                fallback_reality,
+                parsed_client_hello,
+                &self.fallback_resolver,
+            )
+            .await;
         }
         let target = target.ok_or_else(|| match name {
             Some(name) => {

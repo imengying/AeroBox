@@ -170,6 +170,9 @@ impl SocketConnectorImpl {
             Some(address) => vec![address],
             None => resolve_addresses(resolver, target.location()).await?,
         };
+        for addr in &addresses {
+            crate::socket_policy::check_outbound_address(addr.ip())?;
+        }
         if target.address().hostname().is_some() {
             addresses.sort_by_key(SocketAddr::is_ipv6);
         }

@@ -444,7 +444,7 @@ fn rule_data(rule: &model::RuleSet, dir: &Path) -> Result<Vec<u8>> {
     } else if let Some(seed) = model::builtin_seed(&rule.id) {
         seed.to_vec()
     } else if !rule.source.is_empty() && !rule.is_remote() {
-        fs::read(&rule.source)?
+        crate::engine::read_bounded_local_file(Path::new(&rule.source), 32 * 1024 * 1024)?
     } else {
         vec![]
     };

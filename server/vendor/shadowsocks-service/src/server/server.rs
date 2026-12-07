@@ -12,6 +12,7 @@ use crate::utils::ServerHandle;
 pub struct ServerBuilder {
     svr_cfg: ServerConfig,
     udp_capacity: Option<usize>,
+    allow_loopback: bool,
 }
 
 impl ServerBuilder {
@@ -19,11 +20,16 @@ impl ServerBuilder {
         Self {
             svr_cfg,
             udp_capacity: None,
+            allow_loopback: false,
         }
     }
 
     pub fn set_udp_capacity(&mut self, capacity: usize) {
         self.udp_capacity = Some(capacity);
+    }
+
+    pub fn set_allow_loopback(&mut self, allow: bool) {
+        self.allow_loopback = allow;
     }
 
     /// Bind both transports before starting either listener.
@@ -39,7 +45,7 @@ impl ServerBuilder {
                 "only SS2022 is supported",
             ));
         }
-        let context = Arc::new(ServiceContext::default());
+        let context = Arc::new(ServiceContext::new(self.allow_loopback));
         let tcp_server = if self.svr_cfg.mode().enable_tcp() {
             Some(
                 TcpServer::new(context.clone(), self.svr_cfg.clone(), AcceptOpts::default())

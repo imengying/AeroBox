@@ -3,6 +3,7 @@ use aerobox_primitives::error::Unspecified;
 
 pub struct VmessNonceSequence {
     count: u16,
+    exhausted: bool,
     nonce: [u8; 12],
 }
 
@@ -10,18 +11,29 @@ impl VmessNonceSequence {
     pub fn new(data: &[u8]) -> Self {
         let mut nonce = [0u8; 12];
         nonce[2..].copy_from_slice(&data[2..12]);
-        Self { count: 0, nonce }
+        Self {
+            count: 0,
+            exhausted: false,
+            nonce,
+        }
     }
 }
 
 impl NonceSequence for VmessNonceSequence {
     fn advance(&mut self) -> Result<Nonce, Unspecified> {
+        if self.exhausted {
+            return Err(Unspecified);
+        }
         // the nonce is correct for the first packet since the first two
         // bytes are already zero.
         let ret = Nonce::assume_unique_for_key(self.nonce);
-        self.count = self.count.wrapping_add(1);
-        self.nonce[0] = (self.count >> 8) as u8;
-        self.nonce[1] = (self.count & 0xff) as u8;
+        if self.count == u16::MAX {
+            self.exhausted = true;
+        } else {
+            self.count += 1;
+            self.nonce[0] = (self.count >> 8) as u8;
+            self.nonce[1] = (self.count & 0xff) as u8;
+        }
         Ok(ret)
     }
 }
@@ -42,7 +54,7 @@ impl SingleUseNonce {
 impl NonceSequence for SingleUseNonce {
     fn advance(&mut self) -> Result<Nonce, Unspecified> {
         if self.used {
-            panic!("SingleUseNonce used twice");
+            return Err(Unspecified);
         }
         self.used = true;
         Nonce::try_assume_unique_for_key(&self.nonce)
@@ -116,21 +128,19 @@ mod tests {
     }
 
     #[test]
-    fn test_vmess_nonce_sequence_wrapping() {
-        // Test that counter wraps around at u16::MAX
+    fn test_vmess_nonce_sequence_exhaustion_fails_closed() {
         let data = [0x00u8; 12];
         let mut seq = VmessNonceSequence::new(&data);
 
-        // Set internal state to just before wraparound
-        // We need to advance 65535 times, but that's slow
-        // Instead, just verify the wraparound behavior conceptually
-        // by checking a few iterations work correctly
-        for i in 0..10 {
+        for i in 0..=u16::MAX {
             let nonce = seq.advance().unwrap();
             let nonce_bytes = nonce_to_bytes(nonce);
             let counter = ((nonce_bytes[0] as u16) << 8) | (nonce_bytes[1] as u16);
             assert_eq!(counter, i);
         }
+        // Exhausted after emitting 65,536 unique nonces (0..=65535); must fail closed rather than wrap.
+        assert!(seq.advance().is_err());
+        assert!(seq.advance().is_err());
     }
 
     #[test]
@@ -166,13 +176,12 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "SingleUseNonce used twice")]
-    fn test_single_use_nonce_panics_on_second_use() {
+    fn test_single_use_nonce_rejects_second_use() {
         let data = [0x00u8; 12];
         let mut nonce = SingleUseNonce::new(&data);
 
-        let _ = nonce.advance().unwrap(); // First use: OK
-        let _ = nonce.advance().unwrap(); // Second use: should panic
+        assert!(nonce.advance().is_ok());
+        assert!(nonce.advance().is_err());
     }
 
     #[test]

@@ -126,9 +126,12 @@ package by the single Release publisher, which checks both files before publishi
 arm64 native libraries, audits its JNI after R8, signs and verifies it, then writes
 `app/build/outputs/apk/<variant>/dist/AeroBox-arm64-v8a.apk`. With
 `AEROBOX_VERSION_NAME=0.1.0`, the name is `AeroBox-0.1.0-arm64-v8a.apk`.
-Both CI and tagged builds currently use a fresh temporary testing key, without
-signing secrets. Installing a build signed with a different key requires uninstalling
-the previous installation first; keep any needed settings in a backup.
+CI `beta` builds use a fresh temporary testing key without signing secrets;
+tagged `release` builds require the repository signing secrets (`KEYSTORE_BASE64`,
+`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) and fail if any are missing or
+if a debug certificate is detected. Installing a build signed with a different
+key requires uninstalling the previous installation first; keep any needed
+settings in a backup.
 
 For local builds, run the commands in [rust.md](rust.md). Standalone Gradle JVM tests do
 not require native binaries and explicitly skip the cross-language configuration

@@ -75,6 +75,7 @@ internal object UriNodeParser {
                 "trojan" -> ProxyType.TROJAN
                 "anytls" -> ProxyType.ANYTLS
                 "hysteria2", "hy2" -> ProxyType.HYSTERIA2
+                "tuic" -> ProxyType.TUIC
                 "naive", "naive+https", "naive+quic" -> ProxyType.NAIVE
                 "socks", "socks5" -> ProxyType.SOCKS
                 "http", "https" -> ProxyType.HTTP
@@ -114,7 +115,7 @@ internal object UriNodeParser {
     }
 
     internal fun parseShadowsocksUri(uri: String): ProxyNode? {
-        val raw = uri.removePrefix("ss://")
+        val raw = if (uri.startsWith("ss://", ignoreCase = true)) uri.substring(5) else uri
         val mainAndQuery = raw.substringBefore('#')
         val name = decodeName(raw.substringAfter('#', "Shadowsocks"))
         val params = parseUriParams(mainAndQuery.substringAfter('?', ""))
@@ -154,14 +155,15 @@ internal object UriNodeParser {
     }
 
     internal fun parseVmessUri(uri: String): ProxyNode? {
-        val payload = uri.removePrefix("vmess://")
+        val payload = if (uri.startsWith("vmess://", ignoreCase = true)) uri.substring(8) else uri
         val decoded = tryBase64Decode(payload)
         if (decoded.isBlank()) return null
         val json = JSONObject(decoded)
+        if (UnsupportedNodeOptions.find(ProxyType.VMESS, json) != null) return null
 
         val name = json.optString("ps", "VMess")
         val server = json.optString("add").ifBlank { return null }
-        val port = json.optString("port").toIntOrNull() ?: return null
+        val port = json.optString("port").toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
         val rawTransport = json.optString("net", "tcp")
         val transportType = resolveTransportType(
             rawNetwork = rawTransport,
@@ -828,16 +830,35 @@ internal object UriNodeParser {
         return value?.takeIf { it.length() > 0 }?.toString()
     }
 
+    private fun escapeSip003(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            if (ch == '\\' || ch == ';' || ch == '=') append('\\')
+            append(ch)
+        }
+    }
+
     internal fun pluginOptionsValue(value: JSONObject?): String? {
         if (value == null || value.length() == 0) return null
         val parts = buildList {
             val keys = value.keys()
             while (keys.hasNext()) {
-                val key = keys.next().trim()
-                if (key.isEmpty()) continue
-                val rawValue = value.opt(key)
-                val optionValue = rawValue?.toString()?.trim().orEmpty()
-                add(if (optionValue.isEmpty()) key else "$key=$optionValue")
+                val rawKey = keys.next().trim()
+                if (rawKey.isEmpty()) continue
+                val key = escapeSip003(rawKey)
+                val rawValue = value.opt(rawKey)
+                when (rawValue) {
+                    null, JSONObject.NULL -> Unit
+                    is Boolean -> if (rawValue) add(key)
+                    else -> {
+                        val optionValue = rawValue.toString().trim()
+                        when {
+                            optionValue.isEmpty() -> add(key)
+                            key.equals("tls", ignoreCase = true) && optionValue.equals("false", ignoreCase = true) -> Unit
+                            key.equals("tls", ignoreCase = true) && optionValue.equals("true", ignoreCase = true) -> add(key)
+                            else -> add("$key=${escapeSip003(optionValue)}")
+                        }
+                    }
+                }
             }
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(";")

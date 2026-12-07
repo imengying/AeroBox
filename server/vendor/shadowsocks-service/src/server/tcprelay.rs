@@ -1,10 +1,11 @@
 //! Shadowsocks TCP server
 
 use std::{
+    collections::HashMap,
     future::Future,
     io::{self, ErrorKind},
-    net::SocketAddr,
-    sync::Arc,
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -12,12 +13,43 @@ use log::{debug, error, info, trace, warn};
 use shadowsocks::{
     ProxyListener, ServerConfig,
     crypto::CipherKind,
+    lookup_then,
     net::{AcceptOpts, TcpStream as OutboundTcpStream},
-    relay::tcprelay::{ProxyServerStream, utils::copy_encrypted_bidirectional},
+    relay::{
+        socks5::Address,
+        tcprelay::{ProxyServerStream, utils::copy_encrypted_bidirectional},
+    },
 };
-use tokio::{net::TcpStream, time};
+use tokio::{
+    net::TcpStream,
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time,
+};
 
 use super::context::ServiceContext;
+
+const MAX_TCP_CONNECTIONS: usize = 4096;
+const MAX_TCP_CONNECTIONS_PER_IP: usize = 256;
+
+struct TcpConnectionPermit {
+    _global: OwnedSemaphorePermit,
+    peer_ip: IpAddr,
+    per_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl Drop for TcpConnectionPermit {
+    fn drop(&mut self) {
+        if let Ok(mut counts) = self.per_ip.lock()
+            && let Some(count) = counts.get_mut(&self.peer_ip)
+        {
+            if *count <= 1 {
+                counts.remove(&self.peer_ip);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
 
 /// TCP server instance
 pub struct TcpServer {
@@ -54,6 +86,10 @@ impl TcpServer {
             self.svr_cfg.addr()
         );
 
+        let global_limit = Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS));
+        let per_ip_counts: Arc<Mutex<HashMap<IpAddr, usize>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
         loop {
             let (local_stream, peer_addr) = match self.listener.accept().await {
                 Ok(s) => s,
@@ -62,6 +98,33 @@ impl TcpServer {
                     time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
+            };
+
+            let Ok(global_permit) = global_limit.clone().try_acquire_owned() else {
+                debug!("tcp server connection limit reached, dropping {}", peer_addr);
+                continue;
+            };
+            let peer_ip = peer_addr.ip().to_canonical();
+            let allowed = per_ip_counts
+                .lock()
+                .ok()
+                .is_some_and(|mut counts| {
+                    let count = counts.entry(peer_ip).or_insert(0);
+                    if *count >= MAX_TCP_CONNECTIONS_PER_IP {
+                        false
+                    } else {
+                        *count += 1;
+                        true
+                    }
+                });
+            if !allowed {
+                debug!("tcp server per-ip connection limit reached, dropping {}", peer_addr);
+                continue;
+            }
+            let permit = TcpConnectionPermit {
+                _global: global_permit,
+                peer_ip,
+                per_ip: per_ip_counts.clone(),
             };
 
             let client = TcpServerClient {
@@ -73,6 +136,7 @@ impl TcpServer {
             };
 
             tokio::spawn(async move {
+                let _permit = permit;
                 if let Err(err) = client.serve().await {
                     debug!("tcp server stream aborted with error: {}", err);
                 }
@@ -135,19 +199,46 @@ impl TcpServerClient {
             self.peer_addr, target_addr
         );
 
-        let mut remote_stream = match timeout_fut(
-            self.timeout,
-            OutboundTcpStream::connect_remote_with_opts(
-                self.context.context_ref(),
-                &target_addr,
-                self.context.connect_opts_ref(),
-            ),
-        )
-        .await
-        {
+        let connect_fut = async {
+            match target_addr {
+                Address::SocketAddress(sa) => {
+                    if self.context.is_target_ip_blocked(sa.ip()) {
+                        return Err(io::Error::new(
+                            ErrorKind::PermissionDenied,
+                            "target IP is blocked by server outbound policy",
+                        ));
+                    }
+                    OutboundTcpStream::connect_remote_with_opts(
+                        self.context.context_ref(),
+                        &Address::SocketAddress(sa),
+                        self.context.connect_opts_ref(),
+                    )
+                    .await
+                }
+                Address::DomainNameAddress(ref dname, port) => {
+                    lookup_then!(self.context.context_ref(), dname, port, |sa| {
+                        if self.context.is_target_ip_blocked(sa.ip()) {
+                            return Err(io::Error::new(
+                                ErrorKind::PermissionDenied,
+                                "resolved target IP is blocked by server outbound policy",
+                            ));
+                        }
+                        OutboundTcpStream::connect_remote_with_opts(
+                            self.context.context_ref(),
+                            &Address::SocketAddress(sa),
+                            self.context.connect_opts_ref(),
+                        )
+                        .await
+                    })
+                    .map(|(_, stream)| stream)
+                }
+            }
+        };
+
+        let mut remote_stream = match timeout_fut(self.timeout, connect_fut).await {
             Ok(s) => s,
             Err(err) => {
-                error!(
+                debug!(
                     "tcp tunnel {} -> {} connect failed, error: {}",
                     self.peer_addr, target_addr, err
                 );

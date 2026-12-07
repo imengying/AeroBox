@@ -58,8 +58,16 @@ class BackupRepository(
     }
 
     suspend fun restore(uri: Uri): Int = withContext(Dispatchers.IO) {
-        val backup = try {
-            DocumentIo.read(context, uri, codec::read)
+        val (backup, settings, subscriptions, nodes) = try {
+            val parsed = DocumentIo.read(context, uri, codec::read)
+            require(parsed.getString("format") == "aerobox-backup" && parsed.getInt("version") == 1) {
+                context.getString(R.string.backup_invalid)
+            }
+            val parsedSettings = parsed.getJSONObject("settings")
+            PreferenceManager.validateSettings(parsedSettings)
+            val parsedSubscriptions = parsed.getJSONArray("subscriptions")
+            val parsedNodes = parsed.getJSONArray("proxy_nodes")
+            ParsedBackupPayload(parsed, parsedSettings, parsedSubscriptions, parsedNodes)
         } catch (error: BackupLimitExceededException) {
             throw LocalizedException(R.string.backup_too_large, cause = error)
         } catch (error: JSONException) {
@@ -67,13 +75,6 @@ class BackupRepository(
         } catch (error: IllegalArgumentException) {
             throw LocalizedException(R.string.backup_invalid, cause = error)
         }
-        require(backup.getString("format") == "aerobox-backup" && backup.getInt("version") == 1) {
-            context.getString(R.string.backup_invalid)
-        }
-        val settings = backup.getJSONObject("settings")
-        PreferenceManager.validateSettings(settings)
-        val subscriptions = backup.getJSONArray("subscriptions")
-        val nodes = backup.getJSONArray("proxy_nodes")
         runtimeMutex.withLock {
             check(!vpnActive()) { context.getString(R.string.backup_stop_vpn) }
             val previousSettings = PreferenceManager.exportSettings(context)
@@ -178,4 +179,11 @@ class BackupRepository(
         }
         return ids
     }
+
+    private data class ParsedBackupPayload(
+        val backup: JSONObject,
+        val settings: JSONObject,
+        val subscriptions: JSONArray,
+        val nodes: JSONArray
+    )
 }

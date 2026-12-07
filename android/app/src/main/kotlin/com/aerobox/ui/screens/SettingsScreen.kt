@@ -353,9 +353,14 @@ fun SettingsScreen(
             onDismiss = viewModel::dismissAppUpdateDialog,
             onOpenRelease = {
                 viewModel.dismissAppUpdateDialog()
-                activity.startActivity(
-                    Intent(Intent.ACTION_VIEW, update.releaseUrl.toUri())
-                )
+                if (update.releaseUrl.startsWith("https://github.com/imengying/AeroBox/releases/")) {
+                    try {
+                        activity.startActivity(
+                            Intent(Intent.ACTION_VIEW, update.releaseUrl.toUri())
+                        )
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         )
     }

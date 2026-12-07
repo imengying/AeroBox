@@ -41,7 +41,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.0"
@@ -64,9 +66,9 @@ jobs:
         run: |
           mkdir -p target/protocol-reference
           cd target/protocol-reference
-          curl --fail --location --retry 3 --output peer.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.7/sing-box-1.14.7-linux-amd64.tar.gz
-          echo 'f75e976ec0159c7d4734708d66247303a3f5c923614aa37c5764bfd82e57b97a  peer.tar.gz' | sha256sum --check --strict
-          tar -xzf peer.tar.gz --strip-components=1 sing-box-1.14.7-linux-amd64/sing-box
+          curl --fail --location --retry 3 --output peer.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
+          echo '6e8f1df4be5a483351e55a2e6ab24e21b7a2c804d2d787a7899c7a969ee9f9b7  peer.tar.gz' | sha256sum --check --strict
+          tar -xzf peer.tar.gz --strip-components=1 sing-box-1.14.8-linux-amd64/sing-box
           echo "AEROBOX_TEST_PEER=$PWD/sing-box" >> "$GITHUB_ENV"
       - name: Prepare pinned independent Xray server
         run: |
@@ -80,7 +82,7 @@ jobs:
         run: |
           set -o pipefail
           scripts/test-protocols.sh 2>&1 | tee target/protocol-interop.log
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: linux-protocol-interop-log

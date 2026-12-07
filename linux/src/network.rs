@@ -42,10 +42,31 @@ pub(crate) fn local_proxy(port: NonZeroU16) -> Result<Proxy> {
     Ok(Proxy::all(format!("http://127.0.0.1:{port}"))?)
 }
 
+fn safe_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects");
+        }
+        let next_scheme = attempt.url().scheme();
+        if !matches!(next_scheme, "http" | "https") {
+            return attempt.error("redirect to unsupported URL scheme");
+        }
+        if attempt
+            .previous()
+            .iter()
+            .any(|prev| prev.scheme() == "https")
+            && next_scheme != "https"
+        {
+            return attempt.error("refusing HTTPS to HTTP downgrade redirect");
+        }
+        attempt.follow()
+    })
+}
+
 fn client_builder(port: Option<NonZeroU16>) -> Result<reqwest::blocking::ClientBuilder> {
     let mut builder = Client::builder()
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(safe_redirect_policy())
         .user_agent(concat!("AeroBox/", env!("AEROBOX_VERSION")));
     if let Some(port) = port {
         builder = builder.proxy(local_proxy(port)?);

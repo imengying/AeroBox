@@ -87,8 +87,8 @@ pub(super) fn receive<T: DeserializeOwned>(
         let mut cmsg = libc::CMSG_FIRSTHDR(&message);
         while !cmsg.is_null() {
             if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
-                let count =
-                    ((*cmsg).cmsg_len - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<i32>();
+                let payload_len = (*cmsg).cmsg_len.saturating_sub(libc::CMSG_LEN(0) as usize);
+                let count = payload_len / std::mem::size_of::<i32>();
                 for index in 0..count {
                     descriptors.push(OwnedFd::from_raw_fd(
                         libc::CMSG_DATA(cmsg).cast::<i32>().add(index).read(),

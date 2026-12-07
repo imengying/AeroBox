@@ -151,6 +151,9 @@ pub fn run(
                 if platform::recover_proxy().context("恢复上次系统代理状态失败")? {
                     service.log("已处理上次会话的系统代理恢复记录");
                 }
+                if let Err(error) = service.recover_tun_state() {
+                    service.log_error(format!("{error:#}"));
+                }
                 Ok(())
             },
             |ui, result| {
@@ -201,6 +204,7 @@ struct Ui {
     subscription_update_pending: Cell<bool>,
     dashboard: RefCell<Option<Rc<home::Dashboard>>>,
     log_buffer: RefCell<Option<gtk::TextBuffer>>,
+    log_revision: Cell<u64>,
     settings_panel: RefCell<Option<Rc<settings::SettingsPanel>>>,
     pending_leave: RefCell<Option<Rc<dyn Fn()>>>,
     settings_prompt: RefCell<Option<adw::AlertDialog>>,
@@ -360,6 +364,7 @@ impl Ui {
             subscription_update_pending: Cell::new(false),
             dashboard: RefCell::new(None),
             log_buffer: RefCell::new(None),
+            log_revision: Cell::new(0),
             settings_panel: RefCell::new(None),
             pending_leave: RefCell::new(None),
             settings_prompt: RefCell::new(None),
@@ -463,13 +468,10 @@ impl Ui {
                 dashboard.tick(&ui);
             }
             if let Some(buffer) = ui.log_buffer.borrow().as_ref() {
-                let logs = ui.service.logs();
-                if buffer
-                    .text(&buffer.start_iter(), &buffer.end_iter(), false)
-                    .as_str()
-                    != logs
-                {
-                    buffer.set_text(&logs);
+                let revision = ui.service.logs_revision();
+                if revision != ui.log_revision.get() {
+                    ui.log_revision.set(revision);
+                    buffer.set_text(&ui.service.logs());
                 }
             }
             glib::ControlFlow::Continue
@@ -1199,6 +1201,7 @@ impl Ui {
             }
         });
         let logs = self.service.logs();
+        self.log_revision.set(self.service.logs_revision());
         let frame = card(gtk::Orientation::Vertical, 0);
         let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
         buffer.set_text(&logs);

@@ -16,14 +16,19 @@ use std::{ffi::OsStr, path::Path, process::ExitCode, time::Duration};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 
-const USAGE: &str = "aerobox-server run -c config.json\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption|ss2022-128|ss2022-256\naerobox-server --version";
-const SS_SETUP_TIMEOUT: Duration = Duration::from_secs(60);
+const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption|ss2022-128|ss2022-256\naerobox-server --version";
+const SS_SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn shadowsocks_builder(mut config: ServerConfig, setup_timeout: Duration) -> ServerBuilder {
+fn shadowsocks_builder(
+    mut config: ServerConfig,
+    setup_timeout: Duration,
+    allow_loopback: bool,
+) -> ServerBuilder {
     // Bound authentication and outbound connect, not the established stream's lifetime.
     config.set_timeout(setup_timeout);
     let mut builder = ServerBuilder::new(config);
     builder.set_udp_capacity(1024);
+    builder.set_allow_loopback(allow_loopback);
     builder
 }
 
@@ -40,7 +45,7 @@ async fn main() -> ExitCode {
 
 async fn execute() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let (command, path) = match args.as_slice() {
+    let (command, path, allow_loopback) = match args.as_slice() {
         [arg] if arg == "--help" || arg == "-h" => {
             println!("{USAGE}");
             return Ok(());
@@ -73,7 +78,13 @@ async fn execute() -> Result<()> {
             return Ok(());
         }
         [cmd, flag, path] if (cmd == "check" || cmd == "run") && flag == "-c" => {
-            (cmd, Path::new(path))
+            (cmd, Path::new(path), false)
+        }
+        [cmd, flag, path, extra] if cmd == "run" && flag == "-c" && extra == "--allow-loopback" => {
+            (cmd, Path::new(path), true)
+        }
+        [cmd, extra, flag, path] if cmd == "run" && flag == "-c" && extra == "--allow-loopback" => {
+            (cmd, Path::new(path), true)
         }
         _ => bail!("{USAGE}"),
     };
@@ -100,12 +111,13 @@ async fn execute() -> Result<()> {
     for config in listeners.shadowsocks {
         let address = config.addr().to_string();
         servers.push(
-            shadowsocks_builder(config, SS_SETUP_TIMEOUT)
+            shadowsocks_builder(config, SS_SETUP_TIMEOUT, allow_loopback)
                 .build()
                 .await
                 .with_context(|| format!("监听 SS2022 {address}"))?,
         );
     }
+    let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(allow_loopback);
     let vless = if listeners.vless.is_empty() {
         None
     } else {

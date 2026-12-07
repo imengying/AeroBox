@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use aerobox_crypto::primitives::rand::{SecureRandom, SystemRandom};
 use rtnetlink::{Handle, LinkUnspec};
-#[cfg(any(test, feature = "network-fixtures"))]
 use tokio_util::task::AbortOnDropHandle;
 
 pub(crate) use ingress::Ingress;
@@ -494,7 +493,6 @@ async fn recover(handle: &Handle, nft: &str, journal: &Journal, record: &Record)
     journal.clear()
 }
 
-#[cfg(any(test, feature = "network-fixtures"))]
 pub(crate) async fn cleanup() -> io::Result<()> {
     let journal = Journal::lock()?;
     let Some(record) = journal.load()? else {

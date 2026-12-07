@@ -420,7 +420,7 @@ class SubscriptionRepository(
         val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
         if (parsed.nodes.isEmpty()) throw NoValidNodesException(parsed.diagnostics)
         PreparedLocalImport(
-            nodes = parsed.nodes,
+            nodes = parsed.nodes.map(::stripUntrustedLocalPaths),
             resolvedName = metadata.profileTitle ?: nameHint.takeIf { it.isNotBlank() },
             metadataFromHeader = metadata.userInfo != null,
             diagnostics = parsed.diagnostics
@@ -623,7 +623,7 @@ class SubscriptionRepository(
             val remainingBytes = userInfo?.remainingBytes()
             val expireTimestamp = userInfo?.expireTimestamp
             PreparedSubscriptionImport(
-                nodes = parsed.nodes,
+                nodes = parsed.nodes.map(::stripUntrustedLocalPaths),
                 trafficBytes = remainingBytes ?: parsed.trafficBytes,
                 expireTimestamp = expireTimestamp ?: parsed.expireTimestamp,
                 metadataFromHeader = remainingBytes != null || expireTimestamp != null,
@@ -747,6 +747,48 @@ class SubscriptionRepository(
 
     private fun normalizeUpdateInterval(interval: Long): Long {
         return interval.coerceAtLeast(MIN_UPDATE_INTERVAL_MS)
+    }
+
+    /** Prevent untrusted subscriptions, QR codes, or deep links from pointing Rust to local files. */
+    private fun stripUntrustedLocalPaths(node: ProxyNode): ProxyNode {
+        val sanitizedPluginOpts = if (node.plugin.equals("v2ray-plugin", ignoreCase = true) && !node.pluginOpts.isNullOrBlank()) {
+            sanitizeV2rayPluginOpts(node.pluginOpts)
+        } else {
+            node.pluginOpts
+        }
+        return node.copy(
+            tlsCertificatePath = null,
+            tlsClientCertificatePath = null,
+            tlsClientKeyPath = null,
+            echConfigPath = null,
+            pluginOpts = sanitizedPluginOpts
+        )
+    }
+
+    private fun sanitizeV2rayPluginOpts(opts: String): String? {
+        val entries = mutableListOf<String>()
+        val current = StringBuilder()
+        var escaped = false
+        for (ch in opts) {
+            if (escaped) {
+                current.append('\\').append(ch)
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == ';') {
+                entries.add(current.toString())
+                current.setLength(0)
+            } else {
+                current.append(ch)
+            }
+        }
+        if (escaped) current.append('\\')
+        if (current.isNotEmpty()) entries.add(current.toString())
+        val filtered = entries.filter { entry ->
+            val key = entry.substringBefore('=').trim()
+            !key.equals("cert", ignoreCase = true)
+        }
+        return filtered.takeIf { it.isNotEmpty() }?.joinToString(";")
     }
 
 }

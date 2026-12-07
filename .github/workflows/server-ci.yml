@@ -86,6 +86,8 @@ jobs:
           fi
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: "1.100.0"
+          components: rustfmt, clippy
           targets: ${{ steps.target.outputs.triple }}
       - uses: Swatinem/rust-cache@v2
         with:
@@ -95,6 +97,7 @@ jobs:
         name: Build and test with independent clients
         run: |
           cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
           cargo build --locked
           cargo test --locked -- --test-threads=1
           cd "$RUNNER_TEMP"

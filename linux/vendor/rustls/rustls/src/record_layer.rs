@@ -35,6 +35,7 @@ pub(crate) struct RecordLayer {
     // should be swallowed by the caller.  This struct tracks the amount
     // of message size this is allowed for.
     trial_decryption_len: Option<usize>,
+    encryption_error: Option<Error>,
 }
 
 impl RecordLayer {
@@ -52,6 +53,7 @@ impl RecordLayer {
             encrypt_state: DirectionState::Invalid,
             decrypt_state: DirectionState::Invalid,
             trial_decryption_len: None,
+            encryption_error: None,
         }
     }
 
@@ -106,19 +108,15 @@ impl RecordLayer {
 
     /// Encrypt a TLS message.
     ///
-    /// `plain` is a TLS message we'd like to send.  This function
-    /// panics if the requisite keying material hasn't been established yet.
+    /// The first error permanently disables encryption on this connection.
     pub(crate) fn encrypt_outgoing(
         &mut self,
         plain: OutboundPlainMessage<'_>,
-    ) -> OutboundOpaqueMessage {
-        debug_assert!(self.encrypt_state == DirectionState::Active);
-        assert!(self.next_pre_encrypt_action() != PreEncryptAction::Refuse);
-        let seq = self.write_seq;
-        self.write_seq += 1;
+    ) -> Result<OutboundOpaqueMessage, Error> {
+        let seq = self.next_write_seq()?;
         self.message_encrypter
             .encrypt(plain, seq)
-            .unwrap()
+            .map_err(|err| self.set_encryption_error(err))
     }
 
     pub(crate) fn encrypt_outgoing_with_padding(
@@ -126,16 +124,42 @@ impl RecordLayer {
         plain: OutboundPlainMessage<'_>,
         padding: usize,
     ) -> Result<OutboundOpaqueMessage, Error> {
-        if self.encrypt_state != DirectionState::Active
-            || self.next_pre_encrypt_action() != PreEncryptAction::Nothing
-        {
-            return Err(Error::EncryptError);
+        self.check_encryption_error()?;
+        if self.next_pre_encrypt_action() != PreEncryptAction::Nothing {
+            return Err(self.set_encryption_error(Error::EncryptError));
         }
         crate::reality::padded_plaintext_len(plain.payload.len(), padding)?;
-        let seq = self.write_seq;
-        self.write_seq += 1;
+        let seq = self.next_write_seq()?;
         self.message_encrypter
             .encrypt_with_padding(plain, seq, padding)
+            .map_err(|err| self.set_encryption_error(err))
+    }
+
+    fn next_write_seq(&mut self) -> Result<u64, Error> {
+        self.check_encryption_error()?;
+        if self.encrypt_state != DirectionState::Active
+            || self.next_pre_encrypt_action() == PreEncryptAction::Refuse
+        {
+            return Err(self.set_encryption_error(Error::EncryptError));
+        }
+        let seq = self.write_seq;
+        // Consume the sequence number before invoking the cipher so a failed
+        // invocation never makes a nonce or CBC chaining state reusable.
+        self.write_seq += 1;
+        Ok(seq)
+    }
+
+    pub(crate) fn check_encryption_error(&self) -> Result<(), Error> {
+        match &self.encryption_error {
+            Some(err) => Err(err.clone()),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn set_encryption_error(&mut self, err: Error) -> Error {
+        self.encryption_error
+            .get_or_insert(err)
+            .clone()
     }
 
     /// Prepare to use the given `MessageEncrypter` for future message encryption.

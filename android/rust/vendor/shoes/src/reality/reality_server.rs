@@ -27,6 +27,12 @@ pub struct RealityServerConfig {
     pub cipher_suites: Vec<CipherSuite>,
 }
 
+impl Drop for RealityServerConfig {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.private_key);
+    }
+}
+
 pub struct AuthenticatedClientHello {
     config: RealityServerConfig,
     record: Vec<u8>,

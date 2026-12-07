@@ -1,6 +1,7 @@
 //! PEM file handling - loading certificates and converting file paths to inline data.
 
 use std::collections::HashMap;
+use std::io::Read;
 
 use log::debug;
 
@@ -555,11 +556,47 @@ pub(crate) fn is_pem_file_path(s: &str) -> bool {
             || s.ends_with(".key"))
 }
 
+const MAX_PEM_FILE_BYTES: usize = 512 * 1024;
+
+fn read_bounded_pem_file(path: &str) -> std::io::Result<String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "PEM path must be a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PEM_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_PEM_FILE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PEM file exceeds 512 KiB size limit",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PEM file is not valid UTF-8",
+        )
+    })
+}
+
 async fn read_pem_to_string(path: &str) -> std::io::Result<String> {
     debug!("Reading PEM file: {path}");
-    tokio::fs::read_to_string(path).await.map_err(|e| {
-        std::io::Error::new(e.kind(), format!("Failed to read PEM file '{path}': {e}"))
-    })
+    let owned_path = path.to_owned();
+    tokio::task::spawn_blocking(move || read_bounded_pem_file(&owned_path))
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(|e| std::io::Error::new(e.kind(), format!("Failed to read PEM file: {e}")))
 }
 
 fn process_pem_path(

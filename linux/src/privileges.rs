@@ -8,7 +8,11 @@ use rtnetlink::{
     packet_core::{
         NLM_F_ACK, NLM_F_CREATE, NLM_F_EXCL, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
     },
-    packet_route::RouteNetlinkMessage,
+    packet_route::{
+        RouteNetlinkMessage,
+        route::{RouteAttribute, RouteProtocol},
+        rule::RuleAttribute,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -481,17 +485,221 @@ pub(crate) fn sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
     }
 }
 
-fn apply_sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
-    if interface.is_empty()
-        || matches!(interface, "." | "..")
-        || interface.len() >= libc::IFNAMSIZ
-        || !interface
+const AEROBOX_ROUTE_PROTOCOL: RouteProtocol = RouteProtocol::Other(233);
+const MAX_NFT_INPUT_BYTES: usize = 2 * 1024 * 1024;
+
+fn is_aerobox_interface(name: &str) -> bool {
+    name.starts_with("aerobox")
+        && name.len() < libc::IFNAMSIZ
+        && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-    {
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn is_aerobox_table(name: &str) -> bool {
+    let Some(suffix) = name.strip_prefix("aerobox_") else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix.len() <= 64
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn interface_name_by_index(index: u32) -> io::Result<String> {
+    if index == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "invalid network interface name",
+            "missing network interface index",
+        ));
+    }
+    let mut buffer = [0u8; libc::IF_NAMESIZE];
+    let ptr = unsafe { libc::if_indextoname(index, buffer.as_mut_ptr().cast()) };
+    if ptr.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let len = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    std::str::from_utf8(&buffer[..len])
+        .map(str::to_owned)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF8 interface name"))
+}
+
+fn is_custom_routing_table(table: u32) -> bool {
+    !matches!(table, 0 | 253 | 254 | 255)
+}
+
+fn validate_route_packet(packet: &NetlinkMessage<RouteNetlinkMessage>) -> io::Result<()> {
+    let invalid = |msg| io::Error::new(io::ErrorKind::PermissionDenied, msg);
+    match &packet.payload {
+        NetlinkPayload::InnerMessage(RouteNetlinkMessage::SetLink(msg))
+        | NetlinkPayload::InnerMessage(RouteNetlinkMessage::DelLink(msg)) => {
+            let name = interface_name_by_index(msg.header.index)?;
+            if !is_aerobox_interface(&name) {
+                return Err(invalid(
+                    "link mutations are restricted to AeroBox TUN interfaces",
+                ));
+            }
+        }
+        NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewAddress(msg)) => {
+            let name = interface_name_by_index(msg.header.index)?;
+            if !is_aerobox_interface(&name) {
+                return Err(invalid(
+                    "address mutations are restricted to AeroBox TUN interfaces",
+                ));
+            }
+        }
+        NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewRoute(msg)) => {
+            if msg.header.protocol != AEROBOX_ROUTE_PROTOCOL {
+                return Err(invalid(
+                    "route mutations require the AeroBox route protocol tag",
+                ));
+            }
+            let table = msg
+                .attributes
+                .iter()
+                .find_map(|attr| match attr {
+                    RouteAttribute::Table(table) => Some(*table),
+                    _ => None,
+                })
+                .unwrap_or(u32::from(msg.header.table));
+            if !is_custom_routing_table(table) {
+                return Err(invalid(
+                    "route mutations cannot target system routing tables",
+                ));
+            }
+            let oif = msg.attributes.iter().find_map(|attr| match attr {
+                RouteAttribute::Oif(index) => Some(*index),
+                _ => None,
+            });
+            let Some(oif) = oif else {
+                return Err(invalid(
+                    "route mutations require an AeroBox output interface",
+                ));
+            };
+            let name = interface_name_by_index(oif)?;
+            if !is_aerobox_interface(&name) {
+                return Err(invalid(
+                    "route output interface must be an AeroBox TUN device",
+                ));
+            }
+        }
+        NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewRule(msg))
+        | NetlinkPayload::InnerMessage(RouteNetlinkMessage::DelRule(msg)) => {
+            if !msg
+                .attributes
+                .contains(&RuleAttribute::Protocol(AEROBOX_ROUTE_PROTOCOL))
+            {
+                return Err(invalid("policy rules require the AeroBox protocol tag"));
+            }
+            let table = msg
+                .attributes
+                .iter()
+                .find_map(|attr| match attr {
+                    RuleAttribute::Table(table) => Some(*table),
+                    _ => None,
+                })
+                .unwrap_or(u32::from(msg.header.table));
+            if !is_custom_routing_table(table) {
+                return Err(invalid("policy rules cannot target system routing tables"));
+            }
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported network mutation",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_nft_request(args: &[&str], input: &[u8]) -> io::Result<()> {
+    let denied = |msg| io::Error::new(io::ErrorKind::PermissionDenied, msg);
+    match args {
+        ["-j", "list", "tables"] => {
+            if !input.is_empty() {
+                return Err(denied("list tables must not include stdin payload"));
+            }
+            return Ok(());
+        }
+        ["-j", "list", "table", "inet", table] => {
+            if !input.is_empty() || !is_aerobox_table(table) {
+                return Err(denied(
+                    "nft table inspection is restricted to aerobox_* tables",
+                ));
+            }
+            return Ok(());
+        }
+        ["-j", "-f", "-"] | ["--check", "-j", "-f", "-"] => {}
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported firewall operation",
+            ));
+        }
+    }
+    if input.is_empty() || input.len() > MAX_NFT_INPUT_BYTES {
+        return Err(denied("invalid nftables payload size"));
+    }
+    let document: serde_json::Value =
+        serde_json::from_slice(input).map_err(|_| denied("nftables input must be valid JSON"))?;
+    let Some(root) = document.as_object() else {
+        return Err(denied("nftables JSON root must be an object"));
+    };
+    if root.len() != 1 {
+        return Err(denied("nftables JSON root must contain only 'nftables'"));
+    }
+    let Some(commands) = root.get("nftables").and_then(serde_json::Value::as_array) else {
+        return Err(denied("nftables JSON must contain a command array"));
+    };
+    for command in commands {
+        let Some(entry) = command.as_object() else {
+            return Err(denied("nftables command must be an object"));
+        };
+        if entry.len() != 1 {
+            return Err(denied("nftables command must have a single action"));
+        }
+        let (action, body) = entry.iter().next().unwrap();
+        if !matches!(action.as_str(), "create" | "add" | "flush" | "delete") {
+            return Err(denied("unsupported nftables action"));
+        }
+        let Some(target) = body.as_object() else {
+            return Err(denied("nftables action target must be an object"));
+        };
+        if target.len() != 1 {
+            return Err(denied(
+                "nftables action target must specify one object kind",
+            ));
+        }
+        let (kind, spec) = target.iter().next().unwrap();
+        let Some(spec) = spec.as_object() else {
+            return Err(denied("nftables target specification must be an object"));
+        };
+        if spec.get("family").and_then(serde_json::Value::as_str) != Some("inet") {
+            return Err(denied("nftables rules are restricted to family inet"));
+        }
+        let table_name = match kind.as_str() {
+            "table" => spec.get("name").and_then(serde_json::Value::as_str),
+            "chain" | "set" | "rule" | "element" => {
+                spec.get("table").and_then(serde_json::Value::as_str)
+            }
+            _ => return Err(denied("unsupported nftables object kind")),
+        };
+        if !table_name.is_some_and(is_aerobox_table) {
+            return Err(denied(
+                "nftables mutations are restricted to aerobox_* tables",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn apply_sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
+    if !is_aerobox_interface(interface) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "sysctl mutations are restricted to AeroBox TUN interfaces",
         ));
     }
     let (family, setting, value) = if ipv6 {
@@ -638,6 +846,12 @@ async fn dispatch(
             crate::net::desktop::linux::conntrack::clear_dns(mark, mask).await?;
         }
         Request::Tun { name, offload } => {
+            if !is_aerobox_interface(&name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "TUN creation is restricted to AeroBox interface names",
+                ));
+            }
             let device = crate::net::tun::RetainedDevice::create(&name, offload)?;
             return Ok((vec![u8::from(device.offload)], Some(device.duplicate()?)));
         }
@@ -655,6 +869,7 @@ async fn dispatch(
             if packet.header.length as usize != bytes.len() {
                 return Err(io::Error::other("invalid network packet size"));
             }
+            validate_route_packet(&packet)?;
             packet.header.flags = route_flags(&packet)?;
             packet.header.sequence_number = 0;
             packet.header.port_number = 0;
@@ -665,18 +880,7 @@ async fn dispatch(
         }
         Request::Nft { args, input } => {
             let args: Vec<_> = args.iter().map(String::as_str).collect();
-            if !matches!(
-                args.as_slice(),
-                ["-j", "-f", "-"]
-                    | ["--check", "-j", "-f", "-"]
-                    | ["-j", "list", "tables"]
-                    | ["-j", "list", "table", "inet", _]
-            ) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "unsupported firewall operation",
-                ));
-            }
+            validate_nft_request(&args, &input)?;
             let lease = fd.unwrap();
             let output = crate::net::desktop::linux::command::run(
                 lease.as_fd(),
@@ -690,4 +894,78 @@ async fn dispatch(
         Request::Sysctl { interface, ipv6 } => apply_sysctl(&interface, ipv6)?,
     }
     Ok((vec![], None))
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use rtnetlink::packet_route::{
+        AddressFamily,
+        rule::{RuleAction, RuleMessage},
+    };
+
+    #[test]
+    fn nft_policy_rejects_arbitrary_tables_and_actions() {
+        assert!(
+            validate_nft_request(
+                &["-j", "-f", "-"],
+                br#"{"nftables":[{"create":{"table":{"family":"inet","name":"aerobox_abc123"}}}]}"#,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_nft_request(&["-j", "list", "table", "inet", "aerobox_abc123"], b"").is_ok()
+        );
+        assert!(validate_nft_request(&["-j", "list", "tables"], b"").is_ok());
+
+        // Arbitrary host firewall flush or foreign table mutation must be denied.
+        assert!(
+            validate_nft_request(
+                &["-j", "-f", "-"],
+                br#"{"nftables":[{"flush":{"ruleset":null}}]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            validate_nft_request(
+                &["-j", "-f", "-"],
+                br#"{"nftables":[{"delete":{"table":{"family":"inet","name":"filter"}}}]}"#,
+            )
+            .is_err()
+        );
+        assert!(validate_nft_request(&["-j", "list", "table", "inet", "filter"], b"").is_err());
+        assert!(
+            validate_nft_request(
+                &["-j", "-f", "-"],
+                br#"{"nftables":[{"create":{"table":{"family":"ip","name":"aerobox_abc"}}}]}"#,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn interface_and_rule_policy_reject_non_aerobox_targets() {
+        assert!(is_aerobox_interface("aerobox0"));
+        assert!(!is_aerobox_interface("eth0"));
+        assert!(!is_aerobox_interface("all"));
+        assert!(!is_aerobox_interface("default"));
+        assert!(!is_aerobox_interface("../aerobox0"));
+
+        let mut foreign_rule = RuleMessage::default();
+        foreign_rule.header.family = AddressFamily::Inet;
+        foreign_rule.header.action = RuleAction::ToTable;
+        foreign_rule.attributes = vec![RuleAttribute::Table(254)];
+        let packet = NetlinkMessage::from(RouteNetlinkMessage::NewRule(foreign_rule));
+        assert!(validate_route_packet(&packet).is_err());
+
+        let mut aerobox_rule = RuleMessage::default();
+        aerobox_rule.header.family = AddressFamily::Inet;
+        aerobox_rule.header.action = RuleAction::ToTable;
+        aerobox_rule.attributes = vec![
+            RuleAttribute::Table(2022),
+            RuleAttribute::Protocol(AEROBOX_ROUTE_PROTOCOL),
+        ];
+        let packet = NetlinkMessage::from(RouteNetlinkMessage::NewRule(aerobox_rule));
+        assert!(validate_route_packet(&packet).is_ok());
+    }
 }

@@ -229,13 +229,13 @@ fn public_key(der: &PrivateKeyDer<'_>) -> Option<Vec<u8>> {
     None
 }
 
-fn fill_seed(seed: &mut [u8; 32]) -> Result<(), Error> {
+pub(super) fn fill_seed(seed: &mut [u8; 32]) -> Result<(), Error> {
     rand_core::OsRng
         .try_fill_bytes(seed)
         .map_err(|_| Error::FailedToGetRandomBytes)
 }
 
-fn seeded_rng_with(
+pub(super) fn seeded_rng_with(
     source: impl FnOnce(&mut [u8; 32]) -> Result<(), Error>,
 ) -> Result<ChaCha20Rng, Error> {
     // RSA padding/blinding and P-521 nonce generation call infallible

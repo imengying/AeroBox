@@ -22,6 +22,10 @@ class AppUpdateRepository(
 
         while (true) {
             val pageUrl = nextPage ?: break
+            check(visitedPages.size < MAX_PAGES) { "GitHub releases pagination limit exceeded" }
+            check(pageUrl.isHttps && pageUrl.host.equals("api.github.com", ignoreCase = true)) {
+                "Unexpected GitHub releases pagination host: ${pageUrl.host}"
+            }
             check(visitedPages.add(pageUrl)) { "GitHub releases pagination did not advance" }
             val request = Request.Builder()
                 .url(pageUrl)
@@ -33,7 +37,8 @@ class AppUpdateRepository(
                 if (!response.isSuccessful) {
                     error("GitHub releases API returned HTTP ${response.code}")
                 }
-                val releases = JSONArray(response.body.string())
+                val bodyText = readBoundedUtf8(response.body.byteStream(), MAX_RESPONSE_BYTES)
+                val releases = JSONArray(bodyText)
                 for (index in 0 until releases.length()) {
                     val release = releases.optJSONObject(index) ?: continue
                     if (release.optBoolean("draft", true) || release.optBoolean("prerelease", true)) continue
@@ -43,11 +48,13 @@ class AppUpdateRepository(
                     val parts = parseVersion(version) ?: continue
                     val previous = latest
                     if (previous == null || compareVersions(parts, previous.parts) > 0) {
+                        val rawUrl = release.optString("html_url").trim()
+                        val safeUrl = rawUrl.takeIf { it.startsWith("$RELEASES_WEB_URL/") }
+                            ?: "$RELEASES_WEB_URL/tag/$tag"
                         latest = StableRelease(
                             version = version,
                             parts = parts,
-                            url = release.optString("html_url").trim()
-                                .ifBlank { "$RELEASES_WEB_URL/tag/$tag" }
+                            url = safeUrl
                         )
                     }
                 }
@@ -89,9 +96,25 @@ class AppUpdateRepository(
         }
     }
 
+    private fun readBoundedUtf8(stream: java.io.InputStream, maxBytes: Int): String {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            check(total <= maxBytes) { "GitHub releases response exceeded $maxBytes bytes" }
+            output.write(buffer, 0, read)
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
+
     private data class StableRelease(val version: String, val parts: List<Int>, val url: String)
 
     companion object {
+        private const val MAX_PAGES = 20
+        private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val REPOSITORY = "imengying/AeroBox"
         private const val RELEASE_TAG_PREFIX = "v"
         private const val RELEASES_API_URL = "https://api.github.com/repos/$REPOSITORY/releases"

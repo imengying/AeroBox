@@ -28,7 +28,7 @@ use rustls::crypto::cipher::{
 };
 use rustls::{CipherSuite, Error, ProtocolVersion, SupportedCipherSuite, Tls12CipherSuite};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const BLOCK: usize = 16;
 const MAC_SIZE: usize = 20;
@@ -405,14 +405,16 @@ impl MessageDecrypter for Cipher {
             valid |= accepted;
         }
         if !bool::from(valid) {
-            msg.payload[explicit..].fill(0);
+            msg.payload[explicit..].zeroize();
             return Err(Error::DecryptError);
         }
+        let plain_end = explicit + chosen as usize;
+        msg.payload[plain_end..].zeroize();
         if let RecordIv::Implicit(previous) = &mut self.iv {
             previous.copy_from_slice(&next_iv);
         }
         self.failed = false;
-        Ok(msg.into_plain_message_range(explicit..explicit + chosen as usize))
+        Ok(msg.into_plain_message_range(explicit..plain_end))
     }
 }
 

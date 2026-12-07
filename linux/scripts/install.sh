@@ -7,7 +7,14 @@ mkdir -p "$install_prefix/bin"
 stage_binary=$(mktemp "$install_prefix/bin/.AeroBox.XXXXXX")
 trap 'rm -f "$stage_binary"' EXIT
 trap 'exit 1' HUP INT TERM
-install -m755 "$package_dir/AeroBox" "$stage_binary"
+# Restrict user-local installs to the owning user so a setcap'd binary cannot
+# be invoked by other local accounts on a multi-user machine.
+if [ "$(id -u)" -eq 0 ]; then
+  binary_mode=755
+else
+  binary_mode=700
+fi
+install -m"$binary_mode" "$package_dir/AeroBox" "$stage_binary"
 mv -f "$stage_binary" "$install_prefix/bin/AeroBox"
 install -Dm644 "$package_dir/io.github.imengying.AeroBoxForLinux.png" "$install_prefix/share/icons/hicolor/512x512/apps/io.github.imengying.AeroBoxForLinux.png"
 # Absolute Exec also works when ~/.local/bin is not in the graphical session PATH.

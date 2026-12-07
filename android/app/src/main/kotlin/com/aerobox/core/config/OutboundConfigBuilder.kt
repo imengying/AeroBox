@@ -7,6 +7,7 @@ import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.effectiveEnabledNetwork
 import com.aerobox.data.model.effectiveTransportType
 import com.aerobox.data.model.effectiveTlsFingerprint
+import com.aerobox.data.model.hasTlsOptions
 import com.aerobox.data.model.usesQuicTransport
 import org.json.JSONArray
 import org.json.JSONObject
@@ -423,6 +424,7 @@ internal object OutboundConfigBuilder {
             }
         }
 
+        val supportsBrowserTls = node.hasTlsOptions() && !node.usesQuicTransport() && node.type != ProxyType.NAIVE
         val fingerprint = node.effectiveTlsFingerprint()
         if (fingerprint != null) {
             tls.put(
@@ -431,7 +433,7 @@ internal object OutboundConfigBuilder {
                     .put("enabled", true)
                     .put("fingerprint", fingerprint)
             )
-        } else if (node.fingerprint != null) {
+        } else if (supportsBrowserTls && node.fingerprint != null) {
             tls.put("utls", JSONObject().put("enabled", false))
         }
     }

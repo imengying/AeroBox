@@ -297,9 +297,17 @@ pub(super) fn start_cached_renegotiation(
         .tls12_renegotiation
         .as_ref()
         .expect("renegotiation context");
+    // RFC 5246 section 7.4.1.2: every ClientHello (including renegotiation)
+    // must carry a freshly generated 32-byte random value.
+    hello.random = Random::new(config.provider.secure_random)?;
     if previous.resumed {
         hello.session_id = SessionId::empty();
     }
+    // RFC 5746 section 3.5: a renegotiating client sends the authenticated
+    // binding extension and must not repeat the initial-handshake SCSV.
+    hello
+        .cipher_suites
+        .retain(|suite| *suite != CipherSuite::TLS_EMPTY_RENEGOTIATION_INFO_SCSV);
     if hello.session_ticket.is_some() {
         hello.session_ticket = Some(ClientSessionTicket::Request);
     }

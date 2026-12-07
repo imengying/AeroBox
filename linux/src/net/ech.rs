@@ -39,10 +39,19 @@ impl EchOptions {
         if self.config.as_ref().is_none_or(String::is_empty)
             && let Some(path) = self.config_path.as_ref().filter(|p| !p.is_empty())
         {
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+            }
+            let file = options.open(path)?;
+            if !file.metadata()?.is_file() {
+                return Err(invalid("ECH config path must be a regular file"));
+            }
             let mut data = String::new();
-            std::fs::File::open(path)?
-                .take(MAX_PEM as u64 + 1)
-                .read_to_string(&mut data)?;
+            file.take(MAX_PEM as u64 + 1).read_to_string(&mut data)?;
             if data.len() > MAX_PEM {
                 return Err(invalid("ECH config PEM exceeds 128 KiB"));
             }

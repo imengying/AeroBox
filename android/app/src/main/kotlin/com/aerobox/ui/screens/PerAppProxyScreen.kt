@@ -144,6 +144,11 @@ fun PerAppProxyScreen(
             selectionViewModel.dismissMessage()
         }
     }
+    LaunchedEffect(viewModel) {
+        viewModel.uiMessage.collect { message ->
+            snackbar.showSnackbar(message)
+        }
+    }
     LaunchedEffect(selection.completed) { if (selection.completed) onNavigateBack() }
 
     val saveAndNavigateBack = {

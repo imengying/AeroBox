@@ -215,6 +215,22 @@ impl Listeners {
                     .push(shadowsocks(address, &method, password, users, network)?),
             }
         }
+        if !listeners.vless.is_empty() {
+            listeners.vless.insert(
+                0,
+                Config::GlobalSettings(shoes::config::GlobalSettings {
+                    limits: shoes::config::GlobalLimits {
+                        max_connections: Some(4096),
+                        max_connections_per_ip: Some(256),
+                        max_streams: Some(16_384),
+                        max_streams_per_connection: Some(256),
+                        max_udp_destinations: Some(256),
+                        ..shoes::config::GlobalLimits::default()
+                    },
+                    ..shoes::config::GlobalSettings::default()
+                }),
+            );
+        }
         Ok(listeners)
     }
 }
@@ -313,18 +329,23 @@ impl Tls {
                         && id.bytes().all(|b| b.is_ascii_hexdigit())),
                 "无效的 REALITY short_id"
             );
-            let max_time_diff = reality
-                .max_time_difference
-                .map(|value| value.0)
-                .filter(|value| !value.is_zero())
-                .map(|value| {
+            // Preserve REALITY's safe 60s default window when omitted; only explicit "0"
+            // disables timestamp checks. Non-zero values must be >= 1s (matching REALITY's
+            // 32-bit Unix seconds timestamp granularity).
+            let max_time_diff = match reality.max_time_difference {
+                None => Some(60_000u64),
+                Some(value) if value.0.is_zero() => None,
+                Some(value) => {
                     ensure!(
-                        value.subsec_nanos() % 1_000_000 == 0,
-                        "max_time_difference 最小精度为 1ms"
+                        value.0 >= std::time::Duration::from_secs(1) && value.0.subsec_nanos() == 0,
+                        "max_time_difference 非零值需为至少 1 秒的整秒时长"
                     );
-                    Ok::<_, anyhow::Error>(value.as_millis() as u64)
-                })
-                .transpose()?;
+                    Some(
+                        u64::try_from(value.0.as_millis())
+                            .context("max_time_difference 超出范围")?,
+                    )
+                }
+            };
             let target = json!({
                 "private_key": reality.private_key,
                 "dest": dest,
@@ -449,11 +470,11 @@ mod tests {
     use shoes::config::ServerProxyConfig;
 
     #[test]
-    fn reality_time_policy_reaches_native_server_without_inheriting_client_defaults() {
+    fn reality_time_policy_defaults_to_safe_window_and_respects_explicit_zero() {
         for (input, expected) in [
-            (None, None),
+            (None, Some(60_000)),
             (Some("0"), None),
-            (Some("1m30.5s"), Some(90_500)),
+            (Some("1m30s"), Some(90_000)),
         ] {
             let mut document = json!({
                 "enabled": true,
@@ -496,5 +517,34 @@ mod tests {
             assert_eq!(target.max_time_diff, expected);
             assert!(target.vision);
         }
+        // Sub-second non-zero values must be rejected instead of truncating to 0s.
+        let subsecond: Tls = serde_json::from_value(json!({
+            "enabled": true,
+            "server_name": "EXAMPLE.COM",
+            "reality": {
+                "enabled": true,
+                "private_key": "test-key",
+                "short_id": "1234",
+                "handshake": {"server": "127.0.0.1", "server_port": 443},
+                "max_time_difference": "500ms"
+            }
+        }))
+        .unwrap();
+        let user = VlessUser {
+            _name: None,
+            uuid: Uuid::new_v4(),
+            flow: None,
+        };
+        assert!(
+            vless(
+                "127.0.0.1:8443".parse().unwrap(),
+                None,
+                vec![user],
+                Some(subsecond),
+                None,
+                Path::new("."),
+            )
+            .is_err()
+        );
     }
 }

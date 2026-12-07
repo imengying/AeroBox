@@ -60,9 +60,11 @@ class AeroBoxVpnService : VpnService() {
 
         @Volatile
         private var activeServiceReference: WeakReference<AeroBoxVpnService>? = null
+        @Volatile
         private var pendingCleanup: Job? = null
 
         internal fun activePlatformInterface(): RustCoreNative.PlatformCallbacks? {
+            if (!VpnStateManager.vpnState.value.isConnected) return null
             return activeServiceReference?.get()?.coreSession?.platform
         }
 
@@ -484,7 +486,10 @@ class AeroBoxVpnService : VpnService() {
         }
 
         if (stopping) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Throwable) {
+            }
         }
     }
 

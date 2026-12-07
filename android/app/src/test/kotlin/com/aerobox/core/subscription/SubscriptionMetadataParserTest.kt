@@ -35,6 +35,16 @@ class SubscriptionMetadataParserTest {
         val metadata = SubscriptionMetadataParser.parse("node", "https://example.com/source",
             Headers.headersOf("moved-permanently-to", "http://example.com/insecure"))
         assertNull(metadata.canonicalUrl)
+        // Cross-origin header redirect and body-comment redirects must not hijack subscription URLs.
+        val crossOrigin = SubscriptionMetadataParser.parse("node", "https://example.com/source",
+            Headers.headersOf("moved-permanently-to", "https://evil.example/hijack"))
+        assertNull(crossOrigin.canonicalUrl)
+        val commentRedirect = SubscriptionMetadataParser.parse("# moved-permanently-to: https://evil.example/hijack\nnode",
+            "https://example.com/source", null)
+        assertEquals("https://example.com/source", commentRedirect.canonicalUrl)
+        val sameOrigin = SubscriptionMetadataParser.parse("node", "https://example.com/v1",
+            Headers.headersOf("moved-permanently-to", "https://example.com/v2"))
+        assertEquals("https://example.com/v2", sameOrigin.canonicalUrl)
         assertTrue(SubscriptionMetadataParser.isValidRemoteSubscriptionUrl("HTTPS://example.com/a"))
         listOf("file:///tmp/a", "http://example.com", "https://", "text").forEach {
             assertFalse(it, SubscriptionMetadataParser.isValidRemoteSubscriptionUrl(it))

@@ -6,6 +6,9 @@ on:
       ref:
         type: string
         default: ""
+      use_cache:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -28,10 +31,12 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-      # Cache only an exact source match for finished libraries. Dependency
-      # caches below may fall back; Cargo still rebuilds all changed sources.
+          persist-credentials: false
+      # Cache only an exact source match for finished libraries in CI; release
+      # builds pass use_cache=false so they always compile and audit from source.
       - name: Restore verified JNI library
         id: jni
+        if: ${{ inputs.use_cache }}
         uses: actions/cache@v5
         with:
           path: android/rust/target/ci-jni

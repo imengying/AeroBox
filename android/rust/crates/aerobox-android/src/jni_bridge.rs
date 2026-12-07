@@ -352,7 +352,9 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeDnsQuer
         Outcome::Err(error) => Err(io::Error::other(error.to_string())),
         Outcome::Panic(_) => Err(io::Error::other("platform DNS completion panicked")),
     };
-    super::system_dns::complete(id as u64, result);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        super::system_dns::complete(id as u64, result);
+    }));
 }
 
 #[unsafe(no_mangle)]
@@ -381,10 +383,18 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeStart<'
 ) -> JString<'local> {
     let config = read_string(&mut env, &config);
     let platform = match env
-        .with_env(|env| AndroidPlatform::new(env, callbacks))
+        .with_env(|env| -> jni::errors::Result<io::Result<AndroidPlatform>> {
+            match AndroidPlatform::new(env, callbacks) {
+                Ok(platform) => Ok(Ok(platform)),
+                Err(error) => {
+                    let _ = env.exception_clear();
+                    Ok(Err(io::Error::other(error.to_string())))
+                }
+            }
+        })
         .into_outcome()
     {
-        Outcome::Ok(platform) => Ok(platform),
+        Outcome::Ok(platform) => platform,
         Outcome::Err(error) => Err(io::Error::other(error.to_string())),
         Outcome::Panic(_) => Err(io::Error::other("JNI callback conversion failed")),
     };
@@ -554,10 +564,18 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeUrlTest
     let name = read_string(&mut env, &name);
     let url = read_string(&mut env, &url);
     let platform = match env
-        .with_env(|env| AndroidPlatform::new(env, callbacks))
+        .with_env(|env| -> jni::errors::Result<io::Result<AndroidPlatform>> {
+            match AndroidPlatform::new(env, callbacks) {
+                Ok(platform) => Ok(Ok(platform)),
+                Err(error) => {
+                    let _ = env.exception_clear();
+                    Ok(Err(io::Error::other(error.to_string())))
+                }
+            }
+        })
         .into_outcome()
     {
-        Outcome::Ok(platform) => Ok(platform),
+        Outcome::Ok(platform) => platform,
         Outcome::Err(error) => Err(io::Error::other(error.to_string())),
         Outcome::Panic(_) => Err(io::Error::other("JNI callback conversion failed")),
     };

@@ -160,8 +160,19 @@ impl Service {
     pub fn logs(&self) -> String {
         self.logs.text()
     }
+    pub fn logs_revision(&self) -> u64 {
+        self.logs.revision()
+    }
     pub fn clear_logs(&self) {
         self.logs.clear();
+    }
+    pub fn recover_tun_state(&self) -> Result<()> {
+        if !crate::privileges::available().unwrap_or(false) {
+            return Ok(());
+        }
+        runtime::executor()
+            .block_on(crate::net::desktop::linux::cleanup())
+            .context("清理上次异常退出遗留的虚拟网卡状态失败")
     }
     pub fn status(&self) -> NetworkStatus {
         let run = self.running.lock().unwrap();
@@ -728,12 +739,19 @@ impl Service {
             metadata.is_file() && metadata.mode() & 0o022 == 0,
             "应用文件不能由其他用户修改"
         );
-        let setcap = ["/usr/sbin/setcap", "/sbin/setcap"]
-            .into_iter()
-            .find(|p| Path::new(p).is_file())
+        if let Some(parent) = executable.parent() {
+            let parent_meta = fs::metadata(parent)?;
+            ensure!(
+                parent_meta.mode() & 0o022 == 0,
+                "应用所在目录不能由其他用户修改"
+            );
+        }
+        let pkexec = crate::net::desktop::linux::command::executable("pkexec")
+            .context("请先安装 polkit 授权工具")?;
+        let setcap = crate::net::desktop::linux::command::executable("setcap")
             .context("请先安装 libcap 工具")?;
         self.wait_for_authorization(
-            Command::new("pkexec")
+            Command::new(pkexec)
                 .arg(setcap)
                 .arg("cap_net_admin,cap_net_raw+ep")
                 .arg(&executable),
@@ -791,9 +809,12 @@ impl Service {
             authorize()?;
         }
         ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-        let mut settings = self.snapshot().settings;
-        settings.tun_enabled = enabled;
-        self.apply_settings(settings)
+        let _op = self.operation.lock().unwrap();
+        let before = self.snapshot();
+        let mut candidate = before.clone();
+        candidate.settings.tun_enabled = enabled;
+        candidate.settings.validate()?;
+        self.commit_state(&before, candidate)
     }
     fn client_with_timeout(&self, timeout: Duration) -> Result<Client> {
         network::client(self.download_proxy_port(), timeout)
@@ -895,8 +916,10 @@ impl Service {
             .map_err(reqwest::Error::without_url)?;
         let headers = r.headers().clone();
         let mut bytes = vec![];
-        r.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 128 * 1024 * 1024, "下载超过 128 MiB");
+        const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
+        r.take(MAX_DOWNLOAD_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= MAX_DOWNLOAD_BYTES, "下载超过 32 MiB");
         Ok((bytes, headers))
     }
     pub fn update_subscription(&self, id: &str) -> Result<()> {
@@ -1355,9 +1378,15 @@ impl Service {
             };
             bytes
         } else {
-            fs::read(&sub.source).context("无法读取订阅文件")?
+            read_bounded_local_file(Path::new(&sub.source), 32 * 1024 * 1024)
+                .context("无法读取订阅文件")?
         };
-        let (nodes, skipped) = subscription::parse_with_skips(std::str::from_utf8(&bytes)?)?;
+        let (mut nodes, skipped) = subscription::parse_with_skips(std::str::from_utf8(&bytes)?)?;
+        if model::is_online_source(&sub.source) {
+            for node in &mut nodes {
+                strip_untrusted_local_paths(node);
+            }
+        }
         if !skipped.is_empty() {
             self.log(format!(
                 "订阅「{}」{}",
@@ -1465,7 +1494,8 @@ impl Service {
             self.download(&rule.source, concat!("AeroBox/", env!("AEROBOX_VERSION")))?
                 .0
         } else {
-            fs::read(&rule.source).context("无法读取规则文件")?
+            read_bounded_local_file(Path::new(&rule.source), 32 * 1024 * 1024)
+                .context("无法读取规则文件")?
         };
         crate::net::rule_set::validate_bytes(&bytes, rule.binary)?;
         if !rule.binary {
@@ -1588,6 +1618,77 @@ fn copy_subscription_data(target: &mut model::Subscription, source: &model::Subs
     target.download = source.download;
     target.total = source.total;
     target.expires = source.expires;
+}
+
+pub(crate) fn read_bounded_local_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    ensure!(file.metadata()?.is_file(), "来源必须是普通文件");
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= max_bytes,
+        "文件超过 {} MiB 大小限制",
+        max_bytes / (1024 * 1024)
+    );
+    Ok(bytes)
+}
+
+fn strip_untrusted_local_paths(node: &mut Value) {
+    let Some(obj) = node.as_object_mut() else {
+        return;
+    };
+    if let Some(tls) = obj.get_mut("tls").and_then(Value::as_object_mut) {
+        tls.remove("certificate_path");
+        tls.remove("client_certificate_path");
+        tls.remove("client_key_path");
+        if let Some(ech) = tls.get_mut("ech").and_then(Value::as_object_mut) {
+            ech.remove("config_path");
+        }
+    }
+    let is_v2ray_plugin = obj
+        .get("plugin")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p.eq_ignore_ascii_case("v2ray-plugin"));
+    if is_v2ray_plugin && let Some(opts) = obj.get("plugin_opts").and_then(Value::as_str) {
+        let mut entries = Vec::new();
+        let mut current = String::new();
+        let mut escaped = false;
+        for ch in opts.chars() {
+            if escaped {
+                current.push('\\');
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == ';' {
+                entries.push(std::mem::take(&mut current));
+            } else {
+                current.push(ch);
+            }
+        }
+        if escaped {
+            current.push('\\');
+        }
+        if !current.is_empty() {
+            entries.push(current);
+        }
+        let filtered: Vec<_> = entries
+            .into_iter()
+            .filter(|entry| {
+                let key = entry.split('=').next().unwrap_or("").trim();
+                !key.eq_ignore_ascii_case("cert")
+            })
+            .collect();
+        if filtered.is_empty() {
+            obj.remove("plugin_opts");
+        } else {
+            obj.insert("plugin_opts".into(), Value::String(filtered.join(";")));
+        }
+    }
 }
 
 #[cfg(test)]

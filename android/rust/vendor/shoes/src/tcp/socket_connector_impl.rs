@@ -680,6 +680,9 @@ impl SocketConnectorImpl {
             Some(address) => vec![address],
             None => resolve_addresses(resolver, address.location()).await?,
         };
+        for addr in &addresses {
+            crate::socket_policy::check_outbound_address(addr.ip())?;
+        }
         if address.address().hostname().is_some() {
             addresses.sort_by_key(SocketAddr::is_ipv6);
         }
@@ -805,6 +808,9 @@ impl SocketConnector for SocketConnectorImpl {
                             Some(r) => vec![r],
                             None => resolve_addresses(&resolver, address.location()).await?,
                         };
+                        for addr in &target_addrs {
+                            crate::socket_policy::check_outbound_address(addr.ip())?;
+                        }
 
                         let defer_first_write =
                             self.fast_open_write_first && target_addrs.len() == 1;
@@ -885,6 +891,7 @@ impl SocketConnector for SocketConnectorImpl {
             .connect(async {
                 let resolver = self.resolver(resolver)?;
                 let remote_addr = resolve_location(&mut target, &resolver).await?;
+                crate::socket_policy::check_outbound_address(remote_addr.ip())?;
                 let client_socket = self.network.udp(|network| {
                     new_udp_socket_on_network(
                         remote_addr.is_ipv6(),
@@ -922,6 +929,7 @@ impl SocketConnector for SocketConnectorImpl {
             .connect(async {
                 let resolver = self.resolver(resolver)?;
                 let address = resolve_location(&mut target, &resolver).await?;
+                crate::socket_policy::check_outbound_address(address.ip())?;
                 let socket = self.network.udp(|network| {
                     new_udp_socket_on_network(
                         address.is_ipv6(),

@@ -44,6 +44,7 @@ jobs:
     uses: ./.github/workflows/android-native.yml
     with:
       ref: ${{ needs.version.outputs.sha }}
+      use_cache: false
 
   android:
     name: Android arm64 APK
@@ -95,7 +96,12 @@ jobs:
             if [[ -f "$report" ]]; then cat "$report"; fi
             exit 1
           fi
-      - name: Audit and sign arm64 APK with a temporary testing key
+      - name: Audit and sign release arm64 APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: bash scripts/ci/package-apk.sh release
       - name: Stage Android release asset
         uses: actions/upload-artifact@v7.0.2

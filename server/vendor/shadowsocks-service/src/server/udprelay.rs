@@ -239,7 +239,7 @@ impl UdpServer {
                 None
             }
             Err(error) => {
-                error!("udp server recv packet failed. {}", error);
+                debug!("udp server recv packet failed. {}", error);
                 None
             }
         }
@@ -253,9 +253,34 @@ impl UdpServer {
         control: UdpSocketControlData,
         data: Bytes,
     ) -> io::Result<()> {
+        // Reject invalid packet IDs before allocating or evicting an LRU slot.
+        if control.packet_id == u64::MAX {
+            debug!("udp client {} sent invalid packet_id u64::MAX", peer_addr);
+            return Ok(());
+        }
         let key = SessionKey::new(control.client_session_id, control.user.as_deref());
         if let Some(assoc) = self.assoc_map.get(&key) {
             return assoc.try_send((peer_addr, target_addr, data, control));
+        }
+        // In multi-user mode, bound sessions per user so one user cannot evict
+        // every other user's active associations and reset their replay windows.
+        const MAX_UDP_SESSIONS_PER_USER: usize = 256;
+        if let Some(identity) = key.user_identity {
+            let mut user_sessions: Vec<SessionKey> = self
+                .assoc_map
+                .peek_iter()
+                .filter_map(|(existing_key, _)| {
+                    (existing_key.user_identity == Some(identity)).then_some(*existing_key)
+                })
+                .collect();
+            while user_sessions.len() >= MAX_UDP_SESSIONS_PER_USER {
+                if let Some(oldest) = user_sessions.first().copied() {
+                    user_sessions.remove(0);
+                    self.assoc_map.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
         }
         let assoc = UdpAssociation::new_session(
             self.context.clone(),
@@ -494,7 +519,7 @@ impl UdpAssociationContext {
             .packet_window_filter
             .validate_packet_id(packet_id, u64::MAX)
         {
-            error!(
+            debug!(
                 "udp client {} packet_id {} out of window",
                 self.peer_addr, packet_id
             );
@@ -514,7 +539,7 @@ impl UdpAssociationContext {
             .dispatch_received_outbound_packet(target_addr, data)
             .await
         {
-            error!(
+            debug!(
                 "udp relay {} -> {} with {} bytes, error: {}",
                 self.peer_addr,
                 target_addr,
@@ -531,12 +556,17 @@ impl UdpAssociationContext {
     ) -> io::Result<()> {
         match *target_addr {
             Address::SocketAddress(sa) => self.send_received_outbound_packet(sa, data).await,
-            Address::DomainNameAddress(ref dname, port) => {
-                lookup_then!(self.context.context_ref(), dname, port, |sa| {
-                    self.send_received_outbound_packet(sa, data).await
-                })
-                .map(|_| ())
-            }
+            Address::DomainNameAddress(ref dname, port) => time::timeout(
+                Duration::from_secs(5),
+                async {
+                    lookup_then!(self.context.context_ref(), dname, port, |sa| {
+                        self.send_received_outbound_packet(sa, data).await
+                    })
+                },
+            )
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "UDP target DNS lookup timed out"))?
+            .map(|_| ()),
         }
     }
 
@@ -545,6 +575,12 @@ impl UdpAssociationContext {
         original_target_addr: SocketAddr,
         data: &[u8],
     ) -> io::Result<()> {
+        if self.context.is_target_ip_blocked(original_target_addr.ip()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "target IP is blocked by server outbound policy",
+            ));
+        }
         let ip_stack_caps = get_ip_stack_capabilities();
 
         let target_addr = match original_target_addr {

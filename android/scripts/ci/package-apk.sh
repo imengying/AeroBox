@@ -37,24 +37,65 @@ if abis != {'arm64-v8a'} or libraries.count('lib/arm64-v8a/libaerobox.so') != 1:
 PY
 python3 "$project_dir/rust/scripts/audit-android-dex.py" "$apk"
 
-# CI artifacts and tagged builds intentionally use a fresh testing key.
+umask 077
 signing_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/aerobox-signing.XXXXXX")"
+chmod 700 "$signing_dir"
 trap 'rm -rf -- "$signing_dir"' EXIT
-keytool -genkeypair \
-  -keystore "$signing_dir/testing.jks" \
-  -storepass android -alias androiddebugkey -keypass android \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname 'CN=Android Debug,O=Android,C=US'
 signed_apk="$signing_dir/AeroBox.apk"
-"$apksigner" -J-enable-native-access=ALL-UNNAMED sign \
-  --ks "$signing_dir/testing.jks" \
-  --ks-key-alias androiddebugkey \
-  --ks-pass pass:android --key-pass pass:android \
-  --v1-signing-enabled false --v2-signing-enabled false \
-  --v3-signing-enabled true --v4-signing-enabled false \
-  --out "$signed_apk" "$apk"
-"$apksigner" -J-enable-native-access=ALL-UNNAMED \
-  verify --min-sdk-version 31 --verbose "$signed_apk"
+
+if [[ "$variant" == release ]]; then
+  for required_var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+    if [[ -z "${!required_var:-}" ]]; then
+      printf 'Missing required release signing secret: %s\n' "$required_var" >&2
+      exit 1
+    fi
+  done
+  release_keystore="$signing_dir/release.keystore"
+  python3 - "$release_keystore" <<'PY'
+import base64
+import os
+import sys
+
+raw = os.environ["KEYSTORE_BASE64"].strip()
+data = base64.b64decode("".join(raw.split()), validate=True)
+if not data:
+    raise SystemExit("Decoded KEYSTORE_BASE64 is empty")
+path = sys.argv[1]
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "wb") as handle:
+    handle.write(data)
+PY
+  "$apksigner" -J-enable-native-access=ALL-UNNAMED sign \
+    --ks "$release_keystore" \
+    --ks-key-alias "$KEY_ALIAS" \
+    --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+    --v1-signing-enabled false --v2-signing-enabled false \
+    --v3-signing-enabled true --v4-signing-enabled false \
+    --out "$signed_apk" "$apk"
+  verify_output="$("$apksigner" -J-enable-native-access=ALL-UNNAMED \
+    verify --min-sdk-version 31 --print-certs --verbose "$signed_apk")"
+  printf '%s\n' "$verify_output"
+  if grep -q 'CN=Android Debug' <<<"$verify_output"; then
+    printf 'Refusing to package release APK signed with a debug certificate\n' >&2
+    exit 1
+  fi
+else
+  # CI beta test artifacts use a fresh ephemeral testing key when release secrets are absent.
+  keytool -genkeypair \
+    -keystore "$signing_dir/testing.jks" \
+    -storepass android -alias androiddebugkey -keypass android \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname 'CN=Android Debug,O=Android,C=US'
+  "$apksigner" -J-enable-native-access=ALL-UNNAMED sign \
+    --ks "$signing_dir/testing.jks" \
+    --ks-key-alias androiddebugkey \
+    --ks-pass pass:android --key-pass pass:android \
+    --v1-signing-enabled false --v2-signing-enabled false \
+    --v3-signing-enabled true --v4-signing-enabled false \
+    --out "$signed_apk" "$apk"
+  "$apksigner" -J-enable-native-access=ALL-UNNAMED \
+    verify --min-sdk-version 31 --verbose "$signed_apk"
+fi
 
 mkdir -p "$dist_dir"
 name="AeroBox-${version:+$version-}arm64-v8a.apk"

@@ -80,7 +80,6 @@ hickory-resolver = { version = "*", default-features = false, features = ["tokio
 gotatun = { version = "*", default-features = false, features = ["device", "rustcrypto"] }
 rtnetlink = "0.24"
 http = "*"
-httpdate = "1"
 http-body-util = "*"
 httparse = "*"
 hyper = { version = "*", features = ["client", "server", "http1", "http2"] }

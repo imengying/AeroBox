@@ -553,7 +553,7 @@ def test(server, sing, xray, directory):
         ).start()
         stack.enter_context(
             running(
-                [server, "run", "-c"],
+                [server, "run", "--allow-loopback", "-c"],
                 {"inbounds": inbounds},
                 directory,
                 vless["listen_port"],

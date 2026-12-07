@@ -35,4 +35,6 @@ pub use reality_client::RealityClientConfig;
 pub(crate) use reality_client::validate_profile_suites;
 pub use reality_client_handler::RealityClientHandler;
 pub use reality_server::RealityServerConfig;
-pub use reality_server_handler::{RealityServerTarget, setup_reality_server_stream};
+pub use reality_server_handler::{
+    RealityServerTarget, forward_probe_to_dest, setup_reality_server_stream,
+};

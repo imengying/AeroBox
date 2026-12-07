@@ -202,6 +202,9 @@ pub fn merge(
     };
     let mut names: Vec<_> = next.subscriptions.iter().map(|s| s.name.clone()).collect();
     for mut sub in imported.subscriptions {
+        if !sub.source.trim().is_empty() && !crate::model::is_online_source(&sub.source) {
+            sub.source.clear();
+        }
         let old = sub.id.clone();
         sub.id = crate::model::id();
         sub.name = unique_name(&sub.name, &names);
@@ -212,6 +215,9 @@ pub fn merge(
     let mut names: Vec<_> = next.rulesets.iter().map(|r| r.name.clone()).collect();
     let mut binary_files = HashMap::new();
     for mut rule in imported.rulesets {
+        if !rule.source.trim().is_empty() && !rule.is_remote() {
+            rule.source.clear();
+        }
         let old = rule.id.clone();
         rule.id = crate::model::id();
         rule.name = unique_name(&rule.name, &names);

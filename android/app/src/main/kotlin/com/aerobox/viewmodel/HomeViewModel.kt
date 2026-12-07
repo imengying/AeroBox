@@ -305,13 +305,21 @@ class HomeViewModel(
                 CONNECT_TIMEOUT_MS
             }
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            var sawServiceActive = vpnState.value.serviceActive
             while (isActive) {
-                if (vpnState.value.isConnected) {
+                val current = vpnState.value
+                if (current.isConnected) {
                     return@launch
                 }
-                val rawError = VpnStateManager.vpnState.value.lastError?.takeIf { it.isNotBlank() }
+                if (current.serviceActive) {
+                    sawServiceActive = true
+                }
+                val rawError = current.lastError?.takeIf { it.isNotBlank() }
                 if (rawError != null) {
                     handleConnectionFailure(rawError)
+                    return@launch
+                }
+                if (sawServiceActive && !current.serviceActive) {
                     return@launch
                 }
                 if (SystemClock.elapsedRealtime() >= deadline) {

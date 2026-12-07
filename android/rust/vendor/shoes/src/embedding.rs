@@ -25,6 +25,7 @@ pub(crate) use probe::run as run_probe_document;
 mod standalone;
 pub use crate::control::flows::{ConnectionSnapshot, ConnectionsSnapshot};
 pub use crate::reality::generate_keypair as generate_reality_keypair;
+pub use crate::socket_policy::{ServerSsrfPolicyGuard, install_server_ssrf_policy};
 pub use crate::vless::encryption::generator::generate as generate_vless_encryption;
 pub use standalone::StandaloneProbes;
 

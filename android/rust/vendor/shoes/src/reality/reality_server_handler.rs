@@ -21,7 +21,6 @@ use crate::util::{allocate_vec, write_all};
 use super::RealityServerConfig;
 use super::reality_hello::validate_server_key_share;
 
-#[derive(Debug)]
 pub struct RealityServerTarget {
     pub mldsa65_key: Option<Arc<aerobox_primitives::signature::PqdsaKeyPair>>,
     pub private_key: [u8; 32],
@@ -39,6 +38,96 @@ pub struct RealityServerTarget {
     pub inner_protocol: InnerProtocol,
     /// Client chain for connecting to dest server (for fallback connections).
     pub dest_client_chain: ClientProxyChain,
+}
+
+impl std::fmt::Debug for RealityServerTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RealityServerTarget")
+            .field("has_mldsa65_key", &self.mldsa65_key.is_some())
+            .field("private_key", &"[REDACTED]")
+            .field("short_ids_count", &self.short_ids.len())
+            .field("dest", &self.dest)
+            .field("max_time_diff", &self.max_time_diff)
+            .field("min_client_version", &self.min_client_version)
+            .field("max_client_version", &self.max_client_version)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for RealityServerTarget {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.private_key);
+    }
+}
+
+fn check_and_record_reality_replay(private_key: &[u8; 32], hello: &[u8]) -> bool {
+    use std::num::NonZeroUsize;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    const REPLAY_CAPACITY: usize = 16_384;
+    const REPLAY_TTL: Duration = Duration::from_secs(120);
+
+    static CACHE: OnceLock<parking_lot::Mutex<lru::LruCache<[u8; 32], Instant>>> = OnceLock::new();
+    let Ok(random) = super::reality_hello::extract_client_random(hello) else {
+        return false;
+    };
+    let Ok(session) = super::reality_hello::extract_session_id_slice(hello) else {
+        return false;
+    };
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"aerobox-reality-replay-v1");
+    hasher.update(private_key);
+    hasher.update(&random);
+    hasher.update(session);
+    let key: [u8; 32] = *hasher.finalize().as_bytes();
+
+    let now = Instant::now();
+    let cache = CACHE.get_or_init(|| {
+        parking_lot::Mutex::new(lru::LruCache::new(NonZeroUsize::new(REPLAY_CAPACITY).unwrap()))
+    });
+    let mut guard = cache.lock();
+    if let Some(&seen_at) = guard.peek(&key)
+        && now.saturating_duration_since(seen_at) < REPLAY_TTL
+    {
+        return true;
+    }
+    guard.put(key, now);
+    false
+}
+
+/// Forward an unmatched or missing-SNI TLS probe straight to REALITY `dest`
+/// so active probers observe the real destination server rather than a TCP reset.
+pub async fn forward_probe_to_dest(
+    server_stream: Box<dyn AsyncStream>,
+    target: &RealityServerTarget,
+    parsed_client_hello: ParsedClientHello,
+    resolver: &Arc<dyn Resolver>,
+) -> std::io::Result<TcpServerSetupResult> {
+    let client_hello_frame = &parsed_client_hello.client_hello_frame;
+    let client_pending = Bytes::copy_from_slice(parsed_client_hello.client_reader.unparsed_data());
+    let TcpClientSetupResult {
+        client_stream: mut dest_stream,
+        ..
+    } = target
+        .dest_client_chain
+        .connect_tcp(target.dest.clone().into(), resolver)
+        .await
+        .map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                format!("REALITY: Failed to connect to dest {}: {}", target.dest, e),
+            )
+        })?;
+    write_all(&mut dest_stream, client_hello_frame).await?;
+    dest_stream.flush().await?;
+    Ok(start_forward_to_dest(
+        server_stream,
+        dest_stream,
+        vec![],
+        Bytes::new(),
+        client_pending,
+    ))
 }
 
 /// Set up REALITY server stream with real-time mirroring for anti-probing.
@@ -108,24 +197,43 @@ pub async fn setup_reality_server_stream(
         ));
     }
 
+    let Some(server_name) = parsed_client_hello.requested_server_name.clone() else {
+        log::debug!("REALITY: Missing SNI, falling back to dest transparently");
+        return Ok(start_forward_to_dest(
+            server_stream,
+            dest_stream,
+            vec![],
+            Bytes::new(),
+            client_pending,
+        ));
+    };
+
     let reality_config = RealityServerConfig {
         mldsa65_key: target.mldsa65_key.clone(),
         private_key: target.private_key,
         short_ids: target.short_ids.clone(),
-        server_name: parsed_client_hello
-            .requested_server_name
-            .clone()
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "REALITY requires SNI")
-            })?,
+        server_name,
         max_time_diff: target.max_time_diff,
         min_client_version: target.min_client_version,
         max_client_version: target.max_client_version,
         cipher_suites: target.cipher_suites.clone(),
     };
 
-    let auth_result =
-        reality_config.authenticate_client_hello(&parsed_client_hello.client_hello_record);
+    let auth_result = reality_config
+        .authenticate_client_hello(&parsed_client_hello.client_hello_record)
+        .and_then(|authenticated| {
+            if check_and_record_reality_replay(
+                &target.private_key,
+                &parsed_client_hello.client_hello_record,
+            ) {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "REALITY ClientHello replay detected",
+                ))
+            } else {
+                Ok(authenticated)
+            }
+        });
 
     let TargetFlight {
         records: dest_records,
@@ -437,11 +545,14 @@ fn start_forward_to_dest(
             remaining_data.len()
         );
 
-        let result = crate::copy_bidirectional::copy_bidirectional(
-            &mut client_stream,
-            &mut dest_stream,
-            !remaining_data.is_empty(), // flush the client if we wrote remaining data
-            false,
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            crate::copy_bidirectional::copy_bidirectional(
+                &mut client_stream,
+                &mut dest_stream,
+                !remaining_data.is_empty(), // flush the client if we wrote remaining data
+                false,
+            ),
         )
         .await;
 
@@ -450,8 +561,10 @@ fn start_forward_to_dest(
             crate::util::shutdown_stream(&mut dest_stream),
         );
 
-        if let Err(e) = result {
-            log::debug!("REALITY FALLBACK: Connection ended with error: {}", e);
+        match result {
+            Ok(Err(e)) => log::debug!("REALITY FALLBACK: Connection ended with error: {}", e),
+            Err(_) => log::debug!("REALITY FALLBACK: Fallback connection timed out"),
+            Ok(Ok(())) => {}
         }
     }))
 }

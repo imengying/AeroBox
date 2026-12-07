@@ -24,7 +24,7 @@ use rustls::crypto::cipher::{
 };
 use rustls::{CipherSuite, Error, SupportedCipherSuite, Tls12CipherSuite};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const BLOCK: usize = 16;
 const MAC_SIZE: usize = 20;
@@ -156,6 +156,7 @@ struct Cipher {
     aes: Aes,
     mac: Zeroizing<[u8; MAC_SIZE]>,
     iv_prf: aes::Aes256,
+    failed: bool,
 }
 impl Cipher {
     fn new(length: usize, key: AeadKey, iv: &[u8], mac: &[u8]) -> Option<Self> {
@@ -183,6 +184,7 @@ impl Cipher {
             aes,
             mac: Zeroizing::new(mac.try_into().ok()?),
             iv_prf,
+            failed: false,
         })
     }
     fn explicit_iv(&self, seq: u64) -> [u8; BLOCK] {
@@ -231,7 +233,13 @@ impl Cipher {
     }
 }
 fn wire_len(n: usize) -> usize {
-    BLOCK + (n + MAC_SIZE + 1).div_ceil(BLOCK) * BLOCK
+    let Some(body) = n
+        .checked_add(MAC_SIZE + 1)
+        .and_then(|v| v.checked_next_multiple_of(BLOCK))
+    else {
+        return usize::MAX;
+    };
+    BLOCK.saturating_add(body)
 }
 impl MessageEncrypter for Cipher {
     fn encrypted_payload_len(&self, n: usize) -> usize {
@@ -242,6 +250,10 @@ impl MessageEncrypter for Cipher {
         msg: OutboundPlainMessage<'_>,
         seq: u64,
     ) -> Result<OutboundOpaqueMessage, Error> {
+        if self.failed {
+            return Err(Error::EncryptError);
+        }
+        self.failed = true;
         let length = msg.payload.len();
         if length > MAX_PLAIN || msg.version != rustls::ProtocolVersion::TLSv1_2 {
             return Err(Error::EncryptError);
@@ -257,6 +269,7 @@ impl MessageEncrypter for Cipher {
         let padding = [(pad - 1) as u8; BLOCK];
         payload.extend_from_slice(&padding[..pad]);
         self.encrypt_blocks(&mut payload.as_mut()[BLOCK..], iv);
+        self.failed = false;
         Ok(OutboundOpaqueMessage::new(msg.typ, msg.version, payload))
     }
 }
@@ -266,6 +279,10 @@ impl MessageDecrypter for Cipher {
         mut msg: InboundOpaqueMessage<'a>,
         seq: u64,
     ) -> Result<InboundPlainMessage<'a>, Error> {
+        if self.failed {
+            return Err(Error::DecryptError);
+        }
+        self.failed = true;
         let length = msg.payload.len();
         // All early bounds depend only on the public ciphertext, never padding.
         if msg.version != rustls::ProtocolVersion::TLSv1_2
@@ -303,9 +320,13 @@ impl MessageDecrypter for Cipher {
             valid |= accepted;
         }
         if !bool::from(valid) {
+            msg.payload[BLOCK..].zeroize();
             return Err(Error::DecryptError);
         }
-        Ok(msg.into_plain_message_range(BLOCK..BLOCK + chosen as usize))
+        let plain_end = BLOCK + chosen as usize;
+        msg.payload[plain_end..].zeroize();
+        self.failed = false;
+        Ok(msg.into_plain_message_range(BLOCK..plain_end))
     }
 }
 

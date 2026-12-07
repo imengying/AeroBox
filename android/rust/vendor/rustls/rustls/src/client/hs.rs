@@ -333,6 +333,9 @@ pub(super) fn start_cached_renegotiation(
         .tls12_renegotiation
         .as_ref()
         .expect("renegotiation context");
+    // RFC 5246 section 7.4.1.2: every ClientHello (including renegotiation)
+    // must carry a freshly generated 32-byte random value.
+    hello.random = Random::new(config.provider.secure_random)?;
     if previous.resumed {
         hello.session_id = SessionId::empty();
     }

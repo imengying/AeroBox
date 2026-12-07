@@ -24,13 +24,22 @@ impl SupportedKxGroup for P521Group {
         NamedGroup::secp521r1
     }
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-        use p521::elliptic_curve::sec1::ToEncodedPoint;
-        let secret = p521::ecdh::EphemeralSecret::random(&mut rand_core::OsRng);
-        let public = secret.public_key().to_encoded_point(false);
-        Ok(Box::new(P521Exchange { secret, public }))
+        self.start_with_seed_source(super::signing::fill_seed)
     }
     fn ffdhe_group(&self) -> Option<rustls::ffdhe_groups::FfdheGroup<'static>> {
         None
+    }
+}
+impl P521Group {
+    fn start_with_seed_source(
+        &self,
+        source: impl FnOnce(&mut [u8; 32]) -> Result<(), Error>,
+    ) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        use p521::elliptic_curve::sec1::ToEncodedPoint;
+        let mut rng = super::signing::seeded_rng_with(source)?;
+        let secret = p521::ecdh::EphemeralSecret::random(&mut rng);
+        let public = secret.public_key().to_encoded_point(false);
+        Ok(Box::new(P521Exchange { secret, public }))
     }
 }
 struct P521Exchange {

@@ -12,8 +12,7 @@ internal object SubscriptionMetadataParser {
     private val SUPPORTED_COMMENT_METADATA_KEYS = setOf(
         "profile-title",
         "profile-update-interval",
-        "subscription-userinfo",
-        "moved-permanently-to"
+        "subscription-userinfo"
     )
     private val CONTENT_DISPOSITION_UTF8_REGEX =
         Regex("""filename\*\s*=\s*UTF-8''([^;]+)""", RegexOption.IGNORE_CASE)
@@ -87,11 +86,12 @@ internal object SubscriptionMetadataParser {
         val updateIntervalMs = headers?.valueByName("profile-update-interval")
             ?.let(::parseProfileUpdateInterval)
             ?: commentMetadata.values["profile-update-interval"]?.let(::parseProfileUpdateInterval)
-        val canonicalUrl = firstNonBlank(
-            headers?.valueByName("moved-permanently-to"),
-            commentMetadata.values["moved-permanently-to"],
-            sourceUrl
-        )?.takeIf(::isValidRemoteSubscriptionUrl)
+        val movedHeader = headers?.valueByName("moved-permanently-to")
+        val canonicalUrl = if (movedHeader != null) {
+            movedHeader.takeIf { isSameOriginHttpsRedirect(sourceUrl, it) }
+        } else {
+            sourceUrl?.takeIf(::isValidRemoteSubscriptionUrl)
+        }
         val userInfo = parseSubscriptionUserInfo(
             headers?.valueByName("Subscription-Userinfo")
                 ?: commentMetadata.values["subscription-userinfo"]
@@ -178,6 +178,17 @@ internal object SubscriptionMetadataParser {
     fun isValidRemoteSubscriptionUrl(url: String): Boolean {
         return runCatching {
             url.trim().toHttpUrlOrNull()?.isHttps == true
+        }.getOrDefault(false)
+    }
+
+    private fun isSameOriginHttpsRedirect(sourceUrl: String?, targetUrl: String): Boolean {
+        return runCatching {
+            val source = sourceUrl?.trim()?.toHttpUrlOrNull() ?: return false
+            val target = targetUrl.trim().toHttpUrlOrNull() ?: return false
+            source.isHttps &&
+                target.isHttps &&
+                source.host.equals(target.host, ignoreCase = true) &&
+                source.port == target.port
         }.getOrDefault(false)
     }
 

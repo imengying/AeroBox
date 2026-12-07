@@ -42,7 +42,7 @@ async fn ss_handshake_timeout_keeps_established_streams_alive() {
         )
         .unwrap();
         config.set_mode(Mode::TcpOnly);
-        let server = shadowsocks_builder(config.clone(), setup_timeout)
+        let server = shadowsocks_builder(config.clone(), setup_timeout, true)
             .build()
             .await
             .unwrap();
@@ -104,7 +104,7 @@ async fn ss_udp_users_own_their_sessions_and_replays_cannot_redirect_replies() {
             }
             config.set_user_manager(users);
             config.set_mode(Mode::UdpOnly);
-            let server = shadowsocks_builder(config, SS_SETUP_TIMEOUT)
+            let server = shadowsocks_builder(config, SS_SETUP_TIMEOUT, true)
                 .build()
                 .await
                 .unwrap();
@@ -273,6 +273,86 @@ async fn server_without_app_tracking_retains_connection_and_listener_ownership()
         let restarted = EmbeddedCore::start_server(configs).await.unwrap();
         restarted.shutdown().await.unwrap();
         drop(TcpListener::bind(proxy).await.unwrap());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ss_blocks_loopback_targets_by_default() {
+    timeout(Duration::from_secs(10), async {
+        let mut config = ServerConfig::new(
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+            STANDARD.encode([7; 16]),
+            CipherKind::AEAD2022_BLAKE3_AES_128_GCM,
+        )
+        .unwrap();
+        config.set_mode(Mode::TcpOnly);
+        let server = shadowsocks_builder(config.clone(), SS_SETUP_TIMEOUT, false)
+            .build()
+            .await
+            .unwrap();
+        let proxy = server.tcp_server().unwrap().local_addr().unwrap();
+        config.set_addr(proxy);
+        let mut workers = JoinSet::new();
+        workers.spawn(async move { server.run().await.unwrap() });
+
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = echo.local_addr().unwrap();
+        let mut client = ProxyClientStream::connect(
+            SsContext::new_shared(ServerType::Local),
+            &config,
+            destination,
+        )
+        .await
+        .unwrap();
+        client.write_all(b"probe").await.unwrap();
+        let mut byte = [0u8; 1];
+        match timeout(Duration::from_secs(2), client.read(&mut byte)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => {}
+            other => panic!("loopback target was unexpectedly forwarded: {other:?}"),
+        }
+        workers.shutdown().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn vless_blocks_loopback_targets_by_default() {
+    timeout(Duration::from_secs(10), async {
+        let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(false);
+        let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = reservation.local_addr().unwrap();
+        drop(reservation);
+
+        let core = EmbeddedCore::start_server(vec![vless_config(proxy)])
+            .await
+            .unwrap();
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = echo.local_addr().unwrap();
+
+        // Both literal 127.0.0.1 and domain "localhost" must be rejected.
+        for addr_bytes in [
+            vec![1, 127, 0, 0, 1],
+            [vec![2, b"localhost".len() as u8], b"localhost".to_vec()].concat(),
+        ] {
+            let mut client = TcpStream::connect(proxy).await.unwrap();
+            let mut request = vec![0];
+            request.extend_from_slice(
+                uuid::Uuid::parse_str("66b8b05a-1cf3-4a9a-8633-7cc50c6f0f71")
+                    .unwrap()
+                    .as_bytes(),
+            );
+            request.extend_from_slice(&[0, 1]);
+            request.extend_from_slice(&destination.port().to_be_bytes());
+            request.extend_from_slice(&addr_bytes);
+            request.push(b'x');
+            client.write_all(&request).await.unwrap();
+            assert_closed(&mut client).await;
+        }
+
+        core.shutdown().await.unwrap();
     })
     .await
     .unwrap();

@@ -242,6 +242,7 @@ async fn route_prepared_udp<'a>(
             let reply_identity =
                 if require_ip_reply && wire_destination.address().hostname().is_some() {
                     let address = resolve_location(&mut remote_location, &resolver).await?;
+                    crate::socket_policy::check_outbound_address(address.ip())?;
                     NetLocation::from_ip_addr(address.ip(), address.port())
                 } else {
                     wire_destination

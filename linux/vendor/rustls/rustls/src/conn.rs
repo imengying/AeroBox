@@ -986,6 +986,14 @@ impl<Data> ConnectionCore<Data> {
         }
 
         deframer_buffer.discard(buffer_progress.take_discard());
+        if let Err(err) = self
+            .common_state
+            .record_layer
+            .check_encryption_error()
+        {
+            self.state = Err(err.clone());
+            return Err(err);
+        }
         self.state = Ok(state);
         Ok(self.common_state.current_io_state())
     }
@@ -1239,6 +1247,12 @@ impl<Data> ConnectionCore<Data> {
 
         self.common_state
             .process_main_protocol(msg, state, &mut self.data, sendable_plaintext)
+            .and_then(|next| {
+                self.common_state
+                    .record_layer
+                    .check_encryption_error()?;
+                Ok(next)
+            })
     }
 
     pub(crate) fn dangerous_extract_secrets(self) -> Result<ExtractedSecrets, Error> {
@@ -1322,7 +1336,10 @@ impl<Data> ConnectionCore<Data> {
         match &mut self.state {
             Ok(st) => st.send_key_update_request(&mut self.common_state),
             Err(e) => Err(e.clone()),
-        }
+        }?;
+        self.common_state
+            .record_layer
+            .check_encryption_error()
     }
 }
 

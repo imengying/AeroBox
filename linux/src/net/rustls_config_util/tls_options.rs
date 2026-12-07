@@ -191,20 +191,28 @@ impl ServerCertVerifier for PinnedVerifier {
                 );
                 if matches_pin(&self.chain_pins, hash.as_ref()) {
                     let mut roots = rustls::RootCertStore::empty();
-                    roots.add(ca.clone())?;
-                    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+                    if roots.add(ca.clone()).is_err() {
+                        continue;
+                    }
+                    let Ok(verifier) = rustls::client::WebPkiServerVerifier::builder_with_provider(
                         Arc::new(roots),
                         aerobox_crypto::shared_provider(),
                     )
-                    .build()
-                    .map_err(|error| rustls::Error::General(error.to_string()))?;
-                    return verifier.verify_server_cert(
-                        end_entity,
-                        &intermediates[..index],
-                        name,
-                        ocsp,
-                        now,
-                    );
+                    .build() else {
+                        continue;
+                    };
+                    let other_intermediates: Vec<CertificateDer<'_>> = intermediates
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != index)
+                        .map(|(_, cert)| cert.clone())
+                        .collect();
+                    if verifier
+                        .verify_server_cert(end_entity, &other_intermediates, name, ocsp, now)
+                        .is_ok()
+                    {
+                        return Ok(ServerCertVerified::assertion());
+                    }
                 }
             }
         }
