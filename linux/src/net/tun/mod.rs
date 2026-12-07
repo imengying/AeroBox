@@ -15,18 +15,7 @@
 //! The smoltcp stack runs in a dedicated OS thread with direct fd access,
 //! using `poll()` for TUN readiness and cross-thread wakeups.
 //!
-//! # Platform Support
-//!
-//! - **Linux**: Creates TUN device with specified name/address. Requires root
-//!   privileges or `CAP_NET_ADMIN` capability.
-//!
-//! - **Android**: Accepts raw FD from `VpnService.Builder.establish()`. The
-//!   VPN configuration (routes, DNS, etc.) is handled by the Android VpnService.
-//!   You must pass the FD via `TunServerConfig::raw_fd()`.
-//!
-//! - **iOS/macOS**: Accepts raw FD from `NEPacketTunnelProvider.packetFlow`.
-//!   Use `TunServerConfig::packet_information(true)` if using the socket FD
-//!   directly, or `false` if using the readPackets/writePackets API.
+//! Linux devices are created locally or supplied by the privilege helper.
 
 mod offload;
 mod retained;
@@ -44,23 +33,10 @@ use crate::net::ip_stack::test_gate;
 #[cfg(test)]
 mod udp_tests;
 
-// Platform module only needed for mobile FFI targets
-#[cfg(any(target_os = "android", target_os = "ios"))]
-mod platform;
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub use platform::{
-    FnSocketProtector, NoOpPlatformCallbacks, NoOpSocketProtector, PlatformCallbacks,
-    PlatformInterface, SocketProtector, clear_global_socket_protector,
-    clear_global_socket_protector_if_current, get_global_socket_protector, protect_socket,
-    set_global_socket_protector,
-};
-
 pub use tun_server::TunServerConfig;
 
 use std::net::SocketAddr;
-#[cfg(target_os = "linux")]
-use std::os::fd::AsRawFd;
-use std::os::fd::{BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::sync::Arc;
 
 use log::{debug, info, warn};
@@ -90,7 +66,7 @@ struct RetainedIngress {
 /// 3. The stack thread reads packets directly from TUN using poll()
 /// 4. Handles TCP connections through the proxy chain
 /// 5. Handles UDP packets through tokio (forwarded from stack thread)
-#[allow(dead_code)]
+#[cfg(test)]
 pub async fn run_tun_server(
     config: TunServerConfig,
     proxy_selector: Arc<ClientProxySelector>,
@@ -143,7 +119,6 @@ async fn run_tun_server_inner(
     } else {
         let create = |offload| -> std::io::Result<OwnedFd> {
             let device = config.create_device(offload)?;
-            #[cfg(target_os = "linux")]
             if offload {
                 offload::configure(device.as_raw_fd())?;
             }
@@ -160,11 +135,7 @@ async fn run_tun_server_inner(
     };
 
     // Creates the direct TCP stack in a dedicated thread.
-    let mut stack_config = config.clone();
-    if config.raw_fd.is_none() && cfg!(any(target_os = "macos", target_os = "ios")) {
-        stack_config.packet_information = true;
-    }
-    let mut tcp_stack = TcpStackDirect::with_offload(fd, stack_config, offload, admission)?;
+    let mut tcp_stack = TcpStackDirect::with_offload(fd, config.clone(), offload, admission)?;
 
     // Get UDP receiver (stack thread filters UDP and sends here)
     let udp_from_stack_rx = tcp_stack.take_udp_rx().expect("udp_rx already taken");
@@ -441,25 +412,6 @@ async fn start_tun(
     Ok(handle.detach())
 }
 
-/// Run TUN server from config with external shutdown control.
-#[allow(dead_code)]
-pub async fn run_tun_from_config(
-    config: ResolvedTunConfig,
-    shutdown_rx: tokio::sync::oneshot::Receiver<()>,
-    close_fd_on_drop: bool,
-    resolver: Arc<dyn Resolver>,
-) -> std::io::Result<()> {
-    run_tun_from_config_inner(
-        config,
-        shutdown_rx,
-        close_fd_on_drop,
-        resolver,
-        &mut None,
-        None,
-    )
-    .await
-}
-
 async fn run_tun_from_config_inner(
     config: ResolvedTunConfig,
     shutdown_rx: tokio::sync::oneshot::Receiver<()>,
@@ -490,10 +442,6 @@ async fn run_tun_from_config_inner(
     }
     if let Some(fd) = config.device_fd {
         tun_server_config = tun_server_config.raw_fd(fd);
-        #[cfg(any(target_os = "ios", target_os = "macos"))]
-        {
-            tun_server_config = tun_server_config.packet_information(true);
-        }
         log::info!(target: "aerobox::network", "Starting TUN listener from device descriptor {fd}");
     }
     if let Some(addr) = config.address {

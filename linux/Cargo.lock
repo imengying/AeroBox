@@ -129,7 +129,6 @@ dependencies = [
  "sourceview5",
  "subtle",
  "tempfile",
- "tendns",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -4308,19 +4307,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "tendns"
-version = "0.2.0"
-dependencies = [
- "aerobox-crypto",
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "hickory-proto",
- "tokio",
- "zeroize",
 ]
 
 [[package]]

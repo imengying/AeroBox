@@ -54,6 +54,28 @@ fn parse_uuid_text(mut text: &[u8]) -> Option<[u8; 16]> {
     Some(uuid)
 }
 
+/// Validate all identities once while preparing a VLESS listener.
+pub(crate) fn parse_server_uuids(
+    ids: &crate::option_util::OneOrSome<String>,
+) -> std::io::Result<Vec<[u8; 16]>> {
+    let mut parsed = ids
+        .iter()
+        .map(|id| {
+            parse_uuid_text(id.as_bytes()).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid VLESS UUID")
+            })
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    parsed.sort_unstable();
+    if parsed.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "duplicate VLESS UUID",
+        ));
+    }
+    Ok(parsed)
+}
+
 /// Parse a UUID v4 string (with or without dashes) into 16 bytes.
 /// Validates that the UUID has version 4 and RFC 4122 variant.
 #[inline]

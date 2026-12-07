@@ -33,7 +33,6 @@ tokio = { version = "1", features = ["io-util", "net"] }
 
 [patch.crates-io]
 h2 = { path = "../../vendor/h2" }
-tendns = { path = "../../vendor/tendns" }
 rustls = { path = "../../vendor/rustls/rustls" }
 blake3 = { path = "../../vendor/blake3" }
 h3 = { path = "../../vendor/h3/h3" }

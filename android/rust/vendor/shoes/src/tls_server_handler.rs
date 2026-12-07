@@ -19,7 +19,7 @@ use crate::address::NetLocation;
 /// Configuration for Vision VLESS inner protocol
 #[derive(Debug, Clone)]
 pub struct VisionVlessConfig {
-    pub user_id: Box<[u8]>,
+    pub user_ids: Vec<[u8; 16]>,
     pub udp_enabled: bool,
     pub fallback: Option<NetLocation>,
 }
@@ -214,7 +214,7 @@ impl TcpServerHandler for TlsServerHandler {
                     InnerProtocol::VisionVless(vision_cfg) => {
                         crate::vless::vless_server_handler::setup_custom_tls_vision_vless_server_stream(
                             tls_stream,
-                            &vision_cfg.user_id,
+                            &vision_cfg.user_ids,
                             vision_cfg.udp_enabled,
                             effective_selector.clone(),
                             &self.fallback_resolver,

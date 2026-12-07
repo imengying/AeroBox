@@ -20,7 +20,6 @@ resolver = "3"
 
 [patch.crates-io]
 h2 = { path = "../h2" }
-tendns = { path = "../tendns" }
 rustls = { path = "../rustls/rustls" }
 blake3 = { path = "../blake3" }
 h3 = { path = "../h3/h3" }
@@ -157,7 +156,6 @@ smoltcp = { version = "*", default-features = false, features = ["std", "log", "
 socket2 = { version = "*", features = ["all"] }
 sntpc = { version = "=0.11.0", default-features = false }
 subtle = "*"
-tendns = { version = "0.2", default-features = false }
 tokio = { version = "*", features = [
     "fs",
     "io-util",

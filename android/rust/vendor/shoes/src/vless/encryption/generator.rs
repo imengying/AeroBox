@@ -14,7 +14,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-pub(crate) fn generate(args: &[String]) -> io::Result<(String, Zeroizing<String>)> {
+pub fn generate(args: &[String]) -> io::Result<(String, Zeroizing<String>)> {
     let mut auth = Vec::new();
     let mut mode = None;
     let mut rtt = None;

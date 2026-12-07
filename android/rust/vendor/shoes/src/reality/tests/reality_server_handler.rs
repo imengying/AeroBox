@@ -77,7 +77,11 @@ async fn target_collection_respects_observed_read_boundaries() {
         };
         let flight = tokio::time::timeout(
             Duration::from_secs(1),
-            read_target_flight(&mut target, &server_config.dest, true),
+            read_target_flight(
+                &mut target,
+                &NetLocation::from_str("cover.test:443", None).unwrap(),
+                true,
+            ),
         )
         .await
         .expect(case)
@@ -545,7 +549,7 @@ async fn authenticated_vless_handoff_flushes_buffered_response() {
         effective_selector: selector.clone(),
         inner_protocol: InnerProtocol::Normal(Box::new(
             VlessTcpServerHandler::new(
-                USER_ID,
+                &USER_ID.into(),
                 false,
                 selector,
                 resolver.clone(),

@@ -24,6 +24,8 @@ mod probe;
 pub(crate) use probe::run as run_probe_document;
 mod standalone;
 pub use crate::control::flows::{ConnectionSnapshot, ConnectionsSnapshot};
+pub use crate::reality::generate_keypair as generate_reality_keypair;
+pub use crate::vless::encryption::generator::generate as generate_vless_encryption;
 pub use standalone::StandaloneProbes;
 
 /// Exact physical-network identity for an asynchronous system DNS query.
@@ -197,6 +199,11 @@ impl EmbeddedCore {
 
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
+    }
+
+    /// Completes when the runtime stops accepting commands.
+    pub async fn closed(&self) {
+        self.commands.closed().await;
     }
 
     async fn request<T>(&self, make: impl FnOnce(Reply<T>) -> Command) -> io::Result<T> {

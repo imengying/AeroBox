@@ -227,7 +227,7 @@ impl H2MuxClientSession {
     }
 
     /// Get the number of active streams.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn active_streams(&self) -> u32 {
         self.active_streams.load(Ordering::Relaxed)
     }

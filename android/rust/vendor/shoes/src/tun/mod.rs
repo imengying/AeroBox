@@ -45,20 +45,33 @@ use crate::ip_stack::test_gate;
 mod udp_tests;
 
 // Socket protection for mobile targets and embedded Unix hosts.
-#[cfg(any(target_os = "android", target_os = "ios", feature = "embedded-platform"))]
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    feature = "embedded-platform"
+))]
 #[cfg_attr(
-    all(feature = "embedded-platform", not(any(target_os = "android", target_os = "ios"))),
+    all(
+        feature = "embedded-platform",
+        not(any(target_os = "android", target_os = "ios"))
+    ),
     allow(dead_code)
 )]
 mod platform;
-#[cfg(any(target_os = "android", target_os = "ios", feature = "embedded-platform"))]
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    feature = "embedded-platform"
+))]
 #[cfg_attr(
-    all(feature = "embedded-platform", not(any(target_os = "android", target_os = "ios"))),
+    all(
+        feature = "embedded-platform",
+        not(any(target_os = "android", target_os = "ios"))
+    ),
     allow(unused_imports)
 )]
 pub use platform::{
-    FnSocketProtector, NoOpPlatformCallbacks, NoOpSocketProtector, PlatformCallbacks,
-    PlatformInterface, SocketProtector, clear_global_socket_protector,
+    FnSocketProtector, NoOpSocketProtector, SocketProtector, clear_global_socket_protector,
     clear_global_socket_protector_if_current, get_global_socket_protector, protect_socket,
     set_global_socket_protector,
 };

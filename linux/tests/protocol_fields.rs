@@ -385,7 +385,7 @@ fn clash_client_credentials_certificate_pins_and_mux_survive_import() {
     let source = json!({"proxies":[{"name":"fixture","type":"trojan","server":"localhost","port":443,
         "password":"test","certificate":identity.cert.pem(),"private-key":identity.signing_key.serialize_pem(),
         "fingerprint":"00:".repeat(31)+"00",
-        "smux":{"enabled":true,"protocol":"smux","max-connections":2,"min-streams":1,"max-streams":4,"padding":true}}]});
+        "smux":{"enabled":true,"protocol":"smux","max-connections":2,"min-streams":1,"padding":true}}]});
     let converted = imported_protocol(&source.to_string());
     assert_eq!(converted["cert"], identity.cert.pem());
     assert_eq!(converted["key"], identity.signing_key.serialize_pem());
@@ -394,7 +394,28 @@ fn clash_client_credentials_certificate_pins_and_mux_survive_import() {
         converted["options"]["certificate_chain_sha256"],
         json!([STANDARD.encode([0; 32])])
     );
-    assert_eq!(converted["protocol"]["h2mux"]["max_connections"], 2);
+    assert_eq!(
+        converted["protocol"]["h2mux"],
+        json!({"protocol":"smux","max_connections":2,"min_streams":1,"padding":true})
+    );
+    let mut streams = source.clone();
+    streams["proxies"][0]["smux"] =
+        json!({"enabled":true,"protocol":"smux","max-streams":4,"padding":true});
+    assert_eq!(
+        imported_protocol(&streams.to_string())["protocol"]["h2mux"],
+        json!({"protocol":"smux","max_streams":4,"padding":true})
+    );
+    for field in ["max-connections", "min-streams"] {
+        let mut conflicting = streams.clone();
+        conflicting["proxies"][0]["smux"][field] = 1.into();
+        assert!(
+            subscription::parse(&conflicting.to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("multiplex max_streams conflicts"),
+            "max-streams conflicts with {field}"
+        );
+    }
     let mut disabled = source;
     disabled["proxies"][0]["smux"]["enabled"] = false.into();
     assert!(

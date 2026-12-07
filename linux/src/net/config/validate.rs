@@ -1920,14 +1920,6 @@ fn validate_client_parameters(
         pems.validate_credentials(cert.as_deref(), key.as_deref())?;
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "fuchsia", target_os = "linux")))]
-    if client_config.bind_interface.is_one() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "bind_interface is only available on Android, Fuchsia, or Linux.",
-        ));
-    }
-
     validate_client_proxy_structure(&client_config.protocol)?;
     validate_client_proxy_config(
         &mut client_config.protocol,
@@ -2919,38 +2911,15 @@ fn resolve_tun_config(
         ));
     }
 
-    // Validate that we have either Linux config (device_name/address) or mobile config (device_fd)
-    #[cfg(target_os = "linux")]
+    if !config.auto_route
+        && config.device_fd.is_none()
+        && (config.device_name.is_none() || config.address.is_none())
     {
-        if !config.auto_route
-            && config.device_fd.is_none()
-            && (config.device_name.is_none() || config.address.is_none())
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "TUN on Linux requires either 'device_fd' or both 'device_name' and 'address'",
-            ));
-        }
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "TUN requires either 'device_fd' or both 'device_name' and 'address'",
+        ));
     }
-    #[cfg(target_os = "android")]
-    {
-        if config.device_fd.is_none() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "TUN on Android requires 'device_fd' from VpnService.Builder.establish()",
-            ));
-        }
-    }
-    #[cfg(target_os = "ios")]
-    {
-        if config.device_fd.is_none() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "TUN on iOS requires 'device_fd' from NEPacketTunnelProvider.packetFlow",
-            ));
-        }
-    }
-
     let rules = resolve_rules(
         config.rules,
         client_groups,

@@ -66,7 +66,7 @@ async fn native_vision_rejects_h2mux_before_opening_a_stream() {
 
     let (encryption, decryption) = fixture_settings("random", true, &[32]);
     let handler = VlessTcpServerHandler::new(
-        UUID,
+        &UUID.into(),
         true,
         Arc::new(ClientProxySelector::new(Vec::new())),
         Arc::new(NativeResolver::new()),
@@ -282,7 +282,7 @@ async fn non_vision_server_rejects_flow_with_backend_specific_guidance() {
         let server_encryption = native
             .then(|| Arc::new(ServerEncryption::new(&decryption, Default::default()).unwrap()));
         let handler = VlessTcpServerHandler::new(
-            UUID,
+            &UUID.into(),
             true,
             Arc::new(ClientProxySelector::new(Vec::new())),
             Arc::new(NativeResolver::new()),

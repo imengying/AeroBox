@@ -249,7 +249,7 @@ async fn rejected_proxy_pin_is_not_retried_or_bypassed() {
         );
         let resolver = fixture.refreshing_via(group, bootstrap).await;
         let error = resolver.exchange(query(0)).await.unwrap_err();
-        assert!(error.to_string().contains("fingerprint"), "{error:?}");
+        assert!(error.to_string().contains("TLS certificate pin mismatch"), "{error:?}");
         assert!(!crate::resolver::RefreshingResolver::should_refresh_for_error(&error));
         assert_eq!(proxy.relay.opens.load(Ordering::SeqCst), 1);
         assert_eq!(fixture.connections.load(Ordering::SeqCst), 0);

@@ -262,12 +262,6 @@ checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
 
 [[package]]
 name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -2290,7 +2284,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "serde_core",
 ]
 
@@ -3096,7 +3090,7 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "async-trait",
- "base64 0.23.1",
+ "base64",
  "blake2",
  "blake3",
  "bytes",
@@ -3154,7 +3148,6 @@ dependencies = [
  "socket2",
  "subtle",
  "tempfile",
- "tendns",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -3175,7 +3168,7 @@ version = "0.0.0"
 dependencies = [
  "aerobox-crypto",
  "aerobox-primitives",
- "base64 0.23.1",
+ "base64",
  "bytes",
  "futures",
  "http-body-util",
@@ -3420,19 +3413,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "tendns"
-version = "0.2.0"
-dependencies = [
- "aerobox-primitives",
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "hickory-proto",
- "tokio",
- "zeroize",
 ]
 
 [[package]]

@@ -330,7 +330,7 @@ async fn echo(stream: crate::crypto::CryptoTlsStream<Box<dyn AsyncStream>>, visi
         let result =
             crate::vless::vless_server_handler::setup_custom_tls_vision_vless_server_stream(
                 stream,
-                &[1, 1, 1, 1, 1, 1, 0x41, 1, 0x81, 1, 1, 1, 1, 1, 1, 1],
+                &[[1, 1, 1, 1, 1, 1, 0x41, 1, 0x81, 1, 1, 1, 1, 1, 1, 1]],
                 true,
                 Arc::new(crate::client_proxy_selector::ClientProxySelector::new(
                     vec![],
@@ -409,7 +409,7 @@ async fn handshake_matrix(reality: bool) {
                         mldsa65_key: None,
                         private_key: [42; 32],
                         short_ids: vec![[1; 8]],
-                        dest: NetLocation::from_str("fragment.example.com:443", None).unwrap(),
+                        server_name: "fragment.example.com".to_owned(),
                         max_time_diff: None,
                         min_client_version: None,
                         max_client_version: None,

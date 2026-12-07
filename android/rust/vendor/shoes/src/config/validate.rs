@@ -2137,7 +2137,7 @@ fn validate_server_proxy_scalars(
             fallback,
             ..
         } => {
-            parse_uuid(user_id)?;
+            crate::uuid_util::parse_server_uuids(user_id)?;
             if decryption.is_disabled() {
                 if *vision || encryption_limits.is_some() {
                     return Err(std::io::Error::new(
@@ -2439,6 +2439,7 @@ fn resolve_tls_server(
     pems: &HashMap<String, String>,
     limits: GlobalLimits,
 ) -> std::io::Result<ResolvedTlsServerConfig> {
+    crate::rustls_config_util::validate_alpn_protocols(&config.alpn_protocols.clone().into_vec())?;
     config.key_exchange_groups.validate_vision(config.vision)?;
     validate_server_vision(config.vision, &config.protocol)?;
     embed_pem_from_map(&mut config.cert, pems);

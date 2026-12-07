@@ -628,7 +628,7 @@ async fn start_tcp_servers(
         ..
     } = config;
 
-    println!("Starting {} TCP server at {}", protocol, bind_location);
+    log::info!("Starting {} TCP server at {}", protocol, bind_location);
 
     let rules = rules.into_vec();
     // We should always have a direct entry.

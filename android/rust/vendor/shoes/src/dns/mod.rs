@@ -28,16 +28,11 @@ mod network;
 mod parsed;
 pub(crate) mod platform;
 mod proxy_runtime;
-pub(crate) mod routing;
 #[cfg(test)]
 mod recovery_tests;
+pub(crate) mod routing;
 mod stream;
 mod system;
-#[allow(
-    dead_code,
-    reason = "staged adapter; global tendns policy is not activated yet"
-)]
-mod tendns_resolver;
 
 pub(crate) use bootstrap::controlled as controlled_bootstrap;
 pub(crate) use builder::check_interception;

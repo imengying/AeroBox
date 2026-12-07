@@ -1,21 +1,22 @@
 # AeroBox
 
-[![Android CI](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml) [![Linux CI](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml) [下载 Releases](https://github.com/imengying/AeroBox/releases) · [开发文档](docs/index.md)
+[![Android CI](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml) [![Linux CI](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml) [![Server CI](https://github.com/imengying/AeroBox/actions/workflows/server-ci.yml/badge.svg)](https://github.com/imengying/AeroBox/actions/workflows/server-ci.yml) [下载 Releases](https://github.com/imengying/AeroBox/releases) · [开发文档](docs/index.md)
 
-AeroBox 是一款面向 Android 和 Linux 的代理客户端，采用 Rust 网络内核与平台原生界面，提供订阅、节点、DNS、规则分流和连接管理。两个平台在同一个项目中维护，分别构建和验证，通过统一版本发布。
+AeroBox 包含 Android、Linux 代理客户端和独立的节点服务端。客户端采用 Rust 网络内核与平台原生界面，提供订阅、节点、DNS、规则分流和连接管理。服务端使用 Rust 提供 VLESS 与 Shadowsocks 2022 入站。各端分别构建和验证，通过统一版本发布。
 
 | 平台 | 系统与架构要求 | 界面 | 发布文件 |
 | --- | --- | --- | --- |
 | Android | Android 12+（API 31），arm64-v8a | Kotlin / Jetpack Compose / Material 3 | `AeroBox-<版本>-arm64-v8a.apk` |
 | Linux | GNOME 51+ / Wayland，Intel 或 AMD x86_64 | Rust / GTK4 / libadwaita | `AeroBoxForLinux-linux-amd64.tar.gz` |
+| 节点服务端 | Linux，amd64 或 arm64，glibc 或 musl | Rust 命令行 | `AeroBoxServer-linux-<架构>-<libc>.tar.gz` |
 
 当前版本从 `0.1.0` 开始，开发阶段沿 `0.x` 迭代，功能完善后再进入 `1.0.0`。
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/imengying/AeroBox/releases) 下载对应平台的安装包。首个统一标签为 `v0.1.0`，同一个 Release 包含 Android 和 Linux 产物。
+从 [GitHub Releases](https://github.com/imengying/AeroBox/releases) 下载对应平台的安装包。首个统一标签为 `v0.1.0`，发布流程汇总 Android、Linux 桌面和四种节点服务端产物。
 
-日常提交只生成测试产物，可在成功的 [Android CI](https://github.com/imengying/AeroBox/actions/workflows/android-ci.yml) 或 [Linux CI](https://github.com/imengying/AeroBox/actions/workflows/linux-ci.yml) 运行页面下载 `aerobox-android-ci-arm64-v8a` 或 `linux-ci-amd64`，保留 3 天。
+日常提交生成的测试产物保留 3 天。Android CI 提供 `aerobox-android-ci-arm64-v8a`，Linux CI 提供 `linux-ci-amd64`，Server CI 提供 `aerobox-server-ci-amd64-glibc`。下载入口位于对应工作流的运行页面。
 
 Android 的 CI 与发布包目前均使用临时测试签名。安装不同签名的构建时，需要先卸载旧版，请先备份需要保留的数据。
 
@@ -26,7 +27,7 @@ Android 的 CI 与发布包目前均使用临时测试签名。安装不同签�
 - 连接查看、日志与诊断、设置及订阅备份。
 - Android 使用系统 VPN，并支持分应用代理；Linux 支持 GNOME 系统代理与 TUN 虚拟网卡。
 
-支持 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria 2、TUIC、Naive、SOCKS5 和 HTTP Proxy。具体传输方式、可编辑字段和验证限制见 [Android 字段支持](docs/android/field-support.md) 与 [Linux 协议与订阅](docs/linux/protocols.md)。
+客户端支持 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria 2、TUIC、Naive、SOCKS5 和 HTTP Proxy。具体传输方式、可编辑字段和验证限制见 [Android 字段支持](docs/android/field-support.md) 与 [Linux 协议与订阅](docs/linux/protocols.md)。
 
 两端浏览器 TLS 指纹统一提供 Chrome 与 Firefox，具体行为见 [TLS 策略](docs/tls-fingerprints.md)。
 
@@ -116,9 +117,68 @@ TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开�
 
 备份上限为 32 MiB，订阅和规则集分别最多 5000 项，合并后也检查数量限制。导出前校验状态与 SRS 内容，损坏或超限时保留目标位置已有的备份。成功应用规则更改后回收不再使用的缓存文件。
 
+## 节点服务端
+
+服务端入口为 `aerobox-server`，支持 VLESS、TLS / REALITY、XTLS Vision、VLESS Encryption，以及 Shadowsocks 2022 的 TCP 与 UDP 转发。JSON 入站字段参考 sing-box v1.14.8，配置支持范围见下表，未知字段会在检查时报告错误。[VLESS 入站](https://sing-box.sagernet.org/configuration/inbound/vless/) · [Shadowsocks 入站](https://sing-box.sagernet.org/configuration/inbound/shadowsocks/)
+
+### 安装与配置
+
+按服务器架构选择 `amd64` 或 `arm64`。glibc 包在 Ubuntu 24.04 构建，musl 包为静态可执行文件。以 amd64 musl 包为例，解压后生成节点凭据。
+
+```sh
+tar -xzf AeroBoxServer-linux-amd64-musl.tar.gz
+cd AeroBoxServer-linux-amd64-musl
+cp config.example.json config.json
+chmod 600 config.json
+./aerobox-server generate uuid
+./aerobox-server generate ss2022-128
+```
+
+编辑 `config.json`，将生成的值填入 VLESS 的 `users[].uuid` 和 SS2022 的 `password`。示例中的 VLESS 使用 TLS 证书，需要填写 `tls.certificate_path` 与 `tls.key_path`，相对路径以配置文件所在目录为准。可按需要保留一个或多个入站。`listen` 默认是 `127.0.0.1`，对外提供节点时填写服务器监听地址，如 `0.0.0.0` 或 `::`，并在防火墙放行对应 TCP / UDP 端口。
+
+```sh
+./aerobox-server check -c config.json
+./aerobox-server run -c config.json
+```
+
+`check` 校验配置、凭据与证书，`run` 绑定端口并启动服务。停止时发送 SIGTERM 或按 Ctrl+C，进程关闭监听和连接。修改配置后重新启动服务。日志写入标准错误，默认级别为 `error`。需要诊断时在配置中设置 `"log": { "level": "debug" }`，支持 `trace`、`debug`、`info`、`warn`、`error` 和 `off`，`log.disabled: true` 关闭日志。
+
+| 配置位置 | 支持字段与行为 |
+| --- | --- |
+| 根对象 | `log` 和 `inbounds`，入站数组至少包含一项 |
+| 日志 | `log.level`、`log.disabled` |
+| 所有入站 | `type`、`tag`、`listen`、`listen_port`，已设置的 `tag` 必须唯一 |
+| VLESS | `users`、`tls`、`decryption`，每个用户包含 `name`、标准 UUID 格式的 `uuid`、`flow` |
+| VLESS flow | 留空或 `xtls-rprx-vision`，同一入站的用户使用相同 flow |
+| TLS | `enabled`、`server_name`、`certificate_path`、`key_path`、`alpn`、`reality` |
+| REALITY | `enabled`、`private_key`、`short_id`、`handshake.server`、`handshake.server_port`，`short_id` 接受字符串或数组 |
+| SS2022 | `method`、`password`、`users`、`network`，省略 `network` 同时监听 TCP 和 UDP，也可指定 `tcp` 或 `udp` |
+| SS2022 用户 | `name`、`password`，AES-GCM 方法支持多用户 |
+
+### VLESS 凭据与传输
+
+普通 TLS 使用 PEM 证书与私钥。设置 `flow: "xtls-rprx-vision"` 后启用 Vision。REALITY 使用 `generate reality-keypair` 生成密钥对，服务端填写私钥，客户端填写公钥，并配置 `tls.reality.handshake` 与 `tls.server_name`。握手目标支持域名或 IP，`server_name` 填写目标支持的域名。`short_id` 使用最多 16 位、长度为偶数的十六进制字符串。
+
+```sh
+./aerobox-server generate reality-keypair
+./aerobox-server generate vless-encryption
+```
+
+VLESS Encryption 使用生成结果中的 `decryption` 作为入站字段，客户端使用配对的 `encryption`。这是 AeroBox 扩展字段，采用 `mlkem768x25519plus`，可以与 Vision 一起使用。服务端和客户端的 UUID、flow 与加密参数需要对应。
+
+### Shadowsocks 2022 密钥
+
+| `method` | 随机密钥长度 | 生成命令 |
+| --- | --- | --- |
+| `2022-blake3-aes-128-gcm` | 16 字节 | `aerobox-server generate ss2022-128` |
+| `2022-blake3-aes-256-gcm` | 32 字节 | `aerobox-server generate ss2022-256` |
+| `2022-blake3-chacha20-poly1305` | 32 字节 | `aerobox-server generate ss2022-256` |
+
+`password` 填写命令输出的 Base64 密钥。AES 多用户模式在入站 `password` 中填写服务端密钥，在 `users` 中为每个用户配置独立的 `name` 与 `password`。客户端的 `password` 按 `服务端密钥:用户密钥` 组合，两部分使用同一加密方法要求的长度。
+
 ## 本地构建与开发
 
-源码位于 `android/` 和 `linux/`，各自使用对应工具链、依赖锁文件与构建入口；双端证书拒绝策略统一维护在 `crates/tls-cert-policy/`。全部开发、协议、测试和审查文档集中在根目录 [docs/](docs/index.md)；Git 配置和工作流集中在仓库根目录。
+客户端源码位于 `android/` 和 `linux/`，节点服务端入口、配置与打包脚本位于 `server/`。各端使用对应工具链、依赖锁文件与构建入口，共享的证书拒绝策略位于 `crates/tls-cert-policy/`。全部开发、协议、测试和审查文档集中在根目录 [docs/](docs/index.md)；Git 配置和工作流集中在仓库根目录。
 
 ### Android 构建
 
@@ -145,21 +205,37 @@ cargo xtask package
 
 构建产物位于 `linux/target/`，安装包位于 `linux/target/packages/`。系统依赖安装、Wayland 验证、协议测试及文件布局见 [Linux 开发说明](docs/linux/development.md)。
 
+### 服务端构建
+
+需要 Rust stable、C/C++ 编译工具、CMake、pkg-config 和 binutils，使用 Rust 2024 edition。使用 rustup 时，进入 `server/` 会按目录内的工具链文件选择 stable。从仓库根目录执行以下命令，产物位于 `server/target/release/`。
+
+```sh
+cd server
+cargo build --release --locked
+target/release/aerobox-server --version
+```
+
+服务端通过库复用 `android/rust/vendor/shoes` 中的 VLESS 实现，SS2022 TCP / UDP 使用 `shadowsocks-service`。CI 使用独立的 sing-box 与 Xray 客户端验证协议互通。四种发布目标为 `x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`，分别在对应架构的 runner 上构建。musl 目标安装 `musl-tools` 并静态链接，打包时核验版本、CPU 架构和 ELF 链接方式。
+
+服务端打包还需要 Python 3.11 或更新版本，用于离线核验依赖许可证。更新 `server/Cargo.lock` 后，从仓库根目录运行 `python3 server/scripts/licenses.py --generate` 补齐许可证；该更新命令会按锁文件校验下载来源，常规打包不联网。
+
 ## CI 与发布
 
 | 变更或操作 | 执行的平台 |
 | --- | --- |
-| `main` 提交或 PR 只修改 `android/**` | Android |
+| `main` 提交或 PR 修改 `android/**` | Android，共享的服务端依赖变更同时运行 Server CI |
 | `main` 提交或 PR 只修改 `linux/**` | Linux |
-| `main` 提交或 PR 同时修改两端 | 两端分别执行 |
+| `main` 提交或 PR 只修改 `server/**` | Server，执行 amd64 glibc 构建与协议互通测试 |
+| 修改 `crates/tls-cert-policy/**` | Android、Linux、Server |
+| 同时修改多个平台 | 对应 CI 分别执行 |
 | 只修改根 README、LICENSE 或 `docs/**` | 不构建 |
 | 修改某个平台的 CI 工作流 | 按该工作流的条件执行，不触发另一端 |
-| 推送 `v0.1.0` 形式的标签 | Android arm64 与 Linux amd64 并行构建，统一发布 |
+| 推送 `v0.1.0` 形式的标签 | Android arm64、Linux amd64 与四种服务端包并行构建，统一发布 |
 | 手动运行 Release 并填写已存在的 `v*` 标签 | 固定该标签提交，执行同一发布流程 |
 
-日常检查由 [Android CI](.github/workflows/android-ci.yml) 和 [Linux CI](.github/workflows/linux-ci.yml) 执行。`main` 提交、PR 与手动 CI 验证代码并上传测试产物，不更新 GitHub Release。其他分支通过 PR 或手动验证，避免分支推送和 PR 重复构建；Linux 互操作与模糊测试另有定时任务。
+日常检查由 Android CI、Linux CI 和 Server CI 按变更目录执行。`main` 提交、PR 与手动 CI 验证代码并上传测试产物，不更新 GitHub Release。其他分支通过 PR 或手动验证，避免分支推送和 PR 重复构建；Linux 互操作与模糊测试另有定时任务。
 
-唯一发布入口是 [Release](.github/workflows/release.yml)。标签采用 `vMAJOR.MINOR.PATCH`，可带 `-rc.1` 等预发布后缀；Android 版本号映射要求 MINOR、PATCH 不超过 99。两端显示相同的标签版本，APK 与 Linux 安装包全部就绪后才公开同一个 Release。
+唯一发布入口是 [Release](.github/workflows/release.yml)。标签采用 `vMAJOR.MINOR.PATCH`，可带 `-rc.1` 等预发布后缀；Android 版本号映射要求 MINOR、PATCH 不超过 99。各端显示相同的标签版本，APK、Linux 桌面包与四种服务端包全部就绪后才公开同一个 Release。
 
 Linux CI 的单元、进程、命名空间和界面检查共用一组开发 features，避免分别重编内核测试程序；协议互通工作流不再由纯界面、样式或图标修改触发。
 
@@ -171,4 +247,6 @@ CI 测试包与诊断日志保留 3 天，发布产物通过保留 1 天的临�
 
 Android 与 Linux 的源码分别沿自 AeroBoxForAndroid 与 AeroBoxForLinux，现统一在 AeroBox 中开发和发布，原提交历史保留。Android 的原始内核与外部配置格式参考 [SagerNet/sing-box](https://github.com/SagerNet/sing-box)，使用 AndroidX、Jetpack Compose、Room、WorkManager 与 Kotlin / JNI 桥接。Linux 源于 GUI-for-Cores / GUI.for.SingBox，界面参考 [Material 3](https://m3.material.io) 和 [FlClash](https://github.com/chen08209/FlClash)，订阅流程参考 [Hiddify](https://github.com/hiddify/hiddify-app)。
 
-Android 遵循 [GPL-3.0-or-later](android/LICENSE)，Linux 遵循 [GPL-3.0](linux/LICENSE)，许可索引见 [LICENSE](LICENSE)。第三方组件保留各自许可证与来源声明，详见 [Linux 第三方来源](docs/linux/third-party.md) 及对应平台的 vendor 目录。
+节点服务端复用项目的 Rust 内核，并使用 MIT 许可的 shadowsocks-rust 提供 SS2022 服务。锁定依赖的补充许可保存在 [server/licenses/dependencies.txt](server/licenses/dependencies.txt)，打包时与内核许可及当前 Rust 工具链的标准库声明一同附带。
+
+Android 遵循 [GPL-3.0-or-later](android/LICENSE)，Linux 与服务端遵循 [GPL-3.0](linux/LICENSE)，许可索引见 [LICENSE](LICENSE)。第三方组件保留各自许可证与来源声明，详见 [Linux 第三方来源](docs/linux/third-party.md) 及对应平台的 vendor 目录。

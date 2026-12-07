@@ -319,6 +319,7 @@ pub fn try_create_server_config_with_source(
     key_exchange_groups: &TlsKeyExchangeGroups,
     source: Option<&Arc<crate::certificates::Source>>,
 ) -> std::io::Result<rustls::ServerConfig> {
+    validate_alpn_protocols(alpn_protocols)?;
     let webpki_verifier = if ca_cert_bytes.is_empty() {
         None
     } else {

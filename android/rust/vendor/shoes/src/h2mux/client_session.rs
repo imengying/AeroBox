@@ -1,5 +1,7 @@
 use super::{
-    H2MuxClientSession, H2MuxOptions, H2MuxPaddingStream, MuxProtocol,
+    H2MuxOptions, MuxProtocol,
+    h2mux_client_session::H2MuxClientSession,
+    h2mux_padding::H2MuxPaddingStream,
     h2mux_protocol::{SessionRequest, StreamRequest, decode_error_length},
 };
 use crate::{

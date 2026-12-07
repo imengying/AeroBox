@@ -149,8 +149,7 @@ The multiplexer backport leaves package versions, public APIs, features,
 Rust 1.88 minimum, platform support, server scoring and negative-response policy
 unchanged. In particular, the
 unreleased SERVFAIL retry change and connection-setup SRTT changes are not
-included. Keep the resolver/net/proto pins together and verify tendns also uses
-the fork proto, with no split registry/git types. Preserve the shared rustls and
+included. Keep the resolver/net/proto pins together, with no split registry/git types. Preserve the shared rustls and
 h3/h3-quinn fork graph and the publishing guard.
 
 Future refreshes must retain the closed-exchange, H3 body/classification,

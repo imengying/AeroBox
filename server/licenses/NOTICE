@@ -1,0 +1,31 @@
+AeroBox Server third-party notices
+
+The server is licensed under GPL-3.0-only; see LICENSE.
+
+The VLESS implementation uses the project's embedded shoes core. Its license
+is in licenses/shoes.txt. licenses/shoes-NOTICES.md preserves the upstream
+provenance and historical attributions. Descriptions there of the upstream
+toolchain and removed components are not the current server build manifest.
+
+SS2022 uses shadowsocks-rust under the MIT license, reproduced in
+licenses/shadowsocks.txt. The dependency source versions are recorded in
+server/Cargo.lock in the corresponding AeroBox source release.
+
+licenses/dependencies.txt preserves the embedded core's dependency notices.
+licenses/server-dependencies.txt adds the locked server dependencies that are
+absent from that bundle, including shadowsocks-rust's transitive dependencies.
+Both files include copyright notices and complete license texts. They include
+build dependencies and packages for other platforms; an entry is not evidence
+that a package is linked into every Linux executable.
+
+The Rust compiler version used during packaging is in licenses/rust-toolchain.txt.
+licenses/rust-COPYRIGHT-library.html is the standard-library notice provided by
+that toolchain. The upstream bundle's additional Rust and musl notices are
+retained as a historical superset.
+
+Source: https://github.com/imengying/AeroBox/tree/main/server
+To regenerate the server supplement after changing its Cargo.lock, run from
+the repository root:
+  python3 server/scripts/licenses.py --generate
+Generation verifies crate archives and exact upstream clarifications by SHA-256.
+Packaging checks the locked package coverage offline and never downloads notices.

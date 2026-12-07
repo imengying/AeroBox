@@ -590,7 +590,7 @@ impl ClientProxySelector {
     /// The returned `ConnectDecision` contains the (possibly resolved/modified) location.
     ///
     /// By default caching is enabled only above 16 rules.
-    #[inline]
+    #[cfg(test)]
     pub async fn judge<'a>(
         &'a self,
         location: ResolvedLocation,

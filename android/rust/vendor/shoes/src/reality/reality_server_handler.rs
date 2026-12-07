@@ -112,7 +112,12 @@ pub async fn setup_reality_server_stream(
         mldsa65_key: target.mldsa65_key.clone(),
         private_key: target.private_key,
         short_ids: target.short_ids.clone(),
-        dest: target.dest.clone(),
+        server_name: parsed_client_hello
+            .requested_server_name
+            .clone()
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "REALITY requires SNI")
+            })?,
         max_time_diff: target.max_time_diff,
         min_client_version: target.min_client_version,
         max_client_version: target.max_client_version,
@@ -198,7 +203,7 @@ pub async fn setup_reality_server_stream(
         InnerProtocol::VisionVless(vision_cfg) => {
             crate::vless::vless_server_handler::setup_custom_tls_vision_vless_server_stream(
                 tls_stream,
-                &vision_cfg.user_id,
+                &vision_cfg.user_ids,
                 vision_cfg.udp_enabled,
                 target.effective_selector.clone(),
                 resolver,

@@ -1,0 +1,25 @@
+{
+  "log": { "level": "error" },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "vless-vision",
+      "listen": "127.0.0.1",
+      "listen_port": 8443,
+      "users": [{ "name": "phone", "uuid": "<UUID v4>", "flow": "xtls-rprx-vision" }],
+      "tls": {
+        "enabled": true,
+        "certificate_path": "fullchain.pem",
+        "key_path": "privkey.pem"
+      }
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "ss2022",
+      "listen": "127.0.0.1",
+      "listen_port": 8388,
+      "method": "2022-blake3-aes-128-gcm",
+      "password": "<Base64 key from generate ss2022-128>"
+    }
+  ]
+}

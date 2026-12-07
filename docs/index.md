@@ -1,12 +1,13 @@
 # 开发文档
 
-项目仅在仓库根目录保留一份 `README.md`。开发说明、内核记录、测试说明和审查记录统一放在根目录的 `docs/`，按主题命名。Android 与 Linux 源码仍分别位于 `android/` 和 `linux/`；各文档开头标明命令应使用的源码目录。
+项目仅在仓库根目录保留一份 `README.md`。开发说明、内核记录、测试说明和审查记录统一放在根目录的 `docs/`，按主题命名。Android、Linux 客户端和节点服务端源码分别位于 `android/`、`linux/` 和 `server/`；各文档开头标明命令应使用的源码目录。
 
 ## 常用入口
 
 | 内容 | 文档 |
 | --- | --- |
 | 项目结构、CI 与统一发布 | [项目说明](../README.md) |
+| 节点服务端配置与构建 | [服务端说明](../README.md#节点服务端) |
 | Android 构建与测试 | [构建说明](android/building.md) |
 | Android 前端与内核开发 | [Rust + Kotlin 开发](android/rust.md) |
 | Android 协议及字段支持 | [字段支持表](android/field-support.md) |

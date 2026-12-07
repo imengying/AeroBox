@@ -13,6 +13,8 @@ use crate::resolver::Resolver;
 use crate::stream_reader::StreamReader;
 use crate::tcp::tcp_handler::{TcpServerHandler, TcpServerSetupResult};
 use crate::util::write_all;
+use crate::uuid_util::parse_server_uuids;
+#[cfg(test)]
 use crate::uuid_util::parse_uuid;
 use crate::xudp::XudpMessageStream;
 
@@ -26,7 +28,7 @@ use super::vless_util::{
 };
 
 pub struct VlessTcpServerHandler {
-    user_id: Box<[u8]>,
+    user_ids: Vec<[u8; 16]>,
     udp_enabled: bool,
     proxy_selector: Arc<ClientProxySelector>,
     resolver: Arc<dyn Resolver>,
@@ -38,7 +40,7 @@ pub struct VlessTcpServerHandler {
 impl std::fmt::Debug for VlessTcpServerHandler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VlessTcpServerHandler")
-            .field("user_id", &self.user_id)
+            .field("users", &self.user_ids.len())
             .field("udp_enabled", &self.udp_enabled)
             .field("fallback", &self.fallback)
             .finish()
@@ -47,7 +49,7 @@ impl std::fmt::Debug for VlessTcpServerHandler {
 
 impl VlessTcpServerHandler {
     pub(crate) fn new(
-        user_id: &str,
+        user_ids: &crate::option_util::OneOrSome<String>,
         udp_enabled: bool,
         proxy_selector: Arc<ClientProxySelector>,
         resolver: Arc<dyn Resolver>,
@@ -62,7 +64,7 @@ impl VlessTcpServerHandler {
             ));
         }
         Ok(Self {
-            user_id: parse_uuid(user_id)?.into_boxed_slice(),
+            user_ids: parse_server_uuids(user_ids)?,
             udp_enabled,
             proxy_selector,
             resolver,
@@ -71,6 +73,13 @@ impl VlessTcpServerHandler {
             vision,
         })
     }
+}
+
+fn known_user(users: &[[u8; 16]], candidate: &[u8]) -> bool {
+    let matched = users.iter().fold(subtle::Choice::from(0), |found, id| {
+        found | id.as_slice().ct_eq(candidate)
+    });
+    bool::from(matched)
 }
 
 const SERVER_RESPONSE_HEADER: &[u8] = &[
@@ -147,7 +156,7 @@ impl TcpServerHandler for VlessTcpServerHandler {
             if self.vision {
                 return setup_vision_vless_server_stream(
                     stream,
-                    &self.user_id,
+                    &self.user_ids,
                     self.udp_enabled,
                     self.proxy_selector.clone(),
                     &self.resolver,
@@ -180,7 +189,7 @@ impl TcpServerHandler for VlessTcpServerHandler {
         let header = stream_reader.peek_slice(&mut server_stream, 17).await?;
         let target_id = &header[1..17];
 
-        if self.user_id.ct_eq(target_id).unwrap_u8() == 0 {
+        if !known_user(&self.user_ids, target_id) {
             debug!("VLESS UUID mismatch");
             if let Some(ref fallback) = self.fallback {
                 return vless_fallback_to_dest(
@@ -328,7 +337,7 @@ impl TcpServerHandler for VlessTcpServerHandler {
 /// Sets up legacy Vision over a record-preserving TLS transport.
 pub(crate) async fn setup_custom_tls_vision_vless_server_stream<S>(
     tls_stream: S,
-    user_id: &[u8],
+    user_ids: &[[u8; 16]],
     udp_enabled: bool,
     proxy_selector: Arc<ClientProxySelector>,
     resolver: &Arc<dyn Resolver>,
@@ -339,7 +348,7 @@ where
 {
     setup_vision_vless_server_stream(
         tls_stream,
-        user_id,
+        user_ids,
         udp_enabled,
         proxy_selector,
         resolver,
@@ -351,7 +360,7 @@ where
 
 async fn setup_vision_vless_server_stream<S: VisionTransport + 'static>(
     mut tls_stream: S,
-    user_id: &[u8],
+    user_ids: &[[u8; 16]],
     udp_enabled: bool,
     proxy_selector: Arc<ClientProxySelector>,
     resolver: &Arc<dyn Resolver>,
@@ -381,7 +390,7 @@ async fn setup_vision_vless_server_stream<S: VisionTransport + 'static>(
     let target_id = &header[1..17];
 
     // Verify user ID using constant-time comparison to prevent timing attacks
-    if user_id.ct_eq(target_id).unwrap_u8() == 0 {
+    if !known_user(user_ids, target_id) {
         debug!("VLESS/Vision UUID mismatch");
         if let Some(ref fb) = fallback {
             tls_stream.allow_streaming_reads();
@@ -545,7 +554,7 @@ mod tests {
 
     fn handler(fallback: Option<NetLocation>) -> VlessTcpServerHandler {
         VlessTcpServerHandler::new(
-            USER_ID,
+            &USER_ID.into(),
             false,
             Arc::new(ClientProxySelector::new(Vec::new())),
             Arc::new(NativeResolver::new()),

@@ -36,7 +36,6 @@ Licenses are retained with the dependencies, or in `../docs/linux/network-origin
 - rustls: [LICENSE](../../linux/vendor/rustls/LICENSE), [LICENSE-APACHE](../../linux/vendor/rustls/LICENSE-APACHE), [LICENSE-ISC](../../linux/vendor/rustls/LICENSE-ISC), [LICENSE-MIT](../../linux/vendor/rustls/LICENSE-MIT)
 - shoes: [LICENSE](network-origin/LICENSE)
 - smoltcp: [LICENSE-0BSD.txt](../../linux/vendor/smoltcp/LICENSE-0BSD.txt)
-- tendns: [LICENSE](../../linux/vendor/tendns/LICENSE)
 
 Other Cargo dependencies retain their respective upstream licenses. The embedded rule datasets come from [SagerNet/sing-geoip](https://github.com/SagerNet/sing-geoip) and [SagerNet/sing-geosite](https://github.com/SagerNet/sing-geosite), both GPL-3.0-or-later, with license texts in `resources/rules`. AeroBox application code is GPL-3.0-only.
 

@@ -168,8 +168,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  server:
+    needs: version
+    uses: ./.github/workflows/server-ci.yml
+    with:
+      ref: ${{ needs.version.outputs.sha }}
+      version: ${{ needs.version.outputs.name }}
+
   publish:
-    needs: [version, android, linux]
+    needs: [version, android, linux, server]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -184,7 +191,7 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
-      - name: Publish both platforms together
+      - name: Publish all release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

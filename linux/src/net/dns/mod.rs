@@ -31,12 +31,6 @@ mod recovery_tests;
 pub(crate) mod routing;
 mod stream;
 mod system;
-#[allow(
-    dead_code,
-    reason = "staged adapter; global tendns policy is not activated yet"
-)]
-mod tendns_resolver;
-
 pub(crate) use bootstrap::controlled as controlled_bootstrap;
 pub(crate) use builder::check_interception;
 pub use context::{DnsContext, FakeDnsResolver};
@@ -80,10 +74,11 @@ pub(crate) async fn bind_tcp_and_udp() -> (tokio::net::TcpListener, tokio::net::
     panic!("no port was free for both TCP and UDP");
 }
 
-#[allow(unused_imports)]
+#[cfg(test)]
+pub use builder::build_dns_registry;
 pub use builder::{
-    DnsRegistry, DnsSnapshotTask, build_dns_registry, build_dns_registry_for_runtime,
-    build_dns_registry_reusing, build_dns_registry_with_limits,
+    DnsRegistry, DnsSnapshotTask, build_dns_registry_for_runtime, build_dns_registry_reusing,
+    build_dns_registry_with_limits,
 };
 pub use parsed::{IpStrategy, ParsedDnsUrl};
 #[cfg(all(test, unix))]

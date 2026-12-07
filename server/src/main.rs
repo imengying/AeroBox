@@ -1,0 +1,128 @@
+mod config;
+
+use anyhow::{Context, Result, bail};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use shadowsocks_service::server::ServerBuilder;
+use shoes::embedding::EmbeddedCore;
+use std::{ffi::OsStr, path::Path, process::ExitCode};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::task::JoinSet;
+
+const USAGE: &str = "aerobox-server run -c config.json\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption|ss2022-128|ss2022-256\naerobox-server --version";
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match execute().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("aerobox-server: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn execute() -> Result<()> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let (command, path) = match args.as_slice() {
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        [arg] if arg == "--version" || arg == "-V" => {
+            println!(
+                "aerobox-server {}",
+                option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+            );
+            return Ok(());
+        }
+        [cmd, kind] if cmd == "generate" => {
+            match kind.to_str() {
+                Some("uuid") => println!("{}", uuid::Uuid::new_v4()),
+                Some("reality-keypair") => {
+                    let (private, public) = shoes::embedding::generate_reality_keypair()?;
+                    println!("public_key: {public}\nprivate_key: {private}");
+                }
+                Some("vless-encryption") => {
+                    let (public, private) = shoes::embedding::generate_vless_encryption(&[])?;
+                    println!("encryption: {public}\ndecryption: {}", private.as_str());
+                }
+                Some("ss2022-128" | "ss2022-256") => {
+                    let mut key = vec![0; if kind == "ss2022-128" { 16 } else { 32 }];
+                    getrandom::fill(&mut key).context("生成 SS2022 密钥")?;
+                    println!("{}", STANDARD.encode(key));
+                }
+                _ => bail!("{USAGE}"),
+            }
+            return Ok(());
+        }
+        [cmd, flag, path] if (cmd == "check" || cmd == "run") && flag == "-c" => {
+            (cmd, Path::new(path))
+        }
+        _ => bail!("{USAGE}"),
+    };
+    let listeners = config::Listeners::load(path)?;
+    if command == OsStr::new("check") {
+        if !listeners.vless.is_empty() {
+            EmbeddedCore::check(listeners.vless).await?;
+        }
+        println!("配置有效");
+        return Ok(());
+    }
+
+    shoes::logging::init_multi_logger(
+        vec![Box::new(shoes::logging::StderrWriter)],
+        vec![shoes::logging::Directive {
+            name: None,
+            level: listeners.log_level,
+        }],
+    )
+    .map_err(|e| anyhow::anyhow!("初始化日志失败: {e}"))?;
+    let mut term = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut servers = Vec::new();
+    for config in listeners.shadowsocks {
+        let address = config.addr().to_string();
+        let mut builder = ServerBuilder::new(config);
+        builder.set_udp_capacity(1024);
+        servers.push(
+            builder
+                .build()
+                .await
+                .with_context(|| format!("监听 SS2022 {address}"))?,
+        );
+    }
+    let vless = if listeners.vless.is_empty() {
+        None
+    } else {
+        Some(
+            EmbeddedCore::start(listeners.vless, None)
+                .await
+                .context("启动 VLESS 入站")?,
+        )
+    };
+    let mut workers = JoinSet::new();
+    for server in servers {
+        workers.spawn(server.run());
+    }
+    let result: Result<()> = tokio::select! {
+        _ = async {
+            if let Some(core) = &vless {
+                core.closed().await;
+            }
+        }, if vless.is_some() => {
+            Err(anyhow::anyhow!("VLESS 监听已结束"))
+        }
+        _ = term.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+        Some(result) = workers.join_next(), if !workers.is_empty() => {
+            result.context("SS2022 任务异常")
+                .and_then(|r| r.context("SS2022 监听失败"))
+                .and_then(|()| Err(anyhow::anyhow!("SS2022 监听已结束")))
+        }
+    };
+    workers.shutdown().await;
+    if let Some(core) = vless {
+        core.shutdown().await?;
+    }
+    result
+}

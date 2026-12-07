@@ -86,23 +86,22 @@ fn run() -> Result<()> {
                 "clippy",
                 "--workspace",
                 "--all-targets",
+                "--features",
+                "network-fixtures,ui-smoke",
                 "--locked",
                 "--",
                 "-D",
                 "warnings",
             ])?;
             cargo(&[
-                "clippy",
-                "--bin",
-                "AeroBox",
+                "test",
+                "--workspace",
                 "--features",
-                "ui-smoke",
+                "network-fixtures,ui-smoke",
                 "--locked",
                 "--",
-                "-D",
-                "warnings",
+                "--test-threads=1",
             ])?;
-            cargo(&["test", "--workspace", "--locked", "--", "--test-threads=1"])?;
         }
         Some("wayland") => {
             cargo(&[

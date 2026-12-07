@@ -1,12 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(unix)]
-use std::mem::ManuallyDrop;
-
-#[cfg(unix)]
-use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
-#[cfg(target_family = "unix")]
 use std::path::Path;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
@@ -73,8 +67,6 @@ pub fn new_hostname_udp_socket(
     })?;
     crate::net::socket_policy::apply(socket2::SockRef::from(&socket), bind_interface.as_deref())?;
     bind_udp_interface(&socket, bind_interface.as_deref())?;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    crate::net::tun::protect_socket(socket.as_raw_fd())?;
     into_tokio_udp_socket(socket)
 }
 
@@ -88,16 +80,12 @@ fn prefer_ipv6_socket(
 }
 
 fn ipv6_unavailable(error: &std::io::Error) -> bool {
-    #[cfg(unix)]
     let codes = [
         libc::EAFNOSUPPORT,
         libc::EPROTONOSUPPORT,
         libc::ENOPROTOOPT,
         libc::EADDRNOTAVAIL,
     ];
-    // WSAENOPROTOOPT, WSAEPROTONOSUPPORT, WSAEAFNOSUPPORT, WSAEADDRNOTAVAIL.
-    #[cfg(windows)]
-    let codes = [10042, 10043, 10047, 10049];
     error
         .raw_os_error()
         .is_some_and(|code| codes.contains(&code))
@@ -105,16 +93,7 @@ fn ipv6_unavailable(error: &std::io::Error) -> bool {
 
 fn bind_udp_interface(socket: &Socket, interface: Option<&str>) -> std::io::Result<()> {
     if let Some(interface) = interface {
-        #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
         socket.bind_device(Some(interface.as_bytes()))?;
-        #[cfg(not(any(target_os = "android", target_os = "fuchsia", target_os = "linux")))]
-        {
-            let _ = (socket, interface);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "binding UDP sockets to an interface is unsupported",
-            ));
-        }
     }
     Ok(())
 }
@@ -125,8 +104,6 @@ pub fn new_outbound_socket2_udp_socket(
     bind_address: Option<SocketAddr>,
 ) -> std::io::Result<Socket> {
     let socket = new_socket2_udp_socket(is_ipv6, bind_interface, bind_address, false)?;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    crate::net::tun::protect_socket(socket.as_raw_fd())?;
     Ok(socket)
 }
 
@@ -192,14 +169,7 @@ fn udp_socket(
     }
 
     if reuse_port {
-        #[cfg(all(unix, not(any(target_os = "solaris", target_os = "illumos"))))]
         socket.set_reuse_port(true)?;
-
-        #[cfg(any(not(unix), target_os = "solaris", target_os = "illumos"))]
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "UDP port reuse is unsupported on this platform",
-        ));
     }
 
     bind_udp_interface(&socket, bind_interface.as_deref())?;
@@ -225,7 +195,6 @@ pub(crate) fn set_udp_socket_buffers(socket: socket2::SockRef<'_>, size: usize) 
         ("send", send_result, send_actual, &SEND_WARNING),
     ] {
         // Linux reports twice the requested capacity for kernel accounting.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
         let actual = actual.map(|bytes| bytes / 2);
         if result.is_ok() && actual.as_ref().is_ok_and(|bytes| *bytes >= size) {
             continue;
@@ -241,17 +210,8 @@ pub(crate) fn set_udp_socket_buffers(socket: socket2::SockRef<'_>, size: usize) 
 }
 
 fn into_tokio_udp_socket(socket: socket2::Socket) -> std::io::Result<tokio::net::UdpSocket> {
-    #[cfg(unix)]
-    {
-        let raw_fd = socket.into_raw_fd();
-        let std_udp_socket = unsafe { std::net::UdpSocket::from_raw_fd(raw_fd) };
-        tokio::net::UdpSocket::from_std(std_udp_socket)
-    }
-    #[cfg(windows)]
-    {
-        let std_udp_socket: std::net::UdpSocket = socket.into();
-        tokio::net::UdpSocket::from_std(std_udp_socket)
-    }
+    let std_udp_socket: std::net::UdpSocket = socket.into();
+    tokio::net::UdpSocket::from_std(std_udp_socket)
 }
 
 pub fn new_tcp_socket(
@@ -292,16 +252,9 @@ fn tcp_socket(
 ) -> std::io::Result<tokio::net::TcpSocket> {
     let socket: std::net::TcpStream = options.tcp_socket(is_ipv6)?.into();
     let tcp_socket = tokio::net::TcpSocket::from_std_stream(socket);
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    crate::net::tun::protect_socket(tcp_socket.as_raw_fd())?;
 
-    if let Some(_b) = bind_interface {
-        #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
-        tcp_socket.bind_device(Some(_b.as_bytes()))?;
-
-        // This should be handled during config validation.
-        #[cfg(not(any(target_os = "android", target_os = "fuchsia", target_os = "linux")))]
-        panic!("Could not bind to device, unsupported platform.")
+    if let Some(interface) = bind_interface {
+        tcp_socket.bind_device(Some(interface.as_bytes()))?;
     }
 
     Ok(tcp_socket)
@@ -312,26 +265,17 @@ pub fn set_tcp_keepalive(
     idle_time: std::time::Duration,
     send_interval: std::time::Duration,
 ) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let raw_fd = tcp_stream.as_raw_fd();
-        let socket2_socket = ManuallyDrop::new(unsafe { Socket::from_raw_fd(raw_fd) });
-        if idle_time.is_zero() && send_interval.is_zero() {
-            socket2_socket.set_keepalive(false)?;
-        } else {
-            let keepalive = socket2::TcpKeepalive::new()
-                .with_time(idle_time)
-                .with_interval(send_interval);
-            socket2_socket.set_keepalive(true)?;
-            socket2_socket.set_tcp_keepalive(&keepalive)?;
-        }
-        Ok(())
+    let socket = socket2::SockRef::from(tcp_stream);
+    if idle_time.is_zero() && send_interval.is_zero() {
+        socket.set_keepalive(false)?;
+    } else {
+        let keepalive = socket2::TcpKeepalive::new()
+            .with_time(idle_time)
+            .with_interval(send_interval);
+        socket.set_keepalive(true)?;
+        socket.set_tcp_keepalive(&keepalive)?;
     }
-    #[cfg(windows)]
-    {
-        let _ = (tcp_stream, idle_time, send_interval);
-        Ok(())
-    }
+    Ok(())
 }
 
 // TODO: change backlog to Option<u32> and make configuration, backlog -1 uses somaxconn on linux
@@ -350,16 +294,10 @@ pub fn new_tcp_listener(
     crate::net::socket_policy::apply(socket2::SockRef::from(&socket), bind_interface.as_deref())?;
 
     socket.set_nonblocking(true)?;
-    #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
 
     if let Some(ref interface) = bind_interface {
-        #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
         socket.bind_device(Some(interface.as_bytes()))?;
-
-        // This should be handled during config validation.
-        #[cfg(not(any(target_os = "android", target_os = "fuchsia", target_os = "linux")))]
-        panic!("Could not bind to device, unsupported platform.")
     }
 
     socket.bind(&SockAddr::from(bind_address))?;
@@ -371,7 +309,6 @@ pub fn new_tcp_listener(
     tokio::net::TcpListener::from_std(std_listener)
 }
 
-#[cfg(target_family = "unix")]
 pub fn new_unix_listener<P: AsRef<Path>>(
     path: P,
     backlog: u32,

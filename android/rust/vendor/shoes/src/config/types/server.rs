@@ -514,7 +514,7 @@ pub enum ServerProxyConfig {
     },
 
     Vless {
-        user_id: String,
+        user_id: OneOrSome<String>,
         #[serde(
             default,
             skip_serializing_if = "super::vless::VlessEncryptionSetting::is_disabled"
@@ -710,7 +710,7 @@ pub enum ResolvedServerProxyConfig {
     },
 
     Vless {
-        user_id: String,
+        user_id: OneOrSome<String>,
         #[serde(skip_serializing_if = "super::vless::VlessEncryptionSetting::is_disabled")]
         decryption: super::vless::VlessEncryptionSetting,
         #[serde(rename = "encryption", skip_serializing)]

@@ -25,7 +25,7 @@ cargo clean
 
 应用的本机代理入口固定为 `127.0.0.1:2080`，设置中不保存监听端口或局域网开关。普通集成测试通过独立服务实例使用临时目录、回环地址和临时端口，验证实际流量、节点与模式切换、回滚、下载、测速和启停，不依赖外部内核，不启动特权 TUN。慢规则下载测试同时持续查询状态，验证在线更新不会被首页轮询打断；传输测试检查分享链接缺省路径、Host 和免认证 SOCKS 的实际请求。
 
-应用与 `src/net/` 共用 Linux Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承 `linux/Cargo.toml` 的 `[workspace.package]`，构建与测试共用 `linux/Cargo.lock`。`cargo xtask test` 和 GitHub Actions 执行工作区格式、Clippy 和全部默认测试；`cargo test --workspace --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
+应用与 `src/net/` 共用 Linux Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承 `linux/Cargo.toml` 的 `[workspace.package]`，构建与测试共用 `linux/Cargo.lock`。`cargo xtask test` 和 GitHub Actions 统一使用 `network-fixtures,ui-smoke` 执行工作区 Clippy 与测试，复用同一组开发构建；`cargo test --workspace --features network-fixtures,ui-smoke --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
 
 `cargo xtask network` 检查网络任务的归属和独立 fuzz 工作区的格式。开发工具的格式、Clippy、Vision 状态机及基准工具测试统一由工作区检查执行一次。CI 在安装 GTK 和编译应用之前先运行 `cargo test --locked -p aerobox-xtask --bin xtask package::tests::`，直接复用生产程序的版本输出代码检查打包契约；后续工作区测试跳过这些用例，避免重复。CI 的开发检查统一启用 `network-fixtures,ui-smoke`，同一次工作区测试包含进程重载、恢复及进程契约测试；本地不带 feature 的默认测试不会包含这些用例。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。`tools/xtask/fuzz` 保持 cargo-fuzz 所需的独立测试工作区和锁文件，引用根工作区的 xtask 状态机库；它不属于应用构建或发布产物。
 
@@ -128,4 +128,4 @@ cargo test --locked --features network-fixtures --test network_process_contract
 
 该选项构建 `aerobox-network-fixture` 测试驱动，用于验证重载、取消和信号处理；正式构建不启用它，也不安装或启动它。默认 `cargo run` 仍启动 AeroBox。网络实现没有独立发布流程。
 
-CI 使用 `network-fixtures,ui-smoke` 的同一组合执行开发检查，workspace 测试已包含进程恢复单元与 `network_process_contract`；不再另行重复执行。带 `--run` 的命名空间检查和默认忽略的网络用例仍显式运行。`cargo xtask package` 继续按默认 features 构建正式包，测试入口不进入发布程序。
+`cargo xtask test` 和 CI 使用 `network-fixtures,ui-smoke` 的同一组合执行开发检查，workspace 测试已包含进程恢复单元与 `network_process_contract`；不再另行重复执行。带 `--run` 的命名空间检查和默认忽略的网络用例仍显式运行。`cargo xtask package` 继续按默认 features 构建正式包，测试入口不进入发布程序。

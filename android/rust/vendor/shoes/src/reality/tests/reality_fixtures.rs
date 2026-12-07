@@ -75,7 +75,7 @@ pub(in crate::reality) fn configs(
             mldsa65_key: None,
             private_key: private,
             short_ids: vec![[1; 8]],
-            dest: crate::address::NetLocation::from_str("cover.test:443", None).unwrap(),
+            server_name: "cover.test".to_owned(),
             max_time_diff: None,
             min_client_version: None,
             max_client_version: None,

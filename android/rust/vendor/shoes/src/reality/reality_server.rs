@@ -13,7 +13,6 @@ use super::reality_hello::{
 };
 use super::reality_rustls_adapter::{RealitySigningKey, provider};
 use super::reality_target_flight::{flight_plan, verify_staged_flight};
-use crate::address::{Address, NetLocation};
 use crate::crypto::{TlsConnection, tls_error};
 
 #[derive(Clone)]
@@ -21,7 +20,7 @@ pub struct RealityServerConfig {
     pub mldsa65_key: Option<Arc<aerobox_primitives::signature::PqdsaKeyPair>>,
     pub private_key: [u8; 32],
     pub short_ids: Vec<[u8; 8]>,
-    pub dest: NetLocation,
+    pub server_name: String,
     pub max_time_diff: Option<u64>,
     pub min_client_version: Option<[u8; 3]>,
     pub max_client_version: Option<[u8; 3]>,
@@ -103,21 +102,13 @@ impl AuthenticatedClientHello {
                 error => tls_error(error),
             })?
             .with_flight_plan(plan);
-        let hostname = match self.config.dest.address() {
-            Address::Hostname(hostname) => hostname,
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "REALITY requires a hostname destination",
-                ));
-            }
-        };
         let mldsa = self
             .config
             .mldsa65_key
             .as_deref()
             .map(|key| (key, hello, prepared.server_hello()));
-        let (certificate, key) = generate_hmac_certificate(&self.auth_key, hostname, mldsa)?;
+        let (certificate, key) =
+            generate_hmac_certificate(&self.auth_key, &self.config.server_name, mldsa)?;
         let key = rustls::sign::CertifiedKey::new(
             vec![certificate.der().clone()],
             Arc::new(RealitySigningKey::new(key)),

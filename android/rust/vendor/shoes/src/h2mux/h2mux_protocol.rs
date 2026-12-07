@@ -4,7 +4,9 @@
 
 use std::io;
 
-use bytes::{Buf, BufMut, BytesMut};
+#[cfg(test)]
+use bytes::Buf;
+use bytes::{BufMut, BytesMut};
 use rand::RngExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -199,16 +201,14 @@ impl StreamRequest {
 }
 
 /// Stream response (status).
-/// Reserved for future client-side response parsing.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct StreamResponse {
     pub status: u8,
     pub message: Option<String>,
 }
 
-#[allow(dead_code)]
 impl StreamResponse {
+    #[cfg(test)]
     pub fn success() -> Self {
         Self {
             status: STATUS_SUCCESS,
@@ -221,10 +221,6 @@ impl StreamResponse {
             status: STATUS_ERROR,
             message: Some(message.into()),
         }
-    }
-
-    pub fn is_success(&self) -> bool {
-        self.status == STATUS_SUCCESS
     }
 
     /// Encode stream response to bytes
@@ -250,6 +246,7 @@ impl StreamResponse {
     }
 
     /// Decode stream response from reader
+    #[cfg(test)]
     pub async fn decode<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Self> {
         let status = reader.read_u8().await?;
 
@@ -307,8 +304,7 @@ pub fn encode_socks_address(buf: &mut BytesMut, location: &NetLocation) -> io::R
 }
 
 /// Decode a SOCKS5 address from bytes.
-/// Reserved for synchronous parsing paths.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn decode_socks_address(data: &mut &[u8]) -> io::Result<NetLocation> {
     if data.is_empty() {
         return Err(io::Error::new(
@@ -417,7 +413,7 @@ pub async fn decode_socks_address_async<R: AsyncRead + Unpin>(
     Ok(NetLocation::new(address, port))
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 async fn read_error_length<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<usize> {
     let mut prefix = [0; 2];
     for end in 1..=prefix.len() {

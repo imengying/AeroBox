@@ -1,0 +1,134 @@
+name: AeroBox Server CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "android/rust/vendor/**"
+      - "android/rust/crates/aerobox-crypto/**"
+      - "android/rust/crates/aerobox-primitives/**"
+      - "crates/tls-cert-policy/**"
+      - ".github/workflows/server-ci.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - "android/rust/vendor/**"
+      - "android/rust/crates/aerobox-crypto/**"
+      - "android/rust/crates/aerobox-primitives/**"
+      - "crates/tls-cert-policy/**"
+      - ".github/workflows/server-ci.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.version || 'ci' }}
+  cancel-in-progress: ${{ !inputs.version }}
+
+jobs:
+  build:
+    name: Server ${{ matrix.arch }} / ${{ matrix.libc }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.version && '["amd64","arm64"]' || '["amd64"]') }}
+        libc: ${{ fromJSON(inputs.version && '["glibc","musl"]' || '["glibc"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+    defaults:
+      run:
+        working-directory: server
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Check dependency notices
+        run: python3 scripts/licenses.py
+      - name: Install native build dependencies
+        env:
+          LIBC: ${{ matrix.libc }}
+        run: |
+          packages=(build-essential cmake pkg-config binutils)
+          if [[ "$LIBC" == musl ]]; then packages+=(musl-tools); fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Select native target
+        id: target
+        env:
+          LIBC: ${{ matrix.libc }}
+        run: |
+          abi=gnu
+          if [[ "$LIBC" == musl ]]; then
+            abi=musl
+          fi
+          target="$(uname -m)-unknown-linux-$abi"
+          echo "triple=$target" >> "$GITHUB_OUTPUT"
+          if [[ "$abi" == musl ]]; then
+            key=${target//-/_}
+            echo "CC_${key}=musl-gcc" >> "$GITHUB_ENV"
+            # Rust supplies musl CRT objects. musl-gcc would inject a second CRT.
+            echo "CARGO_TARGET_${key^^}_LINKER=gcc" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${key^^}_RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ steps.target.outputs.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server -> target
+          key: server-${{ matrix.arch }}-${{ matrix.libc }}-${{ inputs.version && 'release' || 'dev' }}
+      - if: ${{ !inputs.version }}
+        name: Build and test with independent clients
+        run: |
+          cargo fmt --check
+          cargo build --locked
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o sing-box.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
+          echo '6e8f1df4be5a483351e55a2e6ab24e21b7a2c804d2d787a7899c7a969ee9f9b7  sing-box.tar.gz' | sha256sum -c
+          tar -xzf sing-box.tar.gz --strip-components=1 sing-box-1.14.8-linux-amd64/sing-box
+          curl -fsSL --retry 3 -o xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  xray.zip' | sha256sum -c
+          unzip -q xray.zip xray
+          chmod +x xray
+          cd "$GITHUB_WORKSPACE/server"
+          python3 scripts/test-interop.py target/debug/aerobox-server "$RUNNER_TEMP/sing-box" "$RUNNER_TEMP/xray"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          scripts/package.sh target/debug/aerobox-server amd64 glibc "$version"
+      - if: ${{ !inputs.version }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aerobox-server-ci-amd64-glibc
+          path: server/target/packages/AeroBoxServer-linux-amd64-glibc.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+      - if: inputs.version
+        name: Build and verify release archive
+        env:
+          AEROBOX_VERSION: ${{ inputs.version }}
+          TARGET: ${{ steps.target.outputs.triple }}
+          ARCH: ${{ matrix.arch }}
+          LIBC: ${{ matrix.libc }}
+        run: |
+          cargo build --release --locked --target "$TARGET"
+          scripts/package.sh "target/$TARGET/release/aerobox-server" "$ARCH" "$LIBC" "$AEROBOX_VERSION"
+      - if: inputs.version
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-server-${{ matrix.arch }}-${{ matrix.libc }}
+          path: server/target/packages/AeroBoxServer-linux-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
