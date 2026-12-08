@@ -60,6 +60,9 @@ class SettingsViewModel(
     private val _availableAppUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     val availableAppUpdate: StateFlow<AppUpdateInfo?> = _availableAppUpdate.asStateFlow()
 
+    val darkMode: StateFlow<String> = PreferenceManager.darkModeFlow(appContext)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "system")
+
     val dynamicColor: StateFlow<Boolean> = PreferenceManager.dynamicColorFlow(appContext)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 

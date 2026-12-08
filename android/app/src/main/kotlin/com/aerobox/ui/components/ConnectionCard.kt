@@ -27,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +46,7 @@ fun ConnectionCard(
     modifier: Modifier = Modifier,
     buttonSize: Dp = 160.dp
 ) {
+    val haptic = LocalHapticFeedback.current
     val isConnected = state.isConnected
     val isConnecting = state.phase == com.aerobox.data.model.VpnPhase.STARTING
     val isStopping = state.phase == com.aerobox.data.model.VpnPhase.STOPPING ||
@@ -107,7 +110,10 @@ fun ConnectionCard(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = if (isActive) 0.5f else 0.2f),
                         shape = CircleShape
                     )
-                    .clickable(enabled = !isStopping, onClick = onToggleConnection),
+                    .clickable(enabled = !isStopping) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleConnection()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -148,7 +154,7 @@ fun ConnectionCard(
                 isConnecting -> stringResource(R.string.notification_connecting)
                 else -> " "
             },
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             color = if (isActive) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             } else {

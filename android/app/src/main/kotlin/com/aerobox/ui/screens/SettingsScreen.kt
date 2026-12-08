@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,6 +43,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aerobox.viewmodel.AppViewModelFactory
@@ -53,6 +57,8 @@ import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.components.SectionHeader
 import com.aerobox.ui.components.SettingItem
+import com.aerobox.ui.components.SettingItemPosition
+import com.aerobox.ui.components.SettingsGroup
 import com.aerobox.utils.findComponentActivity
 import com.aerobox.viewmodel.SettingsViewModel
 import kotlinx.coroutines.flow.collectLatest
@@ -60,6 +66,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
+    bottomBarPadding: Dp = 16.dp,
     onNavigateToSubscriptions: () -> Unit = {},
     onNavigateToPerAppProxy: () -> Unit = {},
     onNavigateToRouting: () -> Unit = {},
@@ -77,6 +84,7 @@ fun SettingsScreen(
     val activity = requireNotNull(LocalView.current.context.findComponentActivity()) {
         "SettingsScreen requires a ComponentActivity"
     }
+    val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
     val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
     val autoConnect by viewModel.autoConnect.collectAsStateWithLifecycle()
     val routingMode by viewModel.routingMode.collectAsStateWithLifecycle()
@@ -98,251 +106,261 @@ fun SettingsScreen(
         }
     }
 
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = statusBarTop + 12.dp,
+                end = 16.dp,
+                bottom = bottomBarPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-        // ── Subscription ──
+            // ── Subscription ──
             item { SectionHeader(title = stringResource(R.string.settings_section_subscription)) }
             item {
-                SettingItem(
-                    onClick = onNavigateToSubscriptions,
-                    icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
-                    title = stringResource(R.string.subscription_management),
-                    supporting = stringResource(R.string.settings_subscription_summary),
-                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-                )
-            }
-
-            item {
-                SettingItem(
-                    onClick = onNavigateToBackup,
-                    icon = { Icon(com.aerobox.ui.icons.AppIcons.ContentCopy, contentDescription = null) },
-                    title = stringResource(R.string.backup_title),
-                    supporting = stringResource(R.string.backup_summary),
-                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-                )
-            }
-
-        // ── Routing ──
-        item { SectionHeader(title = stringResource(R.string.settings_section_routing)) }
-        item {
-            SettingItem(
-                onClick = onNavigateToRouting,
-                icon = { Icon(AppIcons.Route, contentDescription = null) },
-                title = stringResource(R.string.settings_routing_title),
-                supporting = stringResource(
-                    R.string.settings_routing_summary_format,
-                    stringResource(routingMode.labelResId)
-                ),
-                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-            )
-        }
-
-        // ── Per-App Proxy ──
-        item { SectionHeader(title = stringResource(R.string.settings_section_per_app)) }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Apps, contentDescription = null) },
-                title = stringResource(R.string.settings_per_app_enable),
-                supporting = stringResource(
-                    if (perAppProxyEnabled) R.string.settings_per_app_enabled
-                    else R.string.settings_per_app_disabled
-                ),
-                trailing = {
-                    Switch(
-                        checked = perAppProxyEnabled,
-                        onCheckedChange = { scope.launch { viewModel.setPerAppProxyEnabled(it) } }
+                SettingsGroup {
+                    SettingItem(
+                        onClick = onNavigateToSubscriptions,
+                        icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                        title = stringResource(R.string.subscription_management),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.TOP
+                    )
+                    SettingItem(
+                        onClick = onNavigateToBackup,
+                        icon = { Icon(com.aerobox.ui.icons.AppIcons.ContentCopy, contentDescription = null) },
+                        title = stringResource(R.string.backup_title),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.BOTTOM
                     )
                 }
-            )
-        }
-        if (perAppProxyEnabled) {
-            item {
-                SettingItem(
-                    onClick = onNavigateToPerAppProxy,
-                    icon = { Icon(AppIcons.Apps, contentDescription = null) },
-                    title = stringResource(R.string.settings_per_app_config_title),
-                    supporting = stringResource(R.string.settings_per_app_config_summary),
-                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-                )
             }
-        }
 
-        // ── Appearance ──
-        item { SectionHeader(title = stringResource(R.string.appearance)) }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.ColorLens, contentDescription = null) },
-                title = stringResource(R.string.dynamic_color),
-                supporting = stringResource(R.string.settings_dynamic_color_summary),
-                trailing = {
-                    Switch(checked = dynamicColor, onCheckedChange = { scope.launch { viewModel.setDynamicColor(it) } })
+            // ── Routing ──
+            item { SectionHeader(title = stringResource(R.string.settings_section_routing)) }
+            item {
+                SettingsGroup {
+                    SettingItem(
+                        onClick = onNavigateToRouting,
+                        icon = { Icon(AppIcons.Route, contentDescription = null) },
+                        title = stringResource(R.string.settings_routing_title),
+                        supporting = stringResource(routingMode.labelResId),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.SINGLE
+                    )
                 }
-            )
-        }
-        item {
-            var expanded by remember { mutableStateOf(false) }
-            SettingItem(
-                onClick = { expanded = true },
-                icon = { Icon(AppIcons.DarkMode, contentDescription = null) },
-                title = stringResource(R.string.dark_mode),
-                trailing = {
-                    Box {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
+            // ── Per-App Proxy ──
+            item { SectionHeader(title = stringResource(R.string.settings_section_per_app)) }
+            item {
+                SettingsGroup {
+                    SettingItem(
+                        icon = { Icon(AppIcons.Apps, contentDescription = null) },
+                        title = stringResource(R.string.settings_per_app_enable),
+                        trailing = {
+                            Switch(
+                                checked = perAppProxyEnabled,
+                                onCheckedChange = { scope.launch { viewModel.setPerAppProxyEnabled(it) } }
+                            )
+                        },
+                        position = if (perAppProxyEnabled) SettingItemPosition.TOP else SettingItemPosition.SINGLE
+                    )
+                    if (perAppProxyEnabled) {
+                        SettingItem(
+                            onClick = onNavigateToPerAppProxy,
+                            icon = { Icon(AppIcons.Apps, contentDescription = null) },
+                            title = stringResource(R.string.settings_per_app_config_title),
+                            trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                            position = SettingItemPosition.BOTTOM
                         )
-                        androidx.compose.material3.DropdownMenu(
-                            expanded = expanded,
-                            onDismissRequest = { expanded = false },
-                            modifier = Modifier.width(IntrinsicSize.Min)
-                        ) {
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_system),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                },
-                                onClick = { scope.launch { viewModel.setDarkMode("system") }; expanded = false },
-                                contentPadding = PaddingValues(horizontal = 16.dp)
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_dark),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                },
-                                onClick = { scope.launch { viewModel.setDarkMode("on") }; expanded = false },
-                                contentPadding = PaddingValues(horizontal = 16.dp)
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme_light),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                },
-                                onClick = { scope.launch { viewModel.setDarkMode("off") }; expanded = false },
-                                contentPadding = PaddingValues(horizontal = 16.dp)
-                            )
-                        }
                     }
                 }
-            )
-        }
-        // ── DNS ──
-        item { SectionHeader(title = stringResource(R.string.settings_section_dns)) }
-        item {
-            SettingItem(
-                onClick = { showDnsDialog = true },
-                icon = { Icon(AppIcons.Dns, contentDescription = null) },
-                title = stringResource(R.string.settings_dns_server),
-                supporting = stringResource(R.string.settings_dns_summary),
-                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-            )
-        }
+            }
 
-        // ── Connection settings ──
-        item { SectionHeader(title = stringResource(R.string.connection_settings)) }
-        item {
-            SettingItem(
-                onClick = onNavigateToConnections,
-                icon = { Icon(AppIcons.Route, contentDescription = null) },
-                title = stringResource(R.string.connections_title),
-                supporting = stringResource(R.string.connections_summary),
-                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-            )
-        }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Power, contentDescription = null) },
-                title = stringResource(R.string.auto_connect),
-                supporting = stringResource(R.string.settings_auto_connect_summary),
-                trailing = {
-                    Switch(checked = autoConnect, onCheckedChange = { scope.launch { viewModel.setAutoConnect(it) } })
+            // ── Appearance ──
+            item { SectionHeader(title = stringResource(R.string.appearance)) }
+            item {
+                var themeExpanded by remember { mutableStateOf(false) }
+                val themeLabel = when (darkMode) {
+                    "on" -> stringResource(R.string.settings_theme_dark)
+                    "off" -> stringResource(R.string.settings_theme_light)
+                    else -> stringResource(R.string.settings_theme_system)
                 }
-            )
-        }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Public, contentDescription = null) },
-                title = stringResource(R.string.enable_ipv6),
-                supporting = stringResource(R.string.settings_ipv6_summary),
-                trailing = {
-                    Switch(
-                        checked = ipv6Mode == IPv6Mode.ENABLE,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                viewModel.setIPv6Mode(if (enabled) IPv6Mode.ENABLE else IPv6Mode.DISABLE)
+                SettingsGroup {
+                    SettingItem(
+                        icon = { Icon(AppIcons.ColorLens, contentDescription = null) },
+                        title = stringResource(R.string.dynamic_color),
+                        trailing = {
+                            Switch(checked = dynamicColor, onCheckedChange = { scope.launch { viewModel.setDynamicColor(it) } })
+                        },
+                        position = SettingItemPosition.TOP
+                    )
+                    SettingItem(
+                        onClick = { themeExpanded = true },
+                        icon = { Icon(AppIcons.DarkMode, contentDescription = null) },
+                        title = stringResource(R.string.dark_mode),
+                        supporting = themeLabel,
+                        trailing = {
+                            Box {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = themeExpanded,
+                                    onDismissRequest = { themeExpanded = false },
+                                    modifier = Modifier.width(IntrinsicSize.Min)
+                                ) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.settings_theme_system),
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        onClick = { scope.launch { viewModel.setDarkMode("system") }; themeExpanded = false },
+                                        contentPadding = PaddingValues(horizontal = 16.dp)
+                                    )
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.settings_theme_dark),
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        onClick = { scope.launch { viewModel.setDarkMode("on") }; themeExpanded = false },
+                                        contentPadding = PaddingValues(horizontal = 16.dp)
+                                    )
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.settings_theme_light),
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        onClick = { scope.launch { viewModel.setDarkMode("off") }; themeExpanded = false },
+                                        contentPadding = PaddingValues(horizontal = 16.dp)
+                                    )
+                                }
                             }
-                        }
+                        },
+                        position = SettingItemPosition.BOTTOM
                     )
                 }
-            )
-        }
-        item {
-            SettingItem(
-                icon = { Icon(AppIcons.Autorenew, contentDescription = null) },
-                title = stringResource(R.string.settings_auto_reconnect),
-                supporting = stringResource(R.string.settings_auto_reconnect_summary),
-                trailing = {
-                    Switch(checked = autoReconnect, onCheckedChange = { scope.launch { viewModel.setAutoReconnect(it) } })
-                }
-            )
-        }
+            }
 
-        // ── About ──
-        item { SectionHeader(title = stringResource(R.string.about)) }
-        item {
-            SettingItem(
-                onClick = onNavigateToLog,
-                icon = { Icon(AppIcons.Description, contentDescription = null) },
-                title = stringResource(R.string.settings_log),
-                supporting = stringResource(R.string.settings_log_summary),
-                trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-            )
-        }
-        item {
-            SettingItem(
-                onClick = {
-                    viewModel.checkForAppUpdate()
-                },
-                enabled = !isCheckingAppUpdate,
-                icon = { Icon(Icons.Filled.Info, contentDescription = null) },
-                title = stringResource(R.string.version),
-                supporting = BuildConfig.VERSION_NAME,
-                trailing = {
-                    if (isCheckingAppUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .width(20.dp)
-                                .height(20.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-            )
-        }
+            // ── DNS ──
+            item { SectionHeader(title = stringResource(R.string.settings_section_dns)) }
             item {
-                SettingItem(
-                    onClick = onNavigateToLicense,
-                    icon = { Icon(AppIcons.Description, contentDescription = null) },
-                    title = stringResource(R.string.open_source_licenses),
-                    supporting = stringResource(R.string.settings_about_supporting),
-                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
-                )
+                SettingsGroup {
+                    SettingItem(
+                        onClick = { showDnsDialog = true },
+                        icon = { Icon(AppIcons.Dns, contentDescription = null) },
+                        title = stringResource(R.string.settings_dns_server),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.SINGLE
+                    )
+                }
+            }
+
+            // ── Connection settings ──
+            item { SectionHeader(title = stringResource(R.string.connection_settings)) }
+            item {
+                SettingsGroup {
+                    SettingItem(
+                        onClick = onNavigateToConnections,
+                        icon = { Icon(AppIcons.Route, contentDescription = null) },
+                        title = stringResource(R.string.connections_title),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.TOP
+                    )
+                    SettingItem(
+                        icon = { Icon(AppIcons.Power, contentDescription = null) },
+                        title = stringResource(R.string.auto_connect),
+                        supporting = stringResource(R.string.settings_auto_connect_summary),
+                        trailing = {
+                            Switch(checked = autoConnect, onCheckedChange = { scope.launch { viewModel.setAutoConnect(it) } })
+                        },
+                        position = SettingItemPosition.MIDDLE
+                    )
+                    SettingItem(
+                        icon = { Icon(AppIcons.Public, contentDescription = null) },
+                        title = stringResource(R.string.enable_ipv6),
+                        trailing = {
+                            Switch(
+                                checked = ipv6Mode == IPv6Mode.ENABLE,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        viewModel.setIPv6Mode(if (enabled) IPv6Mode.ENABLE else IPv6Mode.DISABLE)
+                                    }
+                                }
+                            )
+                        },
+                        position = SettingItemPosition.MIDDLE
+                    )
+                    SettingItem(
+                        icon = { Icon(AppIcons.Autorenew, contentDescription = null) },
+                        title = stringResource(R.string.settings_auto_reconnect),
+                        trailing = {
+                            Switch(checked = autoReconnect, onCheckedChange = { scope.launch { viewModel.setAutoReconnect(it) } })
+                        },
+                        position = SettingItemPosition.BOTTOM
+                    )
+                }
+            }
+
+            // ── About ──
+            item { SectionHeader(title = stringResource(R.string.about)) }
+            item {
+                SettingsGroup {
+                    SettingItem(
+                        onClick = onNavigateToLog,
+                        icon = { Icon(AppIcons.Description, contentDescription = null) },
+                        title = stringResource(R.string.settings_log),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.TOP
+                    )
+                    SettingItem(
+                        onClick = { viewModel.checkForAppUpdate() },
+                        enabled = !isCheckingAppUpdate,
+                        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+                        title = stringResource(R.string.version),
+                        supporting = BuildConfig.VERSION_NAME,
+                        trailing = {
+                            if (isCheckingAppUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .width(20.dp)
+                                        .height(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        },
+                        position = SettingItemPosition.MIDDLE
+                    )
+                    SettingItem(
+                        onClick = onNavigateToLicense,
+                        icon = { Icon(AppIcons.Description, contentDescription = null) },
+                        title = stringResource(R.string.open_source_licenses),
+                        supporting = stringResource(R.string.settings_about_supporting),
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        position = SettingItemPosition.BOTTOM
+                    )
+                }
             }
         }
 
         AppSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = (bottomBarPadding - 16.dp).coerceAtLeast(0.dp))
         )
     }
 

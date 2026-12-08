@@ -10,13 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -56,6 +58,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aerobox.R
 import com.aerobox.ui.components.AppSnackbarHost
+import com.aerobox.ui.components.SettingItemPosition
+import com.aerobox.ui.components.settingItemPosition
+import com.aerobox.ui.components.settingItemShape
 import com.aerobox.ui.icons.AppIcons
 import com.aerobox.core.logging.CrashDiagnostics
 import com.aerobox.core.logging.RuntimeLogBuffer
@@ -144,7 +149,10 @@ fun LogScreen(
                     title = { Text(stringResource(R.string.log_screen_title)) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.action_go_back)
+                            )
                         }
                     },
                     actions = { if (!largeText) logActions() },
@@ -163,6 +171,7 @@ fun LogScreen(
             }
         }
     ) { innerPadding ->
+        val layoutDirection = LocalLayoutDirection.current
         if (logLines.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -178,14 +187,20 @@ fun LogScreen(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                items(logLines) { entry ->
-                    LogEntryRow(entry = entry)
+                itemsIndexed(logLines) { index, entry ->
+                    LogEntryRow(
+                        entry = entry,
+                        position = settingItemPosition(index, logLines.size)
+                    )
                 }
             }
         }
@@ -193,13 +208,16 @@ fun LogScreen(
 }
 
 @Composable
-private fun LogEntryRow(entry: RuntimeLogEntry) {
+private fun LogEntryRow(
+    entry: RuntimeLogEntry,
+    position: SettingItemPosition
+) {
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.SIMPLIFIED_CHINESE) }
     val time = remember(entry.timestamp) { timeFormat.format(Date(entry.timestamp)) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
+        shape = settingItemShape(position),
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Text(
@@ -208,11 +226,12 @@ private fun LogEntryRow(entry: RuntimeLogEntry) {
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
+                fontFeatureSettings = "tnum",
                 textDirection = TextDirection.Ltr,
                 textAlign = TextAlign.Left
             ),
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
 }

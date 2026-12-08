@@ -1,10 +1,29 @@
 package com.aerobox.ui.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -13,38 +32,46 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aerobox.R
+import com.aerobox.imports.ExternalImportRequest
+import com.aerobox.ui.screens.BackupScreen
+import com.aerobox.ui.screens.ConnectionsScreen
 import com.aerobox.ui.screens.GroupNodesScreen
 import com.aerobox.ui.screens.HomeScreen
 import com.aerobox.ui.screens.LicenseScreen
 import com.aerobox.ui.screens.LogScreen
-import com.aerobox.ui.screens.BackupScreen
-import com.aerobox.ui.screens.ConnectionsScreen
 import com.aerobox.ui.screens.NodeEditScreen
 import com.aerobox.ui.screens.PerAppProxyScreen
 import com.aerobox.ui.screens.RoutingSettingsScreen
 import com.aerobox.ui.screens.SettingsScreen
 import com.aerobox.ui.screens.SubscriptionScreen
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import com.aerobox.imports.ExternalImportRequest
 import kotlinx.coroutines.launch
 
 private data class BottomNavItem(
@@ -209,7 +236,7 @@ fun AppNavigation(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MainScreen(
     onNavigateToSubscriptions: () -> Unit,
@@ -222,42 +249,32 @@ private fun MainScreen(
 ) {
     val pagerState = rememberPagerState(pageCount = { bottomNavItems.size })
     val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottomPadding = navBarBottom + 14.dp
+    var measuredDockHeightPx by remember { mutableIntStateOf(0) }
+    val dockHeight = if (measuredDockHeightPx > 0) {
+        with(density) { measuredDockHeightPx.toDp() }
+    } else {
+        60.dp
+    }
+    val bottomBarClearance = dockBottomPadding + dockHeight + 16.dp
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        bottomBar = {
-            NavigationBar {
-                bottomNavItems.forEachIndexed { index, item ->
-                    val selected = pagerState.currentPage == index
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            coroutineScope.launch {
-                                pagerState.animateScrollToPage(index)
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                contentDescription = null
-                            )
-                        },
-                        label = {
-                            Text(stringResource(item.label))
-                        }
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
             userScrollEnabled = true
         ) { page ->
             when (page) {
-                0 -> HomeScreen()
+                0 -> HomeScreen(bottomBarPadding = bottomBarClearance)
                 1 -> SettingsScreen(
+                    bottomBarPadding = bottomBarClearance,
                     onNavigateToSubscriptions = onNavigateToSubscriptions,
                     onNavigateToPerAppProxy = onNavigateToPerAppProxy,
                     onNavigateToRouting = onNavigateToRouting,
@@ -266,6 +283,102 @@ private fun MainScreen(
                     onNavigateToBackup = onNavigateToBackup,
                     onNavigateToLicense = onNavigateToLicense
                 )
+            }
+        }
+
+        FloatingBottomDock(
+            selectedIndex = pagerState.targetPage,
+            onSelect = { index ->
+                if (pagerState.targetPage != index) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                coroutineScope.launch {
+                    pagerState.animateScrollToPage(index)
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 24.dp)
+                .padding(bottom = dockBottomPadding)
+                .onSizeChanged { measuredDockHeightPx = it.height }
+        )
+    }
+}
+
+@Composable
+private fun FloatingBottomDock(
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(6.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            bottomNavItems.forEachIndexed { index, item ->
+                val selected = selectedIndex == index
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(durationMillis = 220),
+                    label = "dockPillColor"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(durationMillis = 220),
+                    label = "dockContentColor"
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(pillColor)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(index) }
+                        )
+                        .widthIn(min = 104.dp)
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(item.label),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

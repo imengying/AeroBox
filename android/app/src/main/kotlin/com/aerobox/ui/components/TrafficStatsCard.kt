@@ -80,7 +80,11 @@ private fun TrafficMetric(
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, textDirection = TextDirection.Ltr),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                textDirection = TextDirection.Ltr,
+                fontFeatureSettings = "tnum"
+            ),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1

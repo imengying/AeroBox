@@ -57,6 +57,9 @@ import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.components.SectionHeader
 import com.aerobox.ui.components.SettingItem
+import com.aerobox.ui.components.SettingItemPosition
+import com.aerobox.ui.components.SettingsGroup
+import com.aerobox.ui.components.settingItemPosition
 import com.aerobox.ui.icons.AppIcons
 import com.aerobox.utils.findComponentActivity
 import com.aerobox.viewmodel.SettingsViewModel
@@ -109,127 +112,128 @@ fun RoutingSettingsScreen(
         snackbarHost = { AppSnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                end = 16.dp,
+                bottom = innerPadding.calculateBottomPadding() + 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item { SectionHeader(title = stringResource(R.string.routing_section_rules)) }
             item {
-                SettingItem(
-                    icon = { Icon(AppIcons.Security, contentDescription = null) },
-                    title = stringResource(R.string.routing_rules_master),
-                    supporting = stringResource(
-                        if (enableGeoRules) R.string.routing_rules_master_on
-                        else R.string.routing_rules_master_off
-                    ),
-                    trailing = {
-                        Switch(
-                            checked = enableGeoRules,
-                            onCheckedChange = { scope.launch { viewModel.setEnableGeoRules(it) } }
+                SettingsGroup {
+                    SettingItem(
+                        icon = { Icon(AppIcons.Security, contentDescription = null) },
+                        title = stringResource(R.string.routing_rules_master),
+                        trailing = {
+                            Switch(
+                                checked = enableGeoRules,
+                                onCheckedChange = { scope.launch { viewModel.setEnableGeoRules(it) } }
+                            )
+                        },
+                        position = if (enableGeoRules) SettingItemPosition.TOP else SettingItemPosition.SINGLE
+                    )
+                    if (enableGeoRules) {
+                        SettingItem(
+                            icon = { Icon(AppIcons.Security, contentDescription = null) },
+                            title = stringResource(R.string.routing_block_quic),
+                            supporting = "UDP 443",
+                            trailing = {
+                                Switch(
+                                    checked = enableGeoBlockQuic,
+                                    onCheckedChange = { scope.launch { viewModel.setEnableGeoBlockQuic(it) } }
+                                )
+                            },
+                            position = SettingItemPosition.MIDDLE
+                        )
+                        SettingItem(
+                            icon = { Icon(AppIcons.Security, contentDescription = null) },
+                            title = stringResource(R.string.routing_cn_domain),
+                            supporting = "geosite-cn",
+                            trailing = {
+                                Switch(
+                                    checked = enableGeoCnDomainRule,
+                                    onCheckedChange = { scope.launch { viewModel.setEnableGeoCnDomainRule(it) } }
+                                )
+                            },
+                            position = SettingItemPosition.MIDDLE
+                        )
+                        SettingItem(
+                            icon = { Icon(AppIcons.Security, contentDescription = null) },
+                            title = stringResource(R.string.routing_cn_ip),
+                            supporting = "geoip-cn",
+                            trailing = {
+                                Switch(
+                                    checked = enableGeoCnIpRule,
+                                    onCheckedChange = { scope.launch { viewModel.setEnableGeoCnIpRule(it) } }
+                                )
+                            },
+                            position = SettingItemPosition.MIDDLE
+                        )
+                        SettingItem(
+                            icon = { Icon(AppIcons.Security, contentDescription = null) },
+                            title = stringResource(R.string.routing_block_ads),
+                            supporting = "category-ads-all",
+                            trailing = {
+                                Switch(
+                                    checked = enableGeoAdsBlock,
+                                    onCheckedChange = { scope.launch { viewModel.setEnableGeoAdsBlock(it) } }
+                                )
+                            },
+                            position = SettingItemPosition.BOTTOM
                         )
                     }
-                )
-            }
-            if (enableGeoRules) {
-                item {
-                    SettingItem(
-                        icon = { Icon(AppIcons.Security, contentDescription = null) },
-                        title = stringResource(R.string.routing_block_quic),
-                        supporting = "network: udp + port: 443",
-                        trailing = {
-                            Switch(
-                                checked = enableGeoBlockQuic,
-                                onCheckedChange = { scope.launch { viewModel.setEnableGeoBlockQuic(it) } }
-                            )
-                        }
-                    )
-                }
-                item {
-                    SettingItem(
-                        icon = { Icon(AppIcons.Security, contentDescription = null) },
-                        title = stringResource(R.string.routing_cn_domain),
-                        supporting = "rule_set: geosite-cn",
-                        trailing = {
-                            Switch(
-                                checked = enableGeoCnDomainRule,
-                                onCheckedChange = { scope.launch { viewModel.setEnableGeoCnDomainRule(it) } }
-                            )
-                        }
-                    )
-                }
-                item {
-                    SettingItem(
-                        icon = { Icon(AppIcons.Security, contentDescription = null) },
-                        title = stringResource(R.string.routing_cn_ip),
-                        supporting = "rule_set: geoip-cn",
-                        trailing = {
-                            Switch(
-                                checked = enableGeoCnIpRule,
-                                onCheckedChange = { scope.launch { viewModel.setEnableGeoCnIpRule(it) } }
-                            )
-                        }
-                    )
-                }
-                item {
-                    SettingItem(
-                        icon = { Icon(AppIcons.Security, contentDescription = null) },
-                        title = stringResource(R.string.routing_block_ads),
-                        supporting = "rule_set: geosite-category-ads-all",
-                        trailing = {
-                            Switch(
-                                checked = enableGeoAdsBlock,
-                                onCheckedChange = { scope.launch { viewModel.setEnableGeoAdsBlock(it) } }
-                            )
-                        }
-                    )
                 }
             }
 
             item { SectionHeader(title = stringResource(R.string.routing_section_custom_rules)) }
             item {
-                SettingItem(
-                    onClick = {
-                        editingRuleSet = null
-                        showRuleDialog = true
-                    },
-                    icon = { Icon(AppIcons.Security, contentDescription = null) },
-                    title = stringResource(R.string.routing_custom_rule_add),
-                    supporting = stringResource(R.string.routing_custom_rule_summary),
-                    trailing = {
-                        Icon(AppIcons.Add, contentDescription = null)
-                    }
-                )
-            }
-            items(customRuleSets.size, key = { customRuleSets[it].id }) { index ->
-                val ruleSet = customRuleSets[index]
-                val actionText = when (ruleSet.action) {
-                    RuleSetAction.DIRECT -> stringResource(R.string.routing_custom_rule_action_direct)
-                    RuleSetAction.PROXY -> stringResource(R.string.routing_custom_rule_action_proxy)
-                    RuleSetAction.REJECT -> stringResource(R.string.routing_custom_rule_action_reject)
-                }
-                val formatText = when (ruleSet.format) {
-                    RuleSetFormat.BINARY -> stringResource(R.string.routing_custom_rule_format_binary)
-                    RuleSetFormat.SOURCE -> stringResource(R.string.routing_custom_rule_format_source)
-                }
-                SettingItem(
-                    onClick = {
-                        editingRuleSet = ruleSet
-                        showRuleDialog = true
-                    },
-                    icon = { Icon(AppIcons.Security, contentDescription = null) },
-                    title = ruleSet.name,
-                    supporting = "$actionText · $formatText · ${ruleSet.url}",
-                    trailing = {
-                        Switch(
-                            checked = ruleSet.enabled,
-                            onCheckedChange = { enabled ->
-                                scope.launch { viewModel.setCustomRuleSetEnabled(ruleSet, enabled) }
-                            }
+                val totalCustomRows = 1 + customRuleSets.size
+                SettingsGroup {
+                    SettingItem(
+                        onClick = {
+                            editingRuleSet = null
+                            showRuleDialog = true
+                        },
+                        icon = { Icon(AppIcons.Security, contentDescription = null) },
+                        title = stringResource(R.string.routing_custom_rule_add),
+                        trailing = {
+                            Icon(AppIcons.Add, contentDescription = null)
+                        },
+                        position = settingItemPosition(0, totalCustomRows)
+                    )
+                    customRuleSets.forEachIndexed { index, ruleSet ->
+                        val actionText = when (ruleSet.action) {
+                            RuleSetAction.DIRECT -> stringResource(R.string.routing_custom_rule_action_direct)
+                            RuleSetAction.PROXY -> stringResource(R.string.routing_custom_rule_action_proxy)
+                            RuleSetAction.REJECT -> stringResource(R.string.routing_custom_rule_action_reject)
+                        }
+                        val formatText = when (ruleSet.format) {
+                            RuleSetFormat.BINARY -> stringResource(R.string.routing_custom_rule_format_binary)
+                            RuleSetFormat.SOURCE -> stringResource(R.string.routing_custom_rule_format_source)
+                        }
+                        SettingItem(
+                            onClick = {
+                                editingRuleSet = ruleSet
+                                showRuleDialog = true
+                            },
+                            icon = { Icon(AppIcons.Security, contentDescription = null) },
+                            title = ruleSet.name,
+                            supporting = "$actionText · $formatText",
+                            trailing = {
+                                Switch(
+                                    checked = ruleSet.enabled,
+                                    onCheckedChange = { enabled ->
+                                        scope.launch { viewModel.setCustomRuleSetEnabled(ruleSet, enabled) }
+                                    }
+                                )
+                            },
+                            position = settingItemPosition(index + 1, totalCustomRows)
                         )
                     }
-                )
+                }
             }
 
             item { SectionHeader(title = stringResource(R.string.routing_section_resources)) }
@@ -241,64 +245,67 @@ fun RoutingSettingsScreen(
                 val routingAssetsUpdatedMessage = stringResource(R.string.routing_assets_updated)
                 val routingAssetsFailedFormat = stringResource(R.string.routing_assets_failed_format)
                 val routingAssetsNoEnabledMessage = stringResource(R.string.routing_assets_no_enabled_rules)
-                SettingItem(
-                    onClick = {
-                        if (!geoUpdating) {
-                            val targets = GeoAssetManager.GeoUpdateTargets(
-                                geoIpCn = enableGeoRules && enableGeoCnIpRule,
-                                geoSiteCn = enableGeoRules && enableGeoCnDomainRule,
-                                geoAds = enableGeoRules && enableGeoAdsBlock
-                            )
-                            if (!targets.hasAny) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(routingAssetsNoEnabledMessage)
-                                }
-                                return@SettingItem
-                            }
-                            geoUpdating = true
-                            scope.launch {
-                                val result = GeoAssetManager.updateAll(context, targets)
-                                geoUpdating = false
-                                val message = if (result.allOk) {
-                                    routingAssetsUpdatedMessage
-                                } else {
-                                    val failed = buildList {
-                                        if (targets.geoIpCn && !result.geoIpOk) add("GeoIP")
-                                        if (targets.geoSiteCn && !result.geoSiteCnOk) add("GeoSite-CN")
-                                        if (targets.geoAds && !result.geoAdsOk) add("GeoAds")
+                SettingsGroup {
+                    SettingItem(
+                        onClick = {
+                            if (!geoUpdating) {
+                                val targets = GeoAssetManager.GeoUpdateTargets(
+                                    geoIpCn = enableGeoRules && enableGeoCnIpRule,
+                                    geoSiteCn = enableGeoRules && enableGeoCnDomainRule,
+                                    geoAds = enableGeoRules && enableGeoAdsBlock
+                                )
+                                if (!targets.hasAny) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(routingAssetsNoEnabledMessage)
                                     }
-                                    routingAssetsFailedFormat.format(failed.joinToString(", "))
+                                    return@SettingItem
                                 }
-                                snackbarHostState.showSnackbar(message)
+                                geoUpdating = true
+                                scope.launch {
+                                    val result = GeoAssetManager.updateAll(context, targets)
+                                    geoUpdating = false
+                                    val message = if (result.allOk) {
+                                        routingAssetsUpdatedMessage
+                                    } else {
+                                        val failed = buildList {
+                                            if (targets.geoIpCn && !result.geoIpOk) add("GeoIP")
+                                            if (targets.geoSiteCn && !result.geoSiteCnOk) add("GeoSite-CN")
+                                            if (targets.geoAds && !result.geoAdsOk) add("GeoAds")
+                                        }
+                                        routingAssetsFailedFormat.format(failed.joinToString(", "))
+                                    }
+                                    snackbarHostState.showSnackbar(message)
+                                }
                             }
-                        }
-                    },
-                    icon = { Icon(AppIcons.Security, contentDescription = null) },
-                    title = stringResource(
-                        if (hasFiles) R.string.routing_assets_update
-                        else R.string.routing_assets_download
-                    ),
-                    supporting = if (hasFiles) {
-                        stringResource(
-                            R.string.routing_assets_summary_format,
-                            geoIpSize,
-                            geoSiteSize,
-                            geoAdsSize
-                        )
-                    } else {
-                        stringResource(R.string.routing_assets_official_only)
-                    },
-                    trailing = {
-                        if (geoUpdating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.padding(4.dp),
-                                strokeWidth = 2.dp
+                        },
+                        icon = { Icon(AppIcons.Security, contentDescription = null) },
+                        title = stringResource(
+                            if (hasFiles) R.string.routing_assets_update
+                            else R.string.routing_assets_download
+                        ),
+                        supporting = if (hasFiles) {
+                            stringResource(
+                                R.string.routing_assets_summary_format,
+                                geoIpSize,
+                                geoSiteSize,
+                                geoAdsSize
                             )
                         } else {
-                            Icon(Icons.Filled.Refresh, contentDescription = null)
-                        }
-                    }
-                )
+                            stringResource(R.string.routing_assets_official_only)
+                        },
+                        trailing = {
+                            if (geoUpdating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.padding(4.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                            }
+                        },
+                        position = SettingItemPosition.SINGLE
+                    )
+                }
             }
         }
     }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,7 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -52,7 +54,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -71,6 +76,8 @@ import com.aerobox.viewmodel.SettingsViewModel
 import com.aerobox.data.model.InstalledAppInfo
 import com.aerobox.viewmodel.PerAppSelectionViewModel
 import com.aerobox.ui.components.AppSnackbarHost
+import com.aerobox.ui.components.settingItemPosition
+import com.aerobox.ui.components.settingItemShape
 import com.aerobox.R
 import com.aerobox.utils.findComponentActivity
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
@@ -118,6 +125,8 @@ fun PerAppProxyScreen(
     selectionViewModel: PerAppSelectionViewModel = viewModel(factory = AppViewModelFactory)
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val layoutDirection = LocalLayoutDirection.current
     val activity = requireNotNull(LocalView.current.context.findComponentActivity()) {
         "PerAppProxyScreen requires a ComponentActivity"
     }
@@ -240,7 +249,11 @@ fun PerAppProxyScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection)
+                )
         ) {
             // Mode selector + system app toggle
             LazyRow(
@@ -253,7 +266,12 @@ fun PerAppProxyScreen(
                     FilterChip(
                         selected = mode == "blacklist",
                         enabled = !selection.saving,
-                        onClick = { scope.launch { viewModel.setPerAppProxyMode("blacklist") } },
+                        onClick = {
+                            if (mode != "blacklist") {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            scope.launch { viewModel.setPerAppProxyMode("blacklist") }
+                        },
                         label = { Text(stringResource(R.string.per_app_proxy_chip_bypass)) }
                     )
                 }
@@ -261,7 +279,12 @@ fun PerAppProxyScreen(
                     FilterChip(
                         selected = mode == "whitelist",
                         enabled = !selection.saving,
-                        onClick = { scope.launch { viewModel.setPerAppProxyMode("whitelist") } },
+                        onClick = {
+                            if (mode != "whitelist") {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            scope.launch { viewModel.setPerAppProxyMode("whitelist") }
+                        },
                         label = { Text(stringResource(R.string.per_app_proxy_chip_only)) }
                     )
                 }
@@ -270,6 +293,7 @@ fun PerAppProxyScreen(
                         selected = effectiveShowSystem,
                         enabled = !selection.saving,
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = !effectiveShowSystem
                             pendingShowSystem = next
                             scope.launch { viewModel.setPerAppShowSystem(next) }
@@ -374,10 +398,15 @@ fun PerAppProxyScreen(
             } else if (filteredApps.isNotEmpty() && selection.draft != null && !selection.loading) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = 4.dp,
+                        end = 16.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(filteredApps, key = { it.packageName }) { app ->
+                    itemsIndexed(filteredApps, key = { _, it -> it.packageName }) { index, app ->
                         val isChecked = effectiveSelectedPackages.contains(app.packageName)
                         val highlightStyle = SpanStyle(
                             color = MaterialTheme.colorScheme.primary,
@@ -386,10 +415,10 @@ fun PerAppProxyScreen(
                         val appIcon = remember(app.packageName) {
                             runCatching { packageManager.getApplicationIcon(app.packageName) }.getOrNull()
                         }
-                        
+
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = settingItemShape(settingItemPosition(index, filteredApps.size)),
                             color = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
                             Row(

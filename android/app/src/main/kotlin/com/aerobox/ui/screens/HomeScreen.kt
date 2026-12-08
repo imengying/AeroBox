@@ -16,13 +16,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -41,12 +45,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aerobox.core.network.NetworkDetection
@@ -69,7 +76,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(viewModel: HomeViewModel = viewModel(factory = AppViewModelFactory)) {
+fun HomeScreen(
+    bottomBarPadding: Dp = 24.dp,
+    viewModel: HomeViewModel = viewModel(factory = AppViewModelFactory)
+) {
     val context = LocalContext.current
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val trafficStats by viewModel.trafficStats.collectAsStateWithLifecycle()
@@ -119,18 +129,36 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel(factory = AppViewModelFactor
         }
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val compact = maxHeight < 600.dp
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val usableHeight = (maxHeight - statusBarTop).coerceAtLeast(0.dp)
+        val compact = usableHeight < 600.dp
         val stackCards = maxWidth < 360.dp || LocalDensity.current.fontScale > 1.3f
+        val heroBottomGap = if (compact) {
+            16.dp
+        } else {
+            ((usableHeight - 600.dp) * 0.14f).coerceIn(22.dp, 44.dp)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .heightIn(min = maxHeight)
-                .padding(top = if (compact) 16.dp else 48.dp, start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(
+                    top = statusBarTop + if (compact) 16.dp else 24.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = bottomBarPadding
+                ),
+            verticalArrangement = if (compact) {
+                Arrangement.spacedBy(16.dp, Alignment.Top)
+            } else {
+                Arrangement.Bottom
+            }
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 ConnectionCard(
                     state = vpnState,
@@ -158,13 +186,18 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel(factory = AppViewModelFactor
                     Text(
                         text = stringResource(R.string.hint_add_subscription),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
 
+            if (!compact) {
+                Spacer(Modifier.height(heroBottomGap))
+            }
+
             Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 HomeCardPair(
                     stacked = stackCards,
@@ -194,7 +227,9 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel(factory = AppViewModelFactor
         }
         AppSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = (bottomBarPadding - 16.dp).coerceAtLeast(0.dp))
         )
     }
 
@@ -327,7 +362,7 @@ private fun MemoryUsageCard(
             )
             Text(
                 text = memoryUsage,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -375,7 +410,7 @@ private fun NetworkDetectCard(
             )
             Text(
                 text = ip,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -419,7 +454,7 @@ private fun NodeSelectorCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .basicMarquee(
-                        iterations = Int.MAX_VALUE,
+                        iterations = 2,
                         animationMode = MarqueeAnimationMode.Immediately
                     )
             )
@@ -445,6 +480,7 @@ private fun RoutingModeRow(
     onSelect: (RoutingMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     val modes = listOf(
         RoutingMode.RULE_BASED to stringResource(R.string.home_routing_chip_rule),
         RoutingMode.GLOBAL_PROXY to stringResource(R.string.home_routing_chip_global),
@@ -483,7 +519,12 @@ private fun RoutingModeRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(bgColor)
-                        .clickable { onSelect(mode) }
+                        .clickable {
+                            if (!isSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSelect(mode)
+                        }
                         .padding(horizontal = 2.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {

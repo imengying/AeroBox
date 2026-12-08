@@ -68,8 +68,8 @@
     <string name="node_edit_unsaved_message">当前编辑内容将被丢弃。</string>
     <string name="node_edit_discard">放弃修改</string>
     <string name="node_edit_keep_editing">继续编辑</string>
-    <string name="node_edit_remote_hint">更新订阅可能覆盖修改。如需长期保留，请先将节点复制到本地分组。</string>
-    <string name="node_edit_active_hint">该节点正在使用，保存后需要重新连接才能生效。</string>
+    <string name="node_edit_remote_hint">订阅更新可能会覆盖本地修改</string>
+    <string name="node_edit_active_hint">当前正在使用，保存后需重连生效</string>
     <string name="node_edit_error_count">请修正下方 %1$d 个字段。</string>
     <string name="node_edit_default">默认</string>
     <string name="node_edit_fingerprint_none">不使用</string>

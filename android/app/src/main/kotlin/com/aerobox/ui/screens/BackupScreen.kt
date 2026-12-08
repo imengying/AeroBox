@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,25 +14,50 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.aerobox.viewmodel.AppViewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aerobox.R
 import com.aerobox.service.VpnStateManager
 import com.aerobox.ui.components.AppSnackbarHost
+import com.aerobox.ui.components.SettingItem
+import com.aerobox.ui.components.SettingItemPosition
+import com.aerobox.ui.components.SettingsGroup
 import com.aerobox.ui.icons.AppIcons
+import com.aerobox.viewmodel.AppViewModelFactory
 import com.aerobox.viewmodel.BackupViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackupScreen(onNavigateBack: () -> Unit, viewModel: BackupViewModel = viewModel(factory = AppViewModelFactory)) {
+fun BackupScreen(
+    onNavigateBack: () -> Unit,
+    viewModel: BackupViewModel = viewModel(factory = AppViewModelFactory)
+) {
+    val layoutDirection = LocalLayoutDirection.current
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val vpnState by VpnStateManager.vpnState.collectAsStateWithLifecycle()
@@ -48,26 +75,65 @@ fun BackupScreen(onNavigateBack: () -> Unit, viewModel: BackupViewModel = viewMo
     }
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(stringResource(R.string.backup_title)) }, navigationIcon = {
-                IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
-            })
+            TopAppBar(
+                title = { Text(stringResource(R.string.backup_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_go_back)
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
         },
         snackbarHost = { AppSnackbarHost(snackbar) }
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.backup_credentials), style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { export.launch("AeroBox-backup.json") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Icon(AppIcons.ContentCopy, null, Modifier.padding(end = 8.dp))
-                Text(stringResource(R.string.backup_export))
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 24.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (busy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            OutlinedButton(onClick = { restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-                enabled = !busy && !serviceActive, modifier = Modifier.fillMaxWidth()) {
-                Icon(AppIcons.Add, null, Modifier.padding(end = 8.dp))
-                Text(stringResource(R.string.backup_restore))
+            SettingsGroup {
+                SettingItem(
+                    icon = { Icon(AppIcons.ContentCopy, contentDescription = null) },
+                    title = stringResource(R.string.backup_export),
+                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                    enabled = !busy,
+                    position = SettingItemPosition.TOP,
+                    onClick = { export.launch("AeroBox-backup.json") }
+                )
+                SettingItem(
+                    icon = { Icon(AppIcons.Add, contentDescription = null) },
+                    title = stringResource(R.string.backup_restore),
+                    supporting = if (serviceActive) stringResource(R.string.backup_stop_vpn) else null,
+                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                    enabled = !busy && !serviceActive,
+                    position = SettingItemPosition.BOTTOM,
+                    onClick = {
+                        restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    }
+                )
             }
-            if (serviceActive) Text(stringResource(R.string.backup_stop_vpn))
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                text = stringResource(R.string.backup_credentials),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
         }
     }
     restoreUri?.let { uri ->
@@ -76,11 +142,18 @@ fun BackupScreen(onNavigateBack: () -> Unit, viewModel: BackupViewModel = viewMo
             title = { Text(stringResource(R.string.backup_restore)) },
             text = { Text(stringResource(R.string.backup_merge_confirm)) },
             confirmButton = {
-                TextButton(onClick = { restoreUri = null; viewModel.restoreBackup(uri.toUri()) }, enabled = !busy && !serviceActive) {
+                TextButton(
+                    onClick = { restoreUri = null; viewModel.restoreBackup(uri.toUri()) },
+                    enabled = !busy && !serviceActive
+                ) {
                     Text(stringResource(R.string.confirm))
                 }
             },
-            dismissButton = { TextButton(onClick = { restoreUri = null }) { Text(stringResource(R.string.cancel)) } }
+            dismissButton = {
+                TextButton(onClick = { restoreUri = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 }

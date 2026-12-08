@@ -6,14 +6,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +56,9 @@ import com.aerobox.data.model.isLocalGroup
 import com.aerobox.ui.components.AppDialog
 import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
+import com.aerobox.ui.components.SettingItemPosition
+import com.aerobox.ui.components.settingItemPosition
+import com.aerobox.ui.components.settingItemShape
 import com.aerobox.viewmodel.GroupNodesViewModel
 import kotlinx.coroutines.flow.map
 
@@ -110,7 +115,10 @@ fun GroupNodesScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_go_back)
+                        )
                     }
                 },
                 actions = {
@@ -136,15 +144,22 @@ fun GroupNodesScreen(
             )
         }
     ) { innerPadding ->
-        Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            if (subscription?.isLocalGroup() == false) {
-                Text(stringResource(R.string.remote_nodes_overwritten), Modifier.padding(horizontal = 16.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        val layoutDirection = LocalLayoutDirection.current
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection)
+                )
+        ) {
             if (operationBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (nodes.isEmpty()) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = innerPadding.calculateBottomPadding()),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -156,12 +171,28 @@ fun GroupNodesScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = 8.dp,
+                        end = 16.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(nodes, key = { it.id }) { node ->
+                    if (subscription?.isLocalGroup() == false) {
+                        item(key = "remote_hint") {
+                            Text(
+                                text = stringResource(R.string.remote_nodes_overwritten),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                            )
+                        }
+                    }
+                    itemsIndexed(nodes, key = { _, it -> it.id }) { index, node ->
                         NodeRow(
                             node = node,
+                            position = settingItemPosition(index, nodes.size),
                             onEdit = { onEditNode(node.id) },
                             onDelete = { deleteNodeTarget = node },
                             enabled = !operationBusy
@@ -255,6 +286,7 @@ fun GroupNodesScreen(
 @Composable
 private fun NodeRow(
     node: ProxyNode,
+    position: SettingItemPosition,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     enabled: Boolean
@@ -263,7 +295,7 @@ private fun NodeRow(
         onClick = onEdit,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = settingItemShape(position),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
@@ -285,7 +317,9 @@ private fun NodeRow(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "${node.type.displayName()} · ${node.server}:${node.port}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
