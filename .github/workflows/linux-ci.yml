@@ -53,7 +53,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev dbus-daemon dconf-service gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux desktop-file-utils
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev dbus-daemon dconf-cli dconf-service libglib2.0-bin gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux desktop-file-utils
       - name: Check formatting and lint
         run: |
           cargo fmt --all --check

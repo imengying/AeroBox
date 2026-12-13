@@ -158,29 +158,37 @@ trait ProxyBackend {
     fn apply_batch(&self, updates: &[(KeySpec, Option<String>)]) -> Result<()>;
 }
 
-struct GSettingsBackend;
+struct GSettingsBackend {
+    has_dconf: bool,
+}
 
 impl GSettingsBackend {
-    fn session_ready() -> Result<()> {
+    fn open() -> Result<Self> {
         let output = Command::new("gsettings")
             .args(["get", ROOT, "mode"])
             .output()
-            .context("无法调用 gsettings，请确认桌面已安装 gsettings/dconf")?;
+            .context("无法调用 gsettings，请确认桌面已安装 gsettings")?;
         ensure!(
             output.status.success(),
             "桌面代理设置架构不可用：{}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
-        let dconf = Command::new("dconf")
+        let has_dconf = match Command::new("dconf")
             .args(["read", "/system/proxy/mode"])
             .output()
-            .context("无法调用 dconf，请确认桌面已安装 dconf")?;
-        ensure!(
-            dconf.status.success(),
-            "桌面 dconf 服务不可用：{}",
-            String::from_utf8_lossy(&dconf.stderr).trim()
-        );
-        Ok(())
+        {
+            Ok(dconf) => {
+                ensure!(
+                    dconf.status.success(),
+                    "桌面 dconf 服务不可用：{}",
+                    String::from_utf8_lossy(&dconf.stderr).trim()
+                );
+                true
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err).context("无法调用 dconf"),
+        };
+        Ok(Self { has_dconf })
     }
 }
 
@@ -200,6 +208,9 @@ impl ProxyBackend for GSettingsBackend {
     }
 
     fn user_value(&self, spec: &KeySpec) -> Result<Option<String>> {
+        if !self.has_dconf {
+            return Ok(Some(self.effective_value(spec)?));
+        }
         let output = Command::new("dconf")
             .args(["read", spec.dconf_path])
             .output()
@@ -231,6 +242,33 @@ impl ProxyBackend for GSettingsBackend {
     }
 
     fn apply_batch(&self, updates: &[(KeySpec, Option<String>)]) -> Result<()> {
+        if !self.has_dconf {
+            for (spec, value) in updates {
+                let output = if let Some(value) = value {
+                    Command::new("gsettings")
+                        .args(["set", spec.schema, spec.key, value.as_str()])
+                        .output()
+                        .with_context(|| {
+                            format!("写入系统代理失败：{}/{}", spec.schema, spec.key)
+                        })?
+                } else {
+                    Command::new("gsettings")
+                        .args(["reset", spec.schema, spec.key])
+                        .output()
+                        .with_context(|| {
+                            format!("重置系统代理失败：{}/{}", spec.schema, spec.key)
+                        })?
+                };
+                ensure!(
+                    output.status.success(),
+                    "系统代理更新失败（{}/{}）：{}",
+                    spec.schema,
+                    spec.key,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+            }
+            return Ok(());
+        }
         let mut sections: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
         let mut resets = Vec::new();
         for (spec, value) in updates {
@@ -394,8 +432,8 @@ impl ProxySnapshot {
         if !self.path.exists() {
             return Ok(());
         }
-        GSettingsBackend::session_ready()?;
-        restore_record(&self.path, Some(&self.id), &GSettingsBackend)
+        let backend = GSettingsBackend::open()?;
+        restore_record(&self.path, Some(&self.id), &backend)
     }
 }
 
@@ -501,8 +539,8 @@ fn recovery_directory() -> Result<PathBuf> {
 pub fn enable_proxy(port: NonZeroU16) -> Result<ProxySnapshot> {
     let directory = recovery_directory()?;
     let lease = acquire(&directory)?.context("另一个 AeroBox 实例仍在管理系统代理")?;
-    GSettingsBackend::session_ready()?;
-    enable_with(port, &directory, lease, &GSettingsBackend)
+    let backend = GSettingsBackend::open()?;
+    enable_with(port, &directory, lease, &backend)
 }
 
 fn enable_with(
@@ -549,14 +587,15 @@ pub fn recover_proxy() -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
-    GSettingsBackend::session_ready()?;
-    restore_record(&path, None, &GSettingsBackend)?;
+    let backend = GSettingsBackend::open()?;
+    restore_record(&path, None, &backend)?;
     Ok(true)
 }
 
 pub fn verify_proxy(port: NonZeroU16) -> Result<bool> {
+    let backend = GSettingsBackend::open()?;
     for spec in KEYS {
-        if GSettingsBackend.effective_value(&spec)? != desired(spec.key, port) {
+        if backend.effective_value(&spec)? != desired(spec.key, port) {
             return Ok(false);
         }
     }
@@ -685,14 +724,14 @@ mod tests {
             aerobox_test_support::isolated::assert_one_test_passed(&output);
             return;
         }
-        GSettingsBackend::session_ready().unwrap();
+        let backend = GSettingsBackend::open().unwrap();
         let mode_spec = *spec_for(ROOT, "mode").unwrap();
-        GSettingsBackend
+        backend
             .apply_batch(&[(mode_spec, Some("'auto'".into()))])
             .unwrap();
         let before: Vec<_> = KEYS
             .iter()
-            .map(|spec| GSettingsBackend.user_value(spec).unwrap())
+            .map(|spec| backend.user_value(spec).unwrap())
             .collect();
         let port = NonZeroU16::new(2080).unwrap();
         let snapshot = enable_proxy(port).unwrap();
@@ -702,7 +741,7 @@ mod tests {
         assert!(recover_proxy().unwrap());
         let after: Vec<_> = KEYS
             .iter()
-            .map(|spec| GSettingsBackend.user_value(spec).unwrap())
+            .map(|spec| backend.user_value(spec).unwrap())
             .collect();
         assert_eq!(after, before);
         assert!(!recover_proxy().unwrap());

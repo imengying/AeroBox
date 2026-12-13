@@ -57,6 +57,7 @@ import binascii
 import os
 import re
 import sys
+import urllib.parse
 
 raw = os.environ["KEYSTORE_BASE64"]
 # Remove BOM, zero-width chars, and surrounding quotes if pasted with them.
@@ -75,6 +76,10 @@ lines = [
     if line.strip() and not line.strip().startswith("-----")
 ]
 cleaned = "".join(re.sub(r"\s+", "", line) for line in lines)
+# Handle URL percent-encoded base64 (e.g. %2B, %2F, %3D) and trailing zsh EOL '%' marker.
+if re.search(r"%(?:2[BbFf]|3[Dd])", cleaned):
+    cleaned = urllib.parse.unquote(cleaned)
+cleaned = cleaned.rstrip("%")
 # Accept URL-safe base64 alphabet (- and _) and missing trailing '=' padding.
 cleaned = cleaned.replace("-", "+").replace("_", "/")
 if cleaned and len(cleaned) % 4 in (2, 3):
