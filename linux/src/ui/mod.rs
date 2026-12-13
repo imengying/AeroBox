@@ -18,7 +18,9 @@ use aerobox_for_linux::{
     platform,
 };
 use anyhow::{Context, Result};
-use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, Timer, TimerMode};
+use slint::{
+    CloseRequestResponse, ComponentHandle, LogicalSize, ModelRc, Timer, TimerMode, VecModel,
+};
 use std::{
     cell::{Cell, RefCell},
     fs::{self, File, OpenOptions},
@@ -73,6 +75,10 @@ pub struct AppController {
     pub jobs: Cell<usize>,
     toast_timer: RefCell<Option<Timer>>,
     dialog_actions: RefCell<DialogCallbacks>,
+    pub nodes_model: Rc<VecModel<NodeItem>>,
+    pub subs_model: Rc<VecModel<SubscriptionItem>>,
+    pub rules_model: Rc<VecModel<RuleItem>>,
+    pub conns_model: Rc<VecModel<ConnectionItem>>,
     pub home: RefCell<home::HomeState>,
     pub nodes: RefCell<nodes::NodesState>,
     pub connections: RefCell<connections::ConnectionsState>,
@@ -90,6 +96,15 @@ pub struct AppController {
 impl AppController {
     pub fn new(window: &AppWindow, service: Arc<Service>) -> Rc<Self> {
         let initial_settings = service.settings();
+        let nodes_model = Rc::new(VecModel::<NodeItem>::default());
+        let subs_model = Rc::new(VecModel::<SubscriptionItem>::default());
+        let rules_model = Rc::new(VecModel::<RuleItem>::default());
+        let conns_model = Rc::new(VecModel::<ConnectionItem>::default());
+        window.set_nodes_list(ModelRc::from(nodes_model.clone()));
+        window.set_subscriptions_list(ModelRc::from(subs_model.clone()));
+        window.set_rules_list(ModelRc::from(rules_model.clone()));
+        window.set_connections_list(ModelRc::from(conns_model.clone()));
+
         let ctrl = Rc::new(Self {
             weak: window.as_weak(),
             last_gen: Cell::new(service.status().generation),
@@ -98,6 +113,10 @@ impl AppController {
             jobs: Cell::new(0),
             toast_timer: RefCell::new(None),
             dialog_actions: RefCell::new(DialogCallbacks::default()),
+            nodes_model,
+            subs_model,
+            rules_model,
+            conns_model,
             home: RefCell::new(home::HomeState::default()),
             nodes: RefCell::new(nodes::NodesState::default()),
             connections: RefCell::new(connections::ConnectionsState::default()),
@@ -109,6 +128,9 @@ impl AppController {
             busy_rule: RefCell::new(None),
             auto_updating: Arc::new(AtomicBool::new(false)),
         });
+        window
+            .global::<Theme>()
+            .set_system_font_px(platform::system_font_px());
         ctrl.apply_theme_and_font(&initial_settings.theme, initial_settings.font_size);
         ACTIVE_CONTROLLER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&ctrl));
         ctrl
@@ -134,12 +156,16 @@ impl AppController {
     pub fn apply_theme_and_font(&self, theme: &str, font_pt: u32) {
         let Some(win) = self.window() else { return };
         let g = win.global::<Theme>();
-        g.set_mode(format::theme_to_index(theme));
+        g.invoke_set_theme_mode(format::theme_to_index(theme));
         g.set_font_pt(font_pt as i32);
     }
 
     pub fn update_density(&self) {
         let Some(win) = self.window() else { return };
+        let maximized = win.window().is_maximized();
+        if win.get_is_maximized() != maximized {
+            win.set_is_maximized(maximized);
+        }
         let scale = win.window().scale_factor().max(0.5);
         let phys = win.window().size();
         let logical_w = (phys.width as f32 / scale).round() as i32;
@@ -147,9 +173,9 @@ impl AppController {
         let density = if logical_w <= 0 || logical_h < 600 {
             1.0
         } else if logical_w >= 1700 {
-            1.20
-        } else if logical_w >= 1100 {
-            1.12
+            1.15
+        } else if logical_w >= 1200 {
+            1.06
         } else {
             1.0
         };
@@ -157,7 +183,7 @@ impl AppController {
         if (g.get_density() - density).abs() > 0.001 {
             g.set_density(density);
         }
-        if !win.window().is_maximized() && !win.window().is_fullscreen() {
+        if !maximized && !win.window().is_fullscreen() {
             self.service.save_window_geometry(logical_w, logical_h);
         }
     }
@@ -235,7 +261,7 @@ impl AppController {
             win.set_subscriptions_busy(true);
             win.set_rules_busy(true);
         }
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let res = work();
             Self::invoke_on_ui(move |ctrl| {
                 ctrl.jobs.set(ctrl.jobs.get().saturating_sub(1));
@@ -247,6 +273,7 @@ impl AppController {
                     win.set_rules_busy(false);
                 }
                 done(ctrl, res);
+                trim_heap();
             });
         });
     }
@@ -274,15 +301,102 @@ impl AppController {
                     6 => ctrl.refresh_settings(),
                     _ => {}
                 }
+                trim_heap();
             }),
         );
     }
 
     pub fn wire_callbacks(self: &Rc<Self>, window: &AppWindow) {
-        // Navigation
+        use i_slint_backend_winit::{WinitWindowAccessor, winit::window::ResizeDirection};
+
+        // Frameless CSD window controls
+        {
+            let weak = window.as_weak();
+            window.on_window_drag(move || {
+                if let Some(w) = weak.upgrade() {
+                    let _ = w.window().with_winit_window(|ww| {
+                        let _ = ww.drag_window();
+                    });
+                }
+            });
+        }
+        {
+            let weak = window.as_weak();
+            window.on_window_minimize(move || {
+                if let Some(w) = weak.upgrade() {
+                    let _ = w.window().with_winit_window(|ww| {
+                        ww.set_minimized(true);
+                    });
+                }
+            });
+        }
+        {
+            let weak = window.as_weak();
+            window.on_window_toggle_maximize(move || {
+                if let Some(w) = weak.upgrade() {
+                    let next = !w.window().is_maximized();
+                    let _ = w.window().with_winit_window(|ww| {
+                        ww.set_maximized(next);
+                    });
+                    w.set_is_maximized(next);
+                }
+            });
+        }
+        {
+            let ctrl = self.clone();
+            window.on_window_close(move || {
+                ctrl.update_density();
+                if ctrl.active_page() == 6 && ctrl.settings_dirty() {
+                    ctrl.confirm_unsaved_settings(
+                        None,
+                        Box::new(|ctrl| {
+                            if let Some(win) = ctrl.window() {
+                                let _ = win.hide();
+                            }
+                        }),
+                    );
+                } else if let Some(win) = ctrl.window() {
+                    let _ = win.hide();
+                }
+            });
+        }
+        {
+            let weak = window.as_weak();
+            window.on_window_resize(move |dir| {
+                let resize_dir = match dir {
+                    0 => ResizeDirection::North,
+                    1 => ResizeDirection::South,
+                    2 => ResizeDirection::West,
+                    3 => ResizeDirection::East,
+                    4 => ResizeDirection::NorthWest,
+                    5 => ResizeDirection::NorthEast,
+                    6 => ResizeDirection::SouthWest,
+                    _ => ResizeDirection::SouthEast,
+                };
+                if let Some(w) = weak.upgrade() {
+                    let _ = w.window().with_winit_window(|ww| {
+                        let _ = ww.drag_resize_window(resize_dir);
+                    });
+                }
+            });
+        }
+
+        // Navigation & desktop keyboard shortcuts
         {
             let ctrl = self.clone();
             window.on_navigate(move |page| ctrl.navigate(page));
+        }
+        {
+            let ctrl = self.clone();
+            window.on_shortcut_escape(move || ctrl.handle_shortcut_escape());
+        }
+        {
+            let ctrl = self.clone();
+            window.on_shortcut_save(move || ctrl.handle_shortcut_save());
+        }
+        {
+            let ctrl = self.clone();
+            window.on_shortcut_refresh(move || ctrl.handle_shortcut_refresh());
         }
 
         // Home
@@ -461,6 +575,10 @@ impl AppController {
         }
         {
             let ctrl = self.clone();
+            window.on_import_sub_paste(move || ctrl.import_sub_paste());
+        }
+        {
+            let ctrl = self.clone();
             window.on_import_sub_cancel(move || {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_import_sub();
@@ -579,13 +697,89 @@ impl AppController {
         }
     }
 
+    fn handle_shortcut_escape(self: &Rc<Self>) {
+        let Some(win) = self.window() else { return };
+        if win.get_dialog().open {
+            let cbs = self.dismiss_dialog();
+            if let Some(cb) = cbs.on_cancel {
+                cb(self.clone());
+            }
+            return;
+        }
+        let mut code = win.get_code_editor();
+        if code.open {
+            if !code.busy {
+                code.open = false;
+                win.set_code_editor(code);
+                self.editors.borrow_mut().code_target = None;
+            }
+            return;
+        }
+        let mut rule = win.get_rule_editor();
+        if rule.open {
+            if !rule.busy {
+                rule.open = false;
+                win.set_rule_editor(rule);
+                self.editors.borrow_mut().rule_original = None;
+            }
+            return;
+        }
+        let mut sub_ed = win.get_sub_editor();
+        if sub_ed.open {
+            if !sub_ed.busy {
+                sub_ed.open = false;
+                win.set_sub_editor(sub_ed);
+                self.editors.borrow_mut().sub_original = None;
+            }
+            return;
+        }
+        let mut imp = win.get_import_sub();
+        if imp.open && !imp.busy {
+            imp.open = false;
+            win.set_import_sub(imp);
+        }
+    }
+
+    fn handle_shortcut_save(self: &Rc<Self>) {
+        let Some(win) = self.window() else { return };
+        if win.get_dialog().open
+            || win.get_code_editor().open
+            || win.get_rule_editor().open
+            || win.get_sub_editor().open
+            || win.get_import_sub().open
+        {
+            return;
+        }
+        if self.active_page() == 6 && self.settings_dirty() {
+            self.save_settings(None);
+        }
+    }
+
+    fn handle_shortcut_refresh(self: &Rc<Self>) {
+        let Some(win) = self.window() else { return };
+        if win.get_dialog().open
+            || win.get_code_editor().open
+            || win.get_rule_editor().open
+            || win.get_sub_editor().open
+            || win.get_import_sub().open
+        {
+            return;
+        }
+        match self.active_page() {
+            0 if win.get_home_ip_can_probe() => self.start_ip_probe(),
+            4 => self.refresh_connections(),
+            5 => self.refresh_logs(true),
+            _ => {}
+        }
+    }
+
     fn run_due_subscription_updates(self: &Rc<Self>) {
         if self.jobs.get() > 0 || self.auto_updating.swap(true, Ordering::SeqCst) {
             return;
         }
         let service = self.service.clone();
         let flag = self.auto_updating.clone();
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let updated = service.update_due_subscriptions();
             flag.store(false, Ordering::SeqCst);
             if let Ok(count) = updated
@@ -597,37 +791,107 @@ impl AppController {
                     } else if ctrl.active_page() == 1 {
                         ctrl.refresh_nodes();
                     }
+                    trim_heap();
                 });
+            } else {
+                trim_heap();
             }
         });
     }
 }
 
-pub fn copy_to_clipboard(text: &str) -> Result<()> {
-    let mut clipboard = arboard::Clipboard::new().context("无法访问系统剪贴板")?;
-    clipboard
-        .set_text(text.to_owned())
-        .context("写入系统剪贴板失败")
+#[cfg(target_env = "gnu")]
+fn trim_heap() {
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
-pub fn init_desktop_backend(width: i32, height: i32) {
-    use slint::winit_030::winit::dpi::LogicalSize as WinitLogicalSize;
-    #[cfg(target_os = "linux")]
-    use slint::winit_030::winit::platform::{
-        wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11,
+#[cfg(not(target_env = "gnu"))]
+fn trim_heap() {}
+
+thread_local! {
+    static WAYLAND_BACKEND: RefCell<Option<Rc<i_slint_backend_winit::Backend>>> =
+        const { RefCell::new(None) };
+}
+
+struct WaylandPlatform(Rc<i_slint_backend_winit::Backend>);
+
+impl slint::platform::Platform for WaylandPlatform {
+    fn create_window_adapter(
+        &self,
+    ) -> std::result::Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+        self.0.create_window_adapter()
+    }
+
+    fn duration_since_start(&self) -> Duration {
+        self.0.duration_since_start()
+    }
+
+    fn run_event_loop(&self) -> std::result::Result<(), slint::PlatformError> {
+        self.0.run_event_loop()
+    }
+
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn slint::platform::EventLoopProxy>> {
+        self.0.new_event_loop_proxy()
+    }
+
+    fn set_clipboard_text(&self, text: &str, clipboard: slint::platform::Clipboard) {
+        self.0.set_clipboard_text(text, clipboard);
+    }
+
+    fn clipboard_text(&self, clipboard: slint::platform::Clipboard) -> Option<String> {
+        self.0.clipboard_text(clipboard)
+    }
+
+    fn debug_log(&self, arguments: core::fmt::Arguments) {
+        self.0.debug_log(arguments);
+    }
+}
+
+pub fn copy_to_clipboard(text: &str) -> Result<()> {
+    use slint::platform::{Clipboard, Platform};
+    WAYLAND_BACKEND.with(|slot| {
+        let backend = slot.borrow();
+        let backend = backend.as_ref().context("Wayland 剪贴板未就绪")?;
+        backend.set_clipboard_text(text, Clipboard::DefaultClipboard);
+        Ok(())
+    })
+}
+
+pub fn read_clipboard() -> Result<String> {
+    use slint::platform::{Clipboard, Platform};
+    WAYLAND_BACKEND.with(|slot| {
+        let backend = slot.borrow();
+        let backend = backend.as_ref().context("Wayland 剪贴板未就绪")?;
+        backend
+            .clipboard_text(Clipboard::DefaultClipboard)
+            .filter(|s| !s.is_empty())
+            .context("系统剪贴板为空或不可读")
+    })
+}
+
+pub fn init_desktop_backend(width: i32, height: i32) -> Result<()> {
+    use i_slint_backend_winit::winit::{
+        dpi::LogicalSize as WinitLogicalSize, platform::wayland::WindowAttributesExtWayland,
     };
 
-    let _ = slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(move |attrs| {
+    if WAYLAND_BACKEND.with(|slot| slot.borrow().is_some()) {
+        return Ok(());
+    }
+    let backend = i_slint_backend_winit::Backend::builder()
+        .with_window_attributes_hook(move |attrs| {
             let attrs =
                 attrs.with_inner_size(WinitLogicalSize::new(width.max(480), height.max(400)));
-            #[cfg(target_os = "linux")]
-            let attrs = WindowAttributesExtWayland::with_name(attrs, platform::APP_ID, "");
-            #[cfg(target_os = "linux")]
-            let attrs = WindowAttributesExtX11::with_name(attrs, platform::APP_ID, "AeroBox");
-            attrs
+            WindowAttributesExtWayland::with_name(attrs, platform::APP_ID, "")
         })
-        .select();
+        .build()
+        .map_err(|e| anyhow::anyhow!("初始化 Wayland 图形后端失败（仅支持 Wayland）：{e}"))?;
+    let backend = Rc::new(backend);
+    slint::platform::set_platform(Box::new(WaylandPlatform(backend.clone())))
+        .map_err(|e| anyhow::anyhow!("注册 Slint Wayland 平台失败：{e}"))?;
+    WAYLAND_BACKEND.with(|slot| *slot.borrow_mut() = Some(backend));
+    Ok(())
 }
 
 struct SingleInstance {
@@ -680,7 +944,7 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
     };
 
     let geom = service.window_geometry();
-    init_desktop_backend(geom.width, geom.height);
+    init_desktop_backend(geom.width, geom.height)?;
 
     let window = AppWindow::new().map_err(|e| anyhow::anyhow!("创建应用窗口失败：{e}"))?;
     window
@@ -718,6 +982,7 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
         std::thread::Builder::new()
             .name("aerobox-ipc".into())
             .spawn(move || {
+                use i_slint_backend_winit::WinitWindowAccessor;
                 for mut stream in listener.incoming().flatten() {
                     let mut buf = [0u8; 32];
                     if stream.read(&mut buf).is_ok() {
@@ -725,6 +990,10 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(win) = weak.upgrade() {
                                 let _ = win.show();
+                                let _ = win.window().with_winit_window(|ww| {
+                                    ww.set_minimized(false);
+                                    ww.focus_window();
+                                });
                             }
                         });
                     }
@@ -735,7 +1004,7 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
     // Startup recovery: system proxy + leftover TUN state
     {
         let service_rec = service.clone();
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let proxy_res = platform::recover_proxy();
             if let Ok(true) = proxy_res {
                 service_rec.log("已处理上次会话的系统代理恢复记录");
@@ -752,36 +1021,28 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
         });
     }
 
-    // Service change subscription watcher
+    // Service change subscription watcher (directly on shared Tokio executor)
     {
         let mut rx = service.subscribe_changes();
-        std::thread::Builder::new()
-            .name("aerobox-watch".into())
-            .spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("watch runtime");
-                rt.block_on(async {
-                    while rx.changed().await.is_ok() {
-                        AppController::invoke_on_ui(move |ctrl| {
-                            let cur_gen = ctrl.service.status().generation;
-                            let cur_rev = ctrl.service.subscription_revision();
-                            let gen_changed = cur_gen != ctrl.last_gen.replace(cur_gen);
-                            let rev_changed = cur_rev != ctrl.last_sub_rev.replace(cur_rev);
-                            if ctrl.active_page() == 0 {
-                                ctrl.refresh_home();
-                            } else if ctrl.jobs.get() == 0 {
-                                if ctrl.active_page() == 1 && (gen_changed || rev_changed) {
-                                    ctrl.refresh_nodes();
-                                } else if ctrl.active_page() == 2 && rev_changed {
-                                    ctrl.refresh_subscriptions();
-                                }
-                            }
-                        });
+        Service::executor().spawn(async move {
+            while rx.changed().await.is_ok() {
+                AppController::invoke_on_ui(move |ctrl| {
+                    let cur_gen = ctrl.service.status().generation;
+                    let cur_rev = ctrl.service.subscription_revision();
+                    let gen_changed = cur_gen != ctrl.last_gen.replace(cur_gen);
+                    let rev_changed = cur_rev != ctrl.last_sub_rev.replace(cur_rev);
+                    if ctrl.active_page() == 0 {
+                        ctrl.refresh_home();
+                    } else if ctrl.jobs.get() == 0 {
+                        if ctrl.active_page() == 1 && (gen_changed || rev_changed) {
+                            ctrl.refresh_nodes();
+                        } else if ctrl.active_page() == 2 && rev_changed {
+                            ctrl.refresh_subscriptions();
+                        }
                     }
                 });
-            })?;
+            }
+        });
     }
 
     // 1-second UI tick timer (Home metrics, Logs refresh, window density/size sync)

@@ -1,9 +1,9 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, SettingsData } from "../theme.slint";
-import { PillButton, IconBtn, ToggleSwitch, StyledInput, CycleSelect } from "../widgets.slint";
+import { PillButton, IconBtn, ToggleSwitch, StyledInput, DropdownSelect } from "../widgets.slint";
 
 component SectionTitle inherits Text {
-    color: Theme.accent;
+    color: Theme.accent-text;
     font-size: Theme.font-sm;
     font-weight: 700;
 }
@@ -14,7 +14,9 @@ component SettingRow inherits Rectangle {
     /// 0 = single, 1 = top, 2 = middle, 3 = bottom
     in property <int> pos: 0;
 
-    min-height: subtitle == "" ? 52px : 60px;
+    min-height: subtitle == ""
+        ? Math.round(52 * Theme.scale) * 1px
+        : Math.round(62 * Theme.scale) * 1px;
     background: Theme.card;
     border-top-left-radius: (pos == 0 || pos == 1) ? 18px : 4px;
     border-top-right-radius: (pos == 0 || pos == 1) ? 18px : 4px;
@@ -30,6 +32,7 @@ component SettingRow inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 110px;
             alignment: center;
             spacing: 2px;
             Text {
@@ -53,6 +56,7 @@ component SettingRow inherits Rectangle {
 
 export component SettingsPage inherits Rectangle {
     in-out property <SettingsData> form;
+    in property <bool> dirty: false;
 
     callback theme-changed(int);
     callback font-size-changed(int);
@@ -66,14 +70,23 @@ export component SettingsPage inherits Rectangle {
 
     background: transparent;
 
+    property <length> url-input-w: Math.max(
+        Math.round(240 * Theme.scale) * 1px,
+        Math.min(Math.round(440 * Theme.scale) * 1px, root.width * 0.48)
+    );
+    property <length> num-input-w: Math.round(124 * Theme.scale) * 1px;
+    property <length> select-w: Math.round(156 * Theme.scale) * 1px;
+
     ScrollView {
         width: 100%;
         height: 100%;
+        content-width: self.visible-width;
 
         VerticalLayout {
+            width: parent.visible-width;
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 12px;
+            padding-top: 8px;
             padding-bottom: 92px;
             spacing: 16px;
             alignment: start;
@@ -86,7 +99,8 @@ export component SettingsPage inherits Rectangle {
                 SettingRow {
                     title: "主题";
                     pos: 1;
-                    CycleSelect {
+                    DropdownSelect {
+                        width: root.select-w;
                         options: ["跟随系统", "浅色", "深色"];
                         current-index: root.form.theme-index;
                         enabled: !root.form.busy;
@@ -101,7 +115,8 @@ export component SettingsPage inherits Rectangle {
                 SettingRow {
                     title: "字号";
                     pos: 2;
-                    CycleSelect {
+                    DropdownSelect {
+                        width: root.select-w;
                         options: ["跟随系统", "9 pt", "10 pt", "11 pt", "12 pt", "13 pt", "14 pt", "15 pt", "16 pt", "17 pt", "18 pt"];
                         current-index: root.form.font-size-index;
                         enabled: !root.form.busy;
@@ -180,7 +195,7 @@ export component SettingsPage inherits Rectangle {
                     title: "TUN MTU";
                     pos: 3;
                     StyledInput {
-                        width: 120px;
+                        width: root.num-input-w;
                         text <=> root.form.tun-mtu;
                         enabled: !root.form.busy;
                         y: (parent.height - self.height) / 2;
@@ -199,7 +214,7 @@ export component SettingsPage inherits Rectangle {
                     subtitle: "支持 udp / tcp / tls / https / quic / h3";
                     pos: 1;
                     StyledInput {
-                        width: 260px;
+                        width: root.url-input-w;
                         text <=> root.form.direct-dns;
                         enabled: !root.form.busy;
                         y: (parent.height - self.height) / 2;
@@ -211,7 +226,7 @@ export component SettingsPage inherits Rectangle {
                     subtitle: "经代理查询，域名由直连 DNS 解析";
                     pos: 2;
                     StyledInput {
-                        width: 260px;
+                        width: root.url-input-w;
                         text <=> root.form.remote-dns;
                         enabled: !root.form.busy;
                         y: (parent.height - self.height) / 2;
@@ -259,7 +274,7 @@ export component SettingsPage inherits Rectangle {
                     title: "测速地址";
                     pos: 2;
                     StyledInput {
-                        width: 260px;
+                        width: root.url-input-w;
                         text <=> root.form.test-url;
                         enabled: !root.form.busy;
                         y: (parent.height - self.height) / 2;
@@ -270,7 +285,7 @@ export component SettingsPage inherits Rectangle {
                     title: "测速超时（毫秒）";
                     pos: 2;
                     StyledInput {
-                        width: 120px;
+                        width: root.num-input-w;
                         text <=> root.form.test-timeout;
                         enabled: !root.form.busy;
                         y: (parent.height - self.height) / 2;
@@ -280,7 +295,8 @@ export component SettingsPage inherits Rectangle {
                 SettingRow {
                     title: "日志级别";
                     pos: 2;
-                    CycleSelect {
+                    DropdownSelect {
+                        width: root.select-w;
                         options: ["trace", "debug", "info", "warn", "error"];
                         current-index: root.form.log-level-index;
                         enabled: !root.form.busy;
@@ -312,7 +328,8 @@ export component SettingsPage inherits Rectangle {
                     pos: 1;
                     IconBtn {
                         icon: "folder";
-                        btn-size: 36px;
+                        btn-size: Theme.btn-h;
+                        icon-size: Theme.icon-md;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.open-config-dir(); }
                     }
@@ -369,9 +386,9 @@ export component SettingsPage inherits Rectangle {
     }
 
     // Floating Save Pill (shown when dirty or busy)
-    if root.form.dirty || root.form.busy: Rectangle {
-        width: 112px;
-        height: 44px;
+    if root.dirty || root.form.busy: Rectangle {
+        width: Math.round(112 * Theme.scale) * 1px;
+        height: Math.round(44 * Theme.scale) * 1px;
         x: parent.width - self.width - 24px;
         y: parent.height - self.height - 20px;
         border-radius: Theme.radius-pill;
@@ -382,7 +399,7 @@ export component SettingsPage inherits Rectangle {
         drop-shadow-color: #00000038;
 
         save-ta := TouchArea {
-            enabled: !root.form.busy && root.form.dirty;
+            enabled: !root.form.busy && root.dirty;
             mouse-cursor: !root.form.busy ? pointer : default;
             clicked => { root.save-settings(); }
         }

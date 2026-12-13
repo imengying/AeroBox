@@ -33,24 +33,28 @@ export component HomePage inherits Rectangle {
     callback toggle-start();
 
     background: transparent;
-    property <bool> compact: root.width < 660px;
+    property <bool> compact: root.width < Math.round(660 * Theme.scale) * 1px;
+    property <length> hero-h: Math.round(134 * Theme.scale) * 1px;
+    property <length> switch-row-h: Math.round(44 * Theme.scale) * 1px;
 
     ScrollView {
         width: 100%;
         height: 100%;
+        content-width: self.visible-width;
 
         VerticalLayout {
+            width: parent.visible-width;
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 12px;
-            padding-bottom: 96px;
+            padding-top: 8px;
+            padding-bottom: Math.round(96 * Theme.scale) * 1px;
             spacing: 16px;
             alignment: start;
 
-            // Row 1: Exit IP / Active Node + Upload / Download Speeds
+            // Row 1: Active Node / Exit IP + Upload / Download Speeds
             if !root.compact: HorizontalLayout {
                 spacing: 16px;
-                height: 132px;
+                height: root.hero-h;
 
                 SurfaceCard {
                     horizontal-stretch: 1;
@@ -67,7 +71,7 @@ export component HomePage inherits Rectangle {
                             spacing: 8px;
                             AppIcon {
                                 name: "nodes";
-                                icon-size: 16px;
+                                icon-size: Theme.icon-sm;
                                 tint: Theme.muted;
                                 y: (parent.height - self.height) / 2;
                             }
@@ -116,7 +120,7 @@ export component HomePage inherits Rectangle {
                                 spacing: 6px;
                                 AppIcon {
                                     name: "up";
-                                    icon-size: 16px;
+                                    icon-size: Theme.icon-sm;
                                     tint: Theme.muted;
                                     y: (parent.height - self.height) / 2;
                                 }
@@ -164,7 +168,7 @@ export component HomePage inherits Rectangle {
                                 spacing: 6px;
                                 AppIcon {
                                     name: "down";
-                                    icon-size: 16px;
+                                    icon-size: Theme.icon-sm;
                                     tint: Theme.download-accent;
                                     y: (parent.height - self.height) / 2;
                                 }
@@ -214,7 +218,7 @@ export component HomePage inherits Rectangle {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
-                            AppIcon { name: "nodes"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            AppIcon { name: "nodes"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                             Text {
                                 horizontal-stretch: 1;
                                 text: root.node-title;
@@ -297,9 +301,9 @@ export component HomePage inherits Rectangle {
                         spacing: 4px;
 
                         HorizontalLayout {
-                            height: 44px;
+                            height: root.switch-row-h;
                             spacing: 10px;
-                            AppIcon { name: "proxy"; icon-size: 18px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            AppIcon { name: "proxy"; icon-size: Theme.icon-md; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                             Text {
                                 horizontal-stretch: 1;
                                 text: "系统代理";
@@ -319,9 +323,9 @@ export component HomePage inherits Rectangle {
                         Rectangle { height: 1px; background: Theme.divider; }
 
                         HorizontalLayout {
-                            height: 44px;
+                            height: root.switch-row-h;
                             spacing: 10px;
-                            AppIcon { name: "tun"; icon-size: 18px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            AppIcon { name: "tun"; icon-size: Theme.icon-md; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                             Text {
                                 horizontal-stretch: 1;
                                 text: "虚拟网卡";
@@ -364,14 +368,14 @@ export component HomePage inherits Rectangle {
                         padding-top: 8px;
                         padding-bottom: 8px;
                         HorizontalLayout {
-                            height: 42px;
+                            height: root.switch-row-h;
                             spacing: 10px;
                             Text { horizontal-stretch: 1; text: "系统代理"; color: Theme.fg; font-size: Theme.font-base; vertical-alignment: center; }
                             ToggleSwitch { checked: root.system-proxy; enabled: root.controls-enabled; y: (parent.height - self.height) / 2; toggled(v) => { root.toggle-system-proxy(v); } }
                         }
                         Rectangle { height: 1px; background: Theme.divider; }
                         HorizontalLayout {
-                            height: 42px;
+                            height: root.switch-row-h;
                             spacing: 10px;
                             Text { horizontal-stretch: 1; text: "虚拟网卡"; color: Theme.fg; font-size: Theme.font-base; vertical-alignment: center; }
                             ToggleSwitch { checked: root.tun-enabled; enabled: root.controls-enabled; y: (parent.height - self.height) / 2; toggled(v) => { root.toggle-tun(v); } }
@@ -391,7 +395,7 @@ export component HomePage inherits Rectangle {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
-                            AppIcon { name: "connections"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            AppIcon { name: "connections"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                             Text { text: "连接数"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
                         }
                         Text { text: root.connections-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
@@ -405,7 +409,7 @@ export component HomePage inherits Rectangle {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
-                            AppIcon { name: "clock"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            AppIcon { name: "clock"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                             Text { text: "运行时间"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
                         }
                         Text { text: root.uptime-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
@@ -419,7 +423,7 @@ export component HomePage inherits Rectangle {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
-                            AppIcon { name: "memory"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            AppIcon { name: "memory"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                             Text { text: "内存占用"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
                         }
                         Text { text: root.memory-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
@@ -431,8 +435,8 @@ export component HomePage inherits Rectangle {
 
     // Floating Start / Stop FAB (bottom-right)
     Rectangle {
-        width: 58px;
-        height: 58px;
+        width: Theme.fab-size;
+        height: Theme.fab-size;
         x: parent.width - self.width - 24px;
         y: parent.height - self.height - 24px;
         border-radius: 18px;
@@ -454,14 +458,14 @@ export component HomePage inherits Rectangle {
         if root.start-busy: Text {
             text: "…";
             color: Theme.accent-fg;
-            font-size: 22px;
+            font-size: Theme.font-hero;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         if !root.start-busy: AppIcon {
             name: root.running ? "stop" : "play";
-            icon-size: 24px;
+            icon-size: Theme.icon-lg;
             tint: !fab-enabled ? Theme.disabled-fg
                 : root.running ? Theme.stop-icon : Theme.accent-fg;
             x: (parent.width - self.width) / 2;

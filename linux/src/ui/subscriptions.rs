@@ -2,9 +2,8 @@ use super::{
     AppController, CodeEditorState, CodeEditorTarget, DialogState, ImportSubState, SubEditorState,
     SubscriptionItem, format,
 };
-use aerobox_for_linux::{model, subscription};
+use aerobox_for_linux::{engine::Service, model, subscription};
 use anyhow::{Context, ensure};
-use slint::{ModelRc, VecModel};
 use std::rc::Rc;
 
 impl AppController {
@@ -61,16 +60,16 @@ impl AppController {
             })
             .collect();
 
-        win.set_subscriptions_list(ModelRc::new(VecModel::from(items)));
+        self.subs_model.set_vec(items);
         win.set_subscriptions_busy(self.jobs.get() > 0);
     }
 
     pub fn open_import_subscription(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
+        win.set_import_sub_source("".into());
         win.set_import_sub(ImportSubState {
             open: true,
             name: "".into(),
-            source: "".into(),
             hint: "".into(),
             hint_is_error: false,
             can_submit: false,
@@ -80,6 +79,21 @@ impl AppController {
             error: "".into(),
             busy: false,
         });
+    }
+
+    pub fn import_sub_paste(self: &Rc<Self>) {
+        let Some(win) = self.window() else { return };
+        match super::read_clipboard() {
+            Ok(text) => {
+                win.set_import_sub_source(text.clone().into());
+                self.import_sub_source_edited(text);
+            }
+            Err(err) => {
+                let mut st = win.get_import_sub();
+                st.error = format!("{err:#}").into();
+                win.set_import_sub(st);
+            }
+        }
     }
 
     pub fn import_sub_source_edited(self: &Rc<Self>, raw: String) {
@@ -128,8 +142,9 @@ impl AppController {
         if st.busy {
             return;
         }
+        let raw_source = win.get_import_sub_source().to_string();
         let parsed = (|| -> anyhow::Result<model::Subscription> {
-            let mut sub = subscription::import_input(st.source.trim())?;
+            let mut sub = subscription::import_input(raw_source.trim())?;
             let custom_name = st.name.trim();
             if !custom_name.is_empty() {
                 sub.name = custom_name.to_owned();
@@ -348,7 +363,7 @@ impl AppController {
     }
 
     pub fn sub_editor_pick_file(self: &Rc<Self>) {
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let picked = rfd::FileDialog::new()
                 .set_title("选择本地订阅文件")
                 .pick_file();

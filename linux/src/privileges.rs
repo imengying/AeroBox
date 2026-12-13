@@ -134,8 +134,8 @@ pub fn available() -> io::Result<bool> {
         || capabilities()?[0].effective & NETWORK == NETWORK)
 }
 
-/// Called before GTK or any worker thread is created. Keeping permitted caps
-/// in the GUI would still fail the portal's /proc/PID/root identity check.
+/// Called before the GUI event loop or any worker thread is created. Keeping
+/// permitted caps in the GUI would still fail the portal's /proc/PID/root check.
 pub fn initialize_desktop() -> io::Result<()> {
     initialize(&std::env::current_exe()?)
 }
@@ -714,7 +714,7 @@ fn apply_sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Internal entry point, reached before GTK initialization. The only channel
+/// Internal entry point, reached before GUI initialization. The only channel
 /// is an inherited socketpair: no port, socket pathname or public controller.
 fn inherited_socket(descriptor: i32) -> io::Result<UnixStream> {
     if descriptor < 3 {

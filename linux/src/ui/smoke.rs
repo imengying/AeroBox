@@ -3,7 +3,7 @@ use aerobox_for_linux::{engine::Service, model};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::ZlibEncoder};
 use slint::{
-    ComponentHandle, ModelRc, PhysicalSize, Rgb8Pixel, SharedPixelBuffer, VecModel,
+    ComponentHandle, PhysicalSize, Rgb8Pixel, SharedPixelBuffer,
     platform::{
         Platform, WindowAdapter,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -151,7 +151,7 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     };
 
     // Light mode: render all 7 pages
-    window.global::<Theme>().set_mode(1);
+    window.global::<Theme>().invoke_set_theme_mode(1);
     controller.refresh_home();
     window.set_home_exit_ip("203.0.113.10".into());
     window.set_home_exit_ipv6("2001:db8::1".into());
@@ -185,13 +185,13 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
             4 => {
                 window.set_connections_running(true);
                 window.set_connections_total_count(1);
-                window.set_connections_list(ModelRc::new(VecModel::from(vec![ConnectionItem {
+                controller.conns_model.set_vec(vec![ConnectionItem {
                     id: "demo-1".into(),
                     host: "api.github.com".into(),
                     meta: "TCP · 代理 · firefox".into(),
                     download_text: "↓ 128 KB".into(),
                     upload_text: "↑ 14 KB".into(),
-                }])));
+                }]);
             }
             5 => controller.refresh_logs(true),
             6 => controller.refresh_settings(),
@@ -200,8 +200,24 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
         render_png(&out_dir.join(file), phys_w, phys_h)?;
     }
 
-    // Dark mode home check
-    window.global::<Theme>().set_mode(2);
+    // Tall settings render (Light + Dark) so DNS, Test URL, Log Level dropdown, and About are all visually checked
+    let tall_h = (1280.0 * scale).round() as u32;
+    render_png(&out_dir.join("settings-full.png"), phys_w, tall_h)?;
+    window.global::<Theme>().invoke_set_theme_mode(2);
+    render_png(&out_dir.join("settings-dark.png"), phys_w, tall_h)?;
+
+    // Verify Import Subscription dialog renders pasted URL clearly in Dark mode
+    window.set_active_page(2);
+    controller.open_import_subscription();
+    let sample_url = "https://sub.example.com/api/v1/client/subscribe?token=aerobox-demo";
+    window.set_import_sub_source(sample_url.into());
+    controller.import_sub_source_edited(sample_url.into());
+    render_png(&out_dir.join("import-sub-dark.png"), phys_w, phys_h)?;
+    let mut sub_st = window.get_import_sub();
+    sub_st.open = false;
+    window.set_import_sub(sub_st);
+
+    // Dark mode home check + large 16pt font scale check
     window.set_active_page(0);
     controller.refresh_home();
     window.set_home_exit_ip("203.0.113.10".into());
@@ -209,17 +225,22 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     window.set_home_ip_can_probe(true);
     render_png(&out_dir.join("home-dark.png"), phys_w, phys_h)?;
 
+    window.global::<Theme>().set_font_pt(16);
+    render_png(&out_dir.join("home-16pt.png"), phys_w, phys_h)?;
+    window.global::<Theme>().set_font_pt(0);
+
     // Verify RecoveryWindow also renders cleanly at its native 560x440 logical size
     let rec_w = (560.0 * scale).round() as u32;
     let rec_h = (440.0 * scale).round() as u32;
     let recovery = RecoveryWindow::new().map_err(|e| anyhow::anyhow!("创建恢复窗口失败：{e}"))?;
+    recovery.global::<Theme>().invoke_set_theme_mode(1);
     recovery.set_body_text("示例损坏状态检查".into());
     recovery
         .show()
         .map_err(|e| anyhow::anyhow!("显示恢复窗口失败：{e}"))?;
     render_png(&out_dir.join("recovery.png"), rec_w, rec_h)?;
 
-    println!("Slint smoke test rendered 9 views at scale {scale}x ({phys_w}x{phys_h})");
+    println!("Slint smoke test rendered 13 views at scale {scale}x ({phys_w}x{phys_h})");
     Ok(())
 }
 

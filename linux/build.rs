@@ -24,7 +24,6 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=ui");
-    println!("cargo:rerun-if-changed=resources/icons");
     println!("cargo:rerun-if-env-changed=AEROBOX_VERSION");
     println!(
         "cargo:rustc-env=AEROBOX_VERSION={}",

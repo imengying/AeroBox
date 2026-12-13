@@ -1,5 +1,5 @@
 use super::{AppController, DialogState, SettingsData, format};
-use aerobox_for_linux::model::Settings;
+use aerobox_for_linux::{engine::Service, model::Settings};
 use anyhow::Context;
 use std::rc::Rc;
 
@@ -36,10 +36,10 @@ impl AppController {
             log_level_index: format::log_level_to_index(&settings.log_level),
             config_dir: self.service.dir().display().to_string().into(),
             version_text: version.into(),
-            dirty: false,
             busy: false,
             busy_label: "".into(),
         });
+        win.set_settings_dirty(false);
     }
 
     pub fn settings_dirty(&self) -> bool {
@@ -71,10 +71,8 @@ impl AppController {
     pub fn update_settings_dirty_flag(&self) {
         let Some(win) = self.window() else { return };
         let dirty = self.settings_dirty();
-        let mut form = win.get_settings_form();
-        if form.dirty != dirty {
-            form.dirty = dirty;
-            win.set_settings_form(form);
+        if win.get_settings_dirty() != dirty {
+            win.set_settings_dirty(dirty);
         }
     }
 
@@ -288,7 +286,7 @@ impl AppController {
             Some("导出备份"),
             Box::new(|ctrl| {
                 let service = ctrl.service.clone();
-                std::thread::spawn(move || {
+                Service::executor().spawn_blocking(move || {
                     let picked = rfd::FileDialog::new()
                         .set_title("导出 AeroBox 备份")
                         .set_file_name("AeroBox-backup.json")
@@ -324,7 +322,7 @@ impl AppController {
                     Some(Box::new(|ctrl| {
                         let login = ctrl.service.autostart_enabled();
                         let service = ctrl.service.clone();
-                        std::thread::spawn(move || {
+                        Service::executor().spawn_blocking(move || {
                             let picked = rfd::FileDialog::new()
                                 .set_title("选择 AeroBox 备份")
                                 .pick_file();

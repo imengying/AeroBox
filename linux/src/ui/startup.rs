@@ -1,11 +1,11 @@
 use crate::ui::RecoveryWindow;
-use aerobox_for_linux::model;
+use aerobox_for_linux::{model, platform};
 use anyhow::Result;
 use slint::ComponentHandle;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub fn recover_store(dir: Option<PathBuf>, error: anyhow::Error) -> Result<Option<model::Store>> {
-    super::init_desktop_backend(560, 440);
+    super::init_desktop_backend(560, 440)?;
     let location = dir
         .clone()
         .or_else(|| model::config_home().ok().map(|p| p.join("AeroBoxForLinux")))
@@ -15,9 +15,24 @@ pub fn recover_store(dir: Option<PathBuf>, error: anyhow::Error) -> Result<Optio
         format!("{error:#}\n\n位置：{location}\n\n重置会备份当前数据，重新建立订阅、规则和设置。");
 
     let window = RecoveryWindow::new().map_err(|e| anyhow::anyhow!("创建恢复窗口失败：{e}"))?;
+    window
+        .global::<crate::ui::Theme>()
+        .set_system_font_px(platform::system_font_px());
     window.set_body_text(body.into());
 
     let result: Rc<RefCell<Option<model::Store>>> = Rc::new(RefCell::new(None));
+
+    {
+        use i_slint_backend_winit::WinitWindowAccessor;
+        let weak_drag = window.as_weak();
+        window.on_window_drag(move || {
+            if let Some(w) = weak_drag.upgrade() {
+                let _ = w.window().with_winit_window(|ww| {
+                    let _ = ww.drag_window();
+                });
+            }
+        });
+    }
 
     let weak_exit = window.as_weak();
     window.on_exit_clicked(move || {

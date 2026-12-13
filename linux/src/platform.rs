@@ -1,5 +1,5 @@
-//! GNOME desktop integration. Proxy writes use GSettings and restore only the
-//! keys changed by AeroBox.
+//! Linux desktop integration (desktop entry, autostart, system proxy, and desktop font scale).
+//! Proxy writes use GSettings/dconf and restore only the keys changed by AeroBox.
 
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
@@ -148,6 +148,77 @@ pub fn install_desktop(prefix: &Path) -> Result<()> {
     atomic_write(&desktop, desktop_entry(&exe, false)?.as_bytes(), 0o644)
 }
 
+/// Detect the user's configured desktop UI font size in 96-DPI logical pixels.
+/// Supports GNOME (`gsettings`) and KDE Plasma (`~/.config/kdeglobals`),
+/// falling back to 14.0 px (10.5 pt).
+pub fn system_font_px() -> f32 {
+    if let Some(px) = detect_gnome_font_px() {
+        return px;
+    }
+    if let Some(px) = detect_kde_font_px() {
+        return px;
+    }
+    14.0
+}
+
+fn detect_gnome_font_px() -> Option<f32> {
+    let font_pt = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "font-name"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| parse_gnome_font_pt(&String::from_utf8_lossy(&out.stdout)))?;
+    let text_scale = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "text-scaling-factor"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<f32>()
+                .ok()
+        })
+        .filter(|s| (0.5..=3.0).contains(s))
+        .unwrap_or(1.0);
+    Some((font_pt * (4.0 / 3.0) * text_scale).clamp(11.0, 26.0))
+}
+
+fn detect_kde_font_px() -> Option<f32> {
+    let path = config_home().ok()?.join("kdeglobals");
+    let content = fs::read_to_string(path).ok()?;
+    let pt = parse_kde_font_pt(&content)?;
+    Some((pt * (4.0 / 3.0)).clamp(11.0, 26.0))
+}
+
+fn parse_gnome_font_pt(raw: &str) -> Option<f32> {
+    let trimmed = raw.trim().trim_matches('\'');
+    trimmed
+        .split_whitespace()
+        .last()?
+        .parse::<f32>()
+        .ok()
+        .filter(|pt| (7.0..=24.0).contains(pt))
+}
+
+fn parse_kde_font_pt(kdeglobals: &str) -> Option<f32> {
+    let mut in_general = false;
+    for line in kdeglobals.lines().map(str::trim) {
+        if line.starts_with('[') && line.ends_with(']') {
+            in_general = line == "[General]";
+            continue;
+        }
+        if in_general && let Some(value) = line.strip_prefix("font=") {
+            // Qt font string: "Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+            let pt = value.split(',').nth(1)?.trim().parse::<f32>().ok()?;
+            if (7.0..=24.0).contains(&pt) {
+                return Some(pt);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +312,14 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(fs::read_to_string(marker).unwrap(), exe.to_string_lossy());
+    }
+
+    #[test]
+    fn desktop_font_parsers_handle_gnome_and_kde_formats() {
+        assert_eq!(parse_gnome_font_pt("'Cantarell 11'\n"), Some(11.0));
+        assert_eq!(parse_gnome_font_pt("'Noto Sans CJK SC 10.5'"), Some(10.5));
+        assert_eq!(parse_gnome_font_pt("'Invalid'"), None);
+        let kde = "[ColorEffects:Disabled]\nfont=Ignored,20\n[General]\nfont=Noto Sans,12,-1,5,400,0,0,0,0,0\n";
+        assert_eq!(parse_kde_font_pt(kde), Some(12.0));
     }
 }

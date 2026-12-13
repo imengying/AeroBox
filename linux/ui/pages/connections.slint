@@ -23,7 +23,7 @@ export component ConnectionsPage inherits Rectangle {
         HorizontalLayout {
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 10px;
+            padding-top: 6px;
             padding-bottom: 6px;
             spacing: 8px;
             alignment: end;
@@ -31,8 +31,8 @@ export component ConnectionsPage inherits Rectangle {
             IconBtn {
                 icon: "refresh";
                 enabled: !root.loading;
-                btn-size: 36px;
-                icon-size: 18px;
+                btn-size: Theme.btn-h;
+                icon-size: Theme.icon-md;
                 clicked => { root.refresh(); }
             }
             PillButton {
@@ -67,7 +67,8 @@ export component ConnectionsPage inherits Rectangle {
                 }
                 if root.search-query != "": IconBtn {
                     icon: "close";
-                    btn-size: 38px;
+                    btn-size: Theme.control-h;
+                    icon-size: Theme.icon-sm;
                     clicked => {
                         root.search-query = "";
                         root.search-changed("");
@@ -90,14 +91,16 @@ export component ConnectionsPage inherits Rectangle {
 
             if root.connections.length > 0: ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
 
                 VerticalLayout {
+                    width: parent.visible-width;
                     padding-bottom: 24px;
                     spacing: 3px;
                     alignment: start;
 
                     for item[idx] in root.connections: Rectangle {
-                        height: 58px;
+                        min-height: Math.round(58 * Theme.scale) * 1px;
                         background: Theme.card;
                         border-top-left-radius: idx == 0 ? 18px : 4px;
                         border-top-right-radius: idx == 0 ? 18px : 4px;
@@ -107,11 +110,13 @@ export component ConnectionsPage inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
                             spacing: 12px;
 
                             AppIcon {
                                 name: "connections";
-                                icon-size: 17px;
+                                icon-size: Theme.icon-md;
                                 tint: Theme.muted;
                                 y: (parent.height - self.height) / 2;
                             }
@@ -155,8 +160,8 @@ export component ConnectionsPage inherits Rectangle {
 
                             IconBtn {
                                 icon: "close";
-                                btn-size: 30px;
-                                icon-size: 16px;
+                                btn-size: Math.round(30 * Theme.scale) * 1px;
+                                icon-size: Theme.icon-sm;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.close-connection(item.id); }
                             }

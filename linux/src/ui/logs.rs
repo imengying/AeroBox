@@ -1,5 +1,5 @@
 use super::AppController;
-use aerobox_for_linux::model;
+use aerobox_for_linux::{engine::Service, model};
 use std::rc::Rc;
 
 impl AppController {
@@ -23,7 +23,7 @@ impl AppController {
 
     pub fn export_logs(self: &Rc<Self>) {
         let text = self.service.logs();
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let picked = rfd::FileDialog::new()
                 .set_title("保存日志")
                 .set_file_name("AeroBox.log")

@@ -23,7 +23,7 @@ export component SubscriptionsPage inherits Rectangle {
         HorizontalLayout {
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 10px;
+            padding-top: 6px;
             padding-bottom: 6px;
             spacing: 8px;
             alignment: end;
@@ -38,8 +38,8 @@ export component SubscriptionsPage inherits Rectangle {
             if root.subscriptions.length > 0: IconBtn {
                 icon: "refresh";
                 enabled: !root.busy;
-                btn-size: 36px;
-                icon-size: 18px;
+                btn-size: Theme.btn-h;
+                icon-size: Theme.icon-md;
                 clicked => { root.update-all(); }
             }
         }
@@ -59,9 +59,10 @@ export component SubscriptionsPage inherits Rectangle {
             property <length> col-gap: 14px;
             property <length> row-gap: 12px;
             property <length> avail: Math.max(260px, root.width - pad * 2 - 14px);
-            property <int> cols: Math.max(1, Math.min(3, Math.floor((avail + col-gap) / (300px + col-gap))));
+            property <length> min-card-w: Math.round(300 * Theme.scale) * 1px;
+            property <int> cols: Math.max(1, Math.min(3, Math.floor((avail + col-gap) / (min-card-w + col-gap))));
             property <length> card-w: (avail - col-gap * (cols - 1)) / cols;
-            property <length> card-h: 126px;
+            property <length> card-h: Math.round(128 * Theme.scale) * 1px;
             property <int> rows: Math.floor((root.subscriptions.length + cols - 1) / cols);
             property <length> content-h: 8px + rows * (card-h + row-gap) + 24px;
 
@@ -132,24 +133,24 @@ export component SubscriptionsPage inherits Rectangle {
                             }
                             if item.has-source: IconBtn {
                                 icon: "refresh";
-                                btn-size: 28px;
-                                icon-size: 15px;
+                                btn-size: Math.round(28 * Theme.scale) * 1px;
+                                icon-size: Theme.icon-xs;
                                 enabled: !root.busy && !item.updating;
                                 tint-override: item.selected ? Theme.on-primary-container : transparent;
                                 clicked => { root.update-subscription(item.id); }
                             }
                             IconBtn {
                                 icon: "edit";
-                                btn-size: 28px;
-                                icon-size: 15px;
+                                btn-size: Math.round(28 * Theme.scale) * 1px;
+                                icon-size: Theme.icon-xs;
                                 enabled: !root.busy;
                                 tint-override: item.selected ? Theme.on-primary-container : transparent;
                                 clicked => { root.edit-subscription(item.id); }
                             }
                             IconBtn {
                                 icon: "trash";
-                                btn-size: 28px;
-                                icon-size: 15px;
+                                btn-size: Math.round(28 * Theme.scale) * 1px;
+                                icon-size: Theme.icon-xs;
                                 destructive: true;
                                 enabled: !root.busy;
                                 clicked => { root.delete-subscription(item.id); }

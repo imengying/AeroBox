@@ -1,68 +1,130 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PillButton } from "widgets.slint";
+import { PillButton, WindowControlBtn, AppIcon } from "widgets.slint";
 
 export component RecoveryWindow inherits Window {
-    in property <string> body-text;
+    in property <string> body-text: "";
     in property <string> error-text: "";
-
+    callback window-drag();
     callback exit-clicked();
     callback reset-clicked();
 
     title: "AeroBox";
-    icon: @image-url("../resources/icons/io.github.imengying.AeroBoxForLinux.png");
+    no-frame: true;
     preferred-width: 560px;
     preferred-height: 440px;
-    min-width: 440px;
-    min-height: 340px;
+    min-width: 460px;
+    min-height: 360px;
     background: Theme.bg;
-    default-font-size: Theme.font-base;
 
-    VerticalLayout {
-        padding: 24px;
-        spacing: 14px;
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.divider;
+        clip: true;
 
-        Text {
-            text: "无法读取应用数据";
-            color: Theme.fg;
-            font-size: Theme.font-hero;
-            font-weight: 700;
-        }
+        VerticalLayout {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
 
-        ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                Text {
-                    text: root.body-text;
-                    color: Theme.muted;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
+            // Draggable themed Header Bar
+            Rectangle {
+                height: Theme.header-h;
+                background: Theme.bg;
+                TouchArea {
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                            root.window-drag();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    AppIcon {
+                        name: "brand";
+                        icon-size: Theme.icon-md;
+                        tint: Theme.accent-text;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "AeroBox";
+                        color: Theme.fg;
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    WindowControlBtn {
+                        icon: "close";
+                        close-button: true;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.exit-clicked(); }
+                    }
                 }
             }
-        }
 
-        if root.error-text != "": Rectangle {
-            border-radius: 10px;
-            background: Theme.error-bg;
-            HorizontalLayout {
-                padding: 10px;
-                Text { text: root.error-text; color: Theme.error-fg; font-size: Theme.font-xs; wrap: word-wrap; }
-            }
-        }
+            VerticalLayout {
+                vertical-stretch: 1;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 8px;
+                padding-bottom: 24px;
+                spacing: 14px;
 
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: end;
+                Text {
+                    text: "无法读取应用数据";
+                    color: Theme.fg;
+                    font-size: Theme.font-hero;
+                    font-weight: 700;
+                }
 
-            PillButton {
-                label: "退出";
-                variant: "ghost";
-                clicked => { root.exit-clicked(); }
-            }
-            PillButton {
-                label: "备份并重置";
-                variant: "destructive";
-                clicked => { root.reset-clicked(); }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        Text {
+                            text: root.body-text;
+                            color: Theme.muted;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.error-text != "": Rectangle {
+                    border-radius: 10px;
+                    background: Theme.error-bg;
+                    HorizontalLayout {
+                        padding: 10px;
+                        Text {
+                            text: root.error-text;
+                            color: Theme.error-fg;
+                            font-size: Theme.font-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    PillButton {
+                        label: "退出";
+                        variant: "ghost";
+                        clicked => { root.exit-clicked(); }
+                    }
+                    PillButton {
+                        label: "备份并重置";
+                        variant: "destructive";
+                        clicked => { root.reset-clicked(); }
+                    }
+                }
             }
         }
     }

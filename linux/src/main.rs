@@ -6,6 +6,11 @@ mod ui;
 mod version;
 
 fn main() -> ExitCode {
+    // Limit glibc malloc arenas so Tokio workers and UI threads do not hoard dirty heap pages.
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
     match run() {
         Ok(code) => code,
         Err(e) => {

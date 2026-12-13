@@ -1,8 +1,7 @@
-use aerobox_for_linux::{model, traffic};
+use aerobox_for_linux::model;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
-use std::time::Instant;
 
 pub fn bytes(value: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -212,33 +211,4 @@ pub fn append_quick_rule(current_json: &str, kind_index: i32, raw_value: &str) -
         .context("规则缺少 rules 数组")?
         .push(entry);
     Ok(model::pretty(&doc))
-}
-
-#[derive(Default)]
-pub struct RateMeter {
-    last: Option<(Instant, u64, u64)>,
-}
-
-impl RateMeter {
-    pub fn reset(&mut self) {
-        self.last = None;
-    }
-
-    pub fn record(&mut self, at: Instant, counters: traffic::Counters) -> (f64, f64) {
-        let rates = if let Some((prev_at, prev_up, prev_down)) = self.last {
-            let secs = at.saturating_duration_since(prev_at).as_secs_f64();
-            if secs > 0.05 && counters.upload >= prev_up && counters.download >= prev_down {
-                (
-                    (counters.upload - prev_up) as f64 / secs,
-                    (counters.download - prev_down) as f64 / secs,
-                )
-            } else {
-                (0.0, 0.0)
-            }
-        } else {
-            (0.0, 0.0)
-        };
-        self.last = Some((at, counters.upload, counters.download));
-        rates
-    }
 }

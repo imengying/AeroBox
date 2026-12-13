@@ -16,7 +16,7 @@ export component LogsPage inherits Rectangle {
         height: 100%;
         padding-left: 20px;
         padding-right: 20px;
-        padding-top: 10px;
+        padding-top: 6px;
         padding-bottom: 20px;
         spacing: 12px;
 
@@ -26,14 +26,14 @@ export component LogsPage inherits Rectangle {
 
             IconBtn {
                 icon: "copy";
-                btn-size: 36px;
-                icon-size: 17px;
+                btn-size: Theme.btn-h;
+                icon-size: Theme.icon-md;
                 clicked => { root.copy-logs(); }
             }
             IconBtn {
                 icon: "save";
-                btn-size: 36px;
-                icon-size: 17px;
+                btn-size: Theme.btn-h;
+                icon-size: Theme.icon-md;
                 clicked => { root.export-logs(); }
             }
             PillButton {
@@ -61,7 +61,7 @@ export component LogsPage inherits Rectangle {
                     log-input := TextInput {
                         x: 16px;
                         y: 16px;
-                        width: parent.width - 32px;
+                        width: Math.max(0px, parent.width - 32px);
                         height: self.preferred-height;
                         text: root.log-text == "" ? "暂无日志" : root.log-text;
                         color: root.log-text == "" ? Theme.muted : Theme.fg;

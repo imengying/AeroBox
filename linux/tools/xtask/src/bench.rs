@@ -503,7 +503,7 @@ fn report(data: &Value) -> String {
         "INCOMPLETE — do not compare these results"
     };
     let mut report = format!(
-        "# AeroBox network benchmark\n\nLoopback SOCKS ingress; application service only. GTK, TUN and public network are not measured. CPU excludes the origin and load generator.\n\nStatus: {status}\n\n| Build | Protocol | Workload | Samples | Median rate | Median CPU s/unit | Peak RSS MiB |\n|---|---|---|---:|---:|---:|---:|\n"
+        "# AeroBox network benchmark\n\nLoopback SOCKS ingress; application service only. UI, TUN and public network are not measured. CPU excludes the origin and load generator.\n\nStatus: {status}\n\n| Build | Protocol | Workload | Samples | Median rate | Median CPU s/unit | Peak RSS MiB |\n|---|---|---|---:|---:|---:|---:|\n"
     );
     for side in data["binaries"].as_object().unwrap().keys() {
         for case in data["cases"].as_array().unwrap() {

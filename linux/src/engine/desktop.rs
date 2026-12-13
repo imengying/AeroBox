@@ -58,7 +58,7 @@ impl DesktopState {
         let geometry = Arc::new(Mutex::new(geometry));
         let latest = geometry.clone();
         // A single pending notification represents the newest dimensions. There
-        // is no timer, full application snapshot, or filesystem work in GTK.
+        // is no timer, full application snapshot, or filesystem work on the UI thread.
         let (tx, rx) = mpsc::sync_channel(1);
         let writer = thread::Builder::new()
             .name("aerobox-window".into())
@@ -185,9 +185,15 @@ impl Service {
         self.desktop.update(WindowGeometry { width, height });
     }
 
-    /// Call after the GTK main loop has ended. Normal resize saves are queued.
+    /// Call after the Slint event loop has ended. Normal resize saves are queued.
     pub fn flush_window_geometry(&self) -> Result<()> {
         self.desktop.flush()
+    }
+
+    /// Shared multi-threaded Tokio executor used by both the network runtime
+    /// and asynchronous desktop UI tasks.
+    pub fn executor() -> &'static tokio::runtime::Handle {
+        runtime::executor().handle()
     }
 
     /// Reuse the blocking pool and await one completion instead of creating a

@@ -31,11 +31,12 @@ export component NodesPage inherits Rectangle {
         property <length> pad: 20px;
         property <length> gap: 10px;
         property <length> avail: Math.max(200px, root.width - pad * 2 - 14px);
-        property <int> cols: Math.max(1, Math.min(8, Math.floor((avail + gap) / (172px + gap))));
+        property <length> min-card-w: Math.round(176 * Theme.scale) * 1px;
+        property <int> cols: Math.max(1, Math.min(8, Math.floor((avail + gap) / (min-card-w + gap))));
         property <length> card-w: (avail - gap * (cols - 1)) / cols;
-        property <length> card-h: 72px;
+        property <length> card-h: Math.round(74 * Theme.scale) * 1px;
         property <int> rows: Math.floor((root.nodes.length + cols - 1) / cols);
-        property <length> content-h: 12px + rows * (card-h + gap) + 96px;
+        property <length> content-h: 8px + rows * (card-h + gap) + Math.round(96 * Theme.scale) * 1px;
 
         content-width: avail + pad * 2;
         content-height: Math.max(self.visible-height, content-h);
@@ -52,7 +53,7 @@ export component NodesPage inherits Rectangle {
                 property <int> grid-row: Math.floor(idx / cols);
 
                 x: pad + grid-col * (card-w + gap);
-                y: 12px + grid-row * (card-h + gap);
+                y: 8px + grid-row * (card-h + gap);
                 width: card-w;
                 height: card-h;
                 border-radius: 14px;
@@ -112,10 +113,10 @@ export component NodesPage inherits Rectangle {
                             vertical-alignment: center;
                         }
 
-                        // Per-node latency button (intercepts pointer before card-ta)
+                        // Per-node latency button
                         Rectangle {
-                            height: 24px;
-                            min-width: 28px;
+                            height: Math.round(24 * Theme.scale) * 1px;
+                            min-width: Math.round(28 * Theme.scale) * 1px;
                             border-radius: 8px;
                             background: test-ta.has-hover && !root.any-busy && !root.batch-testing && !item.testing
                                 ? (item.selected ? #ffffff24 : Theme.card-active)
@@ -144,7 +145,7 @@ export component NodesPage inherits Rectangle {
                                 }
                                 if !item.testing && item.delay-level == 0: AppIcon {
                                     name: "bolt";
-                                    icon-size: 14px;
+                                    icon-size: Theme.icon-xs;
                                     tint: item.selected ? Theme.accent-fg : Theme.muted;
                                     y: (parent.height - self.height) / 2;
                                 }
@@ -168,8 +169,8 @@ export component NodesPage inherits Rectangle {
 
     // Floating Batch Speed Test FAB
     if root.has-subscription && root.nodes.length > 0: Rectangle {
-        width: 56px;
-        height: 56px;
+        width: Theme.fab-size;
+        height: Theme.fab-size;
         x: parent.width - self.width - 24px;
         y: parent.height - self.height - 24px;
         border-radius: 18px;
@@ -189,14 +190,14 @@ export component NodesPage inherits Rectangle {
         if root.batch-testing: Text {
             text: "…";
             color: Theme.on-primary-container;
-            font-size: 20px;
+            font-size: Theme.font-hero;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         if !root.batch-testing: AppIcon {
             name: "bolt";
-            icon-size: 22px;
+            icon-size: Theme.icon-lg;
             tint: can-test ? Theme.on-primary-container : Theme.disabled-fg;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;

@@ -71,7 +71,6 @@ export struct SettingsData {
     log-level-index: int,
     config-dir: string,
     version-text: string,
-    dirty: bool,
     busy: bool,
     busy-label: string,
 }
@@ -79,7 +78,6 @@ export struct SettingsData {
 export struct ImportSubState {
     open: bool,
     name: string,
-    source: string,
     hint: string,
     hint-is-error: bool,
     can-submit: bool,
@@ -151,17 +149,47 @@ export struct DialogState {
 export global Theme {
     /// 0 = system, 1 = light, 2 = dark
     in-out property <int> mode: 0;
-    /// 0 = follow desktop (14px), otherwise 9..=18 pt mapped to px (~1.28x)
+    /// 0 = follow desktop system font size, otherwise 9..=18 pt
     in-out property <int> font-pt: 0;
+    /// Detected desktop font size in logical pixels (96 DPI: pt * 4/3 * text-scale)
+    in-out property <length> system-font-px: 14px;
+    /// Restrained viewport density factor applied only in system font mode
     in-out property <float> density: 1.0;
+
+    public function set-theme-mode(m: int) {
+        mode = m;
+        Palette.color-scheme = m == 1 ? ColorScheme.light
+            : m == 2 ? ColorScheme.dark
+            : ColorScheme.unknown;
+    }
 
     out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
 
-    out property <length> font-base: (font-pt > 0 ? font-pt * 1.25px : 14px) * density;
-    out property <length> font-sm: font-base * 0.88;
+    // 96 DPI standard: 1 pt = 4/3 px. Explicit user font_pt is respected verbatim without viewport warping.
+    out property <length> font-base: font-pt > 0
+        ? (font-pt * 1.333px)
+        : (system-font-px * density);
+    out property <float> scale: Math.max(0.85, Math.min(1.65, font-base / 14px));
+
+    out property <length> font-sm: font-base * 0.90;
     out property <length> font-xs: font-base * 0.80;
     out property <length> font-title: font-base * 1.15;
     out property <length> font-hero: font-base * 1.38;
+
+    // Proportional icon & control metrics that scale harmoniously with font size
+    out property <length> icon-xs: Math.round(14 * scale) * 1px;
+    out property <length> icon-sm: Math.round(16 * scale) * 1px;
+    out property <length> icon-md: Math.round(18 * scale) * 1px;
+    out property <length> icon-lg: Math.round(22 * scale) * 1px;
+    out property <length> icon-xl: Math.round(30 * scale) * 1px;
+
+    out property <length> control-h: Math.round(38 * scale) * 1px;
+    out property <length> btn-h: Math.round(36 * scale) * 1px;
+    out property <length> nav-h: Math.round(40 * scale) * 1px;
+    out property <length> header-h: Math.round(40 * scale) * 1px;
+    out property <length> switch-w: Math.round(44 * scale) * 1px;
+    out property <length> switch-h: Math.round(26 * scale) * 1px;
+    out property <length> fab-size: Math.round(56 * scale) * 1px;
 
     out property <color> bg: dark ? #11161e : #f7f9fc;
     out property <color> fg: dark ? #e2e7f0 : #1a202a;
@@ -169,20 +197,22 @@ export global Theme {
     out property <color> card: dark ? #222a35 : #eef2f8;
     out property <color> card-hover: dark ? #2b3544 : #e3e9f3;
     out property <color> card-active: dark ? #323e50 : #d9e2f0;
-    out property <color> input-bg: dark ? #1a222d : #ffffff;
-    out property <color> muted: dark ? #bdc6d5 : #555f6e;
-    out property <color> outline: dark ? #454d5b : #c3cbd7;
-    out property <color> divider: dark ? #2f3846 : #d8dfe9;
+    out property <color> popup-bg: dark ? #1e2733 : #ffffff;
+    out property <color> input-bg: dark ? #171f29 : #ffffff;
+    out property <color> muted: dark ? #aeb9ca : #555f6e;
+    out property <color> outline: dark ? #424d5d : #c3cbd7;
+    out property <color> divider: dark ? #2d3746 : #d8dfe9;
 
     out property <color> accent: #245ea9;
     out property <color> accent-hover: dark ? #316ec0 : #1f5396;
     out property <color> accent-fg: #ffffff;
+    out property <color> accent-text: dark ? #8cbaff : #245ea9;
     out property <color> primary-container: dark ? #294567 : #d8e7ff;
     out property <color> on-primary-container: dark ? #d8e7ff : #12315b;
     out property <color> primary-container-hover: dark ? #33547d : #c9ddff;
 
-    out property <color> disabled-bg: dark ? #303946 : #e0e5ec;
-    out property <color> disabled-fg: dark ? #8d99a9 : #727c8b;
+    out property <color> disabled-bg: dark ? #2c3543 : #e0e5ec;
+    out property <color> disabled-fg: dark ? #7f8b9c : #727c8b;
 
     out property <color> download-accent: dark ? #8cbaff : #245ea9;
     out property <color> stop-icon: #ff8a80;

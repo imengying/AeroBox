@@ -1,6 +1,5 @@
 use super::{AppController, ConnectionItem, format};
-use aerobox_for_linux::engine::ConnectionSnapshot;
-use slint::{ModelRc, VecModel};
+use aerobox_for_linux::engine::{ConnectionSnapshot, Service};
 use std::{path::Path, rc::Rc};
 
 #[derive(Default)]
@@ -17,12 +16,12 @@ impl AppController {
             self.connections.borrow_mut().raw.clear();
             win.set_connections_loading(false);
             win.set_connections_total_count(0);
-            win.set_connections_list(ModelRc::new(VecModel::<ConnectionItem>::default()));
+            self.conns_model.set_vec(Vec::new());
             return;
         }
         win.set_connections_loading(true);
         let service = self.service.clone();
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let result = service.connections();
             Self::invoke_on_ui(move |ctrl| {
                 let Some(win) = ctrl.window() else { return };
@@ -108,7 +107,7 @@ impl AppController {
             })
             .collect();
 
-        win.set_connections_list(ModelRc::new(VecModel::from(items)));
+        self.conns_model.set_vec(items);
     }
 
     pub fn close_connection(self: &Rc<Self>, id: String) {

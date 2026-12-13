@@ -1,5 +1,5 @@
 use super::{AppController, format};
-use aerobox_for_linux::{net::session::NetworkState, network};
+use aerobox_for_linux::{engine::Service, net::session::NetworkState, network, traffic};
 use std::{
     rc::Rc,
     sync::{
@@ -20,7 +20,7 @@ pub struct ExitIpKey {
 
 #[derive(Default)]
 pub struct HomeState {
-    pub rates: format::RateMeter,
+    pub rates: traffic::RateMeter,
     pub memory_at: Option<Instant>,
     pub sample_pending: bool,
     pub ip_key: Option<ExitIpKey>,
@@ -56,7 +56,7 @@ impl AppController {
         win.set_home_uptime_text(format::duration(status.uptime).into());
 
         if !status.running {
-            self.home.borrow_mut().rates.reset();
+            self.home.borrow_mut().rates.clear();
             win.set_home_upload_speed("—".into());
             win.set_home_upload_unit("B/s".into());
             win.set_home_upload_total("累计 —".into());
@@ -91,7 +91,7 @@ impl AppController {
                 hs.cached_ip = None;
                 hs.ip_probing = false;
                 hs.probe_seq.fetch_add(1, Ordering::SeqCst);
-                hs.rates.reset();
+                hs.rates.clear();
                 win.set_home_exit_ip(
                     if status.network_state == NetworkState::WaitingForNetwork {
                         "等待网络…"
@@ -153,23 +153,8 @@ impl AppController {
         }
 
         let service = self.service.clone();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Handle::try_current();
-            let sample = match rt {
-                Ok(handle) => handle.block_on(service.dashboard_sample(memory_due)),
-                Err(_) => {
-                    let status = service.status();
-                    let memory = memory_due.then(|| service.memory_usage());
-                    let traffic = status.running.then(|| service.traffic());
-                    Ok(aerobox_for_linux::engine::DashboardSample {
-                        at: Instant::now(),
-                        generation: status.generation,
-                        memory,
-                        traffic,
-                        mode: service.runtime_mode(),
-                    })
-                }
-            };
+        Service::executor().spawn(async move {
+            let sample = service.dashboard_sample(memory_due).await;
             Self::invoke_on_ui(move |ctrl| {
                 ctrl.home.borrow_mut().sample_pending = false;
                 let Some(win) = ctrl.window() else { return };
@@ -185,24 +170,26 @@ impl AppController {
                 }
                 match sample.traffic {
                     Some(Ok(counters)) => {
-                        let (up_rate, down_rate) =
-                            ctrl.home.borrow_mut().rates.record(sample.at, counters);
-                        let (up_num, up_unit) = format::speed_parts(up_rate);
-                        let (dn_num, dn_unit) = format::speed_parts(down_rate);
-                        win.set_home_upload_speed(up_num.into());
-                        win.set_home_upload_unit(up_unit.into());
+                        if let Some(rates) =
+                            ctrl.home.borrow_mut().rates.record(sample.at, counters)
+                        {
+                            let (up_num, up_unit) = format::speed_parts(rates.upload);
+                            let (dn_num, dn_unit) = format::speed_parts(rates.download);
+                            win.set_home_upload_speed(up_num.into());
+                            win.set_home_upload_unit(up_unit.into());
+                            win.set_home_download_speed(dn_num.into());
+                            win.set_home_download_unit(dn_unit.into());
+                        }
                         win.set_home_upload_total(
                             format!("累计 {}", format::bytes(counters.upload)).into(),
                         );
-                        win.set_home_download_speed(dn_num.into());
-                        win.set_home_download_unit(dn_unit.into());
                         win.set_home_download_total(
                             format!("累计 {}", format::bytes(counters.download)).into(),
                         );
                         win.set_home_connections_text(counters.connections.to_string().into());
                     }
                     Some(Err(_)) | None => {
-                        ctrl.home.borrow_mut().rates.reset();
+                        ctrl.home.borrow_mut().rates.clear();
                         win.set_home_upload_speed("—".into());
                         win.set_home_download_speed("—".into());
                         win.set_home_connections_text("—".into());
@@ -236,7 +223,7 @@ impl AppController {
 
         let service = self.service.clone();
         let seq_ref = self.home.borrow().probe_seq.clone();
-        std::thread::spawn(move || {
+        Service::executor().spawn_blocking(move || {
             let result = service.network_info_updates(|partial| {
                 if seq_ref.load(Ordering::SeqCst) != seq {
                     return;

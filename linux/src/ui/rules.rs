@@ -2,9 +2,11 @@ use super::{
     AppController, CodeEditorState, CodeEditorTarget, DialogState, RuleEditorState, RuleItem,
     format,
 };
-use aerobox_for_linux::model::{self, RuleSet};
+use aerobox_for_linux::{
+    engine::Service,
+    model::{self, RuleSet},
+};
 use anyhow::{Context, ensure};
-use slint::{ModelRc, VecModel};
 use std::rc::Rc;
 
 impl AppController {
@@ -38,7 +40,7 @@ impl AppController {
             })
             .collect();
 
-        win.set_rules_list(ModelRc::new(VecModel::from(items)));
+        self.rules_model.set_vec(items);
         win.set_rules_busy(self.jobs.get() > 0);
     }
 
@@ -326,7 +328,7 @@ impl AppController {
             });
             let service = self.service.clone();
             let id_load = rule.id;
-            std::thread::spawn(move || {
+            Service::executor().spawn_blocking(move || {
                 let res = service.rule_source(&id_load);
                 Self::invoke_on_ui(move |ctrl| {
                     let Some(win) = ctrl.window() else { return };

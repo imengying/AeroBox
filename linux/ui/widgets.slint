@@ -1,15 +1,17 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 /// Vector icons rendered crisply at every scale (Material-style 24x24 SVGs).
 export component AppIcon inherits Image {
     in property <string> name;
     in property <color> tint: Theme.fg;
-    in property <length> icon-size: 18px;
+    in property <length> icon-size: Theme.icon-md;
 
     width: icon-size;
     height: icon-size;
     colorize: tint;
-    source: name == "home" ? @image-url("icons/home.svg")
+    source: name == "brand" ? @image-url("icons/brand.svg")
+        : name == "home" ? @image-url("icons/home.svg")
         : name == "nodes" ? @image-url("icons/nodes.svg")
         : name == "subscriptions" ? @image-url("icons/subscriptions.svg")
         : name == "rules" ? @image-url("icons/rules.svg")
@@ -25,7 +27,6 @@ export component AppIcon inherits Image {
         : name == "trash" ? @image-url("icons/trash.svg")
         : name == "copy" ? @image-url("icons/copy.svg")
         : name == "save" ? @image-url("icons/save.svg")
-        : name == "search" ? @image-url("icons/search.svg")
         : name == "close" ? @image-url("icons/close.svg")
         : name == "check" ? @image-url("icons/check.svg")
         : name == "folder" ? @image-url("icons/folder.svg")
@@ -33,9 +34,13 @@ export component AppIcon inherits Image {
         : name == "down" ? @image-url("icons/down.svg")
         : name == "clock" ? @image-url("icons/clock.svg")
         : name == "memory" ? @image-url("icons/memory.svg")
-        : name == "shield" ? @image-url("icons/shield.svg")
         : name == "proxy" ? @image-url("icons/proxy.svg")
         : name == "tun" ? @image-url("icons/tun.svg")
+        : name == "minimize" ? @image-url("icons/minimize.svg")
+        : name == "maximize" ? @image-url("icons/maximize.svg")
+        : name == "restore" ? @image-url("icons/restore.svg")
+        : name == "chevron-down" ? @image-url("icons/chevron-down.svg")
+        : name == "paste" ? @image-url("icons/paste.svg")
         : @image-url("icons/nodes.svg");
 }
 
@@ -72,7 +77,7 @@ export component NavItem inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    height: 40px;
+    height: Theme.nav-h;
     border-radius: 12px;
     background: active
         ? Theme.primary-container
@@ -85,14 +90,14 @@ export component NavItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 10px;
+        padding-left: Math.round(12 * Theme.scale) * 1px;
+        padding-right: Math.round(12 * Theme.scale) * 1px;
+        spacing: Math.round(10 * Theme.scale) * 1px;
         alignment: start;
 
         AppIcon {
             name: root.icon;
-            icon-size: 18px;
+            icon-size: Theme.icon-md;
             tint: root.active ? Theme.on-primary-container : Theme.muted;
             y: (parent.height - self.height) / 2;
         }
@@ -110,12 +115,12 @@ export component NavItem inherits Rectangle {
 export component PillButton inherits Rectangle {
     in property <string> label;
     in property <string> icon: "";
-    /// "primary" | "tonal" | "ghost" | "destructive"
+    /// "tonal" | "primary" | "ghost" | "destructive"
     in property <string> variant: "tonal";
     in property <bool> enabled: true;
     callback clicked();
 
-    height: 36px;
+    height: Theme.btn-h;
     border-radius: Theme.radius-pill;
     border-width: variant == "ghost" ? 1px : 0px;
     border-color: Theme.outline;
@@ -139,14 +144,14 @@ export component PillButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 6px;
+        padding-left: Math.round(14 * Theme.scale) * 1px;
+        padding-right: Math.round(14 * Theme.scale) * 1px;
+        spacing: Math.round(6 * Theme.scale) * 1px;
         alignment: center;
 
         if root.icon != "": AppIcon {
             name: root.icon;
-            icon-size: 16px;
+            icon-size: Theme.icon-sm;
             tint: root.text-col;
             y: (parent.height - self.height) / 2;
         }
@@ -165,8 +170,8 @@ export component IconBtn inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> destructive: false;
     in property <color> tint-override: transparent;
-    in property <length> btn-size: 32px;
-    in property <length> icon-size: 17px;
+    in property <length> btn-size: Math.round(34 * Theme.scale) * 1px;
+    in property <length> icon-size: Theme.icon-sm;
     callback clicked();
 
     width: btn-size;
@@ -174,7 +179,7 @@ export component IconBtn inherits Rectangle {
     border-radius: btn-size / 2;
     background: !enabled ? transparent
         : ta.pressed ? Theme.card-active
-        : ta.has-hover ? Theme.card-hover
+        : ta.has-hover ? (root.destructive ? Theme.error-bg : Theme.card-hover)
         : transparent;
     animate background { duration: 100ms; }
 
@@ -196,14 +201,43 @@ export component IconBtn inherits Rectangle {
     }
 }
 
+export component WindowControlBtn inherits Rectangle {
+    in property <string> icon;
+    in property <bool> close-button: false;
+    callback clicked();
+
+    width: Math.round(32 * Theme.scale) * 1px;
+    height: Math.round(32 * Theme.scale) * 1px;
+    border-radius: self.width / 2;
+    background: ta.pressed
+        ? (close-button ? Theme.error : Theme.card-active)
+        : ta.has-hover
+            ? (close-button ? Theme.error : Theme.card-hover)
+            : transparent;
+    animate background { duration: 100ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    AppIcon {
+        name: root.icon;
+        icon-size: Theme.icon-sm;
+        tint: (root.close-button && (ta.has-hover || ta.pressed)) ? #ffffff : Theme.muted;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
 export component ToggleSwitch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    width: 44px;
-    height: 26px;
-    border-radius: 13px;
+    width: Theme.switch-w;
+    height: Theme.switch-h;
+    border-radius: self.height / 2;
     border-width: checked ? 0px : 1.5px;
     border-color: enabled ? Theme.outline : Theme.disabled-fg;
     background: !enabled
@@ -219,8 +253,11 @@ export component ToggleSwitch inherits Rectangle {
         }
     }
 
+    property <length> knob-on: Math.round(20 * Theme.scale) * 1px;
+    property <length> knob-off: Math.round(16 * Theme.scale) * 1px;
+
     Rectangle {
-        width: root.checked ? 20px : 16px;
+        width: root.checked ? root.knob-on : root.knob-off;
         height: self.width;
         border-radius: self.width / 2;
         x: root.checked ? parent.width - self.width - 3px : 5px;
@@ -238,7 +275,7 @@ export component Segmented2 inherits Rectangle {
     in property <bool> enabled: true;
     callback selected(int);
 
-    height: 36px;
+    height: Theme.btn-h;
     border-radius: Theme.radius-pill;
     background: Theme.input-bg;
     border-width: 1px;
@@ -292,6 +329,7 @@ export component Segmented2 inherits Rectangle {
     }
 }
 
+/// Single-line themed input with strict viewport clipping and horizontal cursor auto-scroll.
 export component StyledInput inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder: "";
@@ -299,62 +337,160 @@ export component StyledInput inherits Rectangle {
     callback edited(string);
     callback accepted(string);
 
-    height: 38px;
+    height: Theme.control-h;
+    min-width: 64px;
     border-radius: Theme.radius-input;
     background: enabled ? Theme.input-bg : Theme.disabled-bg;
     border-width: input.has-focus ? 1.5px : 1px;
     border-color: input.has-focus ? Theme.accent : Theme.outline;
+    clip: true;
 
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    flick := Flickable {
+        x: 12px;
+        y: 0px;
+        width: Math.max(0px, parent.width - 24px);
+        height: parent.height;
+        interactive: false;
+        content-width: Math.max(self.width, input.preferred-width + 4px);
+        content-height: self.height;
+
+        if root.text == "" && root.placeholder != "": Text {
+            x: 0px;
+            y: 0px;
+            width: flick.width;
+            height: flick.height;
+            text: root.placeholder;
+            color: Theme.muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        input := TextInput {
+            x: 0px;
+            y: 0px;
+            width: Math.max(flick.width, self.preferred-width + 4px);
+            height: flick.height;
+            text <=> root.text;
+            enabled: root.enabled;
+            color: root.enabled ? Theme.fg : Theme.disabled-fg;
+            font-size: Theme.font-sm;
+            single-line: true;
+            vertical-alignment: center;
+            selection-background-color: Theme.primary-container;
+            selection-foreground-color: Theme.on-primary-container;
+            cursor-position-changed(cpos) => {
+                if (flick.content-width <= flick.width) {
+                    flick.content-x = 0px;
+                } else if (cpos.x + flick.content-x < 0px) {
+                    flick.content-x = -cpos.x;
+                } else if (cpos.x + flick.content-x > flick.width - 6px) {
+                    flick.content-x = flick.width - cpos.x - 6px;
+                }
+            }
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
+    }
+}
+
+/// Multi-line themed text area with ScrollView, placeholder, and full Light/Dark theme consistency.
+export component StyledTextArea inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    callback edited(string);
+
+    min-height: Math.round(96 * Theme.scale) * 1px;
+    border-radius: Theme.radius-input;
+    background: enabled ? Theme.input-bg : Theme.disabled-bg;
+    border-width: area.has-focus && !read-only ? 1.5px : 1px;
+    border-color: area.has-focus && !read-only ? Theme.accent : Theme.outline;
+    clip: true;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        content-width: self.visible-width;
+        content-height: Math.max(self.visible-height, area.preferred-height + 24px);
+
         Rectangle {
-            horizontal-stretch: 1;
-            clip: true;
+            x: 0px;
+            y: 0px;
+            width: parent.visible-width;
+            height: Math.max(parent.visible-height, area.preferred-height + 24px);
+            background: transparent;
+
+            TouchArea {
+                enabled: root.enabled && !root.read-only;
+                mouse-cursor: MouseCursor.text;
+                clicked => { area.focus(); }
+            }
+
             if root.text == "" && root.placeholder != "": Text {
+                x: 12px;
+                y: 11px;
+                width: Math.max(0px, parent.width - 24px);
                 text: root.placeholder;
                 color: Theme.muted;
                 font-size: Theme.font-sm;
-                vertical-alignment: center;
-                x: 0;
-                width: 100%;
-                height: 100%;
+                wrap: word-wrap;
             }
-            input := TextInput {
+
+            area := TextInput {
+                x: 12px;
+                y: 11px;
+                width: Math.max(0px, parent.width - 24px);
+                height: Math.max(parent.height - 22px, self.preferred-height);
                 text <=> root.text;
                 enabled: root.enabled;
+                read-only: root.read-only;
                 color: root.enabled ? Theme.fg : Theme.disabled-fg;
                 font-size: Theme.font-sm;
-                single-line: true;
-                vertical-alignment: center;
-                width: 100%;
-                height: 100%;
+                single-line: false;
+                wrap: word-wrap;
+                selection-background-color: Theme.primary-container;
+                selection-foreground-color: Theme.on-primary-container;
                 edited => { root.edited(self.text); }
-                accepted => { root.accepted(self.text); }
             }
         }
     }
 }
 
-export component CycleSelect inherits Rectangle {
+/// Real floating dropdown menu using PopupWindow with full Material 3 Light/Dark styling.
+export component DropdownSelect inherits Rectangle {
     in property <[string]> options;
     in property <int> current-index: 0;
     in property <bool> enabled: true;
     callback selected(int);
 
-    height: 36px;
-    min-width: 130px;
+    property <length> item-h: Math.round(34 * Theme.scale) * 1px;
+    property <length> menu-w: Math.max(root.width, Math.round(164 * Theme.scale) * 1px);
+    property <length> menu-content-h: root.options.length * item-h
+        + Math.max(0, root.options.length - 1) * 2px + 12px;
+    property <length> menu-h: Math.min(Math.round(240 * Theme.scale) * 1px, menu-content-h);
+
+    height: Theme.btn-h;
+    min-width: Math.round(136 * Theme.scale) * 1px;
     border-radius: Theme.radius-input;
     background: !enabled ? Theme.disabled-bg
         : (ta.has-hover ? Theme.card-hover : Theme.input-bg);
     border-width: 1px;
     border-color: Theme.outline;
+    animate background { duration: 100ms; }
 
     ta := TouchArea {
         enabled: root.enabled && root.options.length > 0;
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.selected(Math.mod(root.current-index + 1, root.options.length));
+            menu-popup.show();
         }
     }
 
@@ -373,18 +509,94 @@ export component CycleSelect inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        Text {
-            text: "▾";
-            color: Theme.muted;
-            font-size: Theme.font-sm;
-            vertical-alignment: center;
+        AppIcon {
+            name: "chevron-down";
+            icon-size: Theme.icon-sm;
+            tint: root.enabled ? Theme.muted : Theme.disabled-fg;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    menu-popup := PopupWindow {
+        x: root.width - root.menu-w;
+        y: root.height + 4px;
+        width: root.menu-w;
+        height: root.menu-h;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 14px;
+            background: Theme.popup-bg;
+            border-width: 1px;
+            border-color: Theme.divider;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: #00000040;
+            clip: true;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: self.visible-width;
+                content-height: root.menu-content-h;
+
+                VerticalLayout {
+                    width: parent.visible-width;
+                    padding: 6px;
+                    spacing: 2px;
+                    alignment: start;
+
+                    for opt[idx] in root.options: Rectangle {
+                        height: root.item-h;
+                        border-radius: 9px;
+                        property <bool> is-current: idx == root.current-index;
+                        background: is-current
+                            ? Theme.primary-container
+                            : (item-ta.has-hover ? Theme.card-hover : transparent);
+
+                        item-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                menu-popup.close();
+                                if (idx != root.current-index) {
+                                    root.selected(idx);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: opt;
+                                color: is-current ? Theme.on-primary-container : Theme.fg;
+                                font-size: Theme.font-sm;
+                                font-weight: is-current ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if is-current: AppIcon {
+                                name: "check";
+                                icon-size: Theme.icon-xs;
+                                tint: Theme.on-primary-container;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 export component BusyPill inherits Rectangle {
     in property <string> label: "处理中…";
-    height: 24px;
+    height: Math.round(24 * Theme.scale) * 1px;
     border-radius: Theme.radius-pill;
     background: Theme.primary-container;
 
@@ -409,18 +621,18 @@ export component EmptyView inherits VerticalLayout {
     callback action-clicked();
 
     alignment: center;
-    spacing: 12px;
+    spacing: Math.round(12 * Theme.scale) * 1px;
 
     HorizontalLayout {
         alignment: center;
         Rectangle {
-            width: 64px;
-            height: 64px;
+            width: Math.round(64 * Theme.scale) * 1px;
+            height: self.width;
             border-radius: 18px;
             background: Theme.card;
             AppIcon {
                 name: root.icon;
-                icon-size: 30px;
+                icon-size: Theme.icon-xl;
                 tint: Theme.muted;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;

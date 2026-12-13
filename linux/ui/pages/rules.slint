@@ -22,7 +22,7 @@ export component RulesPage inherits Rectangle {
         HorizontalLayout {
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 10px;
+            padding-top: 6px;
             padding-bottom: 6px;
             spacing: 8px;
             alignment: end;
@@ -46,8 +46,10 @@ export component RulesPage inherits Rectangle {
 
         if root.rules.length > 0: ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
 
             VerticalLayout {
+                width: parent.visible-width;
                 padding-left: 20px;
                 padding-right: 20px;
                 padding-top: 8px;
@@ -56,7 +58,7 @@ export component RulesPage inherits Rectangle {
                 alignment: start;
 
                 for item[idx] in root.rules: Rectangle {
-                    height: 60px;
+                    min-height: Math.round(62 * Theme.scale) * 1px;
                     background: Theme.card;
                     border-top-left-radius: idx == 0 ? 18px : 4px;
                     border-top-right-radius: idx == 0 ? 18px : 4px;
@@ -66,11 +68,13 @@ export component RulesPage inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 16px;
                         padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
                         spacing: 12px;
 
                         AppIcon {
                             name: "rules";
-                            icon-size: 18px;
+                            icon-size: Theme.icon-md;
                             tint: Theme.muted;
                             y: (parent.height - self.height) / 2;
                         }
@@ -97,7 +101,7 @@ export component RulesPage inherits Rectangle {
 
                         // Action badge
                         Rectangle {
-                            height: 24px;
+                            height: Math.round(24 * Theme.scale) * 1px;
                             y: (parent.height - self.height) / 2;
                             border-radius: Theme.radius-pill;
                             background: item.action-kind == 1 ? Theme.primary-container

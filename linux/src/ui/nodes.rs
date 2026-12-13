@@ -1,6 +1,6 @@
 use super::{AppController, NodeItem};
-use aerobox_for_linux::{model::NodeSelection, net::session::CancellationToken};
-use slint::{Model, ModelRc, VecModel};
+use aerobox_for_linux::{engine::Service, model::NodeSelection, net::session::CancellationToken};
+use slint::Model;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -38,7 +38,7 @@ impl AppController {
             self.nodes.borrow_mut().cancel_probes();
             self.nodes.borrow_mut().subscription_id.clear();
             win.set_nodes_has_subscription(false);
-            win.set_nodes_list(ModelRc::new(VecModel::<NodeItem>::default()));
+            self.nodes_model.set_vec(Vec::new());
             win.set_nodes_batch_testing(false);
             win.set_nodes_any_busy(false);
             return;
@@ -79,7 +79,7 @@ impl AppController {
             })
             .collect();
 
-        win.set_nodes_list(ModelRc::new(VecModel::from(items)));
+        self.nodes_model.set_vec(items);
         win.set_nodes_batch_testing(ns.batch_testing);
         win.set_nodes_any_busy(ns.selecting_tag.is_some() || self.jobs.get() > 0);
     }
@@ -171,48 +171,35 @@ impl AppController {
         self.refresh_nodes();
 
         let sub_expected = sub_id;
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("probe consumer runtime");
-            rt.block_on(async {
-                while let Some(res) = batch.next().await {
-                    let tag = res.node.node_tag;
-                    let delay = res.delay.map_err(|e| format!("{e:#}"));
-                    let sub_expected = sub_expected.clone();
-                    Self::invoke_on_ui(move |ctrl| {
+        Service::executor().spawn(async move {
+            while let Some(res) = batch.next().await {
+                let tag = res.node.node_tag;
+                let delay = res.delay.map_err(|e| format!("{e:#}"));
+                let sub_expected = sub_expected.clone();
+                Self::invoke_on_ui(move |ctrl| {
+                    {
+                        let mut ns = ctrl.nodes.borrow_mut();
+                        if ns.subscription_id != sub_expected {
+                            return;
+                        }
+                        ns.testing_tags.remove(&tag);
+                        ns.delays.insert(tag.clone(), delay.clone());
+                    }
+                    for i in 0..ctrl.nodes_model.row_count() {
+                        if let Some(mut row) = ctrl.nodes_model.row_data(i)
+                            && row.tag.as_str() == tag
                         {
-                            let mut ns = ctrl.nodes.borrow_mut();
-                            if ns.subscription_id != sub_expected {
-                                return;
-                            }
-                            ns.testing_tags.remove(&tag);
-                            ns.delays.insert(tag.clone(), delay.clone());
+                            let (text, level, tip) = format_delay(delay.clone());
+                            row.testing = false;
+                            row.delay_text = text.into();
+                            row.delay_level = level;
+                            row.tooltip = tip.into();
+                            ctrl.nodes_model.set_row_data(i, row);
+                            break;
                         }
-                        if let Some(win) = ctrl.window() {
-                            let model = win.get_nodes_list();
-                            if let Some(vec_model) =
-                                model.as_any().downcast_ref::<VecModel<NodeItem>>()
-                            {
-                                for i in 0..vec_model.row_count() {
-                                    if let Some(mut row) = vec_model.row_data(i)
-                                        && row.tag.as_str() == tag
-                                    {
-                                        let (text, level, tip) = format_delay(delay.clone());
-                                        row.testing = false;
-                                        row.delay_text = text.into();
-                                        row.delay_level = level;
-                                        row.tooltip = tip.into();
-                                        vec_model.set_row_data(i, row);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    });
-                }
-            });
+                    }
+                });
+            }
             Self::invoke_on_ui(move |ctrl| {
                 {
                     let mut ns = ctrl.nodes.borrow_mut();
