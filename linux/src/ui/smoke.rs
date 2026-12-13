@@ -203,6 +203,61 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     // Tall settings render (Light + Dark) so DNS, Test URL, Log Level dropdown, and About are all visually checked
     let tall_h = (1280.0 * scale).round() as u32;
     render_png(&out_dir.join("settings-full.png"), phys_w, tall_h)?;
+
+    // Interactive regression test: click the Theme DropdownSelect in SettingsPage and verify theme switches!
+    {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let sw = platform
+            .window
+            .borrow()
+            .clone()
+            .context("无头窗口未初始化")?;
+        let click_at = |x: f32, y: f32| {
+            let pos = slint::LogicalPosition::new(x, y);
+            sw.dispatch_event(WindowEvent::PointerMoved { position: pos });
+            sw.dispatch_event(WindowEvent::PointerPressed {
+                position: pos,
+                button: PointerEventButton::Left,
+            });
+            sw.dispatch_event(WindowEvent::PointerReleased {
+                position: pos,
+                button: PointerEventButton::Left,
+            });
+            slint::platform::update_timers_and_animations();
+        };
+        let theme_scale = window.global::<Theme>().get_scale();
+        let hdr_h = window.global::<Theme>().get_header_h();
+        // Theme DropdownSelect sits in the top SettingRow on the right side
+        let drop_x = logical_w as f32 - 90.0;
+        let drop_y = 1.0 + hdr_h + 14.0 + 24.0 + (26.0 * theme_scale);
+        click_at(drop_x, drop_y);
+        // Option 2 ("深色") inside the opened PopupWindow below the dropdown button
+        let item_h = (34.0 * theme_scale).round();
+        let dark_opt_y =
+            drop_y + (18.0 * theme_scale) + 4.0 + 6.0 + 2.0 * (item_h + 2.0) + item_h * 0.5;
+        click_at(drop_x, dark_opt_y);
+        ensure!(
+            window.get_settings_form().theme_index == 2 && window.global::<Theme>().get_dark(),
+            "点击主题下拉框切换深色失败：theme_index={}, dark={}",
+            window.get_settings_form().theme_index,
+            window.global::<Theme>().get_dark()
+        );
+        ensure!(window.get_settings_dirty(), "切换主题后未标记未保存状态");
+
+        // Switch back to Light ("浅色", index 1) via click
+        click_at(drop_x, drop_y);
+        let light_opt_y = drop_y + (18.0 * theme_scale) + 4.0 + 6.0 + (item_h + 2.0) + item_h * 0.5;
+        click_at(drop_x, light_opt_y);
+        ensure!(
+            window.get_settings_form().theme_index == 1 && !window.global::<Theme>().get_dark(),
+            "点击主题下拉框切换浅色失败：theme_index={}, dark={}",
+            window.get_settings_form().theme_index,
+            window.global::<Theme>().get_dark()
+        );
+        // Restore baseline for deterministic screenshots
+        controller.refresh_settings();
+    }
+
     window.global::<Theme>().invoke_set_theme_mode(2);
     render_png(&out_dir.join("settings-dark.png"), phys_w, tall_h)?;
 

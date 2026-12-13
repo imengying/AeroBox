@@ -60,7 +60,6 @@ export component SurfaceCard inherits Rectangle {
         : (interactive && enabled
             ? (ta.pressed ? Theme.card-active : (ta.has-hover ? Theme.card-hover : Theme.card))
             : Theme.card);
-    animate background { duration: 120ms; }
 
     ta := TouchArea {
         enabled: root.interactive && root.enabled;
@@ -82,7 +81,6 @@ export component NavItem inherits Rectangle {
     background: active
         ? Theme.primary-container
         : (ta.pressed ? Theme.card-active : (ta.has-hover ? Theme.card-hover : transparent));
-    animate background { duration: 110ms; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -129,7 +127,6 @@ export component PillButton inherits Rectangle {
         : variant == "destructive" ? (ta.has-hover ? Theme.error : Theme.error-bg)
         : variant == "ghost" ? (ta.has-hover ? Theme.card-hover : transparent)
         : (ta.has-hover ? Theme.primary-container-hover : Theme.primary-container);
-    animate background { duration: 110ms; }
 
     property <color> text-col: !enabled ? Theme.disabled-fg
         : variant == "primary" ? Theme.accent-fg
@@ -181,7 +178,6 @@ export component IconBtn inherits Rectangle {
         : ta.pressed ? Theme.card-active
         : ta.has-hover ? (root.destructive ? Theme.error-bg : Theme.card-hover)
         : transparent;
-    animate background { duration: 100ms; }
 
     ta := TouchArea {
         enabled: root.enabled;
@@ -214,7 +210,6 @@ export component WindowControlBtn inherits Rectangle {
         : ta.has-hover
             ? (close-button ? Theme.error : Theme.card-hover)
             : transparent;
-    animate background { duration: 100ms; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -243,7 +238,6 @@ export component ToggleSwitch inherits Rectangle {
     background: !enabled
         ? Theme.disabled-bg
         : checked ? Theme.accent : Theme.input-bg;
-    animate background { duration: 140ms; }
 
     ta := TouchArea {
         enabled: root.enabled;
@@ -290,7 +284,6 @@ export component Segmented2 inherits Rectangle {
             border-radius: Theme.radius-pill;
             background: root.selected-index == 0 ? Theme.primary-container
                 : (lta.has-hover && root.enabled ? Theme.card-hover : transparent);
-            animate background { duration: 120ms; }
             lta := TouchArea {
                 enabled: root.enabled;
                 mouse-cursor: root.enabled ? pointer : default;
@@ -311,7 +304,6 @@ export component Segmented2 inherits Rectangle {
             border-radius: Theme.radius-pill;
             background: root.selected-index == 1 ? Theme.primary-container
                 : (rta.has-hover && root.enabled ? Theme.card-hover : transparent);
-            animate background { duration: 120ms; }
             rta := TouchArea {
                 enabled: root.enabled;
                 mouse-cursor: root.enabled ? pointer : default;
@@ -464,6 +456,44 @@ export component StyledTextArea inherits Rectangle {
     }
 }
 
+component DropdownOptionRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> is-current: false;
+    callback clicked();
+
+    border-radius: 9px;
+    background: is-current
+        ? Theme.primary-container
+        : (item-ta.has-hover ? Theme.card-hover : transparent);
+
+    item-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.is-current ? Theme.on-primary-container : Theme.fg;
+            font-size: Theme.font-sm;
+            font-weight: root.is-current ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.is-current: AppIcon {
+            name: "check";
+            icon-size: Theme.icon-xs;
+            tint: Theme.on-primary-container;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+}
+
 /// Real floating dropdown menu using PopupWindow with full Material 3 Light/Dark styling.
 export component DropdownSelect inherits Rectangle {
     in property <[string]> options;
@@ -476,6 +506,7 @@ export component DropdownSelect inherits Rectangle {
     property <length> menu-content-h: root.options.length * item-h
         + Math.max(0, root.options.length - 1) * 2px + 12px;
     property <length> menu-h: Math.min(Math.round(240 * Theme.scale) * 1px, menu-content-h);
+    property <bool> needs-scroll: root.menu-content-h > root.menu-h;
 
     height: Theme.btn-h;
     min-width: Math.round(136 * Theme.scale) * 1px;
@@ -484,7 +515,6 @@ export component DropdownSelect inherits Rectangle {
         : (ta.has-hover ? Theme.card-hover : Theme.input-bg);
     border-width: 1px;
     border-color: Theme.outline;
-    animate background { duration: 100ms; }
 
     ta := TouchArea {
         enabled: root.enabled && root.options.length > 0;
@@ -536,7 +566,27 @@ export component DropdownSelect inherits Rectangle {
             drop-shadow-color: #00000040;
             clip: true;
 
-            ScrollView {
+            if !root.needs-scroll: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                padding: 6px;
+                spacing: 2px;
+                alignment: start;
+
+                for opt[idx] in root.options: DropdownOptionRow {
+                    height: root.item-h;
+                    label: opt;
+                    is-current: idx == root.current-index;
+                    clicked => {
+                        if (idx != root.current-index) {
+                            root.selected(idx);
+                        }
+                        menu-popup.close();
+                    }
+                }
+            }
+
+            if root.needs-scroll: ScrollView {
                 width: 100%;
                 height: 100%;
                 content-width: self.visible-width;
@@ -548,44 +598,15 @@ export component DropdownSelect inherits Rectangle {
                     spacing: 2px;
                     alignment: start;
 
-                    for opt[idx] in root.options: Rectangle {
+                    for opt[idx] in root.options: DropdownOptionRow {
                         height: root.item-h;
-                        border-radius: 9px;
-                        property <bool> is-current: idx == root.current-index;
-                        background: is-current
-                            ? Theme.primary-container
-                            : (item-ta.has-hover ? Theme.card-hover : transparent);
-
-                        item-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                menu-popup.close();
-                                if (idx != root.current-index) {
-                                    root.selected(idx);
-                                }
+                        label: opt;
+                        is-current: idx == root.current-index;
+                        clicked => {
+                            if (idx != root.current-index) {
+                                root.selected(idx);
                             }
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 8px;
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: opt;
-                                color: is-current ? Theme.on-primary-container : Theme.fg;
-                                font-size: Theme.font-sm;
-                                font-weight: is-current ? 600 : 400;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            if is-current: AppIcon {
-                                name: "check";
-                                icon-size: Theme.icon-xs;
-                                tint: Theme.on-primary-container;
-                                y: (parent.height - self.height) / 2;
-                            }
+                            menu-popup.close();
                         }
                     }
                 }

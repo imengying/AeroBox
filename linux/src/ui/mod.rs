@@ -153,8 +153,21 @@ impl AppController {
         self.window().map_or(0, |w| w.get_active_page())
     }
 
+    pub fn sync_system_color_scheme(&self) {
+        let Some(win) = self.window() else { return };
+        let is_dark = i_slint_core::context::with_existing_context(|ctx| {
+            ctx.color_scheme(None) == i_slint_core::items::ColorScheme::Dark
+        })
+        .unwrap_or(false);
+        let g = win.global::<Theme>();
+        if g.get_system_dark() != is_dark {
+            g.set_system_dark(is_dark);
+        }
+    }
+
     pub fn apply_theme_and_font(&self, theme: &str, font_pt: u32) {
         let Some(win) = self.window() else { return };
+        self.sync_system_color_scheme();
         let g = win.global::<Theme>();
         g.invoke_set_theme_mode(format::theme_to_index(theme));
         g.set_font_pt(font_pt as i32);
@@ -162,6 +175,7 @@ impl AppController {
 
     pub fn update_density(&self) {
         let Some(win) = self.window() else { return };
+        self.sync_system_color_scheme();
         let maximized = win.window().is_maximized();
         if win.get_is_maximized() != maximized {
             win.set_is_maximized(maximized);
@@ -307,19 +321,42 @@ impl AppController {
     }
 
     pub fn wire_callbacks(self: &Rc<Self>, window: &AppWindow) {
-        use i_slint_backend_winit::{WinitWindowAccessor, winit::window::ResizeDirection};
+        use i_slint_backend_winit::WinitWindowAccessor;
 
-        // Frameless CSD window controls
+        // Intercept titlebar drag & double-click in winit BEFORE Slint sets `pressed = true`,
+        // avoiding Wayland's missing release event from locking Slint's mouse grabber.
         {
-            let weak = window.as_weak();
-            window.on_window_drag(move || {
-                if let Some(w) = weak.upgrade() {
-                    let _ = w.window().with_winit_window(|ww| {
-                        let _ = ww.drag_window();
-                    });
-                }
-            });
+            let weak_hdr = window.as_weak();
+            let weak_ctrl = window.as_weak();
+            let weak_modal = window.as_weak();
+            let weak_max = window.as_weak();
+            install_titlebar_drag_hook(
+                window.window(),
+                move || {
+                    weak_hdr
+                        .upgrade()
+                        .map_or(40.0, |w| w.global::<Theme>().get_header_h())
+                },
+                move || {
+                    let s = weak_ctrl
+                        .upgrade()
+                        .map_or(1.0, |w| w.global::<Theme>().get_scale());
+                    124.0 * s
+                },
+                move || weak_modal.upgrade().is_some_and(|w| !w.get_has_modal()),
+                move || {
+                    if let Some(w) = weak_max.upgrade() {
+                        let next = !w.window().is_maximized();
+                        let _ = w.window().with_winit_window(|ww| {
+                            ww.set_maximized(next);
+                        });
+                        w.set_is_maximized(next);
+                    }
+                },
+            );
         }
+
+        // Frameless window control buttons
         {
             let weak = window.as_weak();
             window.on_window_minimize(move || {
@@ -357,26 +394,6 @@ impl AppController {
                     );
                 } else if let Some(win) = ctrl.window() {
                     let _ = win.hide();
-                }
-            });
-        }
-        {
-            let weak = window.as_weak();
-            window.on_window_resize(move |dir| {
-                let resize_dir = match dir {
-                    0 => ResizeDirection::North,
-                    1 => ResizeDirection::South,
-                    2 => ResizeDirection::West,
-                    3 => ResizeDirection::East,
-                    4 => ResizeDirection::NorthWest,
-                    5 => ResizeDirection::NorthEast,
-                    6 => ResizeDirection::SouthWest,
-                    _ => ResizeDirection::SouthEast,
-                };
-                if let Some(w) = weak.upgrade() {
-                    let _ = w.window().with_winit_window(|ww| {
-                        let _ = ww.drag_resize_window(resize_dir);
-                    });
                 }
             });
         }
@@ -809,6 +826,65 @@ fn trim_heap() {
 
 #[cfg(not(target_env = "gnu"))]
 fn trim_heap() {}
+
+pub(super) fn install_titlebar_drag_hook(
+    window: &slint::Window,
+    header_height: impl Fn() -> f32 + 'static,
+    controls_width: impl Fn() -> f32 + 'static,
+    can_drag: impl Fn() -> bool + 'static,
+    on_double_click: impl Fn() + 'static,
+) {
+    use i_slint_backend_winit::{
+        EventResult, WinitWindowAccessor,
+        winit::event::{ElementState, MouseButton, WindowEvent as WinitEvent},
+    };
+    let cursor_pos = Rc::new(Cell::new((0.0f32, 0.0f32)));
+    let last_click = Rc::new(Cell::new(None::<std::time::Instant>));
+    window.on_winit_window_event(move |win, event| {
+        let scale = win.scale_factor().max(0.5);
+        match event {
+            WinitEvent::CursorMoved { position, .. } => {
+                cursor_pos.set((position.x as f32 / scale, position.y as f32 / scale));
+                EventResult::Propagate
+            }
+            WinitEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if !can_drag() {
+                    return EventResult::Propagate;
+                }
+                let (x, y) = cursor_pos.get();
+                let phys = win.size();
+                let logical_w = phys.width as f32 / scale;
+                let border = if win.is_maximized() { 0.0 } else { 6.0 };
+                let hdr_h = header_height();
+                let ctrl_w = controls_width();
+                let in_titlebar =
+                    y >= border && y < hdr_h && x >= border && x < (logical_w - ctrl_w);
+                if !in_titlebar {
+                    return EventResult::Propagate;
+                }
+                let now = std::time::Instant::now();
+                let is_double = last_click
+                    .get()
+                    .is_some_and(|prev| now.duration_since(prev) <= Duration::from_millis(350));
+                if is_double {
+                    last_click.set(None);
+                    on_double_click();
+                } else {
+                    last_click.set(Some(now));
+                    let _ = win.with_winit_window(|ww| {
+                        let _ = ww.drag_window();
+                    });
+                }
+                EventResult::PreventDefault
+            }
+            _ => EventResult::Propagate,
+        }
+    });
+}
 
 pub fn copy_to_clipboard(text: &str) -> Result<()> {
     use slint::platform::Clipboard;

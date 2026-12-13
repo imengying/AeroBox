@@ -109,13 +109,10 @@ export component AppWindow inherits Window {
     in-out property <CodeEditorState> code-editor;
     in property <DialogState> dialog;
 
-    // Window chrome callbacks
-    callback window-drag();
+    // Window chrome callbacks (titlebar drag & edge resize handled natively in winit filter)
     callback window-minimize();
     callback window-toggle-maximize();
     callback window-close();
-    /// 0=N, 1=S, 2=W, 3=E, 4=NW, 5=NE, 6=SW, 7=SE
-    callback window-resize(int);
 
     // Navigation & global callbacks
     callback navigate(int);
@@ -198,22 +195,16 @@ export component AppWindow inherits Window {
 
     title: "AeroBox";
     no-frame: true;
+    resize-border-width: root.is-maximized ? 0px : 6px;
     preferred-width: 1000px;
     preferred-height: 680px;
     min-width: 480px;
     min-height: 400px;
-    background: Theme.bg;
+    background: Theme.sidebar;
     default-font-size: Theme.font-base;
 
-    property <length> sidebar-width: Math.max(140px, Math.min(220px, Math.round(154 * Theme.scale) * 1px));
-    property <bool> has-modal: dialog.open || code-editor.open || rule-editor.open || sub-editor.open || import-sub.open;
-    property <string> page-title: active-page == 0 ? "首页"
-        : active-page == 1 ? "节点"
-        : active-page == 2 ? "订阅"
-        : active-page == 3 ? "规则"
-        : active-page == 4 ? "连接"
-        : active-page == 5 ? "日志"
-        : "设置";
+    property <length> sidebar-width: Math.max(136px, Math.min(210px, Math.round(148 * Theme.scale) * 1px));
+    out property <bool> has-modal: dialog.open || code-editor.open || rule-editor.open || sub-editor.open || import-sub.open;
 
     forward-focus: root-keys;
 
@@ -256,68 +247,86 @@ export component AppWindow inherits Window {
     Rectangle {
         width: 100%;
         height: 100%;
-        background: Theme.bg;
+        background: Theme.sidebar;
         border-width: root.is-maximized ? 0px : 1px;
         border-color: Theme.divider;
         clip: true;
 
-        HorizontalLayout {
+        VerticalLayout {
             x: root.is-maximized ? 0px : 1px;
             y: root.is-maximized ? 0px : 1px;
             width: parent.width - (root.is-maximized ? 0px : 2px);
             height: parent.height - (root.is-maximized ? 0px : 2px);
+            spacing: 0px;
 
-            // Sidebar (extends cleanly to top edge with integrated draggable brand bar)
+            // Full-width unified Title Bar (Logo + AeroBox on top-left, window controls on top-right)
             Rectangle {
-                width: root.sidebar-width;
+                height: Theme.header-h;
                 background: Theme.sidebar;
 
-                VerticalLayout {
-                    spacing: 0px;
+                HorizontalLayout {
+                    padding-left: Math.round(14 * Theme.scale) * 1px;
+                    padding-right: 10px;
+                    spacing: 4px;
 
-                    // Draggable Brand Header
-                    Rectangle {
-                        height: Theme.header-h;
-                        background: transparent;
+                    HorizontalLayout {
+                        spacing: Math.round(8 * Theme.scale) * 1px;
+                        alignment: start;
 
-                        TouchArea {
-                            pointer-event(ev) => {
-                                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
-                                    root.window-drag();
-                                }
-                            }
-                            double-clicked => { root.window-toggle-maximize(); }
+                        AppIcon {
+                            name: "brand";
+                            icon-size: Theme.icon-lg;
+                            tint: Theme.accent-text;
+                            y: (parent.height - self.height) / 2;
                         }
-
-                        HorizontalLayout {
-                            padding-left: Math.round(16 * Theme.scale) * 1px;
-                            padding-right: 12px;
-                            spacing: Math.round(9 * Theme.scale) * 1px;
-                            alignment: start;
-
-                            AppIcon {
-                                name: "brand";
-                                icon-size: Theme.icon-lg;
-                                tint: Theme.accent-text;
-                                y: (parent.height - self.height) / 2;
-                            }
-                            Text {
-                                text: "AeroBox";
-                                color: Theme.fg;
-                                font-size: Theme.font-base;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                        Text {
+                            text: "AeroBox";
+                            color: Theme.fg;
+                            font-size: Theme.font-base;
+                            font-weight: 700;
+                            vertical-alignment: center;
                         }
                     }
 
-                    // Navigation items
+                    // Empty draggable titlebar space (no repeated page title)
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    WindowControlBtn {
+                        icon: "minimize";
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.window-minimize(); }
+                    }
+                    WindowControlBtn {
+                        icon: root.is-maximized ? "restore" : "maximize";
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.window-toggle-maximize(); }
+                    }
+                    WindowControlBtn {
+                        icon: "close";
+                        close-button: true;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.window-close(); }
+                    }
+                }
+            }
+
+            // Main body: Left navigation sidebar + Right inset content surface
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // Sidebar Navigation
+                Rectangle {
+                    width: root.sidebar-width;
+                    background: Theme.sidebar;
+
                     VerticalLayout {
-                        vertical-stretch: 1;
                         padding-left: 10px;
                         padding-right: 10px;
-                        padding-top: 6px;
+                        padding-top: 4px;
                         padding-bottom: 14px;
                         spacing: 4px;
                         alignment: start;
@@ -331,65 +340,12 @@ export component AppWindow inherits Window {
                         NavItem { icon: "settings"; label: "设置"; active: root.active-page == 6; clicked => { root.navigate(6); } }
                     }
                 }
-            }
 
-            // Right Pane: Themed Header Bar + Active Page
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 0px;
-
-                // Integrated themed Header Bar (matches Theme.bg seamlessly)
+                // Active Page Host (clean rounded inset surface)
                 Rectangle {
-                    height: Theme.header-h;
+                    horizontal-stretch: 1;
                     background: Theme.bg;
-
-                    TouchArea {
-                        pointer-event(ev) => {
-                            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
-                                root.window-drag();
-                            }
-                        }
-                        double-clicked => { root.window-toggle-maximize(); }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 10px;
-                        spacing: 4px;
-
-                        Text {
-                            horizontal-stretch: 1;
-                            text: root.page-title;
-                            color: Theme.fg;
-                            font-size: Theme.font-base;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-
-                        WindowControlBtn {
-                            icon: "minimize";
-                            y: (parent.height - self.height) / 2;
-                            clicked => { root.window-minimize(); }
-                        }
-                        WindowControlBtn {
-                            icon: root.is-maximized ? "restore" : "maximize";
-                            y: (parent.height - self.height) / 2;
-                            clicked => { root.window-toggle-maximize(); }
-                        }
-                        WindowControlBtn {
-                            icon: "close";
-                            close-button: true;
-                            y: (parent.height - self.height) / 2;
-                            clicked => { root.window-close(); }
-                        }
-                    }
-                }
-
-                // Active Page Host
-                Rectangle {
-                    vertical-stretch: 1;
-                    background: Theme.bg;
+                    border-top-left-radius: 14px;
                     clip: true;
 
                     if root.active-page == 0: HomePage {
@@ -585,48 +541,6 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
             }
         }
-    }
-
-    // 8 invisible edge/corner resize handles for frameless CSD (active when not maximized)
-    if !root.is-maximized: TouchArea {
-        x: 10px; y: 0px; width: parent.width - 20px; height: 5px;
-        mouse-cursor: ns-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(0); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: 10px; y: parent.height - 5px; width: parent.width - 20px; height: 5px;
-        mouse-cursor: ns-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(1); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: 0px; y: 10px; width: 5px; height: parent.height - 20px;
-        mouse-cursor: ew-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(2); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: parent.width - 5px; y: 10px; width: 5px; height: parent.height - 20px;
-        mouse-cursor: ew-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(3); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: 0px; y: 0px; width: 10px; height: 10px;
-        mouse-cursor: nwse-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(4); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: parent.width - 10px; y: 0px; width: 10px; height: 10px;
-        mouse-cursor: nesw-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(5); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: 0px; y: parent.height - 10px; width: 10px; height: 10px;
-        mouse-cursor: nesw-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(6); } }
-    }
-    if !root.is-maximized: TouchArea {
-        x: parent.width - 10px; y: parent.height - 10px; width: 10px; height: 10px;
-        mouse-cursor: nwse-resize;
-        pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.window-resize(7); } }
     }
     }
 }

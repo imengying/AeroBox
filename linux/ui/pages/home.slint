@@ -34,7 +34,7 @@ export component HomePage inherits Rectangle {
 
     background: transparent;
     property <bool> compact: root.width < Math.round(660 * Theme.scale) * 1px;
-    property <length> hero-h: Math.round(134 * Theme.scale) * 1px;
+    property <length> hero-h: Math.round(104 * Theme.scale) * 1px;
     property <length> switch-row-h: Math.round(44 * Theme.scale) * 1px;
 
     ScrollView {
@@ -46,9 +46,9 @@ export component HomePage inherits Rectangle {
             width: parent.visible-width;
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 8px;
-            padding-bottom: Math.round(96 * Theme.scale) * 1px;
-            spacing: 16px;
+            padding-top: 16px;
+            padding-bottom: Math.round(92 * Theme.scale) * 1px;
+            spacing: 14px;
             alignment: start;
 
             // Row 1: Active Node / Exit IP + Upload / Download Speeds
@@ -63,8 +63,8 @@ export component HomePage inherits Rectangle {
                     clicked => { root.probe-ip(); }
 
                     VerticalLayout {
-                        padding: 18px;
-                        spacing: 8px;
+                        padding: 14px;
+                        spacing: 4px;
                         alignment: space-between;
 
                         HorizontalLayout {
@@ -113,8 +113,8 @@ export component HomePage inherits Rectangle {
                     SurfaceCard {
                         horizontal-stretch: 1;
                         VerticalLayout {
-                            padding: 18px;
-                            spacing: 6px;
+                            padding: 14px;
+                            spacing: 4px;
                             alignment: space-between;
                             HorizontalLayout {
                                 spacing: 6px;
@@ -161,8 +161,8 @@ export component HomePage inherits Rectangle {
                     SurfaceCard {
                         horizontal-stretch: 1;
                         VerticalLayout {
-                            padding: 18px;
-                            spacing: 6px;
+                            padding: 14px;
+                            spacing: 4px;
                             alignment: space-between;
                             HorizontalLayout {
                                 spacing: 6px;
@@ -447,7 +447,6 @@ export component HomePage inherits Rectangle {
         drop-shadow-blur: 14px;
         drop-shadow-offset-y: 4px;
         drop-shadow-color: #00000038;
-        animate background { duration: 120ms; }
 
         fab-ta := TouchArea {
             enabled: fab-enabled;

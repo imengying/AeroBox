@@ -156,6 +156,9 @@ export global Theme {
     /// Restrained viewport density factor applied only in system font mode
     in-out property <float> density: 1.0;
 
+    /// Live system dark-mode flag pushed from the Wayland XDG portal context
+    in-out property <bool> system-dark: false;
+
     public function set-theme-mode(m: int) {
         mode = m;
         Palette.color-scheme = m == 1 ? ColorScheme.light
@@ -163,7 +166,9 @@ export global Theme {
             : ColorScheme.unknown;
     }
 
-    out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
+    out property <bool> dark: mode == 2
+        || (mode == 0 && (Palette.color-scheme == ColorScheme.dark
+            || (Palette.color-scheme == ColorScheme.unknown && system-dark)));
 
     // 96 DPI standard: 1 pt = 4/3 px. Explicit user font_pt is respected verbatim without viewport warping.
     out property <length> font-base: font-pt > 0

@@ -5,12 +5,12 @@ import { PillButton, WindowControlBtn, AppIcon } from "widgets.slint";
 export component RecoveryWindow inherits Window {
     in property <string> body-text: "";
     in property <string> error-text: "";
-    callback window-drag();
     callback exit-clicked();
     callback reset-clicked();
 
     title: "AeroBox";
     no-frame: true;
+    resize-border-width: 6px;
     preferred-width: 560px;
     preferred-height: 440px;
     min-width: 460px;
@@ -31,19 +31,12 @@ export component RecoveryWindow inherits Window {
             width: parent.width - 2px;
             height: parent.height - 2px;
 
-            // Draggable themed Header Bar
+            // Unified themed Title Bar (drag handled natively in winit filter)
             Rectangle {
                 height: Theme.header-h;
-                background: Theme.bg;
-                TouchArea {
-                    pointer-event(ev) => {
-                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
-                            root.window-drag();
-                        }
-                    }
-                }
+                background: Theme.sidebar;
                 HorizontalLayout {
-                    padding-left: 16px;
+                    padding-left: 14px;
                     padding-right: 10px;
                     spacing: 8px;
                     AppIcon {

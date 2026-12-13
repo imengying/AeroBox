@@ -36,7 +36,7 @@ export component NodesPage inherits Rectangle {
         property <length> card-w: (avail - gap * (cols - 1)) / cols;
         property <length> card-h: Math.round(74 * Theme.scale) * 1px;
         property <int> rows: Math.floor((root.nodes.length + cols - 1) / cols);
-        property <length> content-h: 8px + rows * (card-h + gap) + Math.round(96 * Theme.scale) * 1px;
+        property <length> content-h: 16px + rows * (card-h + gap) + Math.round(92 * Theme.scale) * 1px;
 
         content-width: avail + pad * 2;
         content-height: Math.max(self.visible-height, content-h);
@@ -53,7 +53,7 @@ export component NodesPage inherits Rectangle {
                 property <int> grid-row: Math.floor(idx / cols);
 
                 x: pad + grid-col * (card-w + gap);
-                y: 8px + grid-row * (card-h + gap);
+                y: 16px + grid-row * (card-h + gap);
                 width: card-w;
                 height: card-h;
                 border-radius: 14px;
