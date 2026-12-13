@@ -43,6 +43,7 @@ slint = { version = "1.19.1", default-features = false, features = [
     "backend-winit-wayland",
     "renderer-software",
 ] }
+i-slint-core = { version = "1.19.1", default-features = false }
 i-slint-backend-winit = { version = "1.19.1", default-features = false, features = [
     "wayland",
     "renderer-software",

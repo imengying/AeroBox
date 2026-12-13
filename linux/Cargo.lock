@@ -103,6 +103,7 @@ dependencies = [
  "hyper-tungstenite",
  "hyper-util",
  "i-slint-backend-winit",
+ "i-slint-core",
  "indexmap",
  "ipnetwork",
  "libc",

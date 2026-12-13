@@ -810,65 +810,23 @@ fn trim_heap() {
 #[cfg(not(target_env = "gnu"))]
 fn trim_heap() {}
 
-thread_local! {
-    static WAYLAND_BACKEND: RefCell<Option<Rc<i_slint_backend_winit::Backend>>> =
-        const { RefCell::new(None) };
-}
-
-struct WaylandPlatform(Rc<i_slint_backend_winit::Backend>);
-
-impl slint::platform::Platform for WaylandPlatform {
-    fn create_window_adapter(
-        &self,
-    ) -> std::result::Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-        self.0.create_window_adapter()
-    }
-
-    fn duration_since_start(&self) -> Duration {
-        self.0.duration_since_start()
-    }
-
-    fn run_event_loop(&self) -> std::result::Result<(), slint::PlatformError> {
-        self.0.run_event_loop()
-    }
-
-    fn new_event_loop_proxy(&self) -> Option<Box<dyn slint::platform::EventLoopProxy>> {
-        self.0.new_event_loop_proxy()
-    }
-
-    fn set_clipboard_text(&self, text: &str, clipboard: slint::platform::Clipboard) {
-        self.0.set_clipboard_text(text, clipboard);
-    }
-
-    fn clipboard_text(&self, clipboard: slint::platform::Clipboard) -> Option<String> {
-        self.0.clipboard_text(clipboard)
-    }
-
-    fn debug_log(&self, arguments: core::fmt::Arguments) {
-        self.0.debug_log(arguments);
-    }
-}
-
 pub fn copy_to_clipboard(text: &str) -> Result<()> {
-    use slint::platform::{Clipboard, Platform};
-    WAYLAND_BACKEND.with(|slot| {
-        let backend = slot.borrow();
-        let backend = backend.as_ref().context("Wayland 剪贴板未就绪")?;
-        backend.set_clipboard_text(text, Clipboard::DefaultClipboard);
-        Ok(())
+    use slint::platform::Clipboard;
+    i_slint_core::context::with_existing_context(|ctx| {
+        ctx.platform()
+            .set_clipboard_text(text, Clipboard::DefaultClipboard);
     })
+    .map_err(|e| anyhow::anyhow!("Wayland 剪贴板未就绪：{e}"))
 }
 
 pub fn read_clipboard() -> Result<String> {
-    use slint::platform::{Clipboard, Platform};
-    WAYLAND_BACKEND.with(|slot| {
-        let backend = slot.borrow();
-        let backend = backend.as_ref().context("Wayland 剪贴板未就绪")?;
-        backend
-            .clipboard_text(Clipboard::DefaultClipboard)
-            .filter(|s| !s.is_empty())
-            .context("系统剪贴板为空或不可读")
+    use slint::platform::Clipboard;
+    i_slint_core::context::with_existing_context(|ctx| {
+        ctx.platform().clipboard_text(Clipboard::DefaultClipboard)
     })
+    .map_err(|e| anyhow::anyhow!("Wayland 剪贴板未就绪：{e}"))?
+    .filter(|s| !s.is_empty())
+    .context("系统剪贴板为空或不可读")
 }
 
 pub fn init_desktop_backend(width: i32, height: i32) -> Result<()> {
@@ -876,7 +834,7 @@ pub fn init_desktop_backend(width: i32, height: i32) -> Result<()> {
         dpi::LogicalSize as WinitLogicalSize, platform::wayland::WindowAttributesExtWayland,
     };
 
-    if WAYLAND_BACKEND.with(|slot| slot.borrow().is_some()) {
+    if i_slint_core::context::with_existing_context(|_| ()).is_ok() {
         return Ok(());
     }
     let backend = i_slint_backend_winit::Backend::builder()
@@ -887,10 +845,10 @@ pub fn init_desktop_backend(width: i32, height: i32) -> Result<()> {
         })
         .build()
         .map_err(|e| anyhow::anyhow!("初始化 Wayland 图形后端失败（仅支持 Wayland）：{e}"))?;
-    let backend = Rc::new(backend);
-    slint::platform::set_platform(Box::new(WaylandPlatform(backend.clone())))
+    // Register the winit Backend directly (never wrapped) so SlintContext invokes its internal
+    // `bind_context` hook and initializes the winit event loop & XDG portal theme watcher.
+    slint::platform::set_platform(Box::new(backend))
         .map_err(|e| anyhow::anyhow!("注册 Slint Wayland 平台失败：{e}"))?;
-    WAYLAND_BACKEND.with(|slot| *slot.borrow_mut() = Some(backend));
     Ok(())
 }
 
