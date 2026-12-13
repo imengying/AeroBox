@@ -7,7 +7,7 @@ AeroBox 包含 Android、Linux 代理客户端和独立的节点服务端。客�
 | 平台 | 系统与架构要求 | 界面 | 发布文件 |
 | --- | --- | --- | --- |
 | Android | Android 12+（API 31），arm64-v8a | Kotlin / Jetpack Compose / Material 3 | `AeroBox-<版本>-arm64-v8a.apk` |
-| Linux | GNOME 51+ / Wayland，Intel 或 AMD x86_64 | Rust / GTK4 / libadwaita | `AeroBoxForLinux-linux-amd64.tar.gz` |
+| Linux | Linux 桌面（Wayland / X11），Intel 或 AMD x86_64 | Rust / Slint | `AeroBoxForLinux-linux-amd64.tar.gz` |
 | 节点服务端 | Linux，amd64 或 arm64，glibc 或 musl | Rust 命令行 | `AeroBoxServer-linux-<架构>-<libc>.tar.gz` |
 
 各端只维护表中列出的原生平台与架构，构建时直接检查目标。共享 Rust 内核服务于 Android 和 Linux，Linux 开发机上的 JNI 测试入口用于验证 Android 平台回调。
@@ -27,7 +27,7 @@ Android 正式 Release 发布包使用仓库配置的正式签名密钥签名，
 - 订阅导入与更新、节点选择与编辑、延迟测试。
 - 全局代理与规则分流、自定义 DNS、IPv6 和 Geo 规则集。
 - 连接查看、日志与诊断、设置及订阅备份。
-- Android 使用系统 VPN，并支持分应用代理；Linux 支持 GNOME 系统代理与 TUN 虚拟网卡。
+- Android 使用系统 VPN，并支持分应用代理；Linux 支持系统代理与 TUN 虚拟网卡。
 
 客户端支持 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria 2、TUIC、Naive、SOCKS5 和 HTTP Proxy。具体传输方式、可编辑字段和验证限制见 [Android 字段支持](docs/android/field-support.md) 与 [Linux 协议与订阅](docs/linux/protocols.md)。
 
@@ -63,10 +63,9 @@ Android 仅通过系统 VPN 提供代理，不支持 SOCKS/HTTP 入站、局域�
 
 ### 安装与更新
 
-安装包适用于 GNOME 51 及以上的 Wayland 会话，需要 GTK ≥ 4.10、libadwaita ≥ 1.5 和 GtkSourceView ≥ 5.6。Arch Linux 可执行：
+安装包适用于现代 Linux 桌面（Wayland / X11，x86_64），采用 Rust / Slint 原生渲染，不依赖 GTK、libadwaita 或 Qt。只需常规系统图形与字体库（fontconfig、libxkbcommon、Wayland/X11）：
 
 ```sh
-sudo pacman -S --needed gtk4 libadwaita gtksourceview5 librsvg
 tar -xzf AeroBoxForLinux-linux-amd64.tar.gz
 cd AeroBoxForLinux-linux-amd64
 ./install.sh
@@ -85,11 +84,11 @@ cd AeroBoxForLinux-linux-amd64
 
 延迟通过测试网址的 HTTP HEAD 请求测量。支持连接复用时，先完成代理与 HTTPS 握手，再用同一连接的第二次请求计算往返耗时；服务器主动关闭连接时保留首次请求的完整耗时。整个测试受设置中的超时限制，批量测速逐个显示结果。结果反映经节点访问测试网址的延迟，受网址及当时网络状态影响。
 
-首页显示当前节点与出口 IP、上传下载、连接数、运行时间及 AeroBox 整体内存。启用 IPv6 后分别显示并更新 IPv4 与 IPv6，点击该卡片重新检测。字体默认跟随桌面，也可设置为 9–18 pt，布局随字体和 Wayland 缩放调整。
+首页显示当前节点名称与出口 IP、上传下载、连接数、运行时间及 AeroBox 整体内存。启用 IPv6 后分别显示并更新 IPv4 与 IPv6，点击该卡片重新检测。字体默认跟随桌面，也可设置为 9–18 pt，布局随字体和显示缩放调整。
 
 ### 系统代理与虚拟网卡
 
-系统代理使用 GNOME GSettings。停止时恢复本次修改前的桌面设置，异常退出后在下次启动时恢复；期间手动修改的桌面代理会保留。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
+系统代理通过 `gsettings` / `dconf` 原子读写桌面代理配置（兼容 GNOME 及采用 GSettings 代理的桌面环境）。停止时恢复本次修改前的桌面设置，异常退出后在下次启动时恢复；期间手动修改的桌面代理会保留。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
 
 TUN 使用内部 Rust 网络栈，需要 `/dev/net/tun`、`nftables` 命令及网络管理权限，Arch Linux 可安装 `nftables libcap polkit`。从首页启用虚拟网卡时，缺少权限会弹出桌面授权框；授权后在当前窗口启用虚拟网卡，取消或启用失败时保留原连接与设置。权限辅助进程负责 TUN、路由、防火墙和套接字标记，界面及协议处理以普通权限运行。更新替换程序后，再次启用时会按需授权。
 
@@ -202,16 +201,17 @@ Gradle 自动构建 arm64 JNI 库；统一入口串行执行构建，将进程�
 
 ### Linux 构建
 
-需要 Rust 1.100、GTK ≥ 4.10、libadwaita ≥ 1.5、GtkSourceView ≥ 5.6，以及 C/C++ 编译工具、CMake、pkg-config 和 librsvg。安装依赖后，从仓库根目录执行：
+需要 Rust 1.100、C/C++ 编译工具、CMake、pkg-config，以及 fontconfig、libxkbcommon 和 Wayland 开发库（不依赖 GTK / Qt）。安装依赖后，从仓库根目录执行：
 
 ```sh
 cd linux
 cargo build --release --locked
 cargo xtask test
+cargo xtask ui
 cargo xtask package
 ```
 
-构建产物位于 `linux/target/`，安装包位于 `linux/target/packages/`。系统依赖安装、Wayland 验证、协议测试及文件布局见 [Linux 开发说明](docs/linux/development.md)。
+构建产物位于 `linux/target/`，安装包位于 `linux/target/packages/`。系统依赖安装、无头界面验证、协议测试及文件布局见 [Linux 开发说明](docs/linux/development.md)。
 
 ### 服务端构建
 

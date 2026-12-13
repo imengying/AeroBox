@@ -1,0 +1,402 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, SettingsData } from "../theme.slint";
+import { PillButton, IconBtn, ToggleSwitch, StyledInput, CycleSelect } from "../widgets.slint";
+
+component SectionTitle inherits Text {
+    color: Theme.accent;
+    font-size: Theme.font-sm;
+    font-weight: 700;
+}
+
+component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    /// 0 = single, 1 = top, 2 = middle, 3 = bottom
+    in property <int> pos: 0;
+
+    min-height: subtitle == "" ? 52px : 60px;
+    background: Theme.card;
+    border-top-left-radius: (pos == 0 || pos == 1) ? 18px : 4px;
+    border-top-right-radius: (pos == 0 || pos == 1) ? 18px : 4px;
+    border-bottom-left-radius: (pos == 0 || pos == 3) ? 18px : 4px;
+    border-bottom-right-radius: (pos == 0 || pos == 3) ? 18px : 4px;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Theme.fg;
+                font-size: Theme.font-base;
+                font-weight: 500;
+                overflow: elide;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Theme.muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+
+        @children
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in-out property <SettingsData> form;
+
+    callback theme-changed(int);
+    callback font-size-changed(int);
+    callback form-edited();
+    callback save-settings();
+    callback run-diagnostics();
+    callback open-config-dir();
+    callback export-backup();
+    callback restore-backup();
+    callback reset-settings();
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 12px;
+            padding-bottom: 92px;
+            spacing: 16px;
+            alignment: start;
+
+            // 1. 常规
+            VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout { padding-left: 6px; padding-bottom: 4px; SectionTitle { text: "常规"; } }
+
+                SettingRow {
+                    title: "主题";
+                    pos: 1;
+                    CycleSelect {
+                        options: ["跟随系统", "浅色", "深色"];
+                        current-index: root.form.theme-index;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        selected(i) => {
+                            root.form.theme-index = i;
+                            root.theme-changed(i);
+                            root.form-edited();
+                        }
+                    }
+                }
+                SettingRow {
+                    title: "字号";
+                    pos: 2;
+                    CycleSelect {
+                        options: ["跟随系统", "9 pt", "10 pt", "11 pt", "12 pt", "13 pt", "14 pt", "15 pt", "16 pt", "17 pt", "18 pt"];
+                        current-index: root.form.font-size-index;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        selected(i) => {
+                            root.form.font-size-index = i;
+                            root.font-size-changed(i);
+                            root.form-edited();
+                        }
+                    }
+                }
+                SettingRow {
+                    title: "登录时启动";
+                    pos: 3;
+                    ToggleSwitch {
+                        checked: root.form.autostart;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => {
+                            root.form.autostart = v;
+                            root.form-edited();
+                        }
+                    }
+                }
+            }
+
+            // 2. 网络
+            VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout { padding-left: 6px; padding-bottom: 4px; SectionTitle { text: "网络"; } }
+
+                SettingRow {
+                    title: "自动设置系统代理";
+                    subtitle: "连接时设置系统代理，停止时恢复";
+                    pos: 1;
+                    ToggleSwitch {
+                        checked: root.form.system-proxy;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.system-proxy = v; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "IPv6";
+                    pos: 2;
+                    ToggleSwitch {
+                        checked: root.form.ipv6;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.ipv6 = v; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "绕过局域网";
+                    subtitle: "规则和全局模式下局域网直连";
+                    pos: 2;
+                    ToggleSwitch {
+                        checked: root.form.bypass-lan;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.bypass-lan = v; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "流量嗅探";
+                    subtitle: "识别连接域名用于规则匹配";
+                    pos: 2;
+                    ToggleSwitch {
+                        checked: root.form.sniff;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.sniff = v; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "TUN MTU";
+                    pos: 3;
+                    StyledInput {
+                        width: 120px;
+                        text <=> root.form.tun-mtu;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        edited(_) => { root.form-edited(); }
+                    }
+                }
+            }
+
+            // 3. DNS
+            VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout { padding-left: 6px; padding-bottom: 4px; SectionTitle { text: "DNS"; } }
+
+                SettingRow {
+                    title: "直连 DNS";
+                    subtitle: "支持 udp / tcp / tls / https / quic / h3";
+                    pos: 1;
+                    StyledInput {
+                        width: 260px;
+                        text <=> root.form.direct-dns;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        edited(_) => { root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "远程 DNS";
+                    subtitle: "经代理查询，域名由直连 DNS 解析";
+                    pos: 2;
+                    StyledInput {
+                        width: 260px;
+                        text <=> root.form.remote-dns;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        edited(_) => { root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "接管 DNS";
+                    pos: 2;
+                    ToggleSwitch {
+                        checked: root.form.dns-hijack;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.dns-hijack = v; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "缓存";
+                    pos: 3;
+                    ToggleSwitch {
+                        checked: root.form.dns-cache;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.dns-cache = v; root.form-edited(); }
+                    }
+                }
+            }
+
+            // 4. 检测
+            VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout { padding-left: 6px; padding-bottom: 4px; SectionTitle { text: "检测"; } }
+
+                SettingRow {
+                    title: "自动检测出口 IP";
+                    pos: 1;
+                    ToggleSwitch {
+                        checked: root.form.auto-detect-ip;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        toggled(v) => { root.form.auto-detect-ip = v; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "测速地址";
+                    pos: 2;
+                    StyledInput {
+                        width: 260px;
+                        text <=> root.form.test-url;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        edited(_) => { root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "测速超时（毫秒）";
+                    pos: 2;
+                    StyledInput {
+                        width: 120px;
+                        text <=> root.form.test-timeout;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        edited(_) => { root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "日志级别";
+                    pos: 2;
+                    CycleSelect {
+                        options: ["trace", "debug", "info", "warn", "error"];
+                        current-index: root.form.log-level-index;
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        selected(i) => { root.form.log-level-index = i; root.form-edited(); }
+                    }
+                }
+                SettingRow {
+                    title: "连接诊断";
+                    pos: 3;
+                    PillButton {
+                        label: "检测";
+                        variant: "tonal";
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.run-diagnostics(); }
+                    }
+                }
+            }
+
+            // 5. 数据
+            VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout { padding-left: 6px; padding-bottom: 4px; SectionTitle { text: "数据"; } }
+
+                SettingRow {
+                    title: "配置目录";
+                    subtitle: root.form.config-dir;
+                    pos: 1;
+                    IconBtn {
+                        icon: "folder";
+                        btn-size: 36px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.open-config-dir(); }
+                    }
+                }
+                SettingRow {
+                    title: "导出备份";
+                    subtitle: "含节点凭据，请妥善保管";
+                    pos: 2;
+                    PillButton {
+                        label: "导出";
+                        variant: "tonal";
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.export-backup(); }
+                    }
+                }
+                SettingRow {
+                    title: "恢复备份";
+                    subtitle: "合并订阅和规则，替换当前设置";
+                    pos: 2;
+                    PillButton {
+                        label: "选择文件";
+                        variant: "tonal";
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.restore-backup(); }
+                    }
+                }
+                SettingRow {
+                    title: "重置设置";
+                    pos: 3;
+                    PillButton {
+                        label: "恢复默认";
+                        variant: "destructive";
+                        enabled: !root.form.busy;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.reset-settings(); }
+                    }
+                }
+            }
+
+            // 6. 关于
+            VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout { padding-left: 6px; padding-bottom: 4px; SectionTitle { text: "关于"; } }
+
+                SettingRow {
+                    title: "AeroBox";
+                    subtitle: root.form.version-text;
+                    pos: 0;
+                }
+            }
+        }
+    }
+
+    // Floating Save Pill (shown when dirty or busy)
+    if root.form.dirty || root.form.busy: Rectangle {
+        width: 112px;
+        height: 44px;
+        x: parent.width - self.width - 24px;
+        y: parent.height - self.height - 20px;
+        border-radius: Theme.radius-pill;
+        background: root.form.busy ? Theme.disabled-bg
+            : (save-ta.has-hover ? Theme.accent-hover : Theme.accent);
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000038;
+
+        save-ta := TouchArea {
+            enabled: !root.form.busy && root.form.dirty;
+            mouse-cursor: !root.form.busy ? pointer : default;
+            clicked => { root.save-settings(); }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: root.form.busy && root.form.busy-label != "" ? root.form.busy-label : "保存";
+                color: root.form.busy ? Theme.disabled-fg : Theme.accent-fg;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

@@ -7,18 +7,18 @@ on:
       - "linux/**"
       - "crates/tls-cert-policy/**"
       - "!linux/src/ui/**"
+      - "!linux/ui/**"
       - "!linux/resources/icons/**"
-      - "!linux/resources/styles/**"
-      - "!linux/scripts/test-wayland*"
+      - "!linux/scripts/test-ui.sh"
       - ".github/workflows/linux-protocol-interop.yml"
   pull_request:
     paths:
       - "linux/**"
       - "crates/tls-cert-policy/**"
       - "!linux/src/ui/**"
+      - "!linux/ui/**"
       - "!linux/resources/icons/**"
-      - "!linux/resources/styles/**"
-      - "!linux/scripts/test-wayland*"
+      - "!linux/scripts/test-ui.sh"
       - ".github/workflows/linux-protocol-interop.yml"
   schedule:
     - cron: "37 3 * * 4"
@@ -61,7 +61,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev pkg-config unzip
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev unzip
       - name: Prepare pinned independent sing-box server
         run: |
           mkdir -p target/protocol-reference

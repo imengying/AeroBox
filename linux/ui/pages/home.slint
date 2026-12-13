@@ -1,0 +1,471 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { SurfaceCard, AppIcon, Segmented2, ToggleSwitch, BusyPill } from "../widgets.slint";
+
+export component HomePage inherits Rectangle {
+    in property <string> node-title: "未选择节点";
+    in property <string> exit-ip: "—";
+    in property <string> exit-ipv6: "";
+    in property <bool> ip-can-probe: true;
+    in property <string> upload-speed: "—";
+    in property <string> upload-unit: "B/s";
+    in property <string> upload-total: "累计 —";
+    in property <string> download-speed: "—";
+    in property <string> download-unit: "B/s";
+    in property <string> download-total: "累计 —";
+    /// 0 = rule, 1 = global
+    in property <int> routing-mode-index: 0;
+    in property <bool> mode-busy: false;
+    in property <bool> system-proxy: true;
+    in property <bool> tun-enabled: false;
+    in property <bool> controls-enabled: true;
+    in property <string> connections-text: "—";
+    in property <string> uptime-text: "00:00";
+    in property <string> memory-text: "—";
+    in property <bool> running: false;
+    in property <bool> can-start: false;
+    in property <bool> start-busy: false;
+
+    callback probe-ip();
+    callback set-routing-mode(int);
+    callback toggle-system-proxy(bool);
+    callback toggle-tun(bool);
+    callback toggle-start();
+
+    background: transparent;
+    property <bool> compact: root.width < 660px;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 12px;
+            padding-bottom: 96px;
+            spacing: 16px;
+            alignment: start;
+
+            // Row 1: Exit IP / Active Node + Upload / Download Speeds
+            if !root.compact: HorizontalLayout {
+                spacing: 16px;
+                height: 132px;
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+                    interactive: true;
+                    enabled: root.ip-can-probe;
+                    clicked => { root.probe-ip(); }
+
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppIcon {
+                                name: "nodes";
+                                icon-size: 16px;
+                                tint: Theme.muted;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.node-title;
+                                color: Theme.muted;
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: root.exit-ip;
+                                color: Theme.fg;
+                                font-size: Theme.font-title;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            if root.exit-ipv6 != "": Text {
+                                text: root.exit-ipv6;
+                                color: Theme.muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 14px;
+
+                    // Upload LEFT
+                    SurfaceCard {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 6px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppIcon {
+                                    name: "up";
+                                    icon-size: 16px;
+                                    tint: Theme.muted;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                Text {
+                                    text: "上传";
+                                    color: Theme.muted;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                Text {
+                                    text: root.upload-speed;
+                                    color: Theme.fg;
+                                    font-size: Theme.font-hero;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.upload-unit;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-xs;
+                                    vertical-alignment: bottom;
+                                }
+                            }
+                            Text {
+                                text: root.upload-total;
+                                color: Theme.muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Download RIGHT
+                    SurfaceCard {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 6px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppIcon {
+                                    name: "down";
+                                    icon-size: 16px;
+                                    tint: Theme.download-accent;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                Text {
+                                    text: "下载";
+                                    color: Theme.download-accent;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                Text {
+                                    text: root.download-speed;
+                                    color: Theme.fg;
+                                    font-size: Theme.font-hero;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.download-unit;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-xs;
+                                    vertical-alignment: bottom;
+                                }
+                            }
+                            Text {
+                                text: root.download-total;
+                                color: Theme.muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.compact: VerticalLayout {
+                spacing: 12px;
+                SurfaceCard {
+                    interactive: true;
+                    enabled: root.ip-can-probe;
+                    clicked => { root.probe-ip(); }
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppIcon { name: "nodes"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.node-title;
+                                color: Theme.muted;
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+                        Text { text: root.exit-ip; color: Theme.fg; font-size: Theme.font-title; font-weight: 600; overflow: elide; }
+                        if root.exit-ipv6 != "": Text { text: root.exit-ipv6; color: Theme.muted; font-size: Theme.font-xs; overflow: elide; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    SurfaceCard {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 6px;
+                            Text { text: "上传"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; }
+                            Text { text: root.upload-speed + " " + root.upload-unit; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; }
+                            Text { text: root.upload-total; color: Theme.muted; font-size: Theme.font-xs; }
+                        }
+                    }
+                    SurfaceCard {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 6px;
+                            Text { text: "下载"; color: Theme.download-accent; font-size: Theme.font-sm; font-weight: 600; }
+                            Text { text: root.download-speed + " " + root.download-unit; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; }
+                            Text { text: root.download-total; color: Theme.muted; font-size: Theme.font-xs; }
+                        }
+                    }
+                }
+            }
+
+            // Row 2: Routing Mode + Takeover Switches
+            if !root.compact: HorizontalLayout {
+                spacing: 16px;
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "出站模式";
+                                color: Theme.fg;
+                                font-size: Theme.font-base;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            if root.mode-busy: BusyPill { label: "切换中…"; }
+                        }
+
+                        Segmented2 {
+                            left-label: "规则";
+                            right-label: "全局";
+                            selected-index: root.routing-mode-index;
+                            enabled: root.controls-enabled;
+                            selected(idx) => { root.set-routing-mode(idx); }
+                        }
+                    }
+                }
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            height: 44px;
+                            spacing: 10px;
+                            AppIcon { name: "proxy"; icon-size: 18px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "系统代理";
+                                color: Theme.fg;
+                                font-size: Theme.font-base;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                            ToggleSwitch {
+                                checked: root.system-proxy;
+                                enabled: root.controls-enabled;
+                                y: (parent.height - self.height) / 2;
+                                toggled(v) => { root.toggle-system-proxy(v); }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.divider; }
+
+                        HorizontalLayout {
+                            height: 44px;
+                            spacing: 10px;
+                            AppIcon { name: "tun"; icon-size: 18px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "虚拟网卡";
+                                color: Theme.fg;
+                                font-size: Theme.font-base;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                            ToggleSwitch {
+                                checked: root.tun-enabled;
+                                enabled: root.controls-enabled;
+                                y: (parent.height - self.height) / 2;
+                                toggled(v) => { root.toggle-tun(v); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.compact: VerticalLayout {
+                spacing: 12px;
+                SurfaceCard {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        Text { text: "出站模式"; color: Theme.fg; font-size: Theme.font-base; font-weight: 600; }
+                        Segmented2 {
+                            left-label: "规则";
+                            right-label: "全局";
+                            selected-index: root.routing-mode-index;
+                            enabled: root.controls-enabled;
+                            selected(idx) => { root.set-routing-mode(idx); }
+                        }
+                    }
+                }
+                SurfaceCard {
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 10px;
+                            Text { horizontal-stretch: 1; text: "系统代理"; color: Theme.fg; font-size: Theme.font-base; vertical-alignment: center; }
+                            ToggleSwitch { checked: root.system-proxy; enabled: root.controls-enabled; y: (parent.height - self.height) / 2; toggled(v) => { root.toggle-system-proxy(v); } }
+                        }
+                        Rectangle { height: 1px; background: Theme.divider; }
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 10px;
+                            Text { horizontal-stretch: 1; text: "虚拟网卡"; color: Theme.fg; font-size: Theme.font-base; vertical-alignment: center; }
+                            ToggleSwitch { checked: root.tun-enabled; enabled: root.controls-enabled; y: (parent.height - self.height) / 2; toggled(v) => { root.toggle-tun(v); } }
+                        }
+                    }
+                }
+            }
+
+            // Row 3: 3 Stat Cards
+            HorizontalLayout {
+                spacing: 14px;
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppIcon { name: "connections"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            Text { text: "连接数"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                        }
+                        Text { text: root.connections-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
+                    }
+                }
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppIcon { name: "clock"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            Text { text: "运行时间"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                        }
+                        Text { text: root.uptime-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
+                    }
+                }
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppIcon { name: "memory"; icon-size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                            Text { text: "内存占用"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                        }
+                        Text { text: root.memory-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating Start / Stop FAB (bottom-right)
+    Rectangle {
+        width: 58px;
+        height: 58px;
+        x: parent.width - self.width - 24px;
+        y: parent.height - self.height - 24px;
+        border-radius: 18px;
+        property <bool> fab-enabled: !root.start-busy && (root.running || (root.controls-enabled && root.can-start));
+        background: root.start-busy ? Theme.accent
+            : !fab-enabled ? Theme.disabled-bg
+            : (fab-ta.has-hover ? Theme.accent-hover : Theme.accent);
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000038;
+        animate background { duration: 120ms; }
+
+        fab-ta := TouchArea {
+            enabled: fab-enabled;
+            mouse-cursor: fab-enabled ? pointer : default;
+            clicked => { root.toggle-start(); }
+        }
+
+        if root.start-busy: Text {
+            text: "…";
+            color: Theme.accent-fg;
+            font-size: 22px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if !root.start-busy: AppIcon {
+            name: root.running ? "stop" : "play";
+            icon-size: 24px;
+            tint: !fab-enabled ? Theme.disabled-fg
+                : root.running ? Theme.stop-icon : Theme.accent-fg;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+}

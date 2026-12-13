@@ -1,0 +1,438 @@
+import {
+    Theme,
+    NodeItem,
+    SubscriptionItem,
+    RuleItem,
+    ConnectionItem,
+    SettingsData,
+    ImportSubState,
+    SubEditorState,
+    RuleEditorState,
+    CodeEditorState,
+    DialogState,
+} from "theme.slint";
+import { NavItem } from "widgets.slint";
+import { HomePage } from "pages/home.slint";
+import { NodesPage } from "pages/nodes.slint";
+import { SubscriptionsPage } from "pages/subscriptions.slint";
+import { RulesPage } from "pages/rules.slint";
+import { ConnectionsPage } from "pages/connections.slint";
+import { LogsPage } from "pages/logs.slint";
+import { SettingsPage } from "pages/settings.slint";
+import {
+    ImportSubOverlay,
+    SubEditorOverlay,
+    RuleEditorOverlay,
+    CodeEditorOverlay,
+    AlertDialogOverlay,
+} from "dialogs.slint";
+export {
+    Theme,
+    NodeItem,
+    SubscriptionItem,
+    RuleItem,
+    ConnectionItem,
+    SettingsData,
+    ImportSubState,
+    SubEditorState,
+    RuleEditorState,
+    CodeEditorState,
+    DialogState,
+}
+export { RecoveryWindow } from "recovery.slint";
+
+export component AppWindow inherits Window {
+    /// 0=Home, 1=Nodes, 2=Subscriptions, 3=Rules, 4=Connections, 5=Logs, 6=Settings
+    in-out property <int> active-page: 0;
+    in property <string> toast-text: "";
+
+    // Home state
+    in property <string> home-node-title: "未选择节点";
+    in property <string> home-exit-ip: "—";
+    in property <string> home-exit-ipv6: "";
+    in property <bool> home-ip-can-probe: true;
+    in property <string> home-upload-speed: "—";
+    in property <string> home-upload-unit: "B/s";
+    in property <string> home-upload-total: "累计 —";
+    in property <string> home-download-speed: "—";
+    in property <string> home-download-unit: "B/s";
+    in property <string> home-download-total: "累计 —";
+    in property <int> home-routing-mode-index: 0;
+    in property <bool> home-mode-busy: false;
+    in property <bool> home-system-proxy: true;
+    in property <bool> home-tun-enabled: false;
+    in property <bool> home-controls-enabled: true;
+    in property <string> home-connections-text: "—";
+    in property <string> home-uptime-text: "00:00";
+    in property <string> home-memory-text: "—";
+    in property <bool> home-running: false;
+    in property <bool> home-can-start: false;
+    in property <bool> home-start-busy: false;
+
+    // Nodes state
+    in property <bool> nodes-has-subscription: false;
+    in property <[NodeItem]> nodes-list: [];
+    in property <bool> nodes-batch-testing: false;
+    in property <bool> nodes-any-busy: false;
+
+    // Subscriptions state
+    in property <[SubscriptionItem]> subscriptions-list: [];
+    in property <bool> subscriptions-busy: false;
+
+    // Rules state
+    in property <[RuleItem]> rules-list: [];
+    in property <bool> rules-busy: false;
+
+    // Connections state
+    in property <bool> connections-running: false;
+    in property <bool> connections-loading: false;
+    in-out property <string> connections-search: "";
+    in property <[ConnectionItem]> connections-list: [];
+    in property <int> connections-total-count: 0;
+
+    // Logs state
+    in property <string> logs-text: "";
+
+    // Settings state
+    in-out property <SettingsData> settings-form;
+
+    // Dialog / Editor states
+    in-out property <ImportSubState> import-sub;
+    in-out property <SubEditorState> sub-editor;
+    in-out property <RuleEditorState> rule-editor;
+    in property <bool> rule-editor-show-content-tab: false;
+    in property <bool> rule-editor-show-interval: false;
+    in-out property <CodeEditorState> code-editor;
+    in property <DialogState> dialog;
+
+    // Navigation & global callbacks
+    callback navigate(int);
+
+    // Home callbacks
+    callback home-probe-ip();
+    callback home-set-routing-mode(int);
+    callback home-toggle-system-proxy(bool);
+    callback home-toggle-tun(bool);
+    callback home-toggle-start();
+
+    // Nodes callbacks
+    callback nodes-select(string);
+    callback nodes-test-one(string);
+    callback nodes-test-all();
+
+    // Subscriptions callbacks
+    callback subs-open-import();
+    callback subs-update-all();
+    callback subs-select(string);
+    callback subs-edit(string);
+    callback subs-update(string);
+    callback subs-delete(string);
+
+    // Rules callbacks
+    callback rules-open-import();
+    callback rules-toggle(string, bool);
+    callback rules-edit-content(string);
+    callback rules-reload(string);
+    callback rules-edit-settings(string);
+    callback rules-delete(string);
+
+    // Connections callbacks
+    callback conns-refresh();
+    callback conns-close-all();
+    callback conns-close-one(string);
+    callback conns-search-changed(string);
+
+    // Logs callbacks
+    callback logs-copy();
+    callback logs-export();
+    callback logs-clear();
+
+    // Settings callbacks
+    callback settings-theme-changed(int);
+    callback settings-font-size-changed(int);
+    callback settings-form-edited();
+    callback settings-save();
+    callback settings-diagnostics();
+    callback settings-open-dir();
+    callback settings-export-backup();
+    callback settings-restore-backup();
+    callback settings-reset();
+
+    // Dialog / Editor callbacks
+    callback import-sub-source-edited(string);
+    callback import-sub-cancel();
+    callback import-sub-submit();
+
+    callback sub-editor-pick-file();
+    callback sub-editor-open-nodes();
+    callback sub-editor-cancel();
+    callback sub-editor-submit();
+
+    callback rule-editor-meta-changed();
+    callback rule-editor-quick-add();
+    callback rule-editor-cancel();
+    callback rule-editor-submit();
+
+    callback code-editor-cancel();
+    callback code-editor-submit();
+
+    callback dialog-cancel();
+    callback dialog-secondary();
+    callback dialog-primary();
+
+    title: "AeroBox";
+    icon: @image-url("../resources/icons/io.github.imengying.AeroBoxForLinux.png");
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    min-width: 480px;
+    min-height: 400px;
+    background: Theme.bg;
+    default-font-size: Theme.font-base;
+
+    property <length> sidebar-width: Math.max(132px, Math.min(184px, 148px * Theme.density));
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+
+        // Sidebar
+        Rectangle {
+            width: root.sidebar-width;
+            background: Theme.sidebar;
+
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 16px;
+                padding-bottom: 14px;
+                spacing: 4px;
+                alignment: start;
+
+                // Brand Header
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-bottom: 12px;
+                    spacing: 9px;
+                    alignment: start;
+
+                    Image {
+                        source: @image-url("../resources/icons/io.github.imengying.AeroBoxForLinux.png");
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: "AeroBox";
+                        color: Theme.fg;
+                        font-size: Theme.font-base;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                NavItem { icon: "home"; label: "首页"; active: root.active-page == 0; clicked => { root.navigate(0); } }
+                NavItem { icon: "nodes"; label: "节点"; active: root.active-page == 1; clicked => { root.navigate(1); } }
+                NavItem { icon: "subscriptions"; label: "订阅"; active: root.active-page == 2; clicked => { root.navigate(2); } }
+                NavItem { icon: "rules"; label: "规则"; active: root.active-page == 3; clicked => { root.navigate(3); } }
+                NavItem { icon: "connections"; label: "连接"; active: root.active-page == 4; clicked => { root.navigate(4); } }
+                NavItem { icon: "logs"; label: "日志"; active: root.active-page == 5; clicked => { root.navigate(5); } }
+                NavItem { icon: "settings"; label: "设置"; active: root.active-page == 6; clicked => { root.navigate(6); } }
+            }
+        }
+
+        // Main Content Pane
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.bg;
+            clip: true;
+
+            if root.active-page == 0: HomePage {
+                width: 100%;
+                height: 100%;
+                node-title: root.home-node-title;
+                exit-ip: root.home-exit-ip;
+                exit-ipv6: root.home-exit-ipv6;
+                ip-can-probe: root.home-ip-can-probe;
+                upload-speed: root.home-upload-speed;
+                upload-unit: root.home-upload-unit;
+                upload-total: root.home-upload-total;
+                download-speed: root.home-download-speed;
+                download-unit: root.home-download-unit;
+                download-total: root.home-download-total;
+                routing-mode-index: root.home-routing-mode-index;
+                mode-busy: root.home-mode-busy;
+                system-proxy: root.home-system-proxy;
+                tun-enabled: root.home-tun-enabled;
+                controls-enabled: root.home-controls-enabled;
+                connections-text: root.home-connections-text;
+                uptime-text: root.home-uptime-text;
+                memory-text: root.home-memory-text;
+                running: root.home-running;
+                can-start: root.home-can-start;
+                start-busy: root.home-start-busy;
+
+                probe-ip => { root.home-probe-ip(); }
+                set-routing-mode(i) => { root.home-set-routing-mode(i); }
+                toggle-system-proxy(v) => { root.home-toggle-system-proxy(v); }
+                toggle-tun(v) => { root.home-toggle-tun(v); }
+                toggle-start => { root.home-toggle-start(); }
+            }
+
+            if root.active-page == 1: NodesPage {
+                width: 100%;
+                height: 100%;
+                has-subscription: root.nodes-has-subscription;
+                nodes: root.nodes-list;
+                batch-testing: root.nodes-batch-testing;
+                any-busy: root.nodes-any-busy;
+
+                go-subscriptions => { root.navigate(2); }
+                select-node(tag) => { root.nodes-select(tag); }
+                test-node(tag) => { root.nodes-test-one(tag); }
+                test-all-nodes => { root.nodes-test-all(); }
+            }
+
+            if root.active-page == 2: SubscriptionsPage {
+                width: 100%;
+                height: 100%;
+                subscriptions: root.subscriptions-list;
+                busy: root.subscriptions-busy;
+
+                open-import => { root.subs-open-import(); }
+                update-all => { root.subs-update-all(); }
+                select-subscription(id) => { root.subs-select(id); }
+                edit-subscription(id) => { root.subs-edit(id); }
+                update-subscription(id) => { root.subs-update(id); }
+                delete-subscription(id) => { root.subs-delete(id); }
+            }
+
+            if root.active-page == 3: RulesPage {
+                width: 100%;
+                height: 100%;
+                rules: root.rules-list;
+                busy: root.rules-busy;
+
+                open-import => { root.rules-open-import(); }
+                toggle-rule(id, v) => { root.rules-toggle(id, v); }
+                edit-rule-content(id) => { root.rules-edit-content(id); }
+                reload-rule(id) => { root.rules-reload(id); }
+                edit-rule-settings(id) => { root.rules-edit-settings(id); }
+                delete-rule(id) => { root.rules-delete(id); }
+            }
+
+            if root.active-page == 4: ConnectionsPage {
+                width: 100%;
+                height: 100%;
+                running: root.connections-running;
+                loading: root.connections-loading;
+                search-query <=> root.connections-search;
+                connections: root.connections-list;
+                total-count: root.connections-total-count;
+
+                refresh => { root.conns-refresh(); }
+                close-all => { root.conns-close-all(); }
+                close-connection(id) => { root.conns-close-one(id); }
+                search-changed(q) => { root.conns-search-changed(q); }
+            }
+
+            if root.active-page == 5: LogsPage {
+                width: 100%;
+                height: 100%;
+                log-text: root.logs-text;
+
+                copy-logs => { root.logs-copy(); }
+                export-logs => { root.logs-export(); }
+                clear-logs => { root.logs-clear(); }
+            }
+
+            if root.active-page == 6: SettingsPage {
+                width: 100%;
+                height: 100%;
+                form <=> root.settings-form;
+
+                theme-changed(i) => { root.settings-theme-changed(i); }
+                font-size-changed(i) => { root.settings-font-size-changed(i); }
+                form-edited => { root.settings-form-edited(); }
+                save-settings => { root.settings-save(); }
+                run-diagnostics => { root.settings-diagnostics(); }
+                open-config-dir => { root.settings-open-dir(); }
+                export-backup => { root.settings-export-backup(); }
+                restore-backup => { root.settings-restore-backup(); }
+                reset-settings => { root.settings-reset(); }
+            }
+        }
+    }
+
+    // Modal overlays (ordered bottom to top: Form -> Code -> Alert)
+    if root.import-sub.open: ImportSubOverlay {
+        width: 100%;
+        height: 100%;
+        state <=> root.import-sub;
+        source-edited(v) => { root.import-sub-source-edited(v); }
+        cancel => { root.import-sub-cancel(); }
+        submit => { root.import-sub-submit(); }
+    }
+
+    if root.sub-editor.open: SubEditorOverlay {
+        width: 100%;
+        height: 100%;
+        state <=> root.sub-editor;
+        pick-file => { root.sub-editor-pick-file(); }
+        open-nodes-editor => { root.sub-editor-open-nodes(); }
+        cancel => { root.sub-editor-cancel(); }
+        submit => { root.sub-editor-submit(); }
+    }
+
+    if root.rule-editor.open: RuleEditorOverlay {
+        width: 100%;
+        height: 100%;
+        state <=> root.rule-editor;
+        show-content-tab: root.rule-editor-show-content-tab;
+        show-interval: root.rule-editor-show-interval;
+        source-or-format-changed => { root.rule-editor-meta-changed(); }
+        quick-add-rule => { root.rule-editor-quick-add(); }
+        cancel => { root.rule-editor-cancel(); }
+        submit => { root.rule-editor-submit(); }
+    }
+
+    if root.code-editor.open: CodeEditorOverlay {
+        width: 100%;
+        height: 100%;
+        state <=> root.code-editor;
+        cancel => { root.code-editor-cancel(); }
+        submit => { root.code-editor-submit(); }
+    }
+
+    if root.dialog.open: AlertDialogOverlay {
+        width: 100%;
+        height: 100%;
+        state: root.dialog;
+        cancel => { root.dialog-cancel(); }
+        secondary => { root.dialog-secondary(); }
+        primary => { root.dialog-primary(); }
+    }
+
+    // Floating Toast Notification
+    if root.toast-text != "": Rectangle {
+        y: parent.height - self.height - 28px;
+        x: (parent.width - self.width) / 2;
+        height: 38px;
+        border-radius: Theme.radius-pill;
+        background: Theme.toast-bg;
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000040;
+
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            Text {
+                text: root.toast-text;
+                color: Theme.toast-fg;
+                font-size: Theme.font-sm;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

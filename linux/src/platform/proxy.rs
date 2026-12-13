@@ -1,163 +1,290 @@
-//! GSettings proxy ownership, with a write-ahead recovery record.
-use anyhow::{Context, Result, ensure};
-use gio::prelude::*;
-use gtk::{gio, glib};
+//! Desktop system proxy ownership via gsettings/dconf, with a write-ahead recovery record.
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{Read, Write},
     num::NonZeroU16,
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 const ROOT: &str = "org.gnome.system.proxy";
 const RECORD: &str = "desktop-proxy.json";
 
-fn keys() -> [(&'static str, &'static str); 10] {
-    [
-        ("org.gnome.system.proxy.http", "host"),
-        ("org.gnome.system.proxy.http", "port"),
-        ("org.gnome.system.proxy.https", "host"),
-        ("org.gnome.system.proxy.https", "port"),
-        ("org.gnome.system.proxy.socks", "host"),
-        ("org.gnome.system.proxy.socks", "port"),
-        ("org.gnome.system.proxy.http", "use-authentication"),
-        (ROOT, "use-same-proxy"),
-        (ROOT, "ignore-hosts"),
-        (ROOT, "mode"),
-    ]
+#[derive(Clone, Copy)]
+struct KeySpec {
+    schema: &'static str,
+    key: &'static str,
+    dconf_section: &'static str,
+    dconf_path: &'static str,
 }
 
-fn desired(key: &str, port: NonZeroU16) -> glib::Variant {
+const KEYS: [KeySpec; 10] = [
+    KeySpec {
+        schema: "org.gnome.system.proxy.http",
+        key: "host",
+        dconf_section: "http",
+        dconf_path: "/system/proxy/http/host",
+    },
+    KeySpec {
+        schema: "org.gnome.system.proxy.http",
+        key: "port",
+        dconf_section: "http",
+        dconf_path: "/system/proxy/http/port",
+    },
+    KeySpec {
+        schema: "org.gnome.system.proxy.https",
+        key: "host",
+        dconf_section: "https",
+        dconf_path: "/system/proxy/https/host",
+    },
+    KeySpec {
+        schema: "org.gnome.system.proxy.https",
+        key: "port",
+        dconf_section: "https",
+        dconf_path: "/system/proxy/https/port",
+    },
+    KeySpec {
+        schema: "org.gnome.system.proxy.socks",
+        key: "host",
+        dconf_section: "socks",
+        dconf_path: "/system/proxy/socks/host",
+    },
+    KeySpec {
+        schema: "org.gnome.system.proxy.socks",
+        key: "port",
+        dconf_section: "socks",
+        dconf_path: "/system/proxy/socks/port",
+    },
+    KeySpec {
+        schema: "org.gnome.system.proxy.http",
+        key: "use-authentication",
+        dconf_section: "http",
+        dconf_path: "/system/proxy/http/use-authentication",
+    },
+    KeySpec {
+        schema: ROOT,
+        key: "use-same-proxy",
+        dconf_section: "/",
+        dconf_path: "/system/proxy/use-same-proxy",
+    },
+    KeySpec {
+        schema: ROOT,
+        key: "ignore-hosts",
+        dconf_section: "/",
+        dconf_path: "/system/proxy/ignore-hosts",
+    },
+    KeySpec {
+        schema: ROOT,
+        key: "mode",
+        dconf_section: "/",
+        dconf_path: "/system/proxy/mode",
+    },
+];
+
+fn spec_for(schema: &str, key: &str) -> Option<&'static KeySpec> {
+    KEYS.iter()
+        .find(|spec| spec.schema == schema && spec.key == key)
+}
+
+fn desired(key: &str, port: NonZeroU16) -> String {
     match key {
-        "host" => "127.0.0.1".to_variant(),
-        "port" => i32::from(port.get()).to_variant(),
-        "use-authentication" | "use-same-proxy" => false.to_variant(),
-        "ignore-hosts" => ["localhost", "127.0.0.1", "::1"].to_variant(),
-        "mode" => "manual".to_variant(),
+        "host" => "'127.0.0.1'".into(),
+        "port" => port.get().to_string(),
+        "use-authentication" | "use-same-proxy" => "false".into(),
+        "ignore-hosts" => "['localhost', '127.0.0.1', '::1']".into(),
+        "mode" => "'manual'".into(),
         _ => unreachable!(),
     }
 }
 
-struct DesktopSettings {
-    groups: HashMap<String, gio::Settings>,
+fn normalize_gvariant(value: &str) -> String {
+    value.trim().replace(" ,", ",").to_owned()
 }
 
-impl DesktopSettings {
-    fn new(backend: Option<&gio::SettingsBackend>) -> Result<Self> {
-        let source = gio::SettingsSchemaSource::default().context("桌面 GSettings 架构不可用")?;
-        let schema = source.lookup(ROOT, true).context("缺少系统代理设置架构")?;
-        let root = gio::Settings::new_full(&schema, backend, None);
-        // Children inherit the parent's delayed backend. A single apply sends
-        // mode and all endpoints to dconf atomically, without transient mixes.
-        root.delay();
-        let mut groups = HashMap::from([(ROOT.to_owned(), root.clone())]);
-        for (name, key) in keys() {
-            let schema = source
-                .lookup(name, true)
-                .with_context(|| format!("缺少桌面设置架构 {name}"))?;
-            ensure!(schema.has_key(key), "桌面设置缺少 {name}/{key}");
-            if name != ROOT && !groups.contains_key(name) {
-                let child = name.strip_prefix("org.gnome.system.proxy.").unwrap();
-                ensure!(
-                    root.list_children().iter().any(|name| name == child),
-                    "系统代理设置缺少 {child}"
-                );
-                groups.insert(name.to_owned(), root.child(child));
-            }
+fn validate_gvariant(key: &str, value: &str) -> Result<String> {
+    let trimmed = value.trim();
+    ensure!(!trimmed.is_empty(), "系统代理恢复记录的值无效");
+    ensure!(
+        !trimmed.contains(['\n', '\r']),
+        "系统代理恢复记录的值包含非法换行"
+    );
+    match key {
+        "port" => {
+            let port: i32 = trimmed.parse().context("系统代理恢复记录的端口值无效")?;
+            ensure!((0..=65_535).contains(&port), "系统代理恢复记录的值超出范围");
+            Ok(port.to_string())
         }
-        Ok(Self { groups })
+        "use-authentication" | "use-same-proxy" => {
+            ensure!(
+                matches!(trimmed, "true" | "false"),
+                "系统代理恢复记录的布尔值无效"
+            );
+            Ok(trimmed.to_owned())
+        }
+        "mode" => {
+            ensure!(
+                matches!(trimmed, "'none'" | "'manual'" | "'auto'"),
+                "系统代理恢复记录的模式值超出范围"
+            );
+            Ok(trimmed.to_owned())
+        }
+        "host" => {
+            ensure!(
+                trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2,
+                "系统代理恢复记录的主机值无效"
+            );
+            Ok(trimmed.to_owned())
+        }
+        "ignore-hosts" => {
+            let body = trimmed.strip_prefix("@as ").unwrap_or(trimmed);
+            ensure!(
+                body.starts_with('[') && body.ends_with(']'),
+                "系统代理恢复记录的忽略列表无效"
+            );
+            Ok(normalize_gvariant(trimmed))
+        }
+        _ => bail!("系统代理恢复记录包含未知设置"),
     }
+}
 
+trait ProxyBackend {
+    fn is_writable(&self, spec: &KeySpec) -> Result<bool>;
+    fn user_value(&self, spec: &KeySpec) -> Result<Option<String>>;
+    fn effective_value(&self, spec: &KeySpec) -> Result<String>;
+    fn apply_batch(&self, updates: &[(KeySpec, Option<String>)]) -> Result<()>;
+}
+
+struct GSettingsBackend;
+
+impl GSettingsBackend {
     fn session_ready() -> Result<()> {
-        let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-            .context("无法连接桌面设置会话")?;
-        // GSettings setters only report writability. Ensure the real dconf
-        // writer is reachable before relying on its asynchronous backend.
-        connection
-            .call_sync(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "StartServiceByName",
-                Some(&("ca.desrt.dconf", 0u32).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                5000,
-                gio::Cancellable::NONE,
-            )
-            .context("桌面设置服务不可用")?;
+        let output = Command::new("gsettings")
+            .args(["get", ROOT, "mode"])
+            .output()
+            .context("无法调用 gsettings，请确认桌面已安装 gsettings/dconf")?;
+        ensure!(
+            output.status.success(),
+            "桌面代理设置架构不可用：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        let dconf = Command::new("dconf")
+            .args(["read", "/system/proxy/mode"])
+            .output()
+            .context("无法调用 dconf，请确认桌面已安装 dconf")?;
+        ensure!(
+            dconf.status.success(),
+            "桌面 dconf 服务不可用：{}",
+            String::from_utf8_lossy(&dconf.stderr).trim()
+        );
         Ok(())
     }
+}
 
-    fn value(&self, entry: &Entry) -> glib::Variant {
-        self.groups[&entry.schema].value(&entry.key)
+impl ProxyBackend for GSettingsBackend {
+    fn is_writable(&self, spec: &KeySpec) -> Result<bool> {
+        let output = Command::new("gsettings")
+            .args(["writable", spec.schema, spec.key])
+            .output()
+            .with_context(|| format!("读取代理设置可写状态失败：{}/{}", spec.schema, spec.key))?;
+        ensure!(
+            output.status.success(),
+            "无法检查代理设置可写状态：{}/{}",
+            spec.schema,
+            spec.key
+        );
+        Ok(String::from_utf8_lossy(&output.stdout).trim() == "true")
     }
 
-    fn parse(&self, entry: &Entry, text: &str) -> Result<glib::Variant> {
-        let schema = self.groups[&entry.schema]
-            .settings_schema()
-            .context("桌面设置架构不可用")?;
-        let key = schema.key(&entry.key);
-        let value = glib::Variant::parse(Some(&key.value_type()), text)
-            .context("系统代理恢复记录的值无效")?;
-        ensure!(key.range_check(&value), "系统代理恢复记录的值超出范围");
-        Ok(value)
-    }
-
-    fn capture(&self, port: NonZeroU16) -> Result<Record> {
-        let mut entries = Vec::new();
-        for (schema, key) in keys() {
-            let settings = &self.groups[schema];
-            ensure!(
-                settings.is_writable(key),
-                "系统代理设置不可写：{schema}/{key}"
-            );
-            entries.push(Entry {
-                schema: schema.into(),
-                key: key.into(),
-                before: settings
-                    .user_value(key)
-                    .map(|value| value.print(true).into()),
-                effective_before: settings.value(key).print(true).into(),
-                applied: desired(key, port).print(true).into(),
-            });
+    fn user_value(&self, spec: &KeySpec) -> Result<Option<String>> {
+        let output = Command::new("dconf")
+            .args(["read", spec.dconf_path])
+            .output()
+            .with_context(|| format!("读取代理设置失败：{}", spec.dconf_path))?;
+        ensure!(
+            output.status.success(),
+            "读取代理设置失败：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if text.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(normalize_gvariant(&text)))
         }
-        Ok(Record {
-            id: uuid::Uuid::new_v4().to_string(),
-            phase: Phase::Applying,
-            entries,
-        })
     }
 
-    fn apply(&self, record: &Record) -> Result<()> {
-        self.transaction(|| {
-            for entry in &record.entries {
-                self.groups[&entry.schema]
-                    .set_value(&entry.key, &self.parse(entry, &entry.applied)?)
-                    .with_context(|| format!("系统代理设置失败：{}/{}", entry.schema, entry.key))?;
+    fn effective_value(&self, spec: &KeySpec) -> Result<String> {
+        let output = Command::new("gsettings")
+            .args(["get", spec.schema, spec.key])
+            .output()
+            .with_context(|| format!("读取系统代理设置失败：{}/{}", spec.schema, spec.key))?;
+        ensure!(
+            output.status.success(),
+            "读取系统代理设置失败：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        Ok(normalize_gvariant(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    fn apply_batch(&self, updates: &[(KeySpec, Option<String>)]) -> Result<()> {
+        let mut sections: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+        let mut resets = Vec::new();
+        for (spec, value) in updates {
+            if let Some(value) = value {
+                sections
+                    .entry(spec.dconf_section)
+                    .or_default()
+                    .push((spec.key, value.as_str()));
+            } else {
+                resets.push(spec.dconf_path);
             }
-            Ok(())
-        })?;
-        for entry in &record.entries {
+        }
+        if !sections.is_empty() {
+            let mut payload = String::new();
+            for (section, items) in sections {
+                payload.push('[');
+                payload.push_str(section);
+                payload.push_str("]\n");
+                for (key, value) in items {
+                    payload.push_str(key);
+                    payload.push('=');
+                    payload.push_str(value);
+                    payload.push('\n');
+                }
+                payload.push('\n');
+            }
+            let mut child = Command::new("dconf")
+                .args(["load", "/system/proxy/"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("无法启动 dconf 写入系统代理")?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(payload.as_bytes())?;
+            }
+            let output = child.wait_with_output()?;
             ensure!(
-                self.value(entry) == self.parse(entry, &entry.applied)?,
-                "系统代理设置未生效"
+                output.status.success(),
+                "系统代理写入失败：{}",
+                String::from_utf8_lossy(&output.stderr).trim()
             );
         }
-        Ok(())
-    }
-
-    fn transaction(&self, stage: impl FnOnce() -> Result<()>) -> Result<()> {
-        let root = &self.groups[ROOT];
-        if let Err(error) = stage() {
-            root.revert();
-            return Err(error);
+        for path in resets {
+            let output = Command::new("dconf")
+                .args(["reset", path])
+                .output()
+                .with_context(|| format!("重置系统代理项失败：{path}"))?;
+            ensure!(
+                output.status.success(),
+                "重置系统代理项失败：{}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
         }
-        root.apply();
-        gio::Settings::sync();
         Ok(())
     }
 }
@@ -189,17 +316,17 @@ struct Record {
 }
 
 impl Record {
-    fn validate(&self, desktop: &DesktopSettings) -> Result<()> {
-        ensure!(self.entries.len() == keys().len(), "系统代理恢复记录不完整");
-        for (entry, (schema, key)) in self.entries.iter().zip(keys()) {
+    fn validate(&self) -> Result<()> {
+        ensure!(self.entries.len() == KEYS.len(), "系统代理恢复记录不完整");
+        for (entry, spec) in self.entries.iter().zip(KEYS.iter()) {
             ensure!(
-                entry.schema == schema && entry.key == key,
+                entry.schema == spec.schema && entry.key == spec.key,
                 "系统代理恢复记录包含未知设置"
             );
-            desktop.parse(entry, &entry.effective_before)?;
-            desktop.parse(entry, &entry.applied)?;
+            validate_gvariant(&entry.key, &entry.effective_before)?;
+            validate_gvariant(&entry.key, &entry.applied)?;
             if let Some(before) = &entry.before {
-                desktop.parse(entry, before)?;
+                validate_gvariant(&entry.key, before)?;
             }
         }
         Ok(())
@@ -210,6 +337,47 @@ impl Record {
         File::open(path.parent().context("恢复记录没有目录")?)?.sync_all()?;
         Ok(())
     }
+}
+
+fn capture(desktop: &dyn ProxyBackend, port: NonZeroU16) -> Result<Record> {
+    let mut entries = Vec::with_capacity(KEYS.len());
+    for spec in KEYS {
+        ensure!(
+            desktop.is_writable(&spec)?,
+            "系统代理设置不可写：{}/{}",
+            spec.schema,
+            spec.key
+        );
+        entries.push(Entry {
+            schema: spec.schema.into(),
+            key: spec.key.into(),
+            before: desktop.user_value(&spec)?,
+            effective_before: desktop.effective_value(&spec)?,
+            applied: desired(spec.key, port),
+        });
+    }
+    Ok(Record {
+        id: uuid::Uuid::new_v4().to_string(),
+        phase: Phase::Applying,
+        entries,
+    })
+}
+
+fn apply_record(desktop: &dyn ProxyBackend, record: &Record) -> Result<()> {
+    let mut updates = Vec::with_capacity(record.entries.len());
+    for entry in &record.entries {
+        let spec = *spec_for(&entry.schema, &entry.key).context("未知代理设置项")?;
+        let applied = validate_gvariant(&entry.key, &entry.applied)?;
+        updates.push((spec, Some(applied)));
+    }
+    desktop.apply_batch(&updates)?;
+    for entry in &record.entries {
+        let spec = *spec_for(&entry.schema, &entry.key).context("未知代理设置项")?;
+        let current = desktop.effective_value(&spec)?;
+        let expected = validate_gvariant(&entry.key, &entry.applied)?;
+        ensure!(current == expected, "系统代理设置未生效");
+    }
+    Ok(())
 }
 
 /// The lease also protects the period after a recovery record was written but
@@ -226,9 +394,8 @@ impl ProxySnapshot {
         if !self.path.exists() {
             return Ok(());
         }
-        DesktopSettings::session_ready()?;
-        let desktop = DesktopSettings::new(None)?;
-        restore_record(&self.path, Some(&self.id), &desktop)
+        GSettingsBackend::session_ready()?;
+        restore_record(&self.path, Some(&self.id), &GSettingsBackend)
     }
 }
 
@@ -270,49 +437,50 @@ fn remove_record(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn restore_record(path: &Path, owner: Option<&str>, desktop: &DesktopSettings) -> Result<()> {
+fn restore_record(path: &Path, owner: Option<&str>, desktop: &dyn ProxyBackend) -> Result<()> {
     let mut record = read_record(path)?;
     ensure!(
         owner.is_none_or(|owner| record.id == owner),
         "系统代理恢复记录的所有者已改变"
     );
-    record.validate(desktop)?;
+    record.validate()?;
     for entry in &record.entries {
-        let current = desktop.value(entry);
-        let applied = desktop.parse(entry, &entry.applied)?;
-        let before = desktop.parse(entry, &entry.effective_before)?;
+        let spec = *spec_for(&entry.schema, &entry.key).context("未知代理设置项")?;
+        let current = desktop.effective_value(&spec)?;
+        let applied = validate_gvariant(&entry.key, &entry.applied)?;
+        let before = validate_gvariant(&entry.key, &entry.effective_before)?;
         if current != applied && (record.phase == Phase::Active || current != before) {
-            // Proxy mode and endpoints form one setting. Restoring mode=none
-            // while a user has installed another manual proxy would disable it.
-            // Relinquish the whole bundle when external edits are detected.
+            // Proxy mode and endpoints form one setting. Relinquish the whole
+            // bundle when external edits are detected.
             return remove_record(path);
         }
     }
     record.phase = Phase::Restoring;
     record.save(path)?;
-    desktop.transaction(|| {
-        for entry in record.entries.iter().rev() {
-            let settings = &desktop.groups[&entry.schema];
-            ensure!(
-                settings.is_writable(&entry.key),
-                "系统代理恢复设置不可写：{}/{}",
-                entry.schema,
-                entry.key
-            );
-            if let Some(before) = &entry.before {
-                settings.set_value(&entry.key, &desktop.parse(entry, before)?)?;
-            } else {
-                settings.reset(&entry.key);
-            }
-        }
-        Ok(())
-    })?;
+    let mut updates = Vec::with_capacity(record.entries.len());
+    for entry in record.entries.iter().rev() {
+        let spec = *spec_for(&entry.schema, &entry.key).context("未知代理设置项")?;
+        ensure!(
+            desktop.is_writable(&spec)?,
+            "系统代理恢复设置不可写：{}/{}",
+            entry.schema,
+            entry.key
+        );
+        let value = entry
+            .before
+            .as_deref()
+            .map(|before| validate_gvariant(&entry.key, before))
+            .transpose()?;
+        updates.push((spec, value));
+    }
+    desktop.apply_batch(&updates)?;
     for entry in &record.entries {
-        let current = desktop.groups[&entry.schema].user_value(&entry.key);
+        let spec = *spec_for(&entry.schema, &entry.key).context("未知代理设置项")?;
+        let current = desktop.user_value(&spec)?;
         let expected = entry
             .before
             .as_deref()
-            .map(|before| desktop.parse(entry, before))
+            .map(|before| validate_gvariant(&entry.key, before))
             .transpose()?;
         ensure!(current == expected, "系统代理恢复未生效，已保留恢复记录");
     }
@@ -333,29 +501,28 @@ fn recovery_directory() -> Result<PathBuf> {
 pub fn enable_proxy(port: NonZeroU16) -> Result<ProxySnapshot> {
     let directory = recovery_directory()?;
     let lease = acquire(&directory)?.context("另一个 AeroBox 实例仍在管理系统代理")?;
-    DesktopSettings::session_ready()?;
-    let desktop = DesktopSettings::new(None)?;
-    enable_with(port, &directory, lease, &desktop)
+    GSettingsBackend::session_ready()?;
+    enable_with(port, &directory, lease, &GSettingsBackend)
 }
 
 fn enable_with(
     port: NonZeroU16,
     directory: &Path,
     lease: File,
-    desktop: &DesktopSettings,
+    desktop: &dyn ProxyBackend,
 ) -> Result<ProxySnapshot> {
     let path = directory.join(RECORD);
     if path.exists() {
         restore_record(&path, None, desktop)?;
     }
-    let mut record = desktop.capture(port)?;
+    let mut record = capture(desktop, port)?;
     record.save(&path)?;
     let snapshot = ProxySnapshot {
         path,
         id: record.id.clone(),
         _lease: lease,
     };
-    let result = desktop.apply(&record).and_then(|()| {
+    let result = apply_record(desktop, &record).and_then(|()| {
         record.phase = Phase::Active;
         record.save(&snapshot.path)
     });
@@ -382,31 +549,107 @@ pub fn recover_proxy() -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
-    DesktopSettings::session_ready()?;
-    restore_record(&path, None, &DesktopSettings::new(None)?)?;
+    GSettingsBackend::session_ready()?;
+    restore_record(&path, None, &GSettingsBackend)?;
     Ok(true)
 }
 
 pub fn verify_proxy(port: NonZeroU16) -> Result<bool> {
-    let desktop = DesktopSettings::new(None)?;
-    Ok(keys()
-        .into_iter()
-        .all(|(schema, key)| desktop.groups[schema].value(key) == desired(key, port)))
+    for spec in KEYS {
+        if GSettingsBackend.effective_value(&spec)? != desired(spec.key, port) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    fn desktop() -> DesktopSettings {
-        DesktopSettings::new(Some(&gio::memory_settings_backend_new())).unwrap()
+    struct MemoryBackend {
+        values: Mutex<BTreeMap<(&'static str, &'static str), String>>,
+    }
+
+    impl MemoryBackend {
+        fn new() -> Self {
+            Self {
+                values: Mutex::new(BTreeMap::new()),
+            }
+        }
+
+        fn default_value(spec: &KeySpec) -> &'static str {
+            match spec.key {
+                "host" => "''",
+                "port" => match spec.dconf_section {
+                    "http" => "8080",
+                    _ => "0",
+                },
+                "use-authentication" | "use-same-proxy" => "false",
+                "ignore-hosts" => "['localhost', '127.0.0.1', '::1']",
+                "mode" => "'none'",
+                _ => unreachable!(),
+            }
+        }
+
+        fn set(&self, schema: &'static str, key: &'static str, value: &str) {
+            self.values
+                .lock()
+                .unwrap()
+                .insert((schema, key), normalize_gvariant(value));
+        }
+
+        fn reset(&self, schema: &'static str, key: &'static str) {
+            self.values.lock().unwrap().remove(&(schema, key));
+        }
+
+        fn snapshot(&self) -> Vec<Option<String>> {
+            let map = self.values.lock().unwrap();
+            KEYS.iter()
+                .map(|spec| map.get(&(spec.schema, spec.key)).cloned())
+                .collect()
+        }
+    }
+
+    impl ProxyBackend for MemoryBackend {
+        fn is_writable(&self, _spec: &KeySpec) -> Result<bool> {
+            Ok(true)
+        }
+
+        fn user_value(&self, spec: &KeySpec) -> Result<Option<String>> {
+            Ok(self
+                .values
+                .lock()
+                .unwrap()
+                .get(&(spec.schema, spec.key))
+                .cloned())
+        }
+
+        fn effective_value(&self, spec: &KeySpec) -> Result<String> {
+            Ok(self
+                .user_value(spec)?
+                .unwrap_or_else(|| Self::default_value(spec).to_owned()))
+        }
+
+        fn apply_batch(&self, updates: &[(KeySpec, Option<String>)]) -> Result<()> {
+            let mut map = self.values.lock().unwrap();
+            for (spec, value) in updates {
+                if let Some(value) = value {
+                    map.insert((spec.schema, spec.key), value.clone());
+                } else {
+                    map.remove(&(spec.schema, spec.key));
+                }
+            }
+            Ok(())
+        }
     }
 
     #[test]
-    fn gio_proxy_roundtrip_uses_an_isolated_dconf_session() {
+    fn gsettings_proxy_roundtrip_uses_an_isolated_dconf_session() {
         const TEST: &str =
-            "platform::proxy::tests::gio_proxy_roundtrip_uses_an_isolated_dconf_session";
-        const CHILD: &str = "AEROBOX_PROXY_GIO_TEST";
+            "platform::proxy::tests::gsettings_proxy_roundtrip_uses_an_isolated_dconf_session";
+        const CHILD: &str = "AEROBOX_PROXY_GSETTINGS_TEST";
         if std::env::var_os(CHILD).is_none() {
             use std::os::unix::fs::PermissionsExt;
             let directory = tempfile::tempdir().unwrap();
@@ -417,7 +660,7 @@ mod tests {
             }
             let output_file = directory.path().join("output");
             let error_file = directory.path().join("errors");
-            let status = std::process::Command::new("timeout")
+            let status = Command::new("timeout")
                 .args(["--kill-after=2s", "30s", "dbus-run-session"])
                 .arg("--")
                 .arg(std::env::current_exe().unwrap())
@@ -442,44 +685,36 @@ mod tests {
             aerobox_test_support::isolated::assert_one_test_passed(&output);
             return;
         }
-        DesktopSettings::session_ready().unwrap();
-        let desktop = DesktopSettings::new(None).unwrap();
-        desktop
-            .transaction(|| {
-                desktop.groups[ROOT].set_string("mode", "auto")?;
-                Ok(())
-            })
+        GSettingsBackend::session_ready().unwrap();
+        let mode_spec = *spec_for(ROOT, "mode").unwrap();
+        GSettingsBackend
+            .apply_batch(&[(mode_spec, Some("'auto'".into()))])
             .unwrap();
-        let before = values(&desktop);
+        let before: Vec<_> = KEYS
+            .iter()
+            .map(|spec| GSettingsBackend.user_value(spec).unwrap())
+            .collect();
         let port = NonZeroU16::new(2080).unwrap();
         let snapshot = enable_proxy(port).unwrap();
         assert!(verify_proxy(port).unwrap());
         assert!(!recover_proxy().unwrap());
         drop(snapshot);
         assert!(recover_proxy().unwrap());
-        assert_eq!(values(&DesktopSettings::new(None).unwrap()), before);
+        let after: Vec<_> = KEYS
+            .iter()
+            .map(|spec| GSettingsBackend.user_value(spec).unwrap())
+            .collect();
+        assert_eq!(after, before);
         assert!(!recover_proxy().unwrap());
-    }
-
-    fn values(desktop: &DesktopSettings) -> Vec<Option<glib::Variant>> {
-        keys()
-            .into_iter()
-            .map(|(schema, key)| desktop.groups[schema].user_value(key))
-            .collect()
     }
 
     #[test]
     fn proxy_lease_and_recovery_restore_explicit_values_and_schema_defaults() {
         let directory = tempfile::tempdir().unwrap();
-        let desktop = desktop();
-        desktop
-            .transaction(|| {
-                desktop.groups[ROOT].set_string("mode", "auto")?;
-                desktop.groups["org.gnome.system.proxy.http"].set_int("port", 9090)?;
-                Ok(())
-            })
-            .unwrap();
-        let before = values(&desktop);
+        let desktop = MemoryBackend::new();
+        desktop.set(ROOT, "mode", "'auto'");
+        desktop.set("org.gnome.system.proxy.http", "port", "9090");
+        let before = desktop.snapshot();
         let snapshot = enable_with(
             NonZeroU16::new(2080).unwrap(),
             directory.path(),
@@ -487,16 +722,23 @@ mod tests {
             &desktop,
         )
         .unwrap();
-        assert_eq!(desktop.groups[ROOT].string("mode"), "manual");
         assert_eq!(
-            desktop.groups["org.gnome.system.proxy.http"].int("port"),
-            2080
+            desktop
+                .effective_value(spec_for(ROOT, "mode").unwrap())
+                .unwrap(),
+            "'manual'"
+        );
+        assert_eq!(
+            desktop
+                .effective_value(spec_for("org.gnome.system.proxy.http", "port").unwrap())
+                .unwrap(),
+            "2080"
         );
         assert!(acquire(directory.path()).unwrap().is_none());
-        drop(snapshot); // Simulate process death; the durable record remains.
+        drop(snapshot);
         let _lease = acquire(directory.path()).unwrap().unwrap();
         restore_record(&directory.path().join(RECORD), None, &desktop).unwrap();
-        assert_eq!(values(&desktop), before);
+        assert_eq!(desktop.snapshot(), before);
         assert!(!directory.path().join(RECORD).exists());
     }
 
@@ -506,32 +748,21 @@ mod tests {
             for external in [false, true] {
                 let directory = tempfile::tempdir().unwrap();
                 let path = directory.path().join(RECORD);
-                let desktop = desktop();
-                let before = values(&desktop);
-                let mut record = desktop.capture(NonZeroU16::new(2080).unwrap()).unwrap();
+                let desktop = MemoryBackend::new();
+                let before = desktop.snapshot();
+                let mut record = capture(&desktop, NonZeroU16::new(2080).unwrap()).unwrap();
                 record.phase = phase;
                 record.save(&path).unwrap();
-                desktop.apply(&record).unwrap();
+                apply_record(&desktop, &record).unwrap();
                 if phase != Phase::Active {
-                    desktop
-                        .transaction(|| {
-                            desktop.groups["org.gnome.system.proxy.http"].reset("host");
-                            Ok(())
-                        })
-                        .unwrap();
+                    desktop.reset("org.gnome.system.proxy.http", "host");
                 }
                 if external {
-                    desktop
-                        .transaction(|| {
-                            desktop.groups["org.gnome.system.proxy.https"]
-                                .set_string("host", "user.example")?;
-                            Ok(())
-                        })
-                        .unwrap();
+                    desktop.set("org.gnome.system.proxy.https", "host", "'user.example'");
                 }
-                let changed = values(&desktop);
+                let changed = desktop.snapshot();
                 restore_record(&path, None, &desktop).unwrap();
-                assert_eq!(values(&desktop), if external { changed } else { before });
+                assert_eq!(desktop.snapshot(), if external { changed } else { before });
                 assert!(!path.exists());
             }
         }
@@ -541,15 +772,15 @@ mod tests {
     fn corrupted_or_foreign_recovery_records_cannot_change_desktop_settings() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(RECORD);
-        let desktop = desktop();
-        let before = values(&desktop);
-        let mut record = desktop.capture(NonZeroU16::new(2080).unwrap()).unwrap();
+        let desktop = MemoryBackend::new();
+        let before = desktop.snapshot();
+        let mut record = capture(&desktop, NonZeroU16::new(2080).unwrap()).unwrap();
         record.save(&path).unwrap();
         assert!(restore_record(&path, Some("another-owner"), &desktop).is_err());
         record.entries[0].key = "unknown".into();
         record.save(&path).unwrap();
         assert!(restore_record(&path, None, &desktop).is_err());
-        assert_eq!(values(&desktop), before);
+        assert_eq!(desktop.snapshot(), before);
         assert!(path.exists());
     }
 }

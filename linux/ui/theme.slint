@@ -1,0 +1,205 @@
+import { Palette } from "std-widgets.slint";
+
+export struct NodeItem {
+    tag: string,
+    protocol: string,
+    selected: bool,
+    selecting: bool,
+    testing: bool,
+    delay-text: string,
+    /// 0 = untested, 1 = good, 2 = medium, 3 = bad
+    delay-level: int,
+    tooltip: string,
+}
+
+export struct SubscriptionItem {
+    id: string,
+    name: string,
+    selected: bool,
+    switching: bool,
+    updating: bool,
+    has-source: bool,
+    expiry-text: string,
+    expired: bool,
+    has-quota: bool,
+    progress: float,
+    usage-text: string,
+    updated-text: string,
+    node-count: int,
+}
+
+export struct RuleItem {
+    id: string,
+    name: string,
+    subtitle: string,
+    action-label: string,
+    /// 0 = direct, 1 = proxy, 2 = reject
+    action-kind: int,
+    is-local: bool,
+    has-local-file: bool,
+    enabled: bool,
+    busy: bool,
+}
+
+export struct ConnectionItem {
+    id: string,
+    host: string,
+    meta: string,
+    download-text: string,
+    upload-text: string,
+}
+
+export struct SettingsData {
+    /// 0 = system, 1 = light, 2 = dark
+    theme-index: int,
+    /// 0 = system, 1..=10 = 9..=18 pt
+    font-size-index: int,
+    autostart: bool,
+    system-proxy: bool,
+    ipv6: bool,
+    bypass-lan: bool,
+    sniff: bool,
+    tun-mtu: string,
+    direct-dns: string,
+    remote-dns: string,
+    dns-hijack: bool,
+    dns-cache: bool,
+    auto-detect-ip: bool,
+    test-url: string,
+    test-timeout: string,
+    /// 0=trace, 1=debug, 2=info, 3=warn, 4=error
+    log-level-index: int,
+    config-dir: string,
+    version-text: string,
+    dirty: bool,
+    busy: bool,
+    busy-label: string,
+}
+
+export struct ImportSubState {
+    open: bool,
+    name: string,
+    source: string,
+    hint: string,
+    hint-is-error: bool,
+    can-submit: bool,
+    auto-update-enabled: bool,
+    auto-update: bool,
+    interval-minutes: string,
+    error: string,
+    busy: bool,
+}
+
+export struct SubEditorState {
+    open: bool,
+    id: string,
+    name: string,
+    source: string,
+    auto-update: bool,
+    interval-minutes: string,
+    error: string,
+    busy: bool,
+}
+
+export struct RuleEditorState {
+    open: bool,
+    is-new: bool,
+    id: string,
+    /// 0 = basic, 1 = content
+    active-tab: int,
+    name: string,
+    source: string,
+    /// 0 = json, 1 = srs
+    format-index: int,
+    interval-minutes: string,
+    /// 0 = direct, 1 = proxy, 2 = reject
+    action-index: int,
+    enabled: bool,
+    content-json: string,
+    /// 0=domain, 1=domain_suffix, 2=domain_keyword, 3=ip_cidr, 4=port
+    quick-kind-index: int,
+    quick-value: string,
+    error: string,
+    busy: bool,
+}
+
+export struct CodeEditorState {
+    open: bool,
+    title: string,
+    subtitle: string,
+    hint: string,
+    text: string,
+    loading: bool,
+    read-only: bool,
+    error: string,
+    busy: bool,
+}
+
+export struct DialogState {
+    open: bool,
+    /// "alert" | "confirm" | "unsaved" | "diagnostics"
+    kind: string,
+    title: string,
+    body: string,
+    cancel-label: string,
+    secondary-label: string,
+    primary-label: string,
+    primary-destructive: bool,
+    secondary-destructive: bool,
+}
+
+export global Theme {
+    /// 0 = system, 1 = light, 2 = dark
+    in-out property <int> mode: 0;
+    /// 0 = follow desktop (14px), otherwise 9..=18 pt mapped to px (~1.28x)
+    in-out property <int> font-pt: 0;
+    in-out property <float> density: 1.0;
+
+    out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
+
+    out property <length> font-base: (font-pt > 0 ? font-pt * 1.25px : 14px) * density;
+    out property <length> font-sm: font-base * 0.88;
+    out property <length> font-xs: font-base * 0.80;
+    out property <length> font-title: font-base * 1.15;
+    out property <length> font-hero: font-base * 1.38;
+
+    out property <color> bg: dark ? #11161e : #f7f9fc;
+    out property <color> fg: dark ? #e2e7f0 : #1a202a;
+    out property <color> sidebar: dark ? #1a222d : #e8eef6;
+    out property <color> card: dark ? #222a35 : #eef2f8;
+    out property <color> card-hover: dark ? #2b3544 : #e3e9f3;
+    out property <color> card-active: dark ? #323e50 : #d9e2f0;
+    out property <color> input-bg: dark ? #1a222d : #ffffff;
+    out property <color> muted: dark ? #bdc6d5 : #555f6e;
+    out property <color> outline: dark ? #454d5b : #c3cbd7;
+    out property <color> divider: dark ? #2f3846 : #d8dfe9;
+
+    out property <color> accent: #245ea9;
+    out property <color> accent-hover: dark ? #316ec0 : #1f5396;
+    out property <color> accent-fg: #ffffff;
+    out property <color> primary-container: dark ? #294567 : #d8e7ff;
+    out property <color> on-primary-container: dark ? #d8e7ff : #12315b;
+    out property <color> primary-container-hover: dark ? #33547d : #c9ddff;
+
+    out property <color> disabled-bg: dark ? #303946 : #e0e5ec;
+    out property <color> disabled-fg: dark ? #8d99a9 : #727c8b;
+
+    out property <color> download-accent: dark ? #8cbaff : #245ea9;
+    out property <color> stop-icon: #ff8a80;
+    out property <color> error: dark ? #ff8b82 : #b3261e;
+    out property <color> error-bg: dark ? #5a1c19 : #ffdad6;
+    out property <color> error-fg: dark ? #ffd9d6 : #690005;
+
+    out property <color> latency-good: dark ? #69d58c : #237a45;
+    out property <color> latency-medium: dark ? #e8bd62 : #8a5a00;
+    out property <color> latency-bad: dark ? #ff8b82 : #b3261e;
+
+    out property <color> scrim: #00000078;
+    out property <color> toast-bg: dark ? #2d3748 : #1e293b;
+    out property <color> toast-fg: #f8fafc;
+
+    out property <length> radius-card: 18px;
+    out property <length> radius-inner: 4px;
+    out property <length> radius-input: 10px;
+    out property <length> radius-pill: 999px;
+}

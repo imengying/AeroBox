@@ -1,5 +1,4 @@
 mod bench;
-mod desktop;
 mod package;
 mod peer;
 mod process;
@@ -58,17 +57,6 @@ fn run() -> Result<()> {
     if command == "bench" {
         return bench::run(args);
     }
-    if command == "desktop" {
-        ensure!(args.len() == 1, "Usage: cargo xtask desktop DIRECTORY");
-        return desktop::check(&PathBuf::from(&args[0]));
-    }
-    if command == "desktop-prepare" {
-        ensure!(
-            args.len() == 1,
-            "Usage: cargo xtask desktop-prepare DIRECTORY"
-        );
-        return desktop::prepare(&PathBuf::from(&args[0]));
-    }
     if command == "check-package" {
         ensure!(args.len() == 1, "Usage: cargo xtask check-package ARCHIVE");
         return package::check(&PathBuf::from(&args[0]));
@@ -76,7 +64,7 @@ fn run() -> Result<()> {
     ensure!(args.is_empty(), "Unexpected arguments: {args:?}");
     match command.to_str() {
         Some("help" | "--help" | "-h") => println!(
-            "cargo xtask <command>\n\n  test                 Format, Clippy and application/component tests\n  network              Network task ownership and fuzz formatting\n  wayland              Build and test the Wayland UI (AEROBOX_TEST_SCALE=1/1.25/2)\n  package              Build, package and verify the release\n  check-package FILE   Verify an existing release archive\n  bench [options]      Loopback performance comparison; --help for options\n  tls12-peer           Build the independent TLS renegotiation test peer"
+            "cargo xtask <command>\n\n  test                 Format, Clippy and application/component tests\n  network              Network task ownership and fuzz formatting\n  ui                   Build and test the Slint UI headlessly (AEROBOX_TEST_SCALE=1/1.25/2)\n  package              Build, package and verify the release\n  check-package FILE   Verify an existing release archive\n  bench [options]      Loopback performance comparison; --help for options\n  tls12-peer           Build the independent TLS renegotiation test peer"
         ),
         Some("network") => network()?,
         Some("test") => {
@@ -103,7 +91,7 @@ fn run() -> Result<()> {
                 "--test-threads=1",
             ])?;
         }
-        Some("wayland") => {
+        Some("ui") => {
             cargo(&[
                 "build",
                 "--bin",
@@ -112,9 +100,7 @@ fn run() -> Result<()> {
                 "ui-smoke",
                 "--locked",
             ])?;
-            process::run(
-                Command::new("scripts/test-wayland.sh").arg(target().join("debug/AeroBox")),
-            )?;
+            process::run(Command::new("scripts/test-ui.sh").arg(target().join("debug/AeroBox")))?;
         }
         Some("package") => {
             cargo(&["build", "--release", "--locked", "--no-default-features"])?;

@@ -1,4 +1,4 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, process::Command};
 
 fn git_output(args: &[&str]) -> Option<String> {
     Command::new("git")
@@ -23,6 +23,8 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=ui");
+    println!("cargo:rerun-if-changed=resources/icons");
     println!("cargo:rerun-if-env-changed=AEROBOX_VERSION");
     println!(
         "cargo:rustc-env=AEROBOX_VERSION={}",
@@ -44,17 +46,7 @@ fn main() {
         "cargo:rustc-env=AEROBOX_COMPILER={}",
         String::from_utf8(compiler.stdout).unwrap().trim()
     );
-    println!("cargo:rerun-if-changed=resources/resources.gresource.xml");
-    println!("cargo:rerun-if-changed=resources/icons");
-    println!("cargo:rerun-if-changed=resources/styles");
-    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"))
-        .join("aerobox.gresource");
-    let status = Command::new("glib-compile-resources")
-        .arg("resources/resources.gresource.xml")
-        .arg("--sourcedir=resources")
-        .arg("--target")
-        .arg(output)
-        .status()
-        .expect("glib-compile-resources is required; install the GLib development tools");
-    assert!(status.success(), "Compiling AeroBox resources failed");
+
+    let config = slint_build::CompilerConfiguration::new().with_style("material".into());
+    slint_build::compile_with_config("ui/app.slint", config).expect("Compiling Slint UI failed");
 }

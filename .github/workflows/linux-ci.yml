@@ -53,7 +53,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev librsvg2-common pkg-config weston sway wtype dbus-daemon dconf-service gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux gjs ibus ibus-gtk3 ibus-gtk4 ibus-libpinyin xdg-desktop-portal-gtk
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev dbus-daemon dconf-service gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux desktop-file-utils
       - name: Check formatting and lint
         run: |
           cargo fmt --all --check
@@ -75,22 +75,16 @@ jobs:
           cargo test --lib --features "$AEROBOX_TEST_FEATURES" --locked net::desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable -- --ignored --exact --test-threads=1
       - name: Build UI checks
         run: cargo build --bin AeroBox --features "$AEROBOX_TEST_FEATURES" --locked
-      - name: Test Wayland without X11
-        run: timeout 90s scripts/test-wayland.sh
-      - name: Test text and layout at 2x display scale
-        env:
-          AEROBOX_TEST_SCALE: "2"
-        run: timeout 90s scripts/test-wayland.sh
-      - name: Test Chinese input and desktop portals
-        env:
-          AEROBOX_TEST_FONT: "Noto Sans CJK SC 10"
-          AEROBOX_TEST_FONT_FAMILY: "Noto Sans CJK SC"
-          AEROBOX_TEST_PORTAL: "1"
-        run: timeout 120s scripts/test-wayland-desktop.sh
-      - name: Test fractional Wayland scale at 1.25x
+      - name: Test Slint UI at 1x scale
+        run: timeout 60s scripts/test-ui.sh
+      - name: Test Slint UI at 1.25x scale
         env:
           AEROBOX_TEST_SCALE: "1.25"
-        run: timeout 90s scripts/test-wayland.sh
+        run: timeout 60s scripts/test-ui.sh
+      - name: Test Slint UI at 2x scale
+        env:
+          AEROBOX_TEST_SCALE: "2"
+        run: timeout 60s scripts/test-ui.sh
       - name: Build and verify release package
         run: cargo xtask package
       - name: Upload verified Linux test package
@@ -106,6 +100,6 @@ jobs:
           name: linux-build-logs
           path: |
             linux/target/build-logs/
-            linux/target/wayland/
+            linux/target/ui-smoke/
           if-no-files-found: ignore
           retention-days: 3

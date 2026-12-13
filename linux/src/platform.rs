@@ -38,7 +38,7 @@ fn desktop_entry(exe: &Path, autostart: bool) -> Result<String> {
         format!("\"{quoted}\"")
     };
     let mut text = format!(
-        "[Desktop Entry]\nType=Application\nName=AeroBox\nComment=Native proxy client for GNOME\nComment[zh_CN]=GNOME 代理客户端\nExec={command}\nIcon={APP_ID}\nTerminal=false\nCategories=Network;Settings;\nOnlyShowIn=GNOME;\nStartupNotify=true\nStartupWMClass={APP_ID}\nSingleMainWindow=true\n"
+        "[Desktop Entry]\nType=Application\nName=AeroBox\nComment=Native Rust proxy client\nComment[zh_CN]=AeroBox 代理客户端\nExec={command}\nIcon={APP_ID}\nTerminal=false\nCategories=Network;Settings;\nStartupNotify=true\nStartupWMClass={APP_ID}\nSingleMainWindow=true\n"
     );
     if autostart {
         text.push_str("X-GNOME-Autostart-enabled=true\n");
@@ -201,7 +201,6 @@ mod tests {
             entry.contains("Exec=/usr/bin/env \"/tmp/a b/100%%/\\\\$\\\\`\\\\\"\\\\\\\\/AeroBox\"")
         );
         assert!(entry.lines().any(|line| line == "Name=AeroBox"));
-        assert!(entry.lines().any(|line| line == "OnlyShowIn=GNOME;"));
         assert!(
             entry
                 .lines()

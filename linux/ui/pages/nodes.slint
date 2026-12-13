@@ -1,0 +1,205 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, NodeItem } from "../theme.slint";
+import { AppIcon, EmptyView } from "../widgets.slint";
+
+export component NodesPage inherits Rectangle {
+    in property <bool> has-subscription: false;
+    in property <[NodeItem]> nodes: [];
+    in property <bool> batch-testing: false;
+    in property <bool> any-busy: false;
+
+    callback go-subscriptions();
+    callback select-node(string);
+    callback test-node(string);
+    callback test-all-nodes();
+
+    background: transparent;
+
+    if !root.has-subscription || root.nodes.length == 0: EmptyView {
+        width: 100%;
+        height: 100%;
+        icon: "nodes";
+        title: "暂无节点";
+        action-label: !root.has-subscription ? "选择订阅" : "";
+        action-clicked => { root.go-subscriptions(); }
+    }
+
+    if root.has-subscription && root.nodes.length > 0: ScrollView {
+        width: 100%;
+        height: 100%;
+
+        property <length> pad: 20px;
+        property <length> gap: 10px;
+        property <length> avail: Math.max(200px, root.width - pad * 2 - 14px);
+        property <int> cols: Math.max(1, Math.min(8, Math.floor((avail + gap) / (172px + gap))));
+        property <length> card-w: (avail - gap * (cols - 1)) / cols;
+        property <length> card-h: 72px;
+        property <int> rows: Math.floor((root.nodes.length + cols - 1) / cols);
+        property <length> content-h: 12px + rows * (card-h + gap) + 96px;
+
+        content-width: avail + pad * 2;
+        content-height: Math.max(self.visible-height, content-h);
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: avail + pad * 2;
+            height: Math.max(parent.visible-height, content-h);
+            background: transparent;
+
+            for item[idx] in root.nodes: Rectangle {
+                property <int> grid-col: Math.mod(idx, cols);
+                property <int> grid-row: Math.floor(idx / cols);
+
+                x: pad + grid-col * (card-w + gap);
+                y: 12px + grid-row * (card-h + gap);
+                width: card-w;
+                height: card-h;
+                border-radius: 14px;
+                background: item.selected
+                    ? (card-ta.has-hover ? Theme.accent-hover : Theme.accent)
+                    : (card-ta.pressed ? Theme.card-active : (card-ta.has-hover ? Theme.card-hover : Theme.card));
+                animate background { duration: 110ms; }
+
+                card-ta := TouchArea {
+                    enabled: !root.any-busy;
+                    mouse-cursor: !root.any-busy ? pointer : default;
+                    clicked => {
+                        if (!item.selected) {
+                            root.select-node(item.tag);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 8px;
+                    spacing: 4px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.tag;
+                            color: item.selected ? Theme.accent-fg : Theme.fg;
+                            font-size: Theme.font-sm;
+                            font-weight: 600;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        if item.selecting: Text {
+                            text: "…";
+                            color: item.selected ? Theme.accent-fg : Theme.muted;
+                            font-size: Theme.font-sm;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: space-between;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.protocol;
+                            color: item.selected ? #ffffffcc : Theme.muted;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        // Per-node latency button (intercepts pointer before card-ta)
+                        Rectangle {
+                            height: 24px;
+                            min-width: 28px;
+                            border-radius: 8px;
+                            background: test-ta.has-hover && !root.any-busy && !root.batch-testing && !item.testing
+                                ? (item.selected ? #ffffff24 : Theme.card-active)
+                                : transparent;
+
+                            test-ta := TouchArea {
+                                mouse-cursor: (!root.any-busy && !root.batch-testing && !item.testing) ? pointer : default;
+                                clicked => {
+                                    if (!root.any-busy && !root.batch-testing && !item.testing) {
+                                        root.test-node(item.tag);
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                alignment: center;
+
+                                if item.testing: Text {
+                                    text: "…";
+                                    color: item.selected ? Theme.accent-fg : Theme.muted;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                if !item.testing && item.delay-level == 0: AppIcon {
+                                    name: "bolt";
+                                    icon-size: 14px;
+                                    tint: item.selected ? Theme.accent-fg : Theme.muted;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                if !item.testing && item.delay-level > 0: Text {
+                                    text: item.delay-text;
+                                    color: item.selected ? Theme.accent-fg
+                                        : item.delay-level == 1 ? Theme.latency-good
+                                        : item.delay-level == 2 ? Theme.latency-medium
+                                        : Theme.latency-bad;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating Batch Speed Test FAB
+    if root.has-subscription && root.nodes.length > 0: Rectangle {
+        width: 56px;
+        height: 56px;
+        x: parent.width - self.width - 24px;
+        y: parent.height - self.height - 24px;
+        border-radius: 18px;
+        property <bool> can-test: !root.any-busy && !root.batch-testing;
+        background: !can-test ? Theme.disabled-bg
+            : (batch-ta.has-hover ? Theme.primary-container-hover : Theme.primary-container);
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: #00000028;
+
+        batch-ta := TouchArea {
+            enabled: can-test;
+            mouse-cursor: can-test ? pointer : default;
+            clicked => { root.test-all-nodes(); }
+        }
+
+        if root.batch-testing: Text {
+            text: "…";
+            color: Theme.on-primary-container;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if !root.batch-testing: AppIcon {
+            name: "bolt";
+            icon-size: 22px;
+            tint: can-test ? Theme.on-primary-container : Theme.disabled-fg;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+}

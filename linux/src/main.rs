@@ -1,23 +1,21 @@
 use aerobox_for_linux::{engine, model, platform};
 use anyhow::{Context, Result, bail};
-use std::path::PathBuf;
+use std::{path::PathBuf, process::ExitCode};
+
 mod ui;
 mod version;
 
-fn main() -> gtk::glib::ExitCode {
-    // Standalone startup windows also need the installed desktop entry's ID.
-    // Set this before GTK initializes and caches its Wayland application ID.
-    gtk::glib::set_prgname(Some(platform::APP_ID));
-    gtk::glib::set_application_name("AeroBox");
+fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(e) => {
             eprintln!("AeroBox: {e:#}");
-            gtk::glib::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
 }
-fn run() -> Result<gtk::glib::ExitCode> {
+
+fn run() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1);
     let mut dir = None;
     #[cfg(feature = "ui-smoke")]
@@ -29,7 +27,7 @@ fn run() -> Result<gtk::glib::ExitCode> {
                 let sockets = args.next().context("缺少内部套接字权限通道")?.parse()?;
                 anyhow::ensure!(args.next().is_none(), "内部权限进程不接受其他参数");
                 aerobox_for_linux::privileges::serve(descriptor, sockets)?;
-                return Ok(gtk::glib::ExitCode::SUCCESS);
+                return Ok(ExitCode::SUCCESS);
             }
             "--version" => {
                 println!(
@@ -39,7 +37,7 @@ fn run() -> Result<gtk::glib::ExitCode> {
                         env!("AEROBOX_REVISION")
                     )
                 );
-                return Ok(gtk::glib::ExitCode::SUCCESS);
+                return Ok(ExitCode::SUCCESS);
             }
             "--data-dir" => dir = Some(PathBuf::from(args.next().context("--data-dir 需要路径")?)),
             #[cfg(feature = "ui-smoke")]
@@ -50,64 +48,51 @@ fn run() -> Result<gtk::glib::ExitCode> {
             }
             "--install-desktop" => {
                 platform::install_desktop(&PathBuf::from(args.next().context("需要安装前缀")?))?;
-                return Ok(gtk::glib::ExitCode::SUCCESS);
+                return Ok(ExitCode::SUCCESS);
             }
             "--help" | "-h" => {
                 println!(
-                    "AeroBox [--data-dir PATH] [--version]\n适用于 GNOME 51 及以上的 Wayland 会话。"
+                    "AeroBox [--data-dir PATH] [--version]\n基于 Rust 与 Slint 的原生桌面代理客户端。"
                 );
-                return Ok(gtk::glib::ExitCode::SUCCESS);
+                return Ok(ExitCode::SUCCESS);
             }
             _ => bail!("未知参数 {arg}"),
         }
     }
-    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("WAYLAND_SOCKET").is_none()
-    {
-        bail!("请在 GNOME Wayland 会话内启动")
-    }
-    aerobox_for_linux::privileges::initialize_desktop().context("初始化网络权限隔离失败")?;
-    let _privileges = std::mem::DropGuard::new((), |()| aerobox_for_linux::privileges::shutdown());
-    // Set before any GTK/network worker threads exist. Never fall back to X11.
-    unsafe { std::env::set_var("GDK_BACKEND", "wayland") };
+
     #[cfg(feature = "ui-smoke")]
-    if smoke.is_some() {
+    if let Some(output) = smoke {
         let smoke_dir = dir
             .as_ref()
             .context("--smoke-test 需要显式指定独立的 --data-dir")?;
         if smoke_dir.join("state.json").exists() {
             bail!("界面测试需要空数据目录，已有数据未修改")
         }
+        let store = model::Store::open(Some(smoke_dir.clone()))?;
+        let service = engine::Service::new(store);
+        let result = ui::smoke::run(service.clone(), &output);
+        let _ = service.shutdown();
+        result?;
+        return Ok(ExitCode::SUCCESS);
     }
-    // Text, cards and forms do not benefit enough from GPU rendering to justify
-    // a persistent setting. Cairo avoids loading Mesa/LLVM and graphics caches.
-    // Set this before GTK initializes; an explicit renderer override still wins.
-    if std::env::var_os("GSK_RENDERER").is_none() {
-        unsafe { std::env::set_var("GSK_RENDERER", "cairo") };
-    }
+
+    aerobox_for_linux::privileges::initialize_desktop().context("初始化网络权限隔离失败")?;
+    let _privileges = std::mem::DropGuard::new((), |()| aerobox_for_linux::privileges::shutdown());
+
     let store = match model::Store::open(dir.clone()) {
         Ok(store) => store,
-        Err(error) => {
-            #[cfg(feature = "ui-smoke")]
-            if smoke.is_some() {
-                return Err(error);
-            }
-            match ui::recover_store(dir, error)? {
-                Some(store) => store,
-                None => return Ok(gtk::glib::ExitCode::FAILURE),
-            }
-        }
+        Err(error) => match ui::startup::recover_store(dir, error)? {
+            Some(store) => store,
+            None => return Ok(ExitCode::FAILURE),
+        },
     };
     let service = engine::Service::new(store);
-    let result = ui::run(
-        service.clone(),
-        #[cfg(feature = "ui-smoke")]
-        smoke,
-    );
+    let result = ui::run(service.clone());
     if let Err(error) = service.flush_window_geometry() {
         eprintln!("保存窗口状态: {error:#}");
     }
     if let Err(e) = service.shutdown() {
-        eprintln!("停止连接: {e:#}")
+        eprintln!("停止连接: {e:#}");
     }
-    Ok(result)
+    result
 }

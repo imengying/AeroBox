@@ -1,0 +1,79 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { PillButton, IconBtn, SurfaceCard } from "../widgets.slint";
+
+export component LogsPage inherits Rectangle {
+    in property <string> log-text: "";
+
+    callback copy-logs();
+    callback export-logs();
+    callback clear-logs();
+
+    background: transparent;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            IconBtn {
+                icon: "copy";
+                btn-size: 36px;
+                icon-size: 17px;
+                clicked => { root.copy-logs(); }
+            }
+            IconBtn {
+                icon: "save";
+                btn-size: 36px;
+                icon-size: 17px;
+                clicked => { root.export-logs(); }
+            }
+            PillButton {
+                label: "清空";
+                variant: "ghost";
+                clicked => { root.clear-logs(); }
+            }
+        }
+
+        SurfaceCard {
+            vertical-stretch: 1;
+            ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: self.visible-width;
+                content-height: Math.max(self.visible-height, log-input.preferred-height + 32px);
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.visible-width;
+                    height: Math.max(parent.visible-height, log-input.preferred-height + 32px);
+                    background: transparent;
+
+                    log-input := TextInput {
+                        x: 16px;
+                        y: 16px;
+                        width: parent.width - 32px;
+                        height: self.preferred-height;
+                        text: root.log-text == "" ? "暂无日志" : root.log-text;
+                        color: root.log-text == "" ? Theme.muted : Theme.fg;
+                        read-only: true;
+                        single-line: false;
+                        wrap: word-wrap;
+                        font-size: Theme.font-sm;
+                        selection-background-color: Theme.primary-container;
+                        selection-foreground-color: Theme.on-primary-container;
+                    }
+                }
+            }
+        }
+    }
+}

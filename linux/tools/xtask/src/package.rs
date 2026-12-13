@@ -16,7 +16,7 @@ fn check_version(output: &str, version: &str) -> Result<()> {
     let line = output.strip_suffix('\n').unwrap_or(output);
     let revision = line
         .strip_prefix(&format!("AeroBox {version} ("))
-        .and_then(|value| value.strip_suffix(") · Rust / GTK4 / Wayland"));
+        .and_then(|value| value.strip_suffix(") · Rust / Slint"));
     ensure!(
         revision.is_some_and(|value| !value.is_empty()
             && !value
@@ -146,7 +146,7 @@ pub fn check(path: &Path) -> Result<()> {
     ensure!(
         launcher.contains(&format!("Exec=\"{}\"", installed.display()))
             && launcher.contains(&format!("StartupWMClass={APP_ID}"))
-            && launcher.contains("OnlyShowIn=GNOME;"),
+            && launcher.contains("SingleMainWindow=true"),
         "Incorrect desktop launcher"
     );
     ensure!(
@@ -199,13 +199,13 @@ mod tests {
             assert!(check_version(&display(version, "9ac4aee"), "2.2.1").is_err());
         }
         for output in [
-            "AeroBox 2.2.1 · Rust / GTK4 / Wayland",
-            "AeroBox 2.2.1 () · Rust / GTK4 / Wayland",
-            "AeroBox 2.2.1 ( ) · Rust / GTK4 / Wayland",
-            "AeroBox 2.2.1 (9ac4aee · Rust / GTK4 / Wayland",
+            "AeroBox 2.2.1 · Rust / Slint",
+            "AeroBox 2.2.1 () · Rust / Slint",
+            "AeroBox 2.2.1 ( ) · Rust / Slint",
+            "AeroBox 2.2.1 (9ac4aee · Rust / Slint",
             "AeroBox 2.2.1 (9ac4aee) · other runtime",
-            "AeroBox 2.2.1 (9ac4aee) · Rust / GTK4 / Wayland\nextra output\n",
-            "AeroBox 2.2.1 (9ac4aee) · Rust / GTK4 / Wayland\n\n",
+            "AeroBox 2.2.1 (9ac4aee) · Rust / Slint\nextra output\n",
+            "AeroBox 2.2.1 (9ac4aee) · Rust / Slint\n\n",
         ] {
             assert!(
                 check_version(output, "2.2.1").is_err(),

@@ -1,0 +1,69 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PillButton } from "widgets.slint";
+
+export component RecoveryWindow inherits Window {
+    in property <string> body-text;
+    in property <string> error-text: "";
+
+    callback exit-clicked();
+    callback reset-clicked();
+
+    title: "AeroBox";
+    icon: @image-url("../resources/icons/io.github.imengying.AeroBoxForLinux.png");
+    preferred-width: 560px;
+    preferred-height: 440px;
+    min-width: 440px;
+    min-height: 340px;
+    background: Theme.bg;
+    default-font-size: Theme.font-base;
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 14px;
+
+        Text {
+            text: "无法读取应用数据";
+            color: Theme.fg;
+            font-size: Theme.font-hero;
+            font-weight: 700;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                Text {
+                    text: root.body-text;
+                    color: Theme.muted;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if root.error-text != "": Rectangle {
+            border-radius: 10px;
+            background: Theme.error-bg;
+            HorizontalLayout {
+                padding: 10px;
+                Text { text: root.error-text; color: Theme.error-fg; font-size: Theme.font-xs; wrap: word-wrap; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+
+            PillButton {
+                label: "退出";
+                variant: "ghost";
+                clicked => { root.exit-clicked(); }
+            }
+            PillButton {
+                label: "备份并重置";
+                variant: "destructive";
+                clicked => { root.reset-clicked(); }
+            }
+        }
+    }
+}

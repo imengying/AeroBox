@@ -1,0 +1,169 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, ConnectionItem } from "../theme.slint";
+import { AppIcon, PillButton, IconBtn, StyledInput, EmptyView } from "../widgets.slint";
+
+export component ConnectionsPage inherits Rectangle {
+    in property <bool> running: false;
+    in property <bool> loading: false;
+    in-out property <string> search-query: "";
+    in property <[ConnectionItem]> connections: [];
+    in property <int> total-count: 0;
+
+    callback refresh();
+    callback close-all();
+    callback close-connection(string);
+    callback search-changed(string);
+
+    background: transparent;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 10px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            alignment: end;
+
+            IconBtn {
+                icon: "refresh";
+                enabled: !root.loading;
+                btn-size: 36px;
+                icon-size: 18px;
+                clicked => { root.refresh(); }
+            }
+            PillButton {
+                label: "关闭全部";
+                variant: "destructive";
+                enabled: root.running && root.total-count > 0;
+                clicked => { root.close-all(); }
+            }
+        }
+
+        if !root.running: EmptyView {
+            vertical-stretch: 1;
+            icon: "connections";
+            title: "暂无连接";
+            subtitle: "启动后，活动连接会显示在这里。";
+        }
+
+        if root.running: VerticalLayout {
+            vertical-stretch: 1;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 6px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                StyledInput {
+                    horizontal-stretch: 1;
+                    text <=> root.search-query;
+                    placeholder: "搜索域名、进程或地址";
+                    edited(v) => { root.search-changed(v); }
+                }
+                if root.search-query != "": IconBtn {
+                    icon: "close";
+                    btn-size: 38px;
+                    clicked => {
+                        root.search-query = "";
+                        root.search-changed("");
+                    }
+                }
+            }
+
+            if root.loading && root.connections.length == 0: EmptyView {
+                vertical-stretch: 1;
+                icon: "connections";
+                title: "正在读取连接…";
+            }
+
+            if !root.loading && root.connections.length == 0: EmptyView {
+                vertical-stretch: 1;
+                icon: "connections";
+                title: "没有活跃连接";
+                subtitle: root.search-query == "" ? "活动连接会显示在这里。" : "没有找到符合筛选条件的连接。";
+            }
+
+            if root.connections.length > 0: ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    padding-bottom: 24px;
+                    spacing: 3px;
+                    alignment: start;
+
+                    for item[idx] in root.connections: Rectangle {
+                        height: 58px;
+                        background: Theme.card;
+                        border-top-left-radius: idx == 0 ? 18px : 4px;
+                        border-top-right-radius: idx == 0 ? 18px : 4px;
+                        border-bottom-left-radius: idx == root.connections.length - 1 ? 18px : 4px;
+                        border-bottom-right-radius: idx == root.connections.length - 1 ? 18px : 4px;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 10px;
+                            spacing: 12px;
+
+                            AppIcon {
+                                name: "connections";
+                                icon-size: 17px;
+                                tint: Theme.muted;
+                                y: (parent.height - self.height) / 2;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: item.host;
+                                    color: Theme.fg;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.meta;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-xs;
+                                    overflow: elide;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: item.download-text;
+                                    color: Theme.download-accent;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    horizontal-alignment: right;
+                                }
+                                Text {
+                                    text: item.upload-text;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-xs;
+                                    horizontal-alignment: right;
+                                }
+                            }
+
+                            IconBtn {
+                                icon: "close";
+                                btn-size: 30px;
+                                icon-size: 16px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.close-connection(item.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

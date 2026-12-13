@@ -53,18 +53,65 @@ if [[ "$variant" == release ]]; then
   release_keystore="$signing_dir/release.keystore"
   python3 - "$release_keystore" <<'PY'
 import base64
+import binascii
 import os
+import re
 import sys
 
-raw = os.environ["KEYSTORE_BASE64"].strip()
-data = base64.b64decode("".join(raw.split()), validate=True)
+raw = os.environ["KEYSTORE_BASE64"]
+# Remove BOM, zero-width chars, and surrounding quotes if pasted with them.
+raw = raw.lstrip("\ufeff").replace("\u200b", "").strip()
+if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+    raw = raw[1:-1].strip()
+# Handle data URI prefixes such as data:application/octet-stream;base64,...
+if raw.startswith("data:") and ";base64," in raw[:128]:
+    raw = raw.split(";base64,", 1)[1]
+# Handle literal \r / \n escape sequences from JSON/env copies.
+raw = raw.replace("\\r", "").replace("\\n", "")
+# Strip PEM / Windows certutil armor header/footer lines if present.
+lines = [
+    line.strip()
+    for line in raw.splitlines()
+    if line.strip() and not line.strip().startswith("-----")
+]
+cleaned = "".join(re.sub(r"\s+", "", line) for line in lines)
+# Accept URL-safe base64 alphabet (- and _) and missing trailing '=' padding.
+cleaned = cleaned.replace("-", "+").replace("_", "/")
+if cleaned and len(cleaned) % 4 in (2, 3):
+    cleaned += "=" * (4 - (len(cleaned) % 4))
+
+bad_chars = sorted({ch for ch in cleaned if ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="})
+if bad_chars:
+    codes = ", ".join(f"U+{ord(ch):04X}" for ch in bad_chars[:8])
+    raise SystemExit(
+        f"KEYSTORE_BASE64 contains {len(bad_chars)} non-base64 character(s) ({codes}); "
+        "ensure the GitHub Secret holds base64-encoded keystore bytes (e.g. `base64 -w0 release.jks`)."
+    )
+try:
+    data = base64.b64decode(cleaned, validate=True)
+except binascii.Error as exc:
+    raise SystemExit(
+        f"Failed to base64-decode KEYSTORE_BASE64 (cleaned length={len(cleaned)}): {exc}"
+    ) from None
 if not data:
     raise SystemExit("Decoded KEYSTORE_BASE64 is empty")
+# Sanity-check common keystore binary headers (JKS, JCEKS, PKCS12 DER SEQUENCE).
+if not (data.startswith(b"\xfe\xed\xfe\xed") or data.startswith(b"\xce\xce\xce\xce") or data[:1] == b"\x30"):
+    raise SystemExit(
+        f"Decoded KEYSTORE_BASE64 ({len(data)} bytes) does not start with a JKS/JCEKS/PKCS12 header; "
+        "verify KEYSTORE_BASE64 was encoded from the keystore file itself."
+    )
 path = sys.argv[1]
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "wb") as handle:
     handle.write(data)
 PY
+  KEY_ALIAS="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD%$'\n'}"
+  KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD%$'\r'}"
+  KEY_PASSWORD="${KEY_PASSWORD%$'\n'}"
+  KEY_PASSWORD="${KEY_PASSWORD%$'\r'}"
+  export KEYSTORE_PASSWORD KEY_PASSWORD
   "$apksigner" -J-enable-native-access=ALL-UNNAMED sign \
     --ks "$release_keystore" \
     --ks-key-alias "$KEY_ALIAS" \

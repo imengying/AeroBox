@@ -1,0 +1,160 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, RuleItem } from "../theme.slint";
+import { AppIcon, PillButton, IconBtn, ToggleSwitch, EmptyView } from "../widgets.slint";
+
+export component RulesPage inherits Rectangle {
+    in property <[RuleItem]> rules: [];
+    in property <bool> busy: false;
+
+    callback open-import();
+    callback toggle-rule(string, bool);
+    callback edit-rule-content(string);
+    callback reload-rule(string);
+    callback edit-rule-settings(string);
+    callback delete-rule(string);
+
+    background: transparent;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 10px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            alignment: end;
+
+            PillButton {
+                label: "导入规则";
+                icon: "plus";
+                variant: "tonal";
+                enabled: !root.busy;
+                clicked => { root.open-import(); }
+            }
+        }
+
+        if root.rules.length == 0: EmptyView {
+            vertical-stretch: 1;
+            icon: "rules";
+            title: "暂无规则";
+            action-label: "导入规则";
+            action-clicked => { root.open-import(); }
+        }
+
+        if root.rules.length > 0: ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 8px;
+                padding-bottom: 24px;
+                spacing: 3px;
+                alignment: start;
+
+                for item[idx] in root.rules: Rectangle {
+                    height: 60px;
+                    background: Theme.card;
+                    border-top-left-radius: idx == 0 ? 18px : 4px;
+                    border-top-right-radius: idx == 0 ? 18px : 4px;
+                    border-bottom-left-radius: idx == root.rules.length - 1 ? 18px : 4px;
+                    border-bottom-right-radius: idx == root.rules.length - 1 ? 18px : 4px;
+
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        spacing: 12px;
+
+                        AppIcon {
+                            name: "rules";
+                            icon-size: 18px;
+                            tint: Theme.muted;
+                            y: (parent.height - self.height) / 2;
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: item.name;
+                                color: Theme.fg;
+                                font-size: Theme.font-base;
+                                font-weight: 500;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: item.subtitle;
+                                color: Theme.muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+
+                        // Action badge
+                        Rectangle {
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: Theme.radius-pill;
+                            background: item.action-kind == 1 ? Theme.primary-container
+                                : item.action-kind == 2 ? Theme.error-bg
+                                : Theme.input-bg;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: item.action-label;
+                                    color: item.action-kind == 1 ? Theme.on-primary-container
+                                        : item.action-kind == 2 ? Theme.error-fg
+                                        : Theme.muted;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if item.is-local: IconBtn {
+                            icon: "edit";
+                            enabled: !root.busy && !item.busy;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.edit-rule-content(item.id); }
+                        }
+                        if item.is-local && item.has-local-file: IconBtn {
+                            icon: "refresh";
+                            enabled: !root.busy && !item.busy;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.reload-rule(item.id); }
+                        }
+
+                        ToggleSwitch {
+                            checked: item.enabled;
+                            enabled: !root.busy && !item.busy;
+                            y: (parent.height - self.height) / 2;
+                            toggled(v) => { root.toggle-rule(item.id, v); }
+                        }
+
+                        IconBtn {
+                            icon: "settings";
+                            enabled: !root.busy && !item.busy;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.edit-rule-settings(item.id); }
+                        }
+
+                        IconBtn {
+                            icon: "trash";
+                            destructive: true;
+                            enabled: !root.busy && !item.busy;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.delete-rule(item.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

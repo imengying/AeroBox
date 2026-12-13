@@ -155,7 +155,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config \
-            libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev librsvg2-common desktop-file-utils
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev desktop-file-utils
       - name: Build and verify release package
         run: cargo xtask package
       - name: Stage Linux release asset
