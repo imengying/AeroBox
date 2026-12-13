@@ -165,12 +165,7 @@ separator { background: alpha(#728292,.13); min-height: 0.09em; }
 .editor-root entry { background: @app_card_bg; border: 1px solid @app_outline; box-shadow: none; }
 .dark.aerobox-window entry,
 .dark .editor-root entry { background: @dark_card_bg; border-color: @dark_outline; }
-.aerobox-window spinbutton,
-.editor-root spinbutton { min-height: 2.36em; }
-.aerobox-window spinbutton text,
-.editor-root spinbutton text { min-height: 0; }
 .aerobox-window dropdown > button,
 .editor-root dropdown > button { min-height: 2.36em; }
-.aerobox-window .settings-page row { min-height: 3.9em; }
 .editor-root row { min-height: 3.55em; }
 .editor-root preferencesgroup .boxed-list > row { min-height: 3.55em; }

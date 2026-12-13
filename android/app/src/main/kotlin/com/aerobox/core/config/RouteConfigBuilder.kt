@@ -182,11 +182,6 @@ internal object RouteConfigBuilder {
             )
             put(
                 JSONObject()
-                    .put("source_ip_cidr", JSONArray().put("224.0.0.0/3").put("ff00::/8"))
-                    .put("action", "reject")
-            )
-            put(
-                JSONObject()
                     .put(
                         "ip_cidr",
                         JSONArray()

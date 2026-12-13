@@ -34,9 +34,9 @@ cargo clean
 
 Linux 日常工作流位于仓库根目录的 `.github/workflows/linux-*.yml`。`linux-ci.yml` 和 `linux-protocol-interop.yml` 在 main 推送或 pull request 时，只匹配 `linux/**` 与各自的工作流文件；单独修改 Android、根 README 或 LICENSE 不触发 Linux 构建。手动运行各工作流也只执行 Linux 任务。`linux-ci.yml` 使用只读仓库权限，验收通过的 amd64 测试包保存为 `linux-ci-amd64` artifact，不发布 Release。`run` 步骤从 `linux/` 执行，缓存和上传等 action 的路径则从仓库根目录解析。
 
-`Linux protocol interoperability` 是独立工作流，除上述路径触发外还支持每周及手动运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.7、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。`linux-ci.yml` 执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的 Linux CI 和互通工作流。kTLS 和特权 TUN 环境测试仍单独运行。
+`Linux protocol interoperability` 是独立工作流，除上述路径触发外还支持每周及手动运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.8、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。`linux-ci.yml` 执行 Rust 应用、网络组件、Wayland 和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的 Linux CI 和互通工作流。kTLS 和特权 TUN 环境测试仍单独运行。
 
-发布仅由根目录的 `release.yml` 负责。推送统一 `vMAJOR.MINOR.PATCH` 标签时，Android arm64-v8a 与 Linux amd64 在两个独立任务中构建，两个安装包成功后公开同一个 Release；标签版本传入 Linux 二进制并参与安装包验收。main、PR 和手动 Linux CI 只提供测试 artifact，不更新 Beta 标签。正式安装包经保留 1 天的临时 artifact 交给统一发布任务，发布说明包含上一个统一标签以来的两端变更。CI 测试包、构建日志、Wayland 截图与日志、协议互通日志及 fuzz 语料保留 3 天。`scripts/ci-log.sh` 将 shell 输出写入 `target/build-logs/build.log`，保留原命令的失败状态。
+发布仅由根目录的 `release.yml` 负责。推送统一 `vMAJOR.MINOR.PATCH` 标签时，Android arm64-v8a、Linux amd64 与四种节点服务端产物在独立任务中构建，全部成功后公开同一个 Release；标签版本传入各平台构建并参与产物验收。main、PR 和手动 Linux CI 只提供测试 artifact，不更新 Beta 标签。正式安装包经保留 1 天的临时 artifact 交给统一发布任务，发布说明包含上一个统一标签以来的全部变更。CI 测试包、构建日志、Wayland 截图与日志、协议互通日志及 fuzz 语料保留 3 天。`scripts/ci-log.sh` 将 shell 输出写入 `target/build-logs/build.log`，保留原命令的失败状态。
 
 Linux 的 Rust 缓存在工作流失败时也会保存可复用的编译结果，避免打包检查等后置失败丢失本轮依赖缓存。版本检查要求完整的版本号、括号中的非空源码修订和固定程序标识；不会把 `2.2.10` 或 `2.2.1-beta` 当作 `2.2.1`。源码修订可为提交号、统一标签或源码归档标识，检查已有安装包时不要求与当前检出的提交相同。
 

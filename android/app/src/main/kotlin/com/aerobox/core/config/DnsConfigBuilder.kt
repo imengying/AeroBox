@@ -16,7 +16,7 @@ import java.net.URI
  * package-private and called exclusively by the generator.
  */
 internal object DnsConfigBuilder {
-    private val supportedDnsTypes = setOf("https", "tls", "tcp", "udp", "quic")
+    private val supportedDnsTypes = setOf("https", "h3", "tls", "tcp", "udp", "quic")
 
     internal data class DnsServerSpec(
         val type: String,
@@ -171,6 +171,7 @@ internal object DnsConfigBuilder {
         parseDnsServer(trimmed) // Validate before normalizing a known encrypted DNS hostname.
         return when {
             trimmed.startsWith("https://") -> normalizeEncryptedDnsEndpoint(trimmed, "https")
+            trimmed.startsWith("h3://") -> normalizeEncryptedDnsEndpoint(trimmed, "h3")
             trimmed.startsWith("tls://") -> normalizeEncryptedDnsEndpoint(trimmed, "tls")
             trimmed.startsWith("quic://") -> normalizeEncryptedDnsEndpoint(trimmed, "quic")
             else -> trimmed
@@ -179,7 +180,7 @@ internal object DnsConfigBuilder {
 
     private fun normalizeEncryptedDnsEndpoint(value: String, scheme: String): String {
         return when (scheme) {
-            "https" -> {
+            "https", "h3" -> {
                 val uri = URI(value)
                 val mappedHost = uri.host?.let { knownEncryptedDnsHost(it) }
                 if (mappedHost == null) {
@@ -187,7 +188,7 @@ internal object DnsConfigBuilder {
                 } else {
                     val portPart = if (uri.port > 0 && uri.port != 443) ":${uri.port}" else ""
                     val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/dns-query"
-                    "https://$mappedHost$portPart$path"
+                    "$scheme://$mappedHost$portPart$path"
                 }
             }
 
@@ -242,11 +243,11 @@ internal object DnsConfigBuilder {
         val scheme = if (value.contains("://")) value.substringBefore("://").lowercase() else "udp"
         requireDns(scheme in supportedDnsTypes)
         val defaultPort = when (scheme) {
-            "https" -> 443
+            "https", "h3" -> 443
             "tls", "quic" -> 853
             else -> 53
         }
-        val spec = if (scheme == "https") {
+        val spec = if (scheme == "https" || scheme == "h3") {
             val uri = parseDnsUri(value)
             requireDns(uri.host != null && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
             requireDns(uri.rawAuthority?.endsWith(":") == false)

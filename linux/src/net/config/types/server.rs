@@ -128,11 +128,7 @@ pub struct ServerRecord<P, R, D> {
     #[serde(flatten)]
     pub bind_location: BindLocation,
     pub protocol: P,
-    #[serde(
-        alias = "transport",
-        default,
-        skip_serializing_if = "Transport::is_default"
-    )]
+    #[serde(default, skip_serializing_if = "Transport::is_default")]
     pub transport: Transport,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tcp_settings: Option<TcpConfig>,

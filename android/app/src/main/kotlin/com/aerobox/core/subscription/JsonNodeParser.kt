@@ -233,6 +233,9 @@ internal object JsonNodeParser {
                 transportType = transportType,
                 tls = type == ProxyType.NAIVE
                         || type == ProxyType.ANYTLS
+                        || type == ProxyType.TROJAN
+                        || type == ProxyType.HYSTERIA2
+                        || type == ProxyType.TUIC
                         || typeRaw == "https"
                         || obj.optBoolean("tls", false)
                         || tlsObject?.optBoolean("enabled", false) == true

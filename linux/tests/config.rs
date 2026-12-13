@@ -99,9 +99,11 @@ fn native_runtime_validates_dns_transports_and_domain_bootstrap() {
         "tcp://127.0.0.1:5353",
         "tls://127.0.0.1:5353",
         "https://127.0.0.1:5353/dns-query",
+        "h3://127.0.0.1:5353/dns-query",
         "quic://127.0.0.1:5353",
         "tls://dns.alidns.com",
         "https://cloudflare-dns.com/dns-query",
+        "h3://cloudflare-dns.com/dns-query",
         "quic://dns.adguard-dns.com",
     ] {
         let mut settings = app.service.snapshot().settings;

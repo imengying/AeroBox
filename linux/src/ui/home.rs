@@ -39,7 +39,6 @@ pub(super) struct Dashboard {
 
 impl Ui {
     pub(super) fn home(self: &Rc<Self>) {
-        self.body.add_css_class("home-page");
         self.body.set_spacing(16);
         // The start button is an overlay, not a toolbar. Reserve room for it
         // inside the scrolling content so it never carves a blank strip off
@@ -127,7 +126,6 @@ impl Ui {
         let top = flow(1, 2);
         let top_layout = layout::responsive_grid(&top, 290, 16, 2, false);
         top.set_vexpand(false);
-        top.add_css_class("home-top");
         let network = gtk::Button::new();
         network.add_css_class("surface-card");
         network.add_css_class("home-network");
@@ -170,7 +168,7 @@ impl Ui {
         ip_slot.add_named(&status_metrics, Some("status-metrics"));
         ip_slot.set_visible_child_name("reading");
         content.append(&ip_slot);
-        let exit_ipv6 = label("", "exit-ip-secondary muted");
+        let exit_ipv6 = label("", "muted");
         exit_ipv6.set_xalign(0.0);
         exit_ipv6.set_justify(gtk::Justification::Left);
         exit_ipv6.set_wrap(true);
@@ -341,7 +339,6 @@ impl Ui {
         // Three equal cards only while they stay readable; narrow windows drop
         // to two or one instead of squeezing the labels.
         let stats_layout = layout::responsive_grid(&stats, 200, 16, 3, false);
-        stats.add_css_class("home-stats");
         let (connection_box, connections) = stat("network-workgroup-symbolic", "连接数", "—");
         let (uptime_box, uptime) = stat(
             "preferences-system-time-symbolic",

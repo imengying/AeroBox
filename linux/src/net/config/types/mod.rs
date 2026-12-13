@@ -34,7 +34,6 @@ pub mod xhttp;
 
 // Re-export all public types for convenience
 pub use clash_api::{CacheFileConfig, ClashApiConfig, ControlConfig};
-#[allow(unused_imports)]
 pub use client::{
     ClientConfig, ClientProxyConfig, H2MuxConfig, HttpVersion, TlsClientConfig,
     WebsocketClientConfig,

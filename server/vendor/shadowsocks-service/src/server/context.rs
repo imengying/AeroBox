@@ -14,12 +14,6 @@ pub(crate) struct ServiceContext {
     allow_loopback: bool,
 }
 
-impl Default for ServiceContext {
-    fn default() -> Self {
-        Self::new(false)
-    }
-}
-
 impl ServiceContext {
     pub(crate) fn new(allow_loopback: bool) -> Self {
         Self {

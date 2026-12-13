@@ -228,18 +228,6 @@ pub(crate) fn route(value: Value, tags: &HashSet<String>, bootstrap: &str) -> Re
             }
             "route" | "reject" => {
                 saw_decision = true;
-                if let Some(source) = r.take("source_ip_cidr") {
-                    let mut values = strings(source, &format!("{path}.source_ip_cidr"))?;
-                    values.sort();
-                    if action != "reject" || values != ["224.0.0.0/3", "ff00::/8"] {
-                        return Err(error(
-                            &path,
-                            "only the Android reserved/multicast source rejection is supported; arbitrary source rules require native routing support",
-                        ));
-                    }
-                    r.finish()?;
-                    continue;
-                }
                 let mut rule = json!({});
                 if action == "reject" {
                     rule["action"] = "block".into();

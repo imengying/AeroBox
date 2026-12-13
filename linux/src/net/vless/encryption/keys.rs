@@ -18,7 +18,10 @@ fn invalid() -> io::Error {
     )
 }
 
-#[allow(deprecated, reason = "AWS-LC imports expanded ML-KEM keys, not seeds")]
+#[allow(
+    deprecated,
+    reason = "aerobox_crypto::primitives::kem imports expanded ML-KEM keys, not seeds"
+)]
 fn import_mlkem_seed(
     seed: &[u8; 64],
 ) -> io::Result<(kem::DecapsulationKey, kem::EncapsulationKey)> {
@@ -47,7 +50,7 @@ pub(crate) fn generate_x25519() -> io::Result<agreement::PrivateKey> {
 }
 
 pub(crate) fn import_mlkem_public(raw: &[u8]) -> io::Result<kem::EncapsulationKey> {
-    // AWS-LC import checks size but defers the modulus check until encapsulation.
+    // Validate the ML-KEM public key encoding up front before handing it to the KEM wrapper.
     ml_kem::EncapsulationKey::<MlKem768>::new_from_slice(raw).map_err(|_| invalid())?;
     kem::EncapsulationKey::new(&kem::ML_KEM_768, raw).map_err(|_| invalid())
 }

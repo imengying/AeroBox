@@ -17,6 +17,7 @@ class DnsConfigBuilderTest {
             "tcp://[2001:db8::53]:5353" to Triple("tcp", "2001:db8::53", 5353),
             "tls://resolver.example" to Triple("tls", "resolver.example", 853),
             "quic://resolver.example:8853" to Triple("quic", "resolver.example", 8853),
+            "h3://resolver.example:8443/custom-dns" to Triple("h3", "resolver.example", 8443),
             "https://resolver.example:8443/custom-dns" to Triple("https", "resolver.example", 8443)
         )
         for ((address, expected) in cases) {
@@ -25,6 +26,7 @@ class DnsConfigBuilderTest {
         }
         assertEquals("/custom-dns", DnsConfigBuilder.parseDnsServer(cases.keys.last()).path)
         assertEquals("/dns-query", DnsConfigBuilder.parseDnsServer("https://resolver.example").path)
+        assertEquals("/dns-query", DnsConfigBuilder.parseDnsServer("h3://resolver.example").path)
     }
 
     @Test fun malformedAddressesCannotSilentlyBecomeValidUdpServers() {

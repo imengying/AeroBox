@@ -15,11 +15,11 @@ fn generated() -> Value {
             {"inbound":["tun-in"],"query_type":["HTTPS","SVCB"],"action":"predefined","rcode":"NOERROR"}
         ]},
         "outbounds":[{"type":"socks","tag":"proxy","server":"proxy.example","server_port":1080,"domain_resolver":{"server":"dns-direct","strategy":"prefer_ipv4"}},{"type":"direct","tag":"direct"}],
-        "inbounds":[{"type":"tun","tag":"tun-in","interface_name":"tun0","address":["172.19.0.1/28","fdfe:dcba:9876::1/126"],"mtu":9000,"auto_route":true,"stack":"mixed"}],
+        "inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/28","fdfe:dcba:9876::1/126"],"mtu":9000,"auto_route":true,"stack":"mixed"}],
         "route":{"auto_detect_interface":true,"final":"proxy","rule_set":[{"type":"local","tag":"geosite-cn","format":"binary","path":"/data/user/0/com.aerobox/files/geosite-cn.srs"}],"rules":[
             {"action":"sniff"},{"action":"resolve","strategy":"prefer_ipv6"},
             {"port":[53],"action":"hijack-dns"},{"protocol":"dns","action":"hijack-dns"},
-            {"ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"},{"source_ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"},
+            {"ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"},
             {"network":["udp"],"port":[443],"action":"reject"},{"rule_set":["geosite-cn"],"action":"route","outbound":"direct"}
         ]},
         "experimental":{"cache_file":{"enabled":true,"path":"/data/user/0/com.aerobox/files/rust-core/cache"}}
@@ -69,12 +69,12 @@ fn android_document_preserves_dns_split_bootstrap_rules_and_tun_ownership() {
 #[test]
 fn arbitrary_source_rule_and_unknown_dns_options_fail_with_field_paths() {
     let mut config = generated();
-    config["route"]["rules"][5]["source_ip_cidr"] = json!(["10.0.0.0/8"]);
+    config["route"]["rules"][4]["source_ip_cidr"] = json!(["10.0.0.0/8"]);
     assert!(
         normalize_json(&config.to_string(), Some(31))
             .unwrap_err()
             .path
-            .starts_with("$.route.rules[5]")
+            .starts_with("$.route.rules[4]")
     );
     let mut config = generated();
     config["dns"]["servers"][0]["tls"] = json!({"insecure":true});

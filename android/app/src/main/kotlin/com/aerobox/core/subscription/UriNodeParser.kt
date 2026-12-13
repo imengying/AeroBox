@@ -298,8 +298,8 @@ internal object UriNodeParser {
             ),
             alpn = params["alpn"],
             fingerprint = normalizeTlsFingerprint(firstNonBlank(params["fp"], params["fingerprint"])),
-            publicKey = if (isReality) firstNonBlank(params["pbk"], params["public-key"]) else null,
-            shortId = if (isReality) firstNonBlank(params["sid"], params["short-id"]) else null,
+            publicKey = if (isReality) firstNonBlank(params["pbk"], params["public-key"], params["public_key"]) else null,
+            shortId = if (isReality) firstNonBlank(params["sid"], params["short-id"], params["short_id"]) else null,
             allowInsecure = parseBooleanField(
                 params["allowInsecure"],
                 params["insecure"]
@@ -341,7 +341,6 @@ internal object UriNodeParser {
             upMbps = parseIntField(params["up_mbps"], params["upmbps"]),
             downMbps = parseIntField(params["down_mbps"], params["downmbps"]),
             brutalDebug = parseBooleanOrNull(params["brutal_debug"], params["brutal-debug"]),
-            tlsCertificateSha256 = params["pinSHA256"],
             allowInsecure = parseBooleanField(
                 params["allowInsecure"],
                 params["insecure"]
@@ -366,6 +365,7 @@ internal object UriNodeParser {
             server = endpoint.server,
             port = endpoint.port,
             password = password,
+            network = normalizeEnabledNetwork(params["network"]),
             tls = true,
             sni = firstNonBlank(
                 params["sni"],
@@ -374,9 +374,25 @@ internal object UriNodeParser {
                 params["servername"]
             )
         )
+            .withUriAnyTlsOptions(params)
             .withUriTlsOptions(params)
             .withUriSharedOptions(params)
     }
+
+    internal fun ProxyNode.withUriAnyTlsOptions(params: Map<String, String>): ProxyNode = copy(
+        anytlsIdleSessionCheckInterval = firstNonBlank(
+            params["idle_session_check_interval"],
+            params["idle-session-check-interval"]
+        ) ?: anytlsIdleSessionCheckInterval,
+        anytlsIdleSessionTimeout = firstNonBlank(
+            params["idle_session_timeout"],
+            params["idle-session-timeout"]
+        ) ?: anytlsIdleSessionTimeout,
+        anytlsMinIdleSession = parseIntField(
+            params["min_idle_session"],
+            params["min-idle-session"]
+        ) ?: anytlsMinIdleSession
+    )
 
     internal fun parseTuicUri(uri: String): ProxyNode? {
         val parsed = uri.toUri()
@@ -530,7 +546,10 @@ internal object UriNodeParser {
             port = port,
             username = username,
             password = password,
+            network = normalizeEnabledNetwork(params["network"]),
             tls = useTls,
+            sni = firstNonBlank(params["sni"], params["server_name"], params["servername"]),
+            transportHost = params["host"],
             transportPath = path.takeIf { it.isNotBlank() && it != "/" }
         )
             .withUriTlsOptions(params)
@@ -615,6 +634,12 @@ internal object UriNodeParser {
             tlsCipherSuites = uriStringParam(params, "cipher_suites", "cipher-suites") ?: tlsCipherSuites,
             tlsCurvePreferences = uriStringParam(params, "curve_preferences", "curve-preferences")
                 ?: tlsCurvePreferences,
+            tlsCertificateSha256 = uriStringParam(
+                params,
+                "certificate_sha256",
+                "certificate-sha256",
+                "pinSHA256"
+            ) ?: tlsCertificateSha256,
             tlsCertificatePublicKeySha256 = uriStringParam(
                 params,
                 "certificate_public_key_sha256",

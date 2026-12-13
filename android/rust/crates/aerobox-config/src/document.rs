@@ -135,8 +135,6 @@ pub fn normalize_value(value: Value, tun_fd: Option<i32>) -> Result<Value> {
         entry["sniff"] = f.boolean("sniff", route.sniff)?.into();
         let fd = tun_fd.map(Value::from).or_else(|| f.take("device_fd"));
         f.take("device_fd");
-        // Android's VpnService owns the interface and passes its descriptor.
-        f.string("interface_name")?;
         if let Some(fd) = fd {
             if !fd
                 .as_i64()

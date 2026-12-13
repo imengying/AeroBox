@@ -3,6 +3,7 @@ package com.aerobox.viewmodel.nodeeditor
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.connectionFingerprint
 import com.aerobox.utils.writeAtomically
+import com.aerobox.viewmodel.DraftFileTokens
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -20,9 +21,7 @@ class NodeDraftStore(private val file: File) {
 
     suspend fun read(): StoredNodeDraft? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val expiry = System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L
-            file.parentFile?.listFiles().orEmpty().filter { it.name != file.name && it.lastModified() < expiry }
-                .forEach { it.delete() }
+            file.parentFile?.let { DraftFileTokens.removeExpired(it, file.name) }
             if (!file.exists()) return@withLock null
             require(file.length() <= MAX_BYTES)
             val data = JSONObject(file.readText())

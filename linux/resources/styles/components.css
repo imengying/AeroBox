@@ -28,7 +28,6 @@
 .subscription-card.subscription-selected { background: @app_primary_container; border-color: transparent; box-shadow: none; }
 .dark .node-card.node-selected { background: @accent_bg_color; border-color: @accent_bg_color; color: @accent_fg_color; }
 .dark .subscription-card.subscription-selected { background: @dark_primary_container; border-color: transparent; box-shadow: none; }
-.node-card.node-selected { box-shadow: none; }
 .node-card.node-selected .muted,
 .node-card.node-selected .node-protocol, .node-card.node-selected .node-delay { color: alpha(@accent_fg_color, .90); }
 .node-card.node-selected .node-test-button { color: @accent_fg_color; }

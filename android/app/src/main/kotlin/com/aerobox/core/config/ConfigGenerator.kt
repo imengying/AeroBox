@@ -193,7 +193,6 @@ object ConfigGenerator {
         val tunInbound = JSONObject()
             .put("type", "tun")
             .put("tag", "tun-in")
-            .put("interface_name", "tun0")
             .put("address", tunAddresses)
             .put("mtu", DEFAULT_TUN_MTU)
             .put("auto_route", true)

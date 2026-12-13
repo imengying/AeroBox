@@ -22,7 +22,6 @@ pub(crate) fn domain_resolver(value: Value, path: &str, tags: &HashSet<String>) 
             &f.string("strategy")?.unwrap_or("prefer_ipv4".into()),
             &format!("{path}.strategy"),
         )?;
-        f.default_only("disable_cache", &[json!(false)])?;
         f.finish()?;
         (name, policy)
     };
@@ -75,9 +74,6 @@ impl Plan {
             .as_array()
             .ok_or_else(|| error("$.dns.rules", "expected array"))?
             .clone();
-        for key in ["disable_cache", "disable_expire", "independent_cache"] {
-            f.default_only(key, &[json!(false)])?;
-        }
         f.finish()?;
         let mut entries = Vec::new();
         for (index, server) in servers.iter().enumerate() {

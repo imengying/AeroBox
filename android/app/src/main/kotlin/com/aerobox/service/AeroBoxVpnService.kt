@@ -47,7 +47,6 @@ class AeroBoxVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.aerobox.action.START"
         const val ACTION_STOP = "com.aerobox.action.STOP"
-        const val ACTION_SWITCH = "com.aerobox.action.SWITCH"
         const val ACTION_RELOAD = "com.aerobox.action.RELOAD"
         private const val ACTION_UPDATE_RESTART_POLICY = "com.aerobox.action.UPDATE_RESTART_POLICY"
         const val EXTRA_CONFIG = "extra_config"
@@ -216,7 +215,7 @@ class AeroBoxVpnService : VpnService() {
             return START_NOT_STICKY
         }
         when (intent?.action) {
-            ACTION_START, ACTION_SWITCH, ACTION_RELOAD, SERVICE_INTERFACE, null -> {
+            ACTION_START, ACTION_RELOAD, SERVICE_INTERFACE, null -> {
                 if ((intent?.action == SERVICE_INTERFACE || intent == null) && VpnStateManager.vpnState.value.serviceActive) {
                     return restartResult()
                 }

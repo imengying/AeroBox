@@ -9,8 +9,9 @@ No external core checkout, AAR, repository variable or core token is required.
 The workflows live at the repository root:
 [Android CI](../../.github/workflows/android-ci.yml) checks Android changes independently.
 The single [Release workflow](../../.github/workflows/release.yml) builds Android
-arm64 and Linux amd64 in separate jobs for a `vMAJOR.MINOR.PATCH` tag, starting at
-`v0.1.0`, and publishes one Release when both builds succeed. The local Android
+arm64, Linux amd64 and the four Linux server archives in separate jobs for a
+`vMAJOR.MINOR.PATCH` tag, starting at `v0.1.0`, and publishes one Release when
+all builds succeed. The local Android
 application version is `0.1.0` (versionCode `100`); tag builds pass the release version.
 Android shell steps default to `working-directory: android`; helper scripts live in
 `android/scripts/ci/`. Paths below are relative to `android/` unless stated
@@ -120,7 +121,7 @@ library hash and retains resource-limit reports after failures. Build logs and
 lint report artifacts are retained for three days. CI uploads its single APK as
 `aerobox-android-ci-arm64-v8a`, retained for three days; it does not publish a Beta
 Release. Tagged builds use a one-day staging artifact, joined with the Linux
-package by the single Release publisher, which checks both files before publishing.
+and server packages by the single Release publisher, which checks all release assets before publishing.
 
 `scripts/ci/package-apk.sh beta|release` requires exactly one APK containing only
 arm64 native libraries, audits its JNI after R8, signs and verifies it, then writes

@@ -1,7 +1,7 @@
 use super::{Fields, Result, address, error, seconds, strings};
 use serde_json::{Value, json};
 
-/// Convert a single Android/sing-box outbound into a named Rust client group.
+/// Convert a single dialable outbound into a named Rust client group.
 /// Returns an error for every field that cannot be represented faithfully.
 pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     let port = super::server_port(&value);
@@ -11,40 +11,12 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     if tag.is_empty() {
         return Err(error(format!("{path}.tag"), "must not be empty"));
     }
-    if kind == "selector" || kind == "urltest" {
-        let members = f.required("outbounds")?;
-        let members = members
-            .as_array()
-            .ok_or_else(|| error(format!("{path}.outbounds"), "expected array"))?;
-        if members.is_empty() || members.iter().any(|v| !v.is_string()) {
-            return Err(error(
-                format!("{path}.outbounds"),
-                "expected nonempty array of tags",
-            ));
-        }
-        let mut group = json!({"client_group":tag, "type":if kind == "selector" {"selector"} else {"url-test"}, "client_chains": members.iter().map(|v| json!({"chain":[v]})).collect::<Vec<_>>()});
-        f.copy("default", &mut group, "default");
-        if kind == "urltest" {
-            group["url"] = f
-                .take("url")
-                .unwrap_or(json!("https://www.gstatic.com/generate_204"));
-            if let Some(v) = f.take("interval") {
-                group["interval"] = seconds(v, &format!("{path}.interval"))?.into();
-            }
-            f.copy("tolerance", &mut group, "tolerance");
-        }
-        f.default_only("interrupt_exist_connections", &[json!(false)])?;
-        f.finish()?;
-        return Ok(group);
-    }
     let mut client = json!({"name":format!("{tag}-transport")});
-    if kind != "direct" {
-        let server = f.text("server")?;
-        f.take("server_port");
-        let port =
-            port.ok_or_else(|| error(format!("{path}.server_port"), "required port in 1..65535"))?;
-        client["address"] = address(&server, u64::from(port), path)?.into();
-    }
+    let server = f.text("server")?;
+    f.take("server_port");
+    let port =
+        port.ok_or_else(|| error(format!("{path}.server_port"), "required port in 1..65535"))?;
+    client["address"] = address(&server, u64::from(port), path)?.into();
     f.copy("bind_interface", &mut client, "bind_interface");
     f.copy("domain_resolver", &mut client, "domain_resolver");
     let network = f.string("network")?;
@@ -65,7 +37,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     let mut vision = false;
     let mut vless_encryption = false;
     let mut protocol = match kind.as_str() {
-        "direct" => json!({"type":"direct"}),
         "shadowsocks" => {
             let mut p = json!({"type":"shadowsocks", "cipher":f.text("method")?, "password":f.text("password")?, "udp_enabled":udp});
             if let Some(plugin) = super::ss_plugin::convert(&mut f)? {

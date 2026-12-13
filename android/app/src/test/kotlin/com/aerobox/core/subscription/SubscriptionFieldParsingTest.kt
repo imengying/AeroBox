@@ -34,6 +34,16 @@ class SubscriptionFieldParsingTest {
         assertNull(absent.anytlsIdleSessionCheckInterval)
         assertNull(absent.anytlsIdleSessionTimeout)
         assertNull(absent.anytlsMinIdleSession)
+        val uriParams = UriNodeParser.parseUriParams(
+            "sni=example.com&idle_session_check_interval=45s&idle_session_timeout=90s&min_idle_session=2&certificate_sha256=ab:cd"
+        )
+        val uriNode = with(UriNodeParser) {
+            absent.withUriAnyTlsOptions(uriParams).withUriTlsOptions(uriParams)
+        }
+        assertEquals("45s", uriNode.anytlsIdleSessionCheckInterval)
+        assertEquals("90s", uriNode.anytlsIdleSessionTimeout)
+        assertEquals(2, uriNode.anytlsMinIdleSession)
+        assertEquals("ab:cd", uriNode.tlsCertificateSha256)
         for (invalid in listOf("-1", "1.5", "2147483648")) {
             assertEquals(mapOf("invalid_clash_min_idle_session" to 1),
                 clash("anytls", "min-idle-session: $invalid").diagnostics.reasonCounts)
@@ -42,6 +52,15 @@ class SubscriptionFieldParsingTest {
         }
         assertEquals(mapOf("invalid_json_idle_session_timeout" to 1),
             json("anytls", "\"idle_session_timeout\": 90").diagnostics.reasonCounts)
+    }
+
+    @Test fun clashVmessCipherPreservesSecurityInOutbound() {
+        for (cipher in listOf("aes-128-gcm", "chacha20-poly1305", "none", "zero")) {
+            val node = clash("vmess", "cipher: $cipher").nodes.single()
+            assertEquals(cipher, node.security)
+            assertNull(node.method)
+            assertEquals(cipher, nodeOutbound(node).getString("security"))
+        }
     }
 
     @Test fun clashHysteriaRatesAndPortHoppingReachTheOutbound() {

@@ -25,7 +25,6 @@ impl Algorithm {
     }
 }
 pub const NONCE_LEN: usize = 12;
-pub const MAX_TAG_LEN: usize = 16;
 pub struct Nonce([u8; 12]);
 impl Nonce {
     pub fn assume_unique_for_key(bytes: [u8; 12]) -> Self {

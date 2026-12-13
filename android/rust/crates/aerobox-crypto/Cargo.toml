@@ -6,8 +6,6 @@ rust-version = "1.100"
 publish = false
 description = "Explicit RustCrypto provider for AeroBox TLS and QUIC"
 
-# This isolated workspace can be validated before the protocol backend is added
-# to AeroBox's main workspace. Remove this section when integrating it there.
 [workspace]
 resolver = "3"
 

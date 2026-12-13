@@ -1,5 +1,6 @@
 package com.aerobox.core.logging
 
+import com.aerobox.utils.writeAtomically
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -13,9 +14,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /** Bounded, already-redacted errors; disk work is serialized and stays off the UI thread. */
 internal class RuntimeLogStore(private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
@@ -102,17 +100,7 @@ internal class RuntimeLogStore(private val ioDispatcher: CoroutineDispatcher = D
         entries.forEach { json.put(JSONObject().put("timestamp", it.timestamp).put("message", it.message)) }
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         check(bytes.size <= MAX_FILE_BYTES) { "Log history exceeds size limit" }
-        check(file.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
-        val pending = File(file.parentFile, "${file.name}.tmp")
-        try {
-            FileOutputStream(pending).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            pending.delete()
-        }
+        file.writeAtomically { it.write(bytes) }
     }
 
     private companion object {

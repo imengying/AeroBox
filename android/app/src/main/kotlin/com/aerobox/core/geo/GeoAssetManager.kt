@@ -185,9 +185,6 @@ object GeoAssetManager {
             versionFileName = GEOSITE_ADS_VERSION_FILE,
             assetVersionFileName = GEOSITE_VERSION_FILE
         )
-        if (getGeoSiteVersionFile(context).isFile && getGeoAdsVersionFile(context).isFile) {
-            File(getGeoDir(context), GEOSITE_VERSION_FILE).delete()
-        }
         return GeoUpdateResult(ipOk, cnOk, adsOk)
     }
 

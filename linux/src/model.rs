@@ -382,8 +382,7 @@ pub fn validate_nodes(nodes: &[Value]) -> Result<()> {
     Ok(())
 }
 
-/// Only dialable subscription outbounds belong in the node picker. Helper
-/// groups and terminal routing actions stay available to generated references.
+/// Only dialable subscription outbounds belong in the node picker.
 pub fn is_connection_node(node: &Value) -> bool {
     node["server"]
         .as_str()

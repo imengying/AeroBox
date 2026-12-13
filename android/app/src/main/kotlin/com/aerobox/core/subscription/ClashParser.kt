@@ -125,8 +125,9 @@ object ClashParser {
             !stringValue(map, "reality-opts", "public_key").isNullOrBlank() ||
             !stringValue(map, "public-key").isNullOrBlank() ||
             !stringValue(map, "pbk").isNullOrBlank()
-        val security = firstNonBlank(
-            stringValue(map, "security"),
+        val rawSecurity = stringValue(map, "security")
+        val tlsSecurity = firstNonBlank(
+            rawSecurity,
             if (hasRealityKey) "reality" else null
         )
 
@@ -135,8 +136,8 @@ object ClashParser {
             type == ProxyType.TROJAN || type == ProxyType.HYSTERIA2 || type == ProxyType.TUIC -> true
             typeStr == "https" -> true
             booleanValue(map, "tls") == true -> true
-            security.equals("tls", ignoreCase = true) ||
-                security.equals("reality", ignoreCase = true) -> true
+            tlsSecurity.equals("tls", ignoreCase = true) ||
+                tlsSecurity.equals("reality", ignoreCase = true) -> true
             else -> false
         }
 
@@ -352,9 +353,22 @@ object ClashParser {
                 stringValue(map, "auth"),
                 stringValue(map, "token")
             ),
-            method = firstNonBlank(stringValue(map, "cipher"), stringValue(map, "method")),
+            method = if (type == ProxyType.VMESS) {
+                null
+            } else {
+                firstNonBlank(stringValue(map, "cipher"), stringValue(map, "method"))
+            },
             flow = stringValue(map, "flow"),
-            security = if (type == ProxyType.NAIVE) null else security,
+            security = when (type) {
+                ProxyType.NAIVE -> null
+                ProxyType.VMESS -> firstNonBlank(
+                    stringValue(map, "cipher"),
+                    rawSecurity?.takeUnless {
+                        it.equals("tls", ignoreCase = true) || it.equals("reality", ignoreCase = true)
+                    }
+                )
+                else -> tlsSecurity
+            },
             transportType = transportType,
             tls = tls,
             sni = firstNonBlank(

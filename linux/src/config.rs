@@ -9,7 +9,7 @@ pub struct DnsServerSpec {
     pub path: Option<String>,
 }
 
-/// Parse the same UDP/TCP/TLS/HTTPS/QUIC endpoint forms as the Android app.
+/// Parse UDP/TCP/TLS/HTTPS/QUIC/H3 DNS endpoints.
 /// A bootstrap resolver is added to hostname-based endpoints by the caller.
 pub fn parse_dns_server(value: &str) -> Result<DnsServerSpec> {
     use std::net::IpAddr;
@@ -19,22 +19,22 @@ pub fn parse_dns_server(value: &str) -> Result<DnsServerSpec> {
         .split_once("://")
         .map_or(("udp", value), |(scheme, raw)| (scheme, raw));
     ensure!(
-        matches!(kind, "udp" | "tcp" | "tls" | "https" | "quic"),
-        "DNS 仅支持 UDP、TCP、TLS、HTTPS 或 QUIC"
+        matches!(kind, "udp" | "tcp" | "tls" | "https" | "quic" | "h3"),
+        "DNS 仅支持 UDP、TCP、TLS、HTTPS、QUIC 或 H3"
     );
     let default_port = match kind {
-        "https" => 443,
+        "https" | "h3" => 443,
         "tls" | "quic" => 853,
         _ => 53,
     };
-    let (server, port, path) = if kind == "https" {
-        let url = url::Url::parse(value).context("HTTPS DNS 地址无效")?;
+    let (server, port, path) = if matches!(kind, "https" | "h3") {
+        let url = url::Url::parse(value).context("HTTPS/H3 DNS 地址无效")?;
         ensure!(
             url.username().is_empty()
                 && url.password().is_none()
                 && url.query().is_none()
                 && url.fragment().is_none(),
-            "HTTPS DNS 不能包含凭据、查询参数或片段"
+            "HTTPS/H3 DNS 不能包含凭据、查询参数或片段"
         );
         (
             url.host_str().context("DNS 缺少主机名")?.to_owned(),

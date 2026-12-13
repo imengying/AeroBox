@@ -100,7 +100,6 @@ internal object OutboundConfigBuilder {
                 outbound.put("type", "hysteria2")
                 node.congestionControl?.takeIf(String::isNotBlank)?.let { outbound.put("congestion_control", it) }
                 node.hysteria2DisableLossCompensation?.let { outbound.put("disable_loss_compensation", it) }
-                outbound.put("disable_chrome_parrot", true)
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
                 outbound.put("tls", buildTlsObject(node))
                 if (!node.obfsType.isNullOrBlank() || node.obfsMinPacketSize != null || node.obfsMaxPacketSize != null) {
@@ -448,7 +447,7 @@ internal object OutboundConfigBuilder {
     private fun buildTransport(node: ProxyNode, transportType: String): JSONObject {
         val transport = JSONObject()
         when (transportType.lowercase()) {
-            "ws", "websocket" -> {
+            "ws" -> {
                 transport.put("type", "ws")
                 normalizedTransportPath(node.transportPath)?.let { transport.put("path", it) }
                 buildHeaderObject(node.transportHeaders, firstTransportHost(node))?.let {
@@ -486,7 +485,7 @@ internal object OutboundConfigBuilder {
                 node.transportIdleTimeout?.takeIf { it.isNotBlank() }?.let { transport.put("idle_timeout", it) }
                 node.transportPingTimeout?.takeIf { it.isNotBlank() }?.let { transport.put("ping_timeout", it) }
             }
-            "httpupgrade", "http-upgrade" -> {
+            "httpupgrade" -> {
                 transport.put("type", "httpupgrade")
                 normalizedTransportPath(node.transportPath)?.let { transport.put("path", it) }
                 firstTransportHost(node)?.let { transport.put("host", it) }

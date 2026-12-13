@@ -16,7 +16,7 @@ use std::{ffi::OsStr, path::Path, process::ExitCode, time::Duration};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 
-const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption|ss2022-128|ss2022-256\naerobox-server --version";
+const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption [options]|ss2022-128|ss2022-256\naerobox-server --version";
 const SS_SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn shadowsocks_builder(
@@ -57,18 +57,26 @@ async fn execute() -> Result<()> {
             );
             return Ok(());
         }
-        [cmd, kind] if cmd == "generate" => {
+        [cmd, kind, rest @ ..] if cmd == "generate" => {
             match kind.to_str() {
-                Some("uuid") => println!("{}", uuid::Uuid::new_v4()),
-                Some("reality-keypair") => {
+                Some("uuid") if rest.is_empty() => println!("{}", uuid::Uuid::new_v4()),
+                Some("reality-keypair") if rest.is_empty() => {
                     let (private, public) = shoes::embedding::generate_reality_keypair()?;
                     println!("public_key: {public}\nprivate_key: {private}");
                 }
                 Some("vless-encryption") => {
-                    let (public, private) = shoes::embedding::generate_vless_encryption(&[])?;
+                    let extra = rest
+                        .iter()
+                        .map(|arg| {
+                            arg.to_str()
+                                .map(str::to_owned)
+                                .ok_or_else(|| anyhow::anyhow!("vless-encryption 参数必须是 UTF-8"))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let (public, private) = shoes::embedding::generate_vless_encryption(&extra)?;
                     println!("encryption: {public}\ndecryption: {}", private.as_str());
                 }
-                Some("ss2022-128" | "ss2022-256") => {
+                Some("ss2022-128" | "ss2022-256") if rest.is_empty() => {
                     let mut key = vec![0; if kind == "ss2022-128" { 16 } else { 32 }];
                     getrandom::fill(&mut key).context("生成 SS2022 密钥")?;
                     println!("{}", STANDARD.encode(key));

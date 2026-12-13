@@ -716,7 +716,6 @@ impl Ui {
             panel.cancel_measurements();
         }
         self.body.remove_css_class("settings-page");
-        self.body.remove_css_class("home-page");
         self.body.set_spacing(12);
         self.body.set_margin_bottom(18);
         self.scroll.vadjustment().set_value(0.0);

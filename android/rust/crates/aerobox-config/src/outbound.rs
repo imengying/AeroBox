@@ -276,7 +276,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                     "requires server_ports",
                 ));
             }
-            f.default_only("disable_chrome_parrot", &[json!(true)])?;
             f.default_only("brutal_debug", &[json!(false)])?;
             p
         }
@@ -472,19 +471,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
         let (wrapped, quic) = transport(v, protocol, has_tls, path)?;
         protocol = wrapped;
         quic_transport |= quic;
-    }
-    if tls
-        .as_ref()
-        .is_some_and(|tls| tls["kernel_tx"] == true || tls["kernel_rx"] == true)
-        && f.values
-            .get("detour")
-            .and_then(Value::as_str)
-            .is_some_and(|detour| !detour.is_empty())
-    {
-        return Err(error(
-            format!("{path}.detour"),
-            "kTLS requires a direct TCP carrier",
-        ));
     }
     if let Some(tls) = tls {
         let (wrapped, quic) = tls_config(tls, protocol, quic_transport, &kind, path)?;
@@ -996,12 +982,6 @@ fn tls_config(
                 if !name.is_empty() {
                     ech["query_server_name"] = name.into();
                 }
-            }
-            for key in [
-                "pq_signature_schemes_enabled",
-                "dynamic_record_sizing_disabled",
-            ] {
-                e.default_only(key, &[json!(false)])?;
             }
             if out["options"]["disable_sni"] == true {
                 return Err(error(&e.path, "ECH requires SNI"));
