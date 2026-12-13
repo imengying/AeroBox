@@ -45,8 +45,7 @@ pub fn create() -> Result<PathBuf> {
     fs::create_dir_all(&output)?;
     let path = output.join(format!("{NAME}.tar.gz"));
     let temporary = tempfile::NamedTempFile::new_in(&output)?;
-    let mut archive =
-        tar::Builder::new(GzEncoder::new(temporary.reopen()?, Compression::default()));
+    let mut archive = tar::Builder::new(GzEncoder::new(temporary.reopen()?, Compression::best()));
     for name in files() {
         let source = match name.as_str() {
             "AeroBox" => target().join("release/AeroBox"),

@@ -1,10 +1,14 @@
 package com.aerobox.ui.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -38,14 +42,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -73,6 +82,7 @@ import com.aerobox.ui.screens.RoutingSettingsScreen
 import com.aerobox.ui.screens.SettingsScreen
 import com.aerobox.ui.screens.SubscriptionScreen
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private data class BottomNavItem(
     val selectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -253,13 +263,47 @@ private fun MainScreen(
     val density = LocalDensity.current
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dockBottomPadding = navBarBottom + 14.dp
+    val dockBottomPaddingPx = with(density) { dockBottomPadding.toPx().roundToInt() }
+    val scrollThresholdPx = with(density) { 12.dp.toPx() }
     var measuredDockHeightPx by remember { mutableIntStateOf(0) }
+    var dockVisible by remember { mutableStateOf(true) }
     val dockHeight = if (measuredDockHeightPx > 0) {
         with(density) { measuredDockHeightPx.toDp() }
     } else {
         60.dp
     }
     val bottomBarClearance = dockBottomPadding + dockHeight + 16.dp
+
+    LaunchedEffect(pagerState.currentPage) {
+        dockVisible = true
+    }
+
+    val dockScrollConnection = remember(scrollThresholdPx) {
+        object : NestedScrollConnection {
+            private var accumulatedDy = 0f
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                val dy = consumed.y
+                if (dy == 0f) return Offset.Zero
+                if ((dy > 0f && accumulatedDy < 0f) || (dy < 0f && accumulatedDy > 0f)) {
+                    accumulatedDy = 0f
+                }
+                accumulatedDy += dy
+                if (accumulatedDy <= -scrollThresholdPx) {
+                    dockVisible = false
+                    accumulatedDy = 0f
+                } else if (accumulatedDy >= scrollThresholdPx) {
+                    dockVisible = true
+                    accumulatedDy = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -268,7 +312,9 @@ private fun MainScreen(
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(dockScrollConnection),
             userScrollEnabled = true
         ) { page ->
             when (page) {
@@ -286,22 +332,36 @@ private fun MainScreen(
             }
         }
 
-        FloatingBottomDock(
-            selectedIndex = pagerState.targetPage,
-            onSelect = { index ->
-                if (pagerState.targetPage != index) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-                coroutineScope.launch {
-                    pagerState.animateScrollToPage(index)
-                }
-            },
+        AnimatedVisibility(
+            visible = dockVisible,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                initialOffsetY = { fullHeight -> fullHeight + dockBottomPaddingPx }
+            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                targetOffsetY = { fullHeight -> fullHeight + dockBottomPaddingPx }
+            ) + fadeOut(animationSpec = tween(durationMillis = 150)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 24.dp)
                 .padding(bottom = dockBottomPadding)
-                .onSizeChanged { measuredDockHeightPx = it.height }
-        )
+        ) {
+            FloatingBottomDock(
+                selectedIndex = pagerState.targetPage,
+                onSelect = { index ->
+                    if (pagerState.targetPage != index) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    coroutineScope.launch {
+                        pagerState.animateScrollToPage(index)
+                    }
+                },
+                modifier = Modifier.onSizeChanged {
+                    if (it.height > 0) measuredDockHeightPx = it.height
+                }
+            )
+        }
     }
 }
 

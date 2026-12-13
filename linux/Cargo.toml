@@ -24,8 +24,8 @@ name = "AeroBox"
 path = "src/main.rs"
 
 [features]
-# Isolated Wayland fixtures and screenshot checks, excluded from release packages.
-ui-smoke = []
+# Headless Slint software rendering smoke tests, excluded from release packages.
+ui-smoke = ["slint/renderer-software"]
 # Development-only protocol process fixtures; never enabled for release packages.
 network-fixtures = []
 integration-tests = ["network-fixtures"]
@@ -42,8 +42,6 @@ slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",
     "backend-winit",
     "renderer-femtovg",
-    "renderer-software",
-    "software-renderer-path",
     "unstable-winit-030",
     "accessibility",
 ] }
@@ -146,9 +144,28 @@ unused_dependencies = "deny"
 debug = 0
 
 [profile.release]
+opt-level = "s"
 strip = true
-lto = "thin"
-codegen-units = 8
+lto = true
+codegen-units = 1
+
+# Keep hot crypto and packet-processing crates at peak optimization.
+[profile.release.package.aerobox-crypto]
+opt-level = 3
+[profile.release.package.aws-lc-rs]
+opt-level = 3
+[profile.release.package.aws-lc-sys]
+opt-level = 3
+[profile.release.package.blake3]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.rustls]
+opt-level = 3
+[profile.release.package.smoltcp]
+opt-level = 3
 
 [patch.crates-io]
 rustls = { path = "vendor/rustls/rustls" }
