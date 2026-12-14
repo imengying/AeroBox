@@ -312,19 +312,41 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
             window.get_settings_form().theme_index,
             window.global::<Theme>().get_dark()
         );
-        // Restore baseline for deterministic screenshots
-        controller.refresh_settings();
+        // Verify invalid settings flash red X on the floating Save button without opening an alert dialog
+        {
+            let mut form = window.get_settings_form();
+            form.tun_mtu = "99999".into();
+            window.set_settings_form(form);
+            controller.update_settings_dirty_flag();
+            controller.save_settings(None);
+            ensure!(
+                !window.get_dialog().open && window.get_settings_save_feedback() == 2,
+                "保存设置失败应直接将按钮置红并显示叉号，不应弹出问题弹窗"
+            );
+            // Editing restores normal save button state
+            controller.update_settings_dirty_flag();
+            ensure!(
+                window.get_settings_save_feedback() == 0,
+                "重新编辑设置后未恢复保存按钮状态"
+            );
+            // Restore baseline for deterministic screenshots
+            controller.refresh_settings();
+        }
     }
 
     window.global::<Theme>().invoke_set_theme_mode(2);
     render_png(&out_dir.join("settings-dark.png"), phys_w, tall_h)?;
 
-    // Verify Import Subscription dialog renders pasted URL clearly in Dark mode
+    // Verify Import Subscription dialog renders pasted URL clearly in Dark mode without URL hint
     window.set_active_page(2);
     controller.open_import_subscription();
     let sample_url = "https://sub.example.com/api/v1/client/subscribe?token=aerobox-demo";
     window.set_import_sub_source(sample_url.into());
     controller.import_sub_source_edited(sample_url.into());
+    ensure!(
+        window.get_import_sub().hint.is_empty() && window.get_import_sub().can_submit,
+        "粘贴订阅链接后不应显示底部识别提示"
+    );
     render_png(&out_dir.join("import-sub-dark.png"), phys_w, phys_h)?;
     let mut sub_st = window.get_import_sub();
     sub_st.open = false;

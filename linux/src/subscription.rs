@@ -951,6 +951,18 @@ fn clash(v: &Value) -> Result<Value> {
     }
     if typ == "vless" {
         fields.push("encryption");
+        // Clash subscription generators often copy VMess's alterId field onto VLESS nodes.
+        // VLESS has no alter ID, so ignore any spelling of it instead of rejecting the node.
+        if let Some(obj) = v.as_object() {
+            for key in obj.keys() {
+                if matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "alterid" | "alter-id" | "alter_id"
+                ) {
+                    fields.push(key.as_str());
+                }
+            }
+        }
     }
     if matches!(typ, "shadowsocks" | "anytls" | "socks" | "naive") {
         fields.extend(["udp-over-tcp", "udp_over_tcp", "udp-over-tcp-version"]);
@@ -1766,12 +1778,36 @@ mod import_boundary_tests {
     }
 
     #[test]
+    fn clash_vless_ignores_alter_id_variants() {
+        let base = json!({
+            "type": "vless",
+            "name": "vless-alterid",
+            "server": "example.com",
+            "port": 443,
+            "uuid": "00000000-0000-4000-8000-000000000001",
+            "tls": true,
+            "servername": "example.com"
+        });
+        for field in ["alterId", "alterid", "alter-id", "alter_id", "AlterId"] {
+            for value in [json!(0), json!(64), json!("0"), Value::Null] {
+                let mut node = base.clone();
+                node[field] = value;
+                let parsed = parse(&json!({"proxies": [node]}).to_string())
+                    .unwrap_or_else(|err| panic!("rejected Clash VLESS {field}: {err:#}"));
+                assert_eq!(parsed.len(), 1);
+                assert_eq!(parsed[0]["type"], "vless");
+                assert!(parsed[0].get("alter_id").is_none());
+                assert!(parsed[0].get(field).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn clash_conversion_rejects_unrepresented_settings_and_transport_options() {
         let base = json!({"type":"vless","name":"strict","server":"example.com","port":443,"uuid":"00000000-0000-4000-8000-000000000001"});
         for (field, value) in [
             ("unknown_option", json!(true)),
             ("cipher", json!("auto")),
-            ("alterId", json!(0)),
             ("detour", json!("discarded-node")),
             ("client-fingerprint", json!(true)),
             ("network", json!("kcp")),

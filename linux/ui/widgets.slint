@@ -95,9 +95,9 @@ export component NavItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: Math.round(12 * Theme.scale) * 1px;
-        padding-right: Math.round(12 * Theme.scale) * 1px;
-        spacing: Math.round(10 * Theme.scale) * 1px;
+        padding-left: Math.round(10 * Theme.scale) * 1px;
+        padding-right: Math.round(10 * Theme.scale) * 1px;
+        spacing: Math.round(8 * Theme.scale) * 1px;
         alignment: start;
 
         AppIcon {
@@ -123,27 +123,34 @@ export component PillButton inherits Rectangle {
     /// "tonal" | "primary" | "ghost" | "destructive"
     in property <string> variant: "tonal";
     in property <bool> enabled: true;
+    /// 0 = normal, 1 = success (green check), 2 = error (red cross)
+    in property <int> feedback: 0;
     callback clicked();
 
     height: Theme.btn-h;
+    min-width: feedback != 0 ? Math.round(64 * Theme.scale) * 1px : 0px;
     border-radius: Theme.radius-pill;
-    border-width: variant == "ghost" ? 1px : 0px;
+    border-width: (feedback == 0 && variant == "ghost") ? 1px : 0px;
     border-color: Theme.outline;
-    background: !enabled ? Theme.disabled-bg
+    background: feedback == 1 ? Theme.success-fill
+        : feedback == 2 ? Theme.danger-fill
+        : !enabled ? Theme.disabled-bg
         : variant == "primary" ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
         : variant == "destructive" ? (ta.has-hover ? Theme.error : Theme.error-bg)
         : variant == "ghost" ? (ta.has-hover ? Theme.card-hover : transparent)
         : (ta.has-hover ? Theme.primary-container-hover : Theme.primary-container);
+    animate background { duration: 160ms; easing: ease-out; }
 
-    property <color> text-col: !enabled ? Theme.disabled-fg
+    property <color> text-col: feedback != 0 ? #ffffff
+        : !enabled ? Theme.disabled-fg
         : variant == "primary" ? Theme.accent-fg
         : variant == "destructive" ? (ta.has-hover ? #ffffff : Theme.error-fg)
         : variant == "ghost" ? Theme.fg
         : Theme.on-primary-container;
 
     ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
+        enabled: root.enabled && root.feedback == 0;
+        mouse-cursor: (root.enabled && root.feedback == 0) ? pointer : default;
         clicked => { root.clicked(); }
     }
 
@@ -153,13 +160,25 @@ export component PillButton inherits Rectangle {
         spacing: Math.round(6 * Theme.scale) * 1px;
         alignment: center;
 
-        if root.icon != "": AppIcon {
+        if root.feedback == 1: AppIcon {
+            name: "check";
+            icon-size: Theme.icon-md;
+            tint: #ffffff;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.feedback == 2: AppIcon {
+            name: "close";
+            icon-size: Theme.icon-md;
+            tint: #ffffff;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.feedback == 0 && root.icon != "": AppIcon {
             name: root.icon;
             icon-size: Theme.icon-sm;
             tint: root.text-col;
             y: (parent.height - self.height) / 2;
         }
-        Text {
+        if root.feedback == 0: Text {
             text: root.label;
             color: root.text-col;
             font-size: Theme.font-sm;

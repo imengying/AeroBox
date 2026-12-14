@@ -1,5 +1,5 @@
 import { Theme, SettingsData } from "../theme.slint";
-import { AppScrollView, PillButton, IconBtn, ToggleSwitch, StyledInput, DropdownSelect } from "../widgets.slint";
+import { AppScrollView, AppIcon, PillButton, IconBtn, ToggleSwitch, StyledInput, DropdownSelect } from "../widgets.slint";
 
 component SectionTitle inherits Text {
     color: Theme.accent-text;
@@ -56,6 +56,8 @@ component SettingRow inherits Rectangle {
 export component SettingsPage inherits Rectangle {
     in-out property <SettingsData> form;
     in property <bool> dirty: false;
+    /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
+    in property <int> save-feedback: 0;
 
     callback theme-changed(int);
     callback font-size-changed(int);
@@ -381,29 +383,44 @@ export component SettingsPage inherits Rectangle {
         }
     }
 
-    // Floating Save Pill (shown when dirty or busy)
-    if root.dirty || root.form.busy: Rectangle {
+    // Floating Save Pill (shown when dirty, busy, or showing save result feedback)
+    if root.dirty || root.form.busy || root.save-feedback != 0: Rectangle {
         width: Math.round(112 * Theme.scale) * 1px;
         height: Math.round(44 * Theme.scale) * 1px;
         x: parent.width - self.width - 24px;
         y: parent.height - self.height - 20px;
         border-radius: Theme.radius-pill;
-        background: root.form.busy ? Theme.disabled-bg
+        background: root.save-feedback == 1 ? Theme.success-fill
+            : root.save-feedback == 2 ? Theme.danger-fill
+            : root.form.busy ? Theme.disabled-bg
             : (save-ta.has-hover ? Theme.accent-hover : Theme.accent);
+        animate background { duration: 160ms; easing: ease-out; }
         drop-shadow-blur: 14px;
         drop-shadow-offset-y: 4px;
         drop-shadow-color: #00000038;
 
         save-ta := TouchArea {
-            enabled: !root.form.busy && root.dirty;
-            mouse-cursor: !root.form.busy ? pointer : default;
+            enabled: !root.form.busy && root.dirty && root.save-feedback == 0;
+            mouse-cursor: (!root.form.busy && root.dirty && root.save-feedback == 0) ? pointer : default;
             clicked => { root.save-settings(); }
         }
 
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
-            Text {
+            if root.save-feedback == 1: AppIcon {
+                name: "check";
+                icon-size: Theme.icon-lg;
+                tint: #ffffff;
+                y: (parent.height - self.height) / 2;
+            }
+            if root.save-feedback == 2: AppIcon {
+                name: "close";
+                icon-size: Theme.icon-lg;
+                tint: #ffffff;
+                y: (parent.height - self.height) / 2;
+            }
+            if root.save-feedback == 0: Text {
                 text: root.form.busy && root.form.busy-label != "" ? root.form.busy-label : "保存";
                 color: root.form.busy ? Theme.disabled-fg : Theme.accent-fg;
                 font-size: Theme.font-sm;

@@ -40,6 +40,7 @@ impl AppController {
             busy_label: "".into(),
         });
         win.set_settings_dirty(false);
+        self.clear_settings_save_feedback();
     }
 
     pub fn settings_dirty(&self) -> bool {
@@ -70,6 +71,7 @@ impl AppController {
 
     pub fn update_settings_dirty_flag(&self) {
         let Some(win) = self.window() else { return };
+        self.clear_settings_save_feedback();
         let dirty = self.settings_dirty();
         if win.get_settings_dirty() != dirty {
             win.set_settings_dirty(dirty);
@@ -127,10 +129,12 @@ impl AppController {
         if form.busy {
             return;
         }
+        self.clear_settings_save_feedback();
         let (next, login) = match self.build_settings_from_form(&form) {
             Ok(v) => v,
             Err(err) => {
-                self.show_error("设置无效", &err);
+                self.service.log_error(format!("设置无效: {err:#}"));
+                self.flash_settings_save_feedback(2);
                 return;
             }
         };
@@ -145,9 +149,10 @@ impl AppController {
                 Ok(()) => {
                     ctrl.refresh_settings();
                     ctrl.refresh_home();
-                    ctrl.show_toast("设置已保存");
                     if let Some(after) = after {
                         after(ctrl);
+                    } else {
+                        ctrl.flash_settings_save_feedback(1);
                     }
                 }
                 Err(err) => {
@@ -158,7 +163,8 @@ impl AppController {
                         form.autostart = ctrl.service.autostart_enabled();
                         win.set_settings_form(form);
                     }
-                    ctrl.show_error("保存失败", &err);
+                    ctrl.service.log_error(format!("保存失败: {err:#}"));
+                    ctrl.flash_settings_save_feedback(2);
                 }
             },
         );

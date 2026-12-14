@@ -4,7 +4,7 @@ use super::{
 };
 use aerobox_for_linux::{engine::Service, model, subscription};
 use anyhow::{Context, ensure};
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 impl AppController {
     pub fn refresh_subscriptions(self: &Rc<Self>) {
@@ -110,7 +110,7 @@ impl AppController {
                     st.hint_is_error = false;
                     st.can_submit = true;
                     if !sub.source.is_empty() {
-                        st.hint = "已识别为订阅链接".into();
+                        st.hint = "".into();
                         st.auto_update_enabled = true;
                     } else {
                         let count = model::selectable_nodes(&sub.nodes).count();
@@ -347,6 +347,7 @@ impl AppController {
         else {
             return;
         };
+        self.clear_editor_feedback();
         self.editors.borrow_mut().sub_original = Some(sub.clone());
         win.set_sub_editor(SubEditorState {
             open: true,
@@ -357,6 +358,7 @@ impl AppController {
             interval_minutes: sub.update_interval_minutes.to_string().into(),
             error: "".into(),
             busy: false,
+            save_feedback: 0,
         });
     }
 
@@ -392,6 +394,7 @@ impl AppController {
         };
         let text = model::pretty(&sub.nodes);
         let title = format!("{} · 节点", sub.name);
+        self.clear_editor_feedback();
         self.editors.borrow_mut().code_target = Some(CodeEditorTarget::SubscriptionNodes(sub));
         win.set_code_editor(CodeEditorState {
             open: true,
@@ -403,6 +406,7 @@ impl AppController {
             read_only: false,
             error: "".into(),
             busy: false,
+            save_feedback: 0,
         });
     }
 
@@ -450,14 +454,27 @@ impl AppController {
         let next = match validated {
             Ok(next) => next,
             Err(err) => {
+                self.service.log_error(format!("保存订阅失败: {err:#}"));
                 st.error = format!("{err:#}").into();
+                st.save_feedback = 2;
                 win.set_sub_editor(st);
+                self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                    if let Some(win) = ctrl.window() {
+                        let mut st = win.get_sub_editor();
+                        if st.open && st.save_feedback == 2 {
+                            st.save_feedback = 0;
+                            win.set_sub_editor(st);
+                        }
+                    }
+                });
                 return;
             }
         };
 
+        self.clear_editor_feedback();
         st.busy = true;
         st.error = "".into();
+        st.save_feedback = 0;
         win.set_sub_editor(st);
 
         let service = self.service.clone();
@@ -466,19 +483,39 @@ impl AppController {
             move |ctrl, result| {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_sub_editor();
-                    st.busy = false;
                     match result {
                         Ok(()) => {
-                            st.open = false;
+                            st.busy = true;
+                            st.save_feedback = 1;
                             win.set_sub_editor(st);
-                            ctrl.editors.borrow_mut().sub_original = None;
                             ctrl.refresh_subscriptions();
                             ctrl.refresh_home();
-                            ctrl.show_toast("订阅已保存");
+                            ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
+                                if let Some(win) = ctrl.window() {
+                                    let mut st = win.get_sub_editor();
+                                    st.open = false;
+                                    st.busy = false;
+                                    st.save_feedback = 0;
+                                    win.set_sub_editor(st);
+                                }
+                                ctrl.editors.borrow_mut().sub_original = None;
+                            });
                         }
                         Err(err) => {
+                            ctrl.service.log_error(format!("保存订阅失败: {err:#}"));
+                            st.busy = false;
                             st.error = format!("{err:#}").into();
+                            st.save_feedback = 2;
                             win.set_sub_editor(st);
+                            ctrl.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                                if let Some(win) = ctrl.window() {
+                                    let mut st = win.get_sub_editor();
+                                    if st.open && st.save_feedback == 2 {
+                                        st.save_feedback = 0;
+                                        win.set_sub_editor(st);
+                                    }
+                                }
+                            });
                         }
                     }
                 }

@@ -32,6 +32,11 @@ class ProtocolOptionValidationTest {
         }
         // VMess share links encode aid as text inside their Base64 JSON payload.
         assertEquals(8, json("vmess", "\"aid\":\"8\"").nodes.single().alterId)
+        // Clash VLESS subscriptions sometimes emit alterId/alterid; VLESS ignores it.
+        for (opt in listOf("alterId: 0", "alterid: 0", "alter-id: 0")) {
+            val vless = clash("vless", "uuid: 00000000-0000-4000-8000-000000000001\n$opt").nodes.single()
+            assertFalse(nodeOutbound(vless).has("alter_id"))
+        }
 
         for (raw in listOf("1.5", "2147483648", "true", "\"oops\"")) {
             val invalid = listOf(

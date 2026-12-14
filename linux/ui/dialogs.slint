@@ -231,6 +231,7 @@ export component SubEditorOverlay inherits Rectangle {
                     label: root.state.busy ? "保存中…" : "保存";
                     variant: "primary";
                     enabled: !root.state.busy;
+                    feedback: root.state.save-feedback;
                     clicked => { root.submit(); }
                 }
             }
@@ -374,6 +375,7 @@ export component RuleEditorOverlay inherits Rectangle {
                         : (root.state.is-new ? "导入" : "保存");
                     variant: "primary";
                     enabled: !root.state.busy;
+                    feedback: root.state.save-feedback;
                     clicked => { root.submit(); }
                 }
             }
@@ -550,6 +552,7 @@ export component CodeEditorOverlay inherits Rectangle {
                     label: root.state.busy ? "保存中…" : "保存";
                     variant: "primary";
                     enabled: !root.state.busy && !root.state.loading;
+                    feedback: root.state.save-feedback;
                     clicked => { root.submit(); }
                 }
             }

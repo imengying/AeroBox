@@ -7,7 +7,7 @@ use aerobox_for_linux::{
     model::{self, RuleSet},
 };
 use anyhow::{Context, ensure};
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 impl EditorContext {
     fn begin_rule_edit(&mut self, id: String) -> u64 {
@@ -160,6 +160,7 @@ impl AppController {
         let content_json = model::pretty(&rule.content);
         let show_content = rule.source.trim().is_empty() && !rule.binary;
         let show_interval = model::is_online_source(rule.source.trim());
+        self.clear_editor_feedback();
         self.editors.borrow_mut().rule_original = Some((rule.clone(), content_json.clone()));
 
         win.set_rule_editor(RuleEditorState {
@@ -178,6 +179,7 @@ impl AppController {
             quick_value: "".into(),
             error: "".into(),
             busy: false,
+            save_feedback: 0,
         });
         win.set_rule_editor_show_content_tab(show_content);
         win.set_rule_editor_show_interval(show_interval);
@@ -257,15 +259,27 @@ impl AppController {
         let next = match validated {
             Ok(next) => next,
             Err(err) => {
+                self.service.log_error(format!("保存规则失败: {err:#}"));
                 st.error = format!("{err:#}").into();
+                st.save_feedback = 2;
                 win.set_rule_editor(st);
+                self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                    if let Some(win) = ctrl.window() {
+                        let mut st = win.get_rule_editor();
+                        if st.open && st.save_feedback == 2 {
+                            st.save_feedback = 0;
+                            win.set_rule_editor(st);
+                        }
+                    }
+                });
                 return;
             }
         };
 
-        let is_new = st.is_new;
+        self.clear_editor_feedback();
         st.busy = true;
         st.error = "".into();
+        st.save_feedback = 0;
         win.set_rule_editor(st);
 
         let service = self.service.clone();
@@ -274,22 +288,38 @@ impl AppController {
             move |ctrl, result| {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_rule_editor();
-                    st.busy = false;
                     match result {
                         Ok(()) => {
-                            st.open = false;
+                            st.busy = true;
+                            st.save_feedback = 1;
                             win.set_rule_editor(st);
-                            ctrl.editors.borrow_mut().rule_original = None;
                             ctrl.refresh_rules();
-                            ctrl.show_toast(if is_new {
-                                "规则已导入"
-                            } else {
-                                "规则已保存"
+                            ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
+                                if let Some(win) = ctrl.window() {
+                                    let mut st = win.get_rule_editor();
+                                    st.open = false;
+                                    st.busy = false;
+                                    st.save_feedback = 0;
+                                    win.set_rule_editor(st);
+                                }
+                                ctrl.editors.borrow_mut().rule_original = None;
                             });
                         }
                         Err(err) => {
+                            ctrl.service.log_error(format!("保存规则失败: {err:#}"));
+                            st.busy = false;
                             st.error = format!("{err:#}").into();
+                            st.save_feedback = 2;
                             win.set_rule_editor(st);
+                            ctrl.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                                if let Some(win) = ctrl.window() {
+                                    let mut st = win.get_rule_editor();
+                                    if st.open && st.save_feedback == 2 {
+                                        st.save_feedback = 0;
+                                        win.set_rule_editor(st);
+                                    }
+                                }
+                            });
                         }
                     }
                 }
@@ -309,6 +339,7 @@ impl AppController {
             return;
         };
 
+        self.clear_editor_feedback();
         let title = format!("{} · 规则", rule.name);
         let generation = self.editors.borrow_mut().begin_rule_edit(rule.id.clone());
 
@@ -324,6 +355,7 @@ impl AppController {
                 read_only: false,
                 error: "".into(),
                 busy: false,
+                save_feedback: 0,
             });
         } else {
             win.set_code_editor(CodeEditorState {
@@ -336,6 +368,7 @@ impl AppController {
                 read_only: false,
                 error: "".into(),
                 busy: false,
+                save_feedback: 0,
             });
             let service = self.service.clone();
             let id = rule.id;
@@ -370,9 +403,11 @@ impl AppController {
         let Some(target) = self.editors.borrow().code_target.clone() else {
             return;
         };
+        self.clear_editor_feedback();
         let text = st.text.to_string();
         st.busy = true;
         st.error = "".into();
+        st.save_feedback = 0;
         win.set_code_editor(st);
 
         let service = self.service.clone();
@@ -386,19 +421,45 @@ impl AppController {
                     move |ctrl, result| {
                         if let Some(win) = ctrl.window() {
                             let mut st = win.get_code_editor();
-                            st.busy = false;
                             match result {
                                 Ok(()) => {
-                                    st.open = false;
+                                    st.busy = true;
+                                    st.save_feedback = 1;
                                     win.set_code_editor(st);
-                                    ctrl.editors.borrow_mut().code_target = None;
                                     ctrl.refresh_subscriptions();
                                     ctrl.refresh_home();
-                                    ctrl.show_toast("节点数据已保存");
+                                    ctrl.schedule_editor_feedback(
+                                        Duration::from_millis(650),
+                                        |ctrl| {
+                                            if let Some(win) = ctrl.window() {
+                                                let mut st = win.get_code_editor();
+                                                st.open = false;
+                                                st.busy = false;
+                                                st.save_feedback = 0;
+                                                win.set_code_editor(st);
+                                            }
+                                            ctrl.editors.borrow_mut().code_target = None;
+                                        },
+                                    );
                                 }
                                 Err(err) => {
+                                    ctrl.service.log_error(format!("保存节点数据失败: {err:#}"));
+                                    st.busy = false;
                                     st.error = format!("{err:#}").into();
+                                    st.save_feedback = 2;
                                     win.set_code_editor(st);
+                                    ctrl.schedule_editor_feedback(
+                                        Duration::from_millis(1500),
+                                        |ctrl| {
+                                            if let Some(win) = ctrl.window() {
+                                                let mut st = win.get_code_editor();
+                                                if st.open && st.save_feedback == 2 {
+                                                    st.save_feedback = 0;
+                                                    win.set_code_editor(st);
+                                                }
+                                            }
+                                        },
+                                    );
                                 }
                             }
                         }
@@ -414,18 +475,44 @@ impl AppController {
                     move |ctrl, result| {
                         if let Some(win) = ctrl.window() {
                             let mut st = win.get_code_editor();
-                            st.busy = false;
                             match result {
                                 Ok(()) => {
-                                    st.open = false;
+                                    st.busy = true;
+                                    st.save_feedback = 1;
                                     win.set_code_editor(st);
-                                    ctrl.editors.borrow_mut().code_target = None;
                                     ctrl.refresh_rules();
-                                    ctrl.show_toast("规则内容已保存");
+                                    ctrl.schedule_editor_feedback(
+                                        Duration::from_millis(650),
+                                        |ctrl| {
+                                            if let Some(win) = ctrl.window() {
+                                                let mut st = win.get_code_editor();
+                                                st.open = false;
+                                                st.busy = false;
+                                                st.save_feedback = 0;
+                                                win.set_code_editor(st);
+                                            }
+                                            ctrl.editors.borrow_mut().code_target = None;
+                                        },
+                                    );
                                 }
                                 Err(err) => {
+                                    ctrl.service.log_error(format!("保存规则内容失败: {err:#}"));
+                                    st.busy = false;
                                     st.error = format!("{err:#}").into();
+                                    st.save_feedback = 2;
                                     win.set_code_editor(st);
+                                    ctrl.schedule_editor_feedback(
+                                        Duration::from_millis(1500),
+                                        |ctrl| {
+                                            if let Some(win) = ctrl.window() {
+                                                let mut st = win.get_code_editor();
+                                                if st.open && st.save_feedback == 2 {
+                                                    st.save_feedback = 0;
+                                                    win.set_code_editor(st);
+                                                }
+                                            }
+                                        },
+                                    );
                                 }
                             }
                         }

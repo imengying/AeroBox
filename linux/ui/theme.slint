@@ -96,6 +96,8 @@ export struct SubEditorState {
     interval-minutes: string,
     error: string,
     busy: bool,
+    /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
+    save-feedback: int,
 }
 
 export struct RuleEditorState {
@@ -118,6 +120,8 @@ export struct RuleEditorState {
     quick-value: string,
     error: string,
     busy: bool,
+    /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
+    save-feedback: int,
 }
 
 export struct CodeEditorState {
@@ -130,6 +134,8 @@ export struct CodeEditorState {
     read-only: bool,
     error: string,
     busy: bool,
+    /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
+    save-feedback: int,
 }
 
 export struct DialogState {
@@ -223,6 +229,8 @@ export global Theme {
     out property <color> error: dark ? #ff8b82 : #b3261e;
     out property <color> error-bg: dark ? #5a1c19 : #ffdad6;
     out property <color> error-fg: dark ? #ffd9d6 : #690005;
+    out property <color> success-fill: dark ? #2e8540 : #237a45;
+    out property <color> danger-fill: dark ? #cf3c35 : #c62828;
 
     out property <color> latency-good: dark ? #69d58c : #237a45;
     out property <color> latency-medium: dark ? #e8bd62 : #8a5a00;

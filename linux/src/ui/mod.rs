@@ -75,6 +75,8 @@ pub struct AppController {
     pub service: Arc<Service>,
     pub jobs: Cell<usize>,
     toast_timer: RefCell<Option<Timer>>,
+    settings_save_timer: RefCell<Option<Timer>>,
+    editor_feedback_timer: RefCell<Option<Timer>>,
     dialog_actions: RefCell<DialogCallbacks>,
     pub nodes_model: Rc<VecModel<NodeItem>>,
     pub subs_model: Rc<VecModel<SubscriptionItem>>,
@@ -113,6 +115,8 @@ impl AppController {
             service,
             jobs: Cell::new(0),
             toast_timer: RefCell::new(None),
+            settings_save_timer: RefCell::new(None),
+            editor_feedback_timer: RefCell::new(None),
             dialog_actions: RefCell::new(DialogCallbacks::default()),
             nodes_model,
             subs_model,
@@ -216,6 +220,53 @@ impl AppController {
         *self.toast_timer.borrow_mut() = Some(timer);
     }
 
+    pub fn clear_settings_save_feedback(&self) {
+        *self.settings_save_timer.borrow_mut() = None;
+        if let Some(win) = self.window()
+            && win.get_settings_save_feedback() != 0
+        {
+            win.set_settings_save_feedback(0);
+        }
+    }
+
+    pub fn flash_settings_save_feedback(&self, feedback: i32) {
+        let Some(win) = self.window() else { return };
+        win.set_settings_save_feedback(feedback);
+        let delay = if feedback == 1 {
+            Duration::from_millis(1200)
+        } else {
+            Duration::from_millis(1600)
+        };
+        let timer = Timer::default();
+        let weak = self.weak.clone();
+        timer.start(TimerMode::SingleShot, delay, move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_settings_save_feedback(0);
+            }
+        });
+        *self.settings_save_timer.borrow_mut() = Some(timer);
+    }
+
+    pub fn clear_editor_feedback(&self) {
+        *self.editor_feedback_timer.borrow_mut() = None;
+    }
+
+    pub fn schedule_editor_feedback(
+        self: &Rc<Self>,
+        delay: Duration,
+        action: impl FnOnce(Rc<AppController>) + 'static,
+    ) {
+        let timer = Timer::default();
+        let weak_ctrl = Rc::downgrade(self);
+        let mut action = Some(action);
+        timer.start(TimerMode::SingleShot, delay, move || {
+            if let (Some(ctrl), Some(f)) = (weak_ctrl.upgrade(), action.take()) {
+                f(ctrl);
+            }
+        });
+        *self.editor_feedback_timer.borrow_mut() = Some(timer);
+    }
+
     pub fn show_error(&self, title: &str, err: &anyhow::Error) {
         let message = format!("{err:#}");
         self.service.log_error(format!("{title}: {message}"));
@@ -293,6 +344,9 @@ impl AppController {
         self.confirm_unsaved_settings(
             None,
             Box::new(move |ctrl| {
+                if ctrl.active_page() == 6 && target != 6 {
+                    ctrl.clear_settings_save_feedback();
+                }
                 if ctrl.active_page() == 1 && target != 1 {
                     ctrl.cancel_node_probes();
                 }
@@ -620,7 +674,9 @@ impl AppController {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_sub_editor();
                     if !st.busy {
+                        ctrl.clear_editor_feedback();
                         st.open = false;
+                        st.save_feedback = 0;
                         win.set_sub_editor(st);
                         ctrl.editors.borrow_mut().sub_original = None;
                     }
@@ -647,7 +703,9 @@ impl AppController {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_rule_editor();
                     if !st.busy {
+                        ctrl.clear_editor_feedback();
                         st.open = false;
+                        st.save_feedback = 0;
                         win.set_rule_editor(st);
                         ctrl.editors.borrow_mut().rule_original = None;
                     }
@@ -666,7 +724,9 @@ impl AppController {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_code_editor();
                     if !st.busy {
+                        ctrl.clear_editor_feedback();
                         st.open = false;
+                        st.save_feedback = 0;
                         win.set_code_editor(st);
                         ctrl.editors.borrow_mut().code_target = None;
                     }
@@ -720,7 +780,9 @@ impl AppController {
         let mut code = win.get_code_editor();
         if code.open {
             if !code.busy {
+                self.clear_editor_feedback();
                 code.open = false;
+                code.save_feedback = 0;
                 win.set_code_editor(code);
                 self.editors.borrow_mut().code_target = None;
             }
@@ -729,7 +791,9 @@ impl AppController {
         let mut rule = win.get_rule_editor();
         if rule.open {
             if !rule.busy {
+                self.clear_editor_feedback();
                 rule.open = false;
+                rule.save_feedback = 0;
                 win.set_rule_editor(rule);
                 self.editors.borrow_mut().rule_original = None;
             }
@@ -738,7 +802,9 @@ impl AppController {
         let mut sub_ed = win.get_sub_editor();
         if sub_ed.open {
             if !sub_ed.busy {
+                self.clear_editor_feedback();
                 sub_ed.open = false;
+                sub_ed.save_feedback = 0;
                 win.set_sub_editor(sub_ed);
                 self.editors.borrow_mut().sub_original = None;
             }

@@ -92,9 +92,11 @@ export component AppWindow inherits Window {
     // Logs state
     in property <string> logs-text: "";
 
-    // Settings state (dirty kept separate so typing never clobbers form struct)
+    // Settings state (dirty & feedback kept separate so typing never clobbers form struct)
     in-out property <SettingsData> settings-form;
     in-out property <bool> settings-dirty: false;
+    /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
+    in-out property <int> settings-save-feedback: 0;
 
     // Dialog / Editor states (import-sub-source kept separate so validation never clobbers pasted text)
     in-out property <ImportSubState> import-sub;
@@ -200,7 +202,7 @@ export component AppWindow inherits Window {
     background: transparent;
     default-font-size: Theme.font-base;
 
-    property <length> sidebar-width: Math.max(136px, Math.min(210px, Math.round(148 * Theme.scale) * 1px));
+    property <length> sidebar-width: Math.max(96px, Math.min(168px, Math.round(104 * Theme.scale) * 1px));
     out property <bool> has-modal: dialog.open || code-editor.open || rule-editor.open || sub-editor.open || import-sub.open;
 
     forward-focus: root-keys;
@@ -321,8 +323,8 @@ export component AppWindow inherits Window {
                     background: Theme.sidebar;
 
                     VerticalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
+                        padding-left: 8px;
+                        padding-right: 8px;
                         padding-top: 4px;
                         padding-bottom: 14px;
                         spacing: 4px;
@@ -449,6 +451,7 @@ export component AppWindow inherits Window {
                         height: 100%;
                         form <=> root.settings-form;
                         dirty: root.settings-dirty;
+                        save-feedback: root.settings-save-feedback;
 
                         theme-changed(i) => { root.settings-theme-changed(i); }
                         font-size-changed(i) => { root.settings-font-size-changed(i); }
