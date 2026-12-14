@@ -67,15 +67,20 @@ class AeroBoxVpnService : VpnService() {
             return activeServiceReference?.get()?.coreSession?.platform
         }
 
-        suspend fun connectionSnapshot(): List<TrackedConnection> = withContext(Dispatchers.IO) {
-            val service = activeServiceReference?.get() ?: return@withContext emptyList()
-            service.lifecycleMutex.withLock { service.coreSession?.connectionSnapshot().orEmpty() }
-        }
+        private suspend fun <T> withCoreSession(action: (RustVpnSession) -> T): T? =
+            withContext(Dispatchers.IO) {
+                val service = activeServiceReference?.get() ?: return@withContext null
+                service.lifecycleMutex.withLock { service.coreSession?.let(action) }
+            }
 
-        suspend fun closeTrackedConnection(id: String) = withContext(Dispatchers.IO) {
-            val service = activeServiceReference?.get() ?: return@withContext
-            service.lifecycleMutex.withLock { service.coreSession?.closeTrackedConnection(id) }
-        }
+        suspend fun connectionSnapshot(): List<TrackedConnection> =
+            withCoreSession(RustVpnSession::connectionSnapshot).orEmpty()
+
+        suspend fun closeTrackedConnection(id: String) =
+            withCoreSession { it.closeTrackedConnection(id) }
+
+        suspend fun closeAllTrackedConnections() =
+            withCoreSession(RustVpnSession::closeAllTrackedConnections)
 
         suspend fun cancelStartOperation(id: Long) = withContext(Dispatchers.Main.immediate) {
             val service = activeServiceReference?.get() ?: return@withContext

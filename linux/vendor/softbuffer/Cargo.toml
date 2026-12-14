@@ -1,0 +1,20 @@
+[package]
+name = "softbuffer"
+version = "0.4.8"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Wayland software buffers for AeroBox's Slint renderer"
+repository = "https://github.com/rust-windowing/softbuffer"
+publish = false
+
+[features]
+wayland = []
+wayland-dlopen = ["wayland-sys/dlopen"]
+
+[dependencies]
+raw_window_handle = { package = "raw-window-handle", version = "0.6", features = ["std"] }
+memmap2 = "0.9"
+rustix = { version = "1.0.1", default-features = false, features = ["fs", "std"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-sys = "0.31"

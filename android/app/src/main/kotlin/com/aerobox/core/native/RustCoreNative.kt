@@ -42,6 +42,7 @@ object RustCoreNative {
     @JvmStatic private external fun nativeTrafficCounters(): LongArray?
     @JvmStatic private external fun nativeConnections(): String
     @JvmStatic private external fun nativeCloseConnection(id: String): String
+    @JvmStatic private external fun nativeCloseAllConnections(): String
     @JvmStatic private external fun nativeBeginProbe(): String
     @JvmStatic private external fun nativeCancelProbe(request: Long): String
     @JvmStatic private external fun nativeUrlTestConfig(request: Long, config: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks): String
@@ -76,6 +77,7 @@ object RustCoreNative {
     fun connections(): List<TrackedConnection> =
         parseTrackedConnections(value(nativeConnections()) as JSONArray)
     fun closeConnection(id: String) { value(nativeCloseConnection(id)) }
+    fun closeAllConnections() { value(nativeCloseAllConnections()) }
     fun beginProbe() = (value(nativeBeginProbe()) as Number).toLong()
     fun cancelProbe(request: Long) { value(nativeCancelProbe(request)) }
     fun urlTestConfig(request: Long, configJson: String, name: String, url: String, timeoutMs: Long, platform: PlatformCallbacks) =

@@ -1,6 +1,6 @@
 use super::{
-    AppController, CodeEditorState, CodeEditorTarget, DialogState, RuleEditorState, RuleItem,
-    format,
+    AppController, CodeEditorState, CodeEditorTarget, DialogState, EditorContext, RuleEditorState,
+    RuleItem, format,
 };
 use aerobox_for_linux::{
     engine::Service,
@@ -9,9 +9,22 @@ use aerobox_for_linux::{
 use anyhow::{Context, ensure};
 use std::rc::Rc;
 
+impl EditorContext {
+    fn begin_rule_edit(&mut self, id: String) -> u64 {
+        // A cancelled SRS load may finish after the same rule has been reopened.
+        self.rule_editor_generation = self.rule_editor_generation.wrapping_add(1);
+        self.code_target = Some(CodeEditorTarget::RuleContent(id));
+        self.rule_editor_generation
+    }
+
+    fn accepts_rule_load(&self, id: &str, generation: u64) -> bool {
+        self.rule_editor_generation == generation
+            && matches!(&self.code_target, Some(CodeEditorTarget::RuleContent(target)) if target == id)
+    }
+}
+
 impl AppController {
     pub fn refresh_rules(self: &Rc<Self>) {
-        let Some(win) = self.window() else { return };
         let state = self.service.snapshot();
         let busy_id = self.busy_rule.borrow().clone();
 
@@ -41,7 +54,6 @@ impl AppController {
             .collect();
 
         self.rules_model.set_vec(items);
-        win.set_rules_busy(self.jobs.get() > 0);
     }
 
     pub fn toggle_rule(self: &Rc<Self>, id: String, enabled: bool) {
@@ -298,8 +310,7 @@ impl AppController {
         };
 
         let title = format!("{} · 规则", rule.name);
-        self.editors.borrow_mut().code_target =
-            Some(CodeEditorTarget::RuleContent(rule.id.clone()));
+        let generation = self.editors.borrow_mut().begin_rule_edit(rule.id.clone());
 
         if !rule.binary {
             let text = model::pretty(&rule.content);
@@ -327,13 +338,16 @@ impl AppController {
                 busy: false,
             });
             let service = self.service.clone();
-            let id_load = rule.id;
+            let id = rule.id;
             Service::executor().spawn_blocking(move || {
-                let res = service.rule_source(&id_load);
+                let res = service.rule_source(&id);
                 Self::invoke_on_ui(move |ctrl| {
                     let Some(win) = ctrl.window() else { return };
                     let mut st = win.get_code_editor();
-                    if !st.open {
+                    if !st.open
+                        || !st.loading
+                        || !ctrl.editors.borrow().accepts_rule_load(&id, generation)
+                    {
                         return;
                     }
                     st.loading = false;
@@ -419,5 +433,26 @@ impl AppController {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EditorContext;
+
+    #[test]
+    fn only_current_rule_editor_accepts_a_completed_load() {
+        let mut editor = EditorContext::default();
+        let first = editor.begin_rule_edit("a".into());
+        assert!(editor.accepts_rule_load("a", first));
+        editor.code_target = None;
+        assert!(!editor.accepts_rule_load("a", first));
+
+        let second = editor.begin_rule_edit("b".into());
+        assert!(!editor.accepts_rule_load("a", first));
+        assert!(!editor.accepts_rule_load("a", second));
+        let reopened = editor.begin_rule_edit("a".into());
+        assert!(!editor.accepts_rule_load("a", first));
+        assert!(editor.accepts_rule_load("a", reopened));
     }
 }

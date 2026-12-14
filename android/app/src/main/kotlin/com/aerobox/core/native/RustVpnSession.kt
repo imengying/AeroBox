@@ -222,6 +222,8 @@ class RustVpnSession(
     fun connectionSnapshot(): List<TrackedConnection> = RustCoreNative.connections()
 
     fun closeTrackedConnection(id: String) = RustCoreNative.closeConnection(id)
+    fun closeAllTrackedConnections() = RustCoreNative.closeAllConnections()
+
     fun drainLogs(accept: (String) -> Unit) {
         RustCoreNative.drainLogs().forEach(accept)
     }

@@ -7,7 +7,7 @@ AeroBox 包含 Android、Linux 代理客户端和独立的节点服务端。客�
 | 平台 | 系统与架构要求 | 界面 | 发布文件 |
 | --- | --- | --- | --- |
 | Android | Android 12+（API 31），arm64-v8a | Kotlin / Jetpack Compose / Material 3 | `AeroBox-<版本>-arm64-v8a.apk` |
-| Linux | Linux 桌面（Wayland / X11），Intel 或 AMD x86_64 | Rust / Slint | `AeroBoxForLinux-linux-amd64.tar.gz` |
+| Linux | Wayland 桌面，Intel 或 AMD x86_64 | Rust / Slint | `AeroBoxForLinux-linux-amd64.tar.gz` |
 | 节点服务端 | Linux，amd64 或 arm64，glibc 或 musl | Rust 命令行 | `AeroBoxServer-linux-<架构>-<libc>.tar.gz` |
 
 各端只维护表中列出的原生平台与架构，构建时直接检查目标。共享 Rust 内核服务于 Android 和 Linux，Linux 开发机上的 JNI 测试入口用于验证 Android 平台回调。
@@ -63,7 +63,7 @@ Android 仅通过系统 VPN 提供代理，不支持 SOCKS/HTTP 入站、局域�
 
 ### 安装与更新
 
-安装包适用于现代 Linux 桌面（Wayland / X11，x86_64），采用 Rust / Slint 原生渲染，不依赖 GTK、libadwaita 或 Qt。只需常规系统图形与字体库（fontconfig、libxkbcommon、Wayland/X11）：
+安装包适用于 x86_64 Linux 的 Wayland 会话。界面使用 Slint 软件渲染，运行需要 fontconfig、libxkbcommon 和 Wayland。文件选择器使用 XDG Desktop Portal。
 
 ```sh
 tar -xzf AeroBoxForLinux-linux-amd64.tar.gz
@@ -88,11 +88,11 @@ cd AeroBoxForLinux-linux-amd64
 
 ### 系统代理与虚拟网卡
 
-系统代理通过 `gsettings` / `dconf` 原子读写桌面代理配置（兼容 GNOME 及采用 GSettings 代理的桌面环境）。停止时恢复本次修改前的桌面设置，异常退出后在下次启动时恢复；期间手动修改的桌面代理会保留。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
+系统代理适用于 GNOME 及使用 GSettings 代理配置的桌面环境。应用优先通过 `dconf` 批量写入，缺少该命令时通过 `gsettings` 逐项写入。停止时恢复本次修改前的桌面设置，异常退出后在下次启动时恢复。期间手动修改的桌面代理会保留。Brave / Chromium 可使用桌面代理，浏览器扩展或启动参数指定的代理可能覆盖它。HTTP / SOCKS 入口固定为本机 `127.0.0.1:2080`，不提供局域网共享和端口设置。
 
 TUN 使用内部 Rust 网络栈，需要 `/dev/net/tun`、`nftables` 命令及网络管理权限，Arch Linux 可安装 `nftables libcap polkit`。从首页启用虚拟网卡时，缺少权限会弹出桌面授权框；授权后在当前窗口启用虚拟网卡，取消或启用失败时保留原连接与设置。权限辅助进程负责 TUN、路由、防火墙和套接字标记，界面及协议处理以普通权限运行。更新替换程序后，再次启用时会按需授权。
 
-TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开时保留接管并暂停转发，联网后自动重建连接；异常退出留下的网络状态在下次启动 TUN 时清理。首页显示等待网络、恢复连接及运行状态。关闭主窗口会停止网络运行并恢复桌面代理。
+TUN 的路由与防回环由引擎管理，停止时清理。默认网络断开时保留接管并暂停转发，联网后自动重建连接。应用启动时若已有授权，会检查并清理异常退出遗留的网络状态。启用 TUN 时也会检查。关闭主窗口会停止网络运行并恢复桌面代理。
 
 ### DNS 与规则
 

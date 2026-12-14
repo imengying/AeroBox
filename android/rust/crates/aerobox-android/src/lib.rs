@@ -252,6 +252,9 @@ impl AndroidRuntime {
     pub fn close_connection(&self, id: &str) -> io::Result<()> {
         self.with_core(|core| self.executor.block_on(core.close_connection(id.to_owned())))
     }
+    pub fn close_all_connections(&self) -> io::Result<()> {
+        self.with_core(|core| self.executor.block_on(core.close_all_connections()))
+    }
 
     /// Register before dispatching JNI work so cancellation also covers a call
     /// that has not entered the executor yet. IDs are never reused.

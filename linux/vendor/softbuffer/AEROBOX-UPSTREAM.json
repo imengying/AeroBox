@@ -1,0 +1,10 @@
+{
+  "name": "softbuffer",
+  "version": "0.4.8",
+  "repository": "https://github.com/rust-windowing/softbuffer",
+  "revision": "d871852faa1137d4615b99b9ad31c3ba80f345b5",
+  "changes": [
+    "Keep the Linux Wayland backend only.",
+    "Use premultiplied ARGB8888 for Slint frames and invalidate resized buffers."
+  ]
+}

@@ -76,7 +76,9 @@ jobs:
       - name: Build UI checks
         run: cargo build --bin AeroBox --features "$AEROBOX_TEST_FEATURES" --locked
       - name: Test Slint UI at 1x scale
-        run: timeout 60s scripts/test-ui.sh
+        run: |
+          timeout 60s scripts/test-ui.sh
+          AEROBOX_TEST_WIDTH=480 timeout 60s scripts/test-ui.sh
       - name: Test Slint UI at 1.25x scale
         env:
           AEROBOX_TEST_SCALE: "1.25"

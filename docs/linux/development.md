@@ -14,7 +14,9 @@ cargo build --release --locked
 ./target/release/AeroBox
 ```
 
-Rust 工具链固定为 1.100.0，见 `rust-toolchain.toml`；依赖由 `Cargo.lock` 锁定。界面采用 Rust / Slint（FemtoVG + 软件回退渲染，winit 后端支持 Wayland 与 X11），文件对话框通过纯 Rust XDG Desktop Portal (`rfd`) 实现，不依赖 GTK、libadwaita 或 Qt。Ubuntu 构建依赖为 `build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev`。
+Rust 工具链固定为 1.100.0，见 `rust-toolchain.toml`。依赖由 `Cargo.lock` 锁定。桌面和无头检查都使用 Slint 软件渲染，winit 后端仅启用 Wayland。文件对话框通过 `rfd` 调用 XDG Desktop Portal。Ubuntu 构建依赖为 `build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev`。
+
+桌面窗口通过 `vendor/softbuffer` 向 Wayland 提交预乘透明度的 `ARGB8888` 缓冲区。更改窗口尺寸后首帧完整重绘。升级 Slint 或 softbuffer 时，在 Wayland 会话里确认普通窗口和弹窗遮罩保留透明圆角，最大化时四角填满，还原后圆角重新出现。
 
 ```sh
 cargo xtask test     # 格式、Clippy、单元与集成测试
@@ -74,13 +76,13 @@ TUN 测试需要 `timeout`、`unshare`、`ip`、`nft` 和 `/dev/net/tun`，使�
 
 kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / ChaCha20-Poly1305 内核算法。模块化内核可先执行 `sudo modprobe tls`；Ubuntu 托管 runner 可能未提供该模块，因此普通 CI 不运行这三项环境测试。`--ktls` 下的错误仍会使测试失败，不会静默跳过。
 
-界面测试通过 Slint 内置的 `MinimalSoftwareWindow` 无头软件渲染执行，不依赖 Weston、Sway 或显示服务器。`cargo xtask ui` 构建启用 `ui-smoke` 的开发程序并运行 `scripts/test-ui.sh`，测试数据、截图逻辑及 `--smoke-test` 入口仅在该选项下编译，正式构建不启用此选项。`AEROBOX_TEST_SCALE=1.25 cargo xtask ui` 验证 1.25 倍缩放，`AEROBOX_TEST_SCALE=2 cargo xtask ui` 验证 2 倍缩放，`AEROBOX_TEST_WIDTH=1920` 验证宽屏布局。截图输出在 `target/ui-smoke/`，覆盖浅色/深色首页、全部 7 个页面与启动恢复窗口。可通过 `CARGO_TARGET_DIR` 将生成文件放到仓库外。
+界面测试通过 Slint 内置的 `MinimalSoftwareWindow` 无头软件渲染执行，不依赖 Weston、Sway 或显示服务器。`cargo xtask ui` 构建启用 `ui-smoke` 的开发程序并运行 `scripts/test-ui.sh`，测试数据、截图逻辑及 `--smoke-test` 入口仅在该选项下编译，正式构建不启用此选项。`AEROBOX_TEST_SCALE=1.25 cargo xtask ui` 验证 1.25 倍缩放，`AEROBOX_TEST_SCALE=2 cargo xtask ui` 验证 2 倍缩放，`AEROBOX_TEST_WIDTH=480 cargo xtask ui` 检查窄窗口，`AEROBOX_TEST_WIDTH=1920 cargo xtask ui` 检查宽屏。截图输出在 `target/ui-smoke/`，覆盖浅色/深色首页、全部 7 个页面、规则编辑器、下拉菜单与启动恢复窗口。可通过 `CARGO_TARGET_DIR` 将生成文件放到仓库外。
 
 `src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过 `watch` 通道经 `slint::invoke_from_event_loop` 唤醒界面线程；会话退出主动触发清理，旧会话的通知不能停止新会话。界面按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 保存 Slint 声明式界面，`src/ui/` 为 Rust 控制器。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64。
 
 应用自身的 DNS、入口、路由和选择组由 `src/runtime/configuration.rs` 直接构造。节点选择，以及外观、日志、测速选项等非网络设置，复用已验证配置，不重新读取规则源或转换全部节点；网络字段和规则变化仍重新准备配置。普通重载由 Session 完成一次检查和编译，必须停止旧入口的拓扑变更先预检。规则文件回收只发生在成功提交后，保留当前设置、活动会话及离线待用配置引用的文件，并检查缓存租约和逐文件更新锁。
 
-系统代理通过 `gsettings` 与 `dconf load` 原子提交，不链接 GLib/GIO；同一用户共用恢复记录与独占 `flock` 租约，异常退出、部分写入和恢复中断均可重试，检测到用户修改时放弃恢复。窗口大小在 `window.json` 后台合并保存，设置和备份不含窗口字段。首页读取轻量状态，统计复用工作线程池。权限进程使用两条有界私有通道，套接字标记不与路由、防火墙操作排队，等待 IPC 时不持有套接字策略锁。
+系统代理优先通过 `dconf load` 批量写入，缺少 `dconf` 命令时由 `gsettings` 逐项写入。同一用户共用恢复记录与独占 `flock` 租约，异常退出、部分写入和恢复中断均可重试，检测到用户修改时放弃恢复。TUN 启动恢复与连接启停使用同一把操作锁，按网络命名空间读取应用数据目录下 `network/` 中的记录。窗口大小在 `window.json` 后台合并保存，设置和备份不含窗口字段。首页读取轻量状态，统计复用工作线程池。权限进程使用两条有界私有通道，套接字标记不与路由、防火墙操作排队，等待 IPC 时不持有套接字策略锁。
 
 编辑器加载、保存和订阅自动更新在后台线程执行并通过 `slint::invoke_from_event_loop` 回调界面线程，不使用定时器轮询完成状态。
 

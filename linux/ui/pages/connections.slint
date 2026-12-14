@@ -1,6 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, ConnectionItem } from "../theme.slint";
-import { AppIcon, PillButton, IconBtn, StyledInput, EmptyView } from "../widgets.slint";
+import { AppScrollView, AppIcon, PillButton, IconBtn, StyledInput, EmptyView } from "../widgets.slint";
 
 export component ConnectionsPage inherits Rectangle {
     in property <bool> running: false;
@@ -89,7 +88,7 @@ export component ConnectionsPage inherits Rectangle {
                 subtitle: root.search-query == "" ? "活动连接会显示在这里。" : "没有找到符合筛选条件的连接。";
             }
 
-            if root.connections.length > 0: ScrollView {
+            if root.connections.length > 0: AppScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
 

@@ -67,6 +67,7 @@ object RustCoreNative {
     fun trafficCounters(): TrafficCounters? = if (running) TrafficCounters(0L, 0L) else null
     fun connections(): List<TrackedConnection> = emptyList()
     fun closeConnection(id: String) {}
+    fun closeAllConnections() {}
     fun drainLogs(): Array<String> = emptyArray()
     fun reset() {
         running = false; onStart = {}; onStop = {}; afterStop = {}; onRefresh = {}

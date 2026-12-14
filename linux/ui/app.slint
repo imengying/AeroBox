@@ -63,7 +63,6 @@ export component AppWindow inherits Window {
     in property <bool> home-mode-busy: false;
     in property <bool> home-system-proxy: true;
     in property <bool> home-tun-enabled: false;
-    in property <bool> home-controls-enabled: true;
     in property <string> home-connections-text: "—";
     in property <string> home-uptime-text: "00:00";
     in property <string> home-memory-text: "—";
@@ -75,15 +74,13 @@ export component AppWindow inherits Window {
     in property <bool> nodes-has-subscription: false;
     in property <[NodeItem]> nodes-list: [];
     in property <bool> nodes-batch-testing: false;
-    in property <bool> nodes-any-busy: false;
+    in property <bool> job-busy: false;
 
     // Subscriptions state
     in property <[SubscriptionItem]> subscriptions-list: [];
-    in property <bool> subscriptions-busy: false;
 
     // Rules state
     in property <[RuleItem]> rules-list: [];
-    in property <bool> rules-busy: false;
 
     // Connections state
     in property <bool> connections-running: false;
@@ -200,7 +197,7 @@ export component AppWindow inherits Window {
     preferred-height: 680px;
     min-width: 480px;
     min-height: 400px;
-    background: Theme.sidebar;
+    background: transparent;
     default-font-size: Theme.font-base;
 
     property <length> sidebar-width: Math.max(136px, Math.min(210px, Math.round(148 * Theme.scale) * 1px));
@@ -243,11 +240,11 @@ export component AppWindow inherits Window {
             reject
         }
 
-    // Outer themed frame (1px subtle divider border when unmaximized, zero white ring)
     Rectangle {
         width: 100%;
         height: 100%;
         background: Theme.sidebar;
+        border-radius: root.is-maximized ? 0px : Theme.radius-window;
         border-width: root.is-maximized ? 0px : 1px;
         border-color: Theme.divider;
         clip: true;
@@ -365,7 +362,7 @@ export component AppWindow inherits Window {
                         mode-busy: root.home-mode-busy;
                         system-proxy: root.home-system-proxy;
                         tun-enabled: root.home-tun-enabled;
-                        controls-enabled: root.home-controls-enabled;
+                        controls-enabled: !root.job-busy || root.home-start-busy;
                         connections-text: root.home-connections-text;
                         uptime-text: root.home-uptime-text;
                         memory-text: root.home-memory-text;
@@ -386,7 +383,7 @@ export component AppWindow inherits Window {
                         has-subscription: root.nodes-has-subscription;
                         nodes: root.nodes-list;
                         batch-testing: root.nodes-batch-testing;
-                        any-busy: root.nodes-any-busy;
+                        any-busy: root.job-busy;
 
                         go-subscriptions => { root.navigate(2); }
                         select-node(tag) => { root.nodes-select(tag); }
@@ -398,7 +395,7 @@ export component AppWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         subscriptions: root.subscriptions-list;
-                        busy: root.subscriptions-busy;
+                        busy: root.job-busy;
 
                         open-import => { root.subs-open-import(); }
                         update-all => { root.subs-update-all(); }
@@ -412,7 +409,7 @@ export component AppWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         rules: root.rules-list;
-                        busy: root.rules-busy;
+                        busy: root.job-busy;
 
                         open-import => { root.rules-open-import(); }
                         toggle-rule(id, v) => { root.rules-toggle(id, v); }
@@ -466,79 +463,78 @@ export component AppWindow inherits Window {
                 }
             }
         }
-    }
+        // Modal overlays (ordered bottom to top: Form -> Code -> Alert)
+        if root.import-sub.open: ImportSubOverlay {
+            width: 100%;
+            height: 100%;
+            state <=> root.import-sub;
+            source <=> root.import-sub-source;
+            source-edited(v) => { root.import-sub-source-edited(v); }
+            paste-clicked => { root.import-sub-paste(); }
+            cancel => { root.import-sub-cancel(); }
+            submit => { root.import-sub-submit(); }
+        }
 
-    // Modal overlays (ordered bottom to top: Form -> Code -> Alert)
-    if root.import-sub.open: ImportSubOverlay {
-        width: 100%;
-        height: 100%;
-        state <=> root.import-sub;
-        source <=> root.import-sub-source;
-        source-edited(v) => { root.import-sub-source-edited(v); }
-        paste-clicked => { root.import-sub-paste(); }
-        cancel => { root.import-sub-cancel(); }
-        submit => { root.import-sub-submit(); }
-    }
+        if root.sub-editor.open: SubEditorOverlay {
+            width: 100%;
+            height: 100%;
+            state <=> root.sub-editor;
+            pick-file => { root.sub-editor-pick-file(); }
+            open-nodes-editor => { root.sub-editor-open-nodes(); }
+            cancel => { root.sub-editor-cancel(); }
+            submit => { root.sub-editor-submit(); }
+        }
 
-    if root.sub-editor.open: SubEditorOverlay {
-        width: 100%;
-        height: 100%;
-        state <=> root.sub-editor;
-        pick-file => { root.sub-editor-pick-file(); }
-        open-nodes-editor => { root.sub-editor-open-nodes(); }
-        cancel => { root.sub-editor-cancel(); }
-        submit => { root.sub-editor-submit(); }
-    }
+        if root.rule-editor.open: RuleEditorOverlay {
+            width: 100%;
+            height: 100%;
+            state <=> root.rule-editor;
+            show-content-tab: root.rule-editor-show-content-tab;
+            show-interval: root.rule-editor-show-interval;
+            source-or-format-changed => { root.rule-editor-meta-changed(); }
+            quick-add-rule => { root.rule-editor-quick-add(); }
+            cancel => { root.rule-editor-cancel(); }
+            submit => { root.rule-editor-submit(); }
+        }
 
-    if root.rule-editor.open: RuleEditorOverlay {
-        width: 100%;
-        height: 100%;
-        state <=> root.rule-editor;
-        show-content-tab: root.rule-editor-show-content-tab;
-        show-interval: root.rule-editor-show-interval;
-        source-or-format-changed => { root.rule-editor-meta-changed(); }
-        quick-add-rule => { root.rule-editor-quick-add(); }
-        cancel => { root.rule-editor-cancel(); }
-        submit => { root.rule-editor-submit(); }
-    }
+        if root.code-editor.open: CodeEditorOverlay {
+            width: 100%;
+            height: 100%;
+            state <=> root.code-editor;
+            cancel => { root.code-editor-cancel(); }
+            submit => { root.code-editor-submit(); }
+        }
 
-    if root.code-editor.open: CodeEditorOverlay {
-        width: 100%;
-        height: 100%;
-        state <=> root.code-editor;
-        cancel => { root.code-editor-cancel(); }
-        submit => { root.code-editor-submit(); }
-    }
+        if root.dialog.open: AlertDialogOverlay {
+            width: 100%;
+            height: 100%;
+            state: root.dialog;
+            cancel => { root.dialog-cancel(); }
+            secondary => { root.dialog-secondary(); }
+            primary => { root.dialog-primary(); }
+        }
 
-    if root.dialog.open: AlertDialogOverlay {
-        width: 100%;
-        height: 100%;
-        state: root.dialog;
-        cancel => { root.dialog-cancel(); }
-        secondary => { root.dialog-secondary(); }
-        primary => { root.dialog-primary(); }
-    }
+        // Floating Toast Notification
+        if root.toast-text != "": Rectangle {
+            y: parent.height - self.height - 28px;
+            x: (parent.width - self.width) / 2;
+            height: Math.round(38 * Theme.scale) * 1px;
+            border-radius: Theme.radius-pill;
+            background: Theme.toast-bg;
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000040;
 
-    // Floating Toast Notification
-    if root.toast-text != "": Rectangle {
-        y: parent.height - self.height - 28px;
-        x: (parent.width - self.width) / 2;
-        height: Math.round(38 * Theme.scale) * 1px;
-        border-radius: Theme.radius-pill;
-        background: Theme.toast-bg;
-        drop-shadow-blur: 14px;
-        drop-shadow-offset-y: 4px;
-        drop-shadow-color: #00000040;
-
-        HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
-            Text {
-                text: root.toast-text;
-                color: Theme.toast-fg;
-                font-size: Theme.font-sm;
-                font-weight: 500;
-                vertical-alignment: center;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                Text {
+                    text: root.toast-text;
+                    color: Theme.toast-fg;
+                    font-size: Theme.font-sm;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
             }
         }
     }

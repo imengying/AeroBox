@@ -45,7 +45,6 @@ impl AppController {
         win.set_home_node_title(node_title.into());
         win.set_home_running(status.running);
         win.set_home_can_start(home_state.can_start);
-        win.set_home_controls_enabled(self.jobs.get() == 0 || win.get_home_start_busy());
         win.set_home_routing_mode_index(if mode == "global" { 1 } else { 0 });
         win.set_home_system_proxy(if status.running {
             status.proxy

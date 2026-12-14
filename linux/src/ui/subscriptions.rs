@@ -8,7 +8,6 @@ use std::rc::Rc;
 
 impl AppController {
     pub fn refresh_subscriptions(self: &Rc<Self>) {
-        let Some(win) = self.window() else { return };
         let state = self.service.snapshot();
         let active = state.settings.active_subscription;
         let now = model::now();
@@ -61,7 +60,6 @@ impl AppController {
             .collect();
 
         self.subs_model.set_vec(items);
-        win.set_subscriptions_busy(self.jobs.get() > 0);
     }
 
     pub fn open_import_subscription(self: &Rc<Self>) {

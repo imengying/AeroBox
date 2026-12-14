@@ -185,6 +185,10 @@ impl TunFixture {
     }
 
     fn echo(&self, payload: &[u8]) {
+        self.echo_from(12000, payload);
+    }
+
+    fn echo_from(&self, port: u16, payload: &[u8]) {
         let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let mut packet = vec![0; 28 + payload.len()];
@@ -202,7 +206,7 @@ impl TunFixture {
             checksum = (checksum & 0xffff) + (checksum >> 16);
         }
         packet[10..12].copy_from_slice(&(!(checksum as u16)).to_be_bytes());
-        packet[20..22].copy_from_slice(&12000u16.to_be_bytes());
+        packet[20..22].copy_from_slice(&port.to_be_bytes());
         packet[22..24].copy_from_slice(&peer.local_addr().unwrap().port().to_be_bytes());
         packet[24..26].copy_from_slice(&((8 + payload.len()) as u16).to_be_bytes());
         packet[28..].copy_from_slice(payload);
@@ -219,7 +223,7 @@ impl TunFixture {
             &received[20..22],
             &peer.local_addr().unwrap().port().to_be_bytes()
         );
-        assert_eq!(&received[22..24], &12000u16.to_be_bytes());
+        assert_eq!(&received[22..24], &port.to_be_bytes());
         assert_eq!(&received[28..len], payload);
     }
 }
@@ -438,6 +442,27 @@ fn synchronous_facade_validates_without_starting_service() {
     assert!(runtime.check(&unsupported.to_string()).is_err());
     assert!(!runtime.is_running());
     assert_eq!(runtime.traffic_counters().unwrap(), None);
+    runtime.stop().unwrap();
+}
+
+#[test]
+fn close_all_includes_connections_beyond_the_visible_snapshot() {
+    let _gate = LIFECYCLE_GATE.blocking_lock();
+    let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let tun = TunFixture::new();
+    runtime.start(&tun.config(), None, None).unwrap();
+    for port in 12000..=12500 {
+        tun.echo_from(port, b"tracked");
+    }
+    assert_eq!(runtime.connections().unwrap().len(), 500);
+    runtime.close_all_connections().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !runtime.connections().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "flows did not close");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    tun.echo_from(12501, b"fresh");
+    assert_eq!(runtime.connections().unwrap().len(), 1);
     runtime.stop().unwrap();
 }
 

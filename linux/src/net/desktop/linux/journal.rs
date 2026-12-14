@@ -2,7 +2,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,10 +52,13 @@ impl Journal {
     }
 
     pub(super) fn lock() -> io::Result<Self> {
+        Self::lock_in(&crate::net::session::state_directory())
+    }
+
+    pub(super) fn lock_in(root: &Path) -> io::Result<Self> {
         let metadata = std::fs::metadata("/proc/self/ns/net")?;
         let namespace = format!("{}-{}", metadata.dev(), metadata.ino());
-        let root = crate::net::session::state_directory();
-        match std::fs::DirBuilder::new().mode(0o700).create(&root) {
+        match std::fs::DirBuilder::new().mode(0o700).create(root) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -63,7 +66,7 @@ impl Journal {
         let directory = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&root)?;
+            .open(root)?;
         private(&directory.metadata()?)?;
         let lock = OpenOptions::new()
             .read(true)

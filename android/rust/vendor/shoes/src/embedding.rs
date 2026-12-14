@@ -109,6 +109,7 @@ pub(crate) enum Command {
     Stats(Reply<Stats>),
     Connections(Reply<ConnectionsSnapshot>),
     Close(String, Reply<()>),
+    CloseAll(Reply<()>),
     UrlTest {
         name: String,
         url: String,
@@ -251,6 +252,9 @@ impl EmbeddedCore {
     }
     pub async fn close_connection(&self, id: String) -> io::Result<()> {
         self.request(|reply| Command::Close(id, reply)).await
+    }
+    pub async fn close_all_connections(&self) -> io::Result<()> {
+        self.request(Command::CloseAll).await
     }
     pub async fn urltest(&self, name: String, url: String, timeout_ms: u64) -> io::Result<u16> {
         self.request(|reply| Command::UrlTest {

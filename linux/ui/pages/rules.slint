@@ -1,6 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, RuleItem } from "../theme.slint";
-import { AppIcon, PillButton, IconBtn, ToggleSwitch, EmptyView } from "../widgets.slint";
+import { AppScrollView, AppIcon, PillButton, IconBtn, ToggleSwitch, EmptyView } from "../widgets.slint";
 
 export component RulesPage inherits Rectangle {
     in property <[RuleItem]> rules: [];
@@ -44,7 +43,7 @@ export component RulesPage inherits Rectangle {
             action-clicked => { root.open-import(); }
         }
 
-        if root.rules.length > 0: ScrollView {
+        if root.rules.length > 0: AppScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
 

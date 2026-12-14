@@ -9,15 +9,22 @@ use std::{
 #[derive(Default)]
 pub struct NodesState {
     pub subscription_id: String,
+    source: (u64, Option<u64>),
+    epoch: u64,
     pub selecting_tag: Option<String>,
     pub batch_testing: bool,
     pub testing_tags: HashSet<String>,
-    pub delays: HashMap<String, Result<u64, String>>,
+    pub delays: HashMap<String, Result<u64, ()>>,
     pub tokens: Vec<CancellationToken>,
 }
 
 impl NodesState {
+    fn latest_delay(&self, tag: &str, previous: Option<u64>) -> Option<Result<u64, ()>> {
+        self.delays.get(tag).copied().or_else(|| previous.map(Ok))
+    }
+
     pub fn cancel_probes(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
         for token in self.tokens.drain(..) {
             token.cancel();
         }
@@ -40,17 +47,22 @@ impl AppController {
             win.set_nodes_has_subscription(false);
             self.nodes_model.set_vec(Vec::new());
             win.set_nodes_batch_testing(false);
-            win.set_nodes_any_busy(false);
             return;
         }
 
-        let switched_sub = self.nodes.borrow().subscription_id != sub_id;
-        if switched_sub {
+        let source = (
+            self.service.subscription_revision(),
+            self.service.status().generation,
+        );
+        {
             let mut ns = self.nodes.borrow_mut();
-            ns.cancel_probes();
-            ns.delays.clear();
-            ns.selecting_tag = None;
-            ns.subscription_id = sub_id.clone();
+            if ns.subscription_id != sub_id || ns.source != source {
+                ns.cancel_probes();
+                ns.delays.clear();
+                ns.selecting_tag = None;
+                ns.subscription_id = sub_id.clone();
+                ns.source = source;
+            }
         }
 
         let nodes = self.service.subscription_nodes(&sub_id).unwrap_or_default();
@@ -60,12 +72,10 @@ impl AppController {
         let items: Vec<NodeItem> = nodes
             .into_iter()
             .map(|n| {
-                let cached = ns.delays.get(&n.node_tag);
-                let (delay_text, delay_level, tooltip) = match (n.delay_ms, cached) {
-                    (Some(ms), _) => format_delay(Ok(ms)),
-                    (None, Some(res)) => format_delay(res.clone()),
-                    (None, None) => (String::new(), 0, n.node_tag.clone()),
-                };
+                let (delay_text, delay_level) = ns
+                    .latest_delay(&n.node_tag, n.delay_ms)
+                    .map(format_delay)
+                    .unwrap_or_default();
                 NodeItem {
                     selecting: ns.selecting_tag.as_deref() == Some(n.node_tag.as_str()),
                     testing: ns.testing_tags.contains(&n.node_tag),
@@ -74,14 +84,12 @@ impl AppController {
                     selected: n.selected,
                     delay_text: delay_text.into(),
                     delay_level,
-                    tooltip: tooltip.into(),
                 }
             })
             .collect();
 
         self.nodes_model.set_vec(items);
         win.set_nodes_batch_testing(ns.batch_testing);
-        win.set_nodes_any_busy(ns.selecting_tag.is_some() || self.jobs.get() > 0);
     }
 
     pub fn select_node(self: &Rc<Self>, tag: String) {
@@ -157,8 +165,7 @@ impl AppController {
             })
             .collect();
         let mut batch = self.service.test_subscription_nodes(selections);
-        let token = batch.cancellation();
-        {
+        let epoch = {
             let mut ns = self.nodes.borrow_mut();
             if batch_mode {
                 ns.batch_testing = true;
@@ -166,43 +173,45 @@ impl AppController {
             for t in &tags {
                 ns.testing_tags.insert(t.clone());
             }
-            ns.tokens.push(token.clone());
-        }
+            ns.tokens.push(batch.cancellation());
+            ns.epoch
+        };
         self.refresh_nodes();
 
-        let sub_expected = sub_id;
         Service::executor().spawn(async move {
             while let Some(res) = batch.next().await {
                 let tag = res.node.node_tag;
-                let delay = res.delay.map_err(|e| format!("{e:#}"));
-                let sub_expected = sub_expected.clone();
+                let delay = res.delay.map_err(|_| ());
                 Self::invoke_on_ui(move |ctrl| {
                     {
                         let mut ns = ctrl.nodes.borrow_mut();
-                        if ns.subscription_id != sub_expected {
+                        if ns.epoch != epoch {
                             return;
                         }
                         ns.testing_tags.remove(&tag);
-                        ns.delays.insert(tag.clone(), delay.clone());
+                        ns.delays.insert(tag.clone(), delay);
                     }
                     for i in 0..ctrl.nodes_model.row_count() {
                         if let Some(mut row) = ctrl.nodes_model.row_data(i)
                             && row.tag.as_str() == tag
                         {
-                            let (text, level, tip) = format_delay(delay.clone());
+                            let (text, level) = format_delay(delay);
                             row.testing = false;
                             row.delay_text = text.into();
                             row.delay_level = level;
-                            row.tooltip = tip.into();
                             ctrl.nodes_model.set_row_data(i, row);
                             break;
                         }
                     }
                 });
             }
+            drop(batch);
             Self::invoke_on_ui(move |ctrl| {
                 {
                     let mut ns = ctrl.nodes.borrow_mut();
+                    if ns.epoch != epoch {
+                        return;
+                    }
                     if batch_mode {
                         ns.batch_testing = false;
                     }
@@ -219,12 +228,25 @@ impl AppController {
     }
 }
 
-fn format_delay(res: Result<u64, String>) -> (String, i32, String) {
+fn format_delay(res: Result<u64, ()>) -> (String, i32) {
     match res {
-        Ok(0) => ("超时".into(), 3, "超时".into()),
-        Ok(ms) if ms <= 300 => (format!("{ms} ms"), 1, format!("{ms} ms")),
-        Ok(ms) if ms <= 600 => (format!("{ms} ms"), 2, format!("{ms} ms")),
-        Ok(ms) => (format!("{ms} ms"), 3, format!("{ms} ms")),
-        Err(err) => ("失败".into(), 3, err),
+        Ok(0) => ("超时".into(), 3),
+        Ok(ms) if ms <= 300 => (format!("{ms} ms"), 1),
+        Ok(ms) if ms <= 600 => (format!("{ms} ms"), 2),
+        Ok(ms) => (format!("{ms} ms"), 3),
+        Err(()) => ("失败".into(), 3),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NodesState;
+
+    #[test]
+    fn latest_failure_overrides_an_older_success() {
+        let mut state = NodesState::default();
+        assert_eq!(state.latest_delay("a", Some(42)), Some(Ok(42)));
+        state.delays.insert("a".into(), Err(()));
+        assert_eq!(state.latest_delay("a", Some(42)), Some(Err(())));
     }
 }

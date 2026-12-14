@@ -6,6 +6,27 @@ use serde_json::json;
 mod dns_linklocal;
 mod fallback;
 
+#[tokio::test]
+async fn startup_cleanup_uses_only_the_supplied_network_directory() -> io::Result<()> {
+    let data = tempfile::tempdir()?;
+    let root = data.path().join("network");
+    cleanup_in(&root).await?;
+    assert!(!root.exists());
+
+    let journal = Journal::lock_in(&root)?;
+    let path = root.join(format!("netns-{}.json", journal.namespace));
+    assert!(cleanup_in(&root).await.is_err());
+    drop(journal);
+    cleanup_in(&root).await?;
+
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(&path, b"{")?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    assert!(cleanup_in(&root).await.is_err());
+    assert_eq!(std::fs::read(&path)?, b"{");
+    Ok(())
+}
+
 const KERNEL_TEST_ARGS: [&str; 5] = [
     "--exact",
     "net::desktop::linux::tests::managed_kernel_capture_and_cleanup",

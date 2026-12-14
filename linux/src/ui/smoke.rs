@@ -34,6 +34,20 @@ impl Platform for HeadlessPlatform {
     }
 }
 
+fn check_corners(window: &slint::Window, maximized: bool) -> Result<()> {
+    let frame = window.take_snapshot().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let pixels = frame.as_slice();
+    let width = frame.width() as usize;
+    let len = pixels.len();
+    let corners = [0, width - 1, len - width, len - 1].map(|i| pixels[i].a);
+    let expected = if maximized { 255 } else { 0 };
+    ensure!(
+        corners == [expected; 4] && pixels[width / 2].a == 255,
+        "窗口四角透明度异常，预期 {expected}，实际 {corners:?}"
+    );
+    Ok(())
+}
+
 pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     let scale: f32 = std::env::var("AEROBOX_TEST_SCALE")
         .ok()
@@ -128,7 +142,7 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(out_dir)?;
 
-    let render_png = |path: &Path, w: u32, h: u32| -> Result<()> {
+    let render_frame = |w: u32, h: u32| -> Result<SharedPixelBuffer<Rgb8Pixel>> {
         slint::platform::update_timers_and_animations();
         let sw = platform
             .window
@@ -141,6 +155,11 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
         sw.draw_if_needed(|renderer| {
             renderer.render(buffer.make_mut_slice(), w as usize);
         });
+        Ok(buffer)
+    };
+
+    let render_png = |path: &Path, w: u32, h: u32| -> Result<()> {
+        let buffer = render_frame(w, h)?;
         let pixels = buffer.as_bytes();
         // Verify the rendered frame is not completely solid/blank.
         let (chunks, _) = pixels.as_chunks::<3>();
@@ -157,6 +176,10 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     window.set_home_exit_ipv6("2001:db8::1".into());
     window.set_home_ip_can_probe(true);
     render_png(output_path, phys_w, phys_h)?;
+    check_corners(window.window(), false)?;
+    window.set_is_maximized(true);
+    check_corners(window.window(), true)?;
+    window.set_is_maximized(false);
 
     let pages = [
         (1, "nodes.png"),
@@ -170,18 +193,34 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
         window.set_active_page(idx);
         match idx {
             1 => {
+                // Enter the page during a job on another page, then finish without navigating.
+                controller.set_jobs(1);
                 controller.refresh_nodes();
+                ensure!(window.get_job_busy(), "任务执行期间未锁定节点操作");
+                controller.set_jobs(0);
+                ensure!(!window.get_job_busy(), "任务结束后节点操作仍被锁定");
                 let mut ns = controller.nodes.borrow_mut();
                 ns.delays.insert("东京 · 01 专线".into(), Ok(42));
                 ns.delays.insert("新加坡 · HY2".into(), Ok(128));
                 ns.delays.insert("香港 · AnyTLS".into(), Ok(26));
-                ns.delays
-                    .insert("美国 · Trojan".into(), Err("连接超时".into()));
+                ns.delays.insert("美国 · Trojan".into(), Err(()));
                 drop(ns);
                 controller.refresh_nodes();
             }
             2 => controller.refresh_subscriptions(),
-            3 => controller.refresh_rules(),
+            3 => {
+                controller.refresh_rules();
+                let id = controller
+                    .service
+                    .snapshot()
+                    .rulesets
+                    .first()
+                    .map(|rule| rule.id.clone());
+                controller.open_rule_editor(id);
+                render_png(&out_dir.join("rule-editor.png"), phys_w, phys_h)?;
+                check_corners(window.window(), false)?;
+                window.invoke_rule_editor_cancel();
+            }
             4 => {
                 window.set_connections_running(true);
                 window.set_connections_total_count(1);
@@ -198,6 +237,24 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
             _ => {}
         }
         render_png(&out_dir.join(file), phys_w, phys_h)?;
+    }
+
+    // The settings page must remain scrollable without a visible scrollbar.
+    {
+        let before = render_frame(phys_w, phys_h)?;
+        let scroll = |delta_y| {
+            window
+                .window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(logical_w as f32 / 2.0, 300.0),
+                    delta_x: 0.0,
+                    delta_y,
+                });
+        };
+        scroll(-250.0);
+        let after = render_frame(phys_w, phys_h)?;
+        ensure!(before.as_bytes() != after.as_bytes(), "设置页无法向下滚动");
+        scroll(250.0);
     }
 
     // Tall settings render (Light + Dark) so DNS, Test URL, Log Level dropdown, and About are all visually checked
@@ -231,6 +288,7 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
         let drop_x = logical_w as f32 - 90.0;
         let drop_y = 1.0 + hdr_h + 14.0 + 24.0 + (26.0 * theme_scale);
         click_at(drop_x, drop_y);
+        render_png(&out_dir.join("settings-menu.png"), phys_w, tall_h)?;
         // Option 2 ("深色") inside the opened PopupWindow below the dropdown button
         let item_h = (34.0 * theme_scale).round();
         let dark_opt_y =
@@ -294,8 +352,9 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
         .show()
         .map_err(|e| anyhow::anyhow!("显示恢复窗口失败：{e}"))?;
     render_png(&out_dir.join("recovery.png"), rec_w, rec_h)?;
+    check_corners(recovery.window(), false)?;
 
-    println!("Slint smoke test rendered 13 views at scale {scale}x ({phys_w}x{phys_h})");
+    println!("Slint smoke test rendered 15 views at scale {scale}x ({phys_w}x{phys_h})");
     Ok(())
 }
 

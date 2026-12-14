@@ -193,22 +193,13 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                                 scope.launch {
                                     closingAll = true
                                     try {
-                                        val snapshot = connections
-                                        var failed = false
-                                        for (row in snapshot) {
-                                            try {
-                                                AeroBoxVpnService.closeTrackedConnection(row.id)
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: Exception) {
-                                                failed = true
-                                            }
-                                        }
-                                        if (!failed) {
-                                            connections = emptyList()
-                                        } else {
-                                            snackbar.showSnackbar(operationFailed)
-                                        }
+                                        AeroBoxVpnService.closeAllTrackedConnections()
+                                        connections = emptyList()
+                                        expandedId = null
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        snackbar.showSnackbar(e.message ?: operationFailed)
                                     } finally {
                                         closingAll = false
                                     }

@@ -166,13 +166,19 @@ impl Service {
     pub fn clear_logs(&self) {
         self.logs.clear();
     }
+    fn network_state_dir(&self) -> PathBuf {
+        self.dir().join("network")
+    }
     pub fn recover_tun_state(&self) -> Result<()> {
-        if !crate::privileges::available().unwrap_or(false) {
+        let _op = self.operation.lock().unwrap();
+        // Startup recovery can finish after the user has already started a session.
+        if self.running.lock().unwrap().session.is_some() || !self.tun_available()? {
             return Ok(());
         }
+        let directory = self.network_state_dir();
         runtime::executor()
-            .block_on(crate::net::desktop::linux::cleanup())
-            .context("清理上次异常退出遗留的虚拟网卡状态失败")
+            .block_on(crate::net::desktop::linux::cleanup_in(&directory))
+            .with_context(|| format!("恢复虚拟网卡状态失败（{}）", directory.display()))
     }
     pub fn status(&self) -> NetworkStatus {
         let run = self.running.lock().unwrap();
@@ -240,7 +246,7 @@ impl Service {
             "启动已取消"
         );
         self.ensure_tun_available(&prepared.settings)?;
-        crate::net::session::set_state_directory(self.dir().join("network"))?;
+        crate::net::session::set_state_directory(self.network_state_dir())?;
         runtime::configure(&prepared.settings, &self.logs);
         let cancelled = crate::net::session::CancellationToken::new();
         *self.starting.lock().unwrap() = Some(cancelled.clone());

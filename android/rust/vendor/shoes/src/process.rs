@@ -1656,10 +1656,10 @@ impl EmbeddedProcess {
                     let _ = reply.send(result);
                 }
                 Event::Command(Some(Command::Close(id, reply))) => {
-                    if let Some(control) = &self.control {
-                        control.runtime.flows.cancel(&id);
-                    }
-                    let _ = reply.send(Ok(()));
+                    let _ = reply.send(self.flows().map(|flows| flows.cancel(&id)));
+                }
+                Event::Command(Some(Command::CloseAll(reply))) => {
+                    let _ = reply.send(self.flows().map(|flows| flows.cancel_all()));
                 }
                 Event::Command(Some(Command::UrlTest {
                     name,

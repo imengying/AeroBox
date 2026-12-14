@@ -549,6 +549,14 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeCloseCo
     })
 }
 
+no_args!(
+    Java_com_aerobox_core_native_RustCoreNative_nativeCloseAllConnections,
+    || {
+        runtime()?.close_all_connections()?;
+        Ok(Value::Null)
+    }
+);
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeUrlTestConfig<'local>(
     mut env: EnvUnowned<'local>,

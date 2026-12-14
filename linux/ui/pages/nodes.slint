@@ -1,6 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, NodeItem } from "../theme.slint";
-import { AppIcon, EmptyView } from "../widgets.slint";
+import { AppScrollView, AppIcon, EmptyView } from "../widgets.slint";
 
 export component NodesPage inherits Rectangle {
     in property <bool> has-subscription: false;
@@ -24,19 +23,19 @@ export component NodesPage inherits Rectangle {
         action-clicked => { root.go-subscriptions(); }
     }
 
-    if root.has-subscription && root.nodes.length > 0: ScrollView {
+    if root.has-subscription && root.nodes.length > 0: AppScrollView {
         width: 100%;
         height: 100%;
 
-        property <length> pad: 20px;
-        property <length> gap: 10px;
-        property <length> avail: Math.max(200px, root.width - pad * 2 - 14px);
-        property <length> min-card-w: Math.round(176 * Theme.scale) * 1px;
+        property <length> pad: root.width < 380px ? 12px : 20px;
+        property <length> gap: 8px;
+        property <length> avail: self.visible-width - pad * 2;
+        property <length> min-card-w: Math.round(160 * Theme.scale) * 1px;
         property <int> cols: Math.max(1, Math.min(8, Math.floor((avail + gap) / (min-card-w + gap))));
         property <length> card-w: (avail - gap * (cols - 1)) / cols;
-        property <length> card-h: Math.round(74 * Theme.scale) * 1px;
+        property <length> card-h: Math.max(54px, Math.round(60 * Theme.scale) * 1px);
         property <int> rows: Math.floor((root.nodes.length + cols - 1) / cols);
-        property <length> content-h: 16px + rows * (card-h + gap) + Math.round(92 * Theme.scale) * 1px;
+        property <length> content-h: 16px + rows * (card-h + gap) + Theme.fab-size + 32px;
 
         content-width: avail + pad * 2;
         content-height: Math.max(self.visible-height, content-h);
@@ -56,7 +55,7 @@ export component NodesPage inherits Rectangle {
                 y: 16px + grid-row * (card-h + gap);
                 width: card-w;
                 height: card-h;
-                border-radius: 14px;
+                border-radius: 12px;
                 background: item.selected
                     ? (card-ta.has-hover ? Theme.accent-hover : Theme.accent)
                     : (card-ta.pressed ? Theme.card-active : (card-ta.has-hover ? Theme.card-hover : Theme.card));
@@ -74,10 +73,10 @@ export component NodesPage inherits Rectangle {
 
                 VerticalLayout {
                     padding-left: 12px;
-                    padding-right: 8px;
-                    padding-top: 10px;
-                    padding-bottom: 8px;
-                    spacing: 4px;
+                    padding-right: 6px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    spacing: 2px;
                     alignment: space-between;
 
                     HorizontalLayout {
@@ -115,8 +114,8 @@ export component NodesPage inherits Rectangle {
 
                         // Per-node latency button
                         Rectangle {
-                            height: Math.round(24 * Theme.scale) * 1px;
-                            min-width: Math.round(28 * Theme.scale) * 1px;
+                            height: Math.max(24px, Math.round(26 * Theme.scale) * 1px);
+                            min-width: Math.max(28px, Math.round(28 * Theme.scale) * 1px);
                             border-radius: 8px;
                             background: test-ta.has-hover && !root.any-busy && !root.batch-testing && !item.testing
                                 ? (item.selected ? #ffffff24 : Theme.card-active)

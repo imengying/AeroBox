@@ -493,8 +493,16 @@ async fn recover(handle: &Handle, nft: &str, journal: &Journal, record: &Record)
     journal.clear()
 }
 
+#[cfg(any(test, feature = "network-fixtures"))]
 pub(crate) async fn cleanup() -> io::Result<()> {
-    let journal = Journal::lock()?;
+    cleanup_in(&crate::net::session::state_directory()).await
+}
+
+pub(crate) async fn cleanup_in(directory: &std::path::Path) -> io::Result<()> {
+    if !directory.try_exists()? {
+        return Ok(());
+    }
+    let journal = Journal::lock_in(directory)?;
     let Some(record) = journal.load()? else {
         return Ok(());
     };

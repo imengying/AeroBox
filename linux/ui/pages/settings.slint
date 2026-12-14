@@ -1,6 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, SettingsData } from "../theme.slint";
-import { PillButton, IconBtn, ToggleSwitch, StyledInput, DropdownSelect } from "../widgets.slint";
+import { AppScrollView, PillButton, IconBtn, ToggleSwitch, StyledInput, DropdownSelect } from "../widgets.slint";
 
 component SectionTitle inherits Text {
     color: Theme.accent-text;
@@ -32,7 +31,7 @@ component SettingRow inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            min-width: 110px;
+            min-width: 0px;
             alignment: center;
             spacing: 2px;
             Text {
@@ -70,14 +69,11 @@ export component SettingsPage inherits Rectangle {
 
     background: transparent;
 
-    property <length> url-input-w: Math.max(
-        Math.round(240 * Theme.scale) * 1px,
-        Math.min(Math.round(440 * Theme.scale) * 1px, root.width * 0.48)
-    );
-    property <length> num-input-w: Math.round(124 * Theme.scale) * 1px;
-    property <length> select-w: Math.round(156 * Theme.scale) * 1px;
+    property <length> url-input-w: Math.min(Math.round(440 * Theme.scale) * 1px, root.width * 0.48);
+    property <length> num-input-w: Math.min(Math.round(124 * Theme.scale) * 1px, root.width * 0.4);
+    property <length> select-w: Math.min(Math.round(156 * Theme.scale) * 1px, root.width * 0.48);
 
-    ScrollView {
+    AppScrollView {
         width: 100%;
         height: 100%;
         content-width: self.visible-width;

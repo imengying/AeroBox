@@ -29,6 +29,7 @@ NATIVES = {
     'nativeTrafficCounters': '()[J',
     'nativeConnections': f'(){STRING}',
     'nativeCloseConnection': f'({STRING}){STRING}',
+    'nativeCloseAllConnections': f'(){STRING}',
     'nativeBeginProbe': f'(){STRING}',
     'nativeCancelProbe': f'(J){STRING}',
     'nativeUrlTestConfig': f'(J{STRING}{STRING}{STRING}J{CALLBACK}){STRING}',

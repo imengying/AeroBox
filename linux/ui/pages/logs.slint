@@ -1,6 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { PillButton, IconBtn, SurfaceCard } from "../widgets.slint";
+import { AppScrollView, PillButton, IconBtn, SurfaceCard } from "../widgets.slint";
 
 export component LogsPage inherits Rectangle {
     in property <string> log-text: "";
@@ -45,7 +44,7 @@ export component LogsPage inherits Rectangle {
 
         SurfaceCard {
             vertical-stretch: 1;
-            ScrollView {
+            AppScrollView {
                 width: 100%;
                 height: 100%;
                 content-width: self.visible-width;

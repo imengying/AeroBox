@@ -67,6 +67,7 @@ pub struct EditorContext {
     pub sub_original: Option<Subscription>,
     pub rule_original: Option<(RuleSet, String)>,
     pub code_target: Option<CodeEditorTarget>,
+    rule_editor_generation: u64,
 }
 
 pub struct AppController {
@@ -261,31 +262,24 @@ impl AppController {
         std::mem::take(&mut *self.dialog_actions.borrow_mut())
     }
 
+    fn set_jobs(&self, count: usize) {
+        self.jobs.set(count);
+        if let Some(win) = self.window() {
+            win.set_job_busy(count > 0);
+        }
+    }
+
     pub fn spawn_job<T, F, C>(self: &Rc<Self>, work: F, done: C)
     where
         T: Send + 'static,
         F: FnOnce() -> Result<T> + Send + 'static,
         C: FnOnce(Rc<AppController>, Result<T>) + Send + 'static,
     {
-        self.jobs.set(self.jobs.get() + 1);
-        if let Some(win) = self.window() {
-            if !win.get_home_start_busy() {
-                win.set_home_controls_enabled(false);
-            }
-            win.set_subscriptions_busy(true);
-            win.set_rules_busy(true);
-        }
+        self.set_jobs(self.jobs.get() + 1);
         Service::executor().spawn_blocking(move || {
             let res = work();
             Self::invoke_on_ui(move |ctrl| {
-                ctrl.jobs.set(ctrl.jobs.get().saturating_sub(1));
-                if ctrl.jobs.get() == 0
-                    && let Some(win) = ctrl.window()
-                {
-                    win.set_home_controls_enabled(true);
-                    win.set_subscriptions_busy(false);
-                    win.set_rules_busy(false);
-                }
+                ctrl.set_jobs(ctrl.jobs.get().saturating_sub(1));
                 done(ctrl, res);
                 trim_heap();
             });
@@ -759,12 +753,7 @@ impl AppController {
 
     fn handle_shortcut_save(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
-        if win.get_dialog().open
-            || win.get_code_editor().open
-            || win.get_rule_editor().open
-            || win.get_sub_editor().open
-            || win.get_import_sub().open
-        {
+        if win.get_has_modal() {
             return;
         }
         if self.active_page() == 6 && self.settings_dirty() {
@@ -774,12 +763,7 @@ impl AppController {
 
     fn handle_shortcut_refresh(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
-        if win.get_dialog().open
-            || win.get_code_editor().open
-            || win.get_rule_editor().open
-            || win.get_sub_editor().open
-            || win.get_import_sub().open
-        {
+        if win.get_has_modal() {
             return;
         }
         match self.active_page() {
@@ -1067,12 +1051,10 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
                     let rev_changed = cur_rev != ctrl.last_sub_rev.replace(cur_rev);
                     if ctrl.active_page() == 0 {
                         ctrl.refresh_home();
-                    } else if ctrl.jobs.get() == 0 {
-                        if ctrl.active_page() == 1 && (gen_changed || rev_changed) {
-                            ctrl.refresh_nodes();
-                        } else if ctrl.active_page() == 2 && rev_changed {
-                            ctrl.refresh_subscriptions();
-                        }
+                    } else if ctrl.active_page() == 1 && (gen_changed || rev_changed) {
+                        ctrl.refresh_nodes();
+                    } else if ctrl.active_page() == 2 && rev_changed {
+                        ctrl.refresh_subscriptions();
                     }
                 });
             }

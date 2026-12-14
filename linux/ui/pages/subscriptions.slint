@@ -1,10 +1,11 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, SubscriptionItem } from "../theme.slint";
-import { PillButton, IconBtn, EmptyView } from "../widgets.slint";
+import { AppScrollView, PillButton, IconBtn, EmptyView } from "../widgets.slint";
 
 export component SubscriptionsPage inherits Rectangle {
     in property <[SubscriptionItem]> subscriptions: [];
     in property <bool> busy: false;
+    property <length> page-pad: root.width < 380px ? 12px : 20px;
+    property <length> action-size: Math.max(28px, Math.round(28 * Theme.scale) * 1px);
 
     callback open-import();
     callback update-all();
@@ -21,10 +22,10 @@ export component SubscriptionsPage inherits Rectangle {
 
         // Top-right toolbar
         HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 20px;
-            padding-top: 14px;
-            padding-bottom: 6px;
+            padding-left: root.page-pad;
+            padding-right: root.page-pad;
+            padding-top: 12px;
+            padding-bottom: 4px;
             spacing: 8px;
             alignment: end;
 
@@ -52,27 +53,29 @@ export component SubscriptionsPage inherits Rectangle {
             action-clicked => { root.open-import(); }
         }
 
-        if root.subscriptions.length > 0: ScrollView {
+        if root.subscriptions.length > 0: AppScrollView {
             vertical-stretch: 1;
 
-            property <length> pad: 20px;
-            property <length> col-gap: 14px;
-            property <length> row-gap: 12px;
-            property <length> avail: Math.max(260px, root.width - pad * 2 - 14px);
-            property <length> min-card-w: Math.round(300 * Theme.scale) * 1px;
-            property <int> cols: Math.max(1, Math.min(3, Math.floor((avail + col-gap) / (min-card-w + col-gap))));
-            property <length> card-w: (avail - col-gap * (cols - 1)) / cols;
-            property <length> card-h: Math.round(128 * Theme.scale) * 1px;
+            property <length> gap: 10px;
+            property <length> avail: self.visible-width - root.page-pad * 2;
+            property <length> min-card-w: Math.round(280 * Theme.scale) * 1px;
+            property <int> cols: Math.max(1, Math.min(4, Math.floor((avail + gap) / (min-card-w + gap))));
+            property <length> card-w: (avail - gap * (cols - 1)) / cols;
+            property <bool> stack-expiry: card-w < Theme.font-base * 22;
+            property <bool> stack-updated: card-w < Theme.font-base * 16;
+            property <length> card-h: Math.max(86px, Math.round(96 * Theme.scale) * 1px)
+                + (stack-expiry ? Theme.font-base * 1.4 : 0px)
+                + (stack-updated ? Theme.font-base * 1.4 : 0px);
             property <int> rows: Math.floor((root.subscriptions.length + cols - 1) / cols);
-            property <length> content-h: 8px + rows * (card-h + row-gap) + 24px;
+            property <length> content-h: 8px + rows * (card-h + gap) + 12px;
 
-            content-width: avail + pad * 2;
+            content-width: self.visible-width;
             content-height: Math.max(self.visible-height, content-h);
 
             Rectangle {
                 x: 0px;
                 y: 0px;
-                width: avail + pad * 2;
+                width: parent.visible-width;
                 height: Math.max(parent.visible-height, content-h);
                 background: transparent;
 
@@ -80,11 +83,11 @@ export component SubscriptionsPage inherits Rectangle {
                     property <int> grid-col: Math.mod(idx, cols);
                     property <int> grid-row: Math.floor(idx / cols);
 
-                    x: pad + grid-col * (card-w + col-gap);
-                    y: 8px + grid-row * (card-h + row-gap);
+                    x: root.page-pad + grid-col * (card-w + gap);
+                    y: 8px + grid-row * (card-h + gap);
                     width: card-w;
                     height: card-h;
-                    border-radius: 18px;
+                    border-radius: 14px;
                     background: item.selected
                         ? (card-ta.has-hover ? Theme.primary-container-hover : Theme.primary-container)
                         : (card-ta.pressed ? Theme.card-active : (card-ta.has-hover ? Theme.card-hover : Theme.card));
@@ -101,12 +104,15 @@ export component SubscriptionsPage inherits Rectangle {
                     }
 
                     VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 12px;
+                        spacing: 4px;
                         alignment: space-between;
 
                         HorizontalLayout {
-                            spacing: 6px;
+                            spacing: 4px;
 
                             Text {
                                 horizontal-stretch: 1;
@@ -124,7 +130,7 @@ export component SubscriptionsPage inherits Rectangle {
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
-                            if item.expiry-text != "": Text {
+                            if !stack-expiry && item.expiry-text != "": Text {
                                 text: item.expiry-text;
                                 color: item.expired ? Theme.error
                                     : (item.selected ? Theme.on-primary-container : Theme.muted);
@@ -133,7 +139,7 @@ export component SubscriptionsPage inherits Rectangle {
                             }
                             if item.has-source: IconBtn {
                                 icon: "refresh";
-                                btn-size: Math.round(28 * Theme.scale) * 1px;
+                                btn-size: root.action-size;
                                 icon-size: Theme.icon-xs;
                                 enabled: !root.busy && !item.updating;
                                 tint-override: item.selected ? Theme.on-primary-container : transparent;
@@ -141,7 +147,7 @@ export component SubscriptionsPage inherits Rectangle {
                             }
                             IconBtn {
                                 icon: "edit";
-                                btn-size: Math.round(28 * Theme.scale) * 1px;
+                                btn-size: root.action-size;
                                 icon-size: Theme.icon-xs;
                                 enabled: !root.busy;
                                 tint-override: item.selected ? Theme.on-primary-container : transparent;
@@ -149,7 +155,7 @@ export component SubscriptionsPage inherits Rectangle {
                             }
                             IconBtn {
                                 icon: "trash";
-                                btn-size: Math.round(28 * Theme.scale) * 1px;
+                                btn-size: root.action-size;
                                 icon-size: Theme.icon-xs;
                                 destructive: true;
                                 enabled: !root.busy;
@@ -157,9 +163,16 @@ export component SubscriptionsPage inherits Rectangle {
                             }
                         }
 
+                        if stack-expiry: Text {
+                            text: item.expiry-text;
+                            color: item.expired ? Theme.error
+                                : (item.selected ? Theme.on-primary-container : Theme.muted);
+                            font-size: Theme.font-xs;
+                        }
+
                         // Quota progress bar
                         Rectangle {
-                            height: 6px;
+                            height: 5px;
                             border-radius: 3px;
                             background: item.selected ? #245ea928 : Theme.divider;
                             clip: true;
@@ -184,12 +197,17 @@ export component SubscriptionsPage inherits Rectangle {
                                 overflow: elide;
                                 vertical-alignment: center;
                             }
-                            Text {
+                            if !stack-updated: Text {
                                 text: item.updated-text;
                                 color: item.selected ? Theme.on-primary-container : Theme.muted;
                                 font-size: Theme.font-xs;
                                 vertical-alignment: center;
                             }
+                        }
+                        if stack-updated: Text {
+                            text: item.updated-text;
+                            color: item.selected ? Theme.on-primary-container : Theme.muted;
+                            font-size: Theme.font-xs;
                         }
                     }
                 }

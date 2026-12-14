@@ -9,7 +9,6 @@ export struct NodeItem {
     delay-text: string,
     /// 0 = untested, 1 = good, 2 = medium, 3 = bad
     delay-level: int,
-    tooltip: string,
 }
 
 export struct SubscriptionItem {
@@ -233,8 +232,8 @@ export global Theme {
     out property <color> toast-bg: dark ? #2d3748 : #1e293b;
     out property <color> toast-fg: #f8fafc;
 
+    out property <length> radius-window: 14px;
     out property <length> radius-card: 18px;
-    out property <length> radius-inner: 4px;
     out property <length> radius-input: 10px;
     out property <length> radius-pill: 999px;
 }

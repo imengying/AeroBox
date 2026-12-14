@@ -170,6 +170,7 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
+softbuffer = { path = "vendor/softbuffer" }
 rustls = { path = "vendor/rustls/rustls" }
 blake3 = { path = "vendor/blake3" }
 h3 = { path = "vendor/h3/h3" }

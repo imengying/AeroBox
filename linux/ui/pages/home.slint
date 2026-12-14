@@ -1,6 +1,42 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { SurfaceCard, AppIcon, Segmented2, ToggleSwitch, BusyPill } from "../widgets.slint";
+import { AppScrollView, SurfaceCard, AppIcon, Segmented2, ToggleSwitch, BusyPill } from "../widgets.slint";
+
+component StatCard inherits SurfaceCard {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> compact;
+
+    min-width: 0px;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: root.compact ? 8px : 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            if !root.compact: AppIcon {
+                name: root.icon;
+                icon-size: Theme.icon-sm;
+                tint: Theme.muted;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: root.label;
+                color: Theme.muted;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.value;
+            color: Theme.fg;
+            font-size: root.compact ? Theme.font-base : Theme.font-title;
+            font-weight: 700;
+            overflow: elide;
+        }
+    }
+}
 
 export component HomePage inherits Rectangle {
     in property <string> node-title: "未选择节点";
@@ -34,12 +70,14 @@ export component HomePage inherits Rectangle {
 
     background: transparent;
     property <bool> compact: root.width < Math.round(660 * Theme.scale) * 1px;
+    property <bool> stack-stats: root.width < Math.round(300 * Theme.scale) * 1px;
     property <length> hero-h: Math.round(104 * Theme.scale) * 1px;
     property <length> switch-row-h: Math.round(44 * Theme.scale) * 1px;
+    property <length> mode-h: Math.round(42 * Theme.scale) * 1px;
 
-    ScrollView {
+    AppScrollView {
         width: 100%;
-        height: 100%;
+        height: root.stack-stats ? root.height - Theme.fab-size - 36px : root.height;
         content-width: self.visible-width;
 
         VerticalLayout {
@@ -47,7 +85,7 @@ export component HomePage inherits Rectangle {
             padding-left: 20px;
             padding-right: 20px;
             padding-top: 16px;
-            padding-bottom: Math.round(92 * Theme.scale) * 1px;
+            padding-bottom: root.stack-stats ? 12px : Math.round(92 * Theme.scale) * 1px;
             spacing: 14px;
             alignment: start;
 
@@ -282,6 +320,7 @@ export component HomePage inherits Rectangle {
                         }
 
                         Segmented2 {
+                            height: root.mode-h;
                             left-label: "规则";
                             right-label: "全局";
                             selected-index: root.routing-mode-index;
@@ -353,6 +392,7 @@ export component HomePage inherits Rectangle {
                         spacing: 12px;
                         Text { text: "出站模式"; color: Theme.fg; font-size: Theme.font-base; font-weight: 600; }
                         Segmented2 {
+                            height: root.mode-h;
                             left-label: "规则";
                             right-label: "全局";
                             selected-index: root.routing-mode-index;
@@ -384,51 +424,18 @@ export component HomePage inherits Rectangle {
                 }
             }
 
-            // Row 3: 3 Stat Cards
-            HorizontalLayout {
-                spacing: 14px;
-
-                SurfaceCard {
-                    horizontal-stretch: 1;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            AppIcon { name: "connections"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
-                            Text { text: "连接数"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
-                        }
-                        Text { text: root.connections-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
-                    }
-                }
-
-                SurfaceCard {
-                    horizontal-stretch: 1;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            AppIcon { name: "clock"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
-                            Text { text: "运行时间"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
-                        }
-                        Text { text: root.uptime-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
-                    }
-                }
-
-                SurfaceCard {
-                    horizontal-stretch: 1;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            AppIcon { name: "memory"; icon-size: Theme.icon-sm; tint: Theme.muted; y: (parent.height - self.height) / 2; }
-                            Text { text: "内存占用"; color: Theme.muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
-                        }
-                        Text { text: root.memory-text; color: Theme.fg; font-size: Theme.font-title; font-weight: 700; overflow: elide; }
-                    }
-                }
+            if !root.stack-stats: HorizontalLayout {
+                property <bool> tight: root.width < 450 * Theme.scale * 1px;
+                spacing: tight ? 8px : 14px;
+                StatCard { compact: tight; icon: "connections"; label: "连接数"; value: root.connections-text; }
+                StatCard { compact: tight; icon: "clock"; label: "运行时间"; value: root.uptime-text; }
+                StatCard { compact: tight; icon: "memory"; label: "内存占用"; value: root.memory-text; }
+            }
+            if root.stack-stats: VerticalLayout {
+                spacing: 8px;
+                StatCard { compact: true; label: "连接数"; value: root.connections-text; }
+                StatCard { compact: true; label: "运行时间"; value: root.uptime-text; }
+                StatCard { compact: true; label: "内存占用"; value: root.memory-text; }
             }
         }
     }
@@ -464,7 +471,7 @@ export component HomePage inherits Rectangle {
         }
         if !root.start-busy: AppIcon {
             name: root.running ? "stop" : "play";
-            icon-size: Theme.icon-lg;
+            icon-size: Math.round(32 * Theme.scale) * 1px;
             tint: !fab-enabled ? Theme.disabled-fg
                 : root.running ? Theme.stop-icon : Theme.accent-fg;
             x: (parent.width - self.width) / 2;
