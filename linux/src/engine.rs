@@ -84,6 +84,7 @@ impl Service {
     /// Isolated service instances and benchmarks can select a private local
     /// endpoint. This is not a persisted preference or an application option.
     pub fn with_local_port(store: Store, local_port: NonZeroU16) -> Arc<Self> {
+        network::ensure_tls_provider();
         let logs = Arc::new(crate::logs::Logs::new(
             &store.dir,
             store
@@ -631,28 +632,6 @@ impl Service {
         self.commit_state(&before, candidate)
     }
 
-    pub fn autostart_enabled(&self) -> bool {
-        platform::autostart_enabled()
-    }
-
-    pub fn save_form(&self, previous: Settings, settings: Settings, login: bool) -> Result<()> {
-        let _op = self.operation.lock().unwrap();
-        platform::with_autostart(login, || {
-            self.apply_settings_form_locked(previous, settings)
-        })
-    }
-
-    pub fn reset_form(&self, previous: Settings, login: bool) -> Result<()> {
-        let _op = self.operation.lock().unwrap();
-        platform::with_autostart(login, || self.reset_settings_locked(previous))
-    }
-
-    pub fn restore_backup_form(&self, path: &Path, login: bool) -> Result<(usize, usize)> {
-        let (imported, files) = crate::backup::read(path)?;
-        let _op = self.operation.lock().unwrap();
-        platform::with_autostart(login, || self.restore_backup_locked(imported, files))
-    }
-
     pub fn network_info_updates(
         &self,
         progress: impl Fn(&network::NetworkInfo),
@@ -840,6 +819,7 @@ impl Service {
         prepared: &Prepared,
         cancelled: &crate::net::session::CancellationToken,
     ) -> Result<()> {
+        network::ensure_tls_provider();
         let mut builder = reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(60))

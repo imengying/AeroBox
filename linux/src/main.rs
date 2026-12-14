@@ -21,6 +21,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<ExitCode> {
+    aerobox_for_linux::network::ensure_tls_provider();
     let mut args = std::env::args().skip(1);
     let mut dir = None;
     #[cfg(feature = "ui-smoke")]

@@ -52,7 +52,7 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", 
 serde = { version = "1.0.229", features = ["derive", "std"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "socks"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls-no-provider", "socks"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 base64 = "0.23.1"
 url = "2.5.8"
@@ -153,10 +153,6 @@ codegen-units = 1
 
 # Keep hot crypto and packet-processing crates at peak optimization.
 [profile.release.package.aerobox-crypto]
-opt-level = 3
-[profile.release.package.aws-lc-rs]
-opt-level = 3
-[profile.release.package.aws-lc-sys]
 opt-level = 3
 [profile.release.package.blake3]
 opt-level = 3

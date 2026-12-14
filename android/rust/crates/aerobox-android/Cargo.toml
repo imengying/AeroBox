@@ -54,9 +54,24 @@ codegen-units = 64
 incremental = false
 
 [profile.release]
+opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# Keep hot crypto and packet-processing crates at peak optimization.
+[profile.release.package.aerobox-crypto]
+opt-level = 3
+[profile.release.package.blake3]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.rustls]
+opt-level = 3
+[profile.release.package.smoltcp]
+opt-level = 3
 
 # Keep the large protocol crate's LLVM working set within the build host's
 # memory limit. Final thin LTO still optimizes across these partitions.

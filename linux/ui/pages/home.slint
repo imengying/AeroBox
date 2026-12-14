@@ -125,21 +125,19 @@ export component HomePage inherits Rectangle {
                             }
                         }
 
-                        VerticalLayout {
-                            spacing: 2px;
-                            Text {
-                                text: root.exit-ip;
-                                color: Theme.fg;
-                                font-size: Theme.font-title;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-                            if root.exit-ipv6 != "": Text {
-                                text: root.exit-ipv6;
-                                color: Theme.muted;
-                                font-size: Theme.font-xs;
-                                overflow: elide;
-                            }
+                        Text {
+                            text: root.exit-ip;
+                            color: Theme.fg;
+                            font-size: Theme.font-title;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.exit-ipv6;
+                            color: Theme.muted;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
                         }
                     }
                 }

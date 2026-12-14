@@ -21,6 +21,7 @@ use std::{
 // DNS caches and the embedded runtime's state directory are process-local.
 // Distinct integration test binaries are already isolated by the test runner.
 pub fn runtime_lock() -> MutexGuard<'static, ()> {
+    aerobox_for_linux::network::ensure_tls_provider();
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }

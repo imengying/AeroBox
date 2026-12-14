@@ -339,6 +339,7 @@ fn worker() {
                 } else {
                     "http://203.0.113.10/payload"
                 };
+                aerobox_for_linux::network::ensure_tls_provider();
                 let response = reqwest::blocking::Client::builder()
                     .no_proxy()
                     .timeout(Duration::from_secs(4))

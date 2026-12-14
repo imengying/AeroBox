@@ -57,13 +57,14 @@ fn clash_browser_profiles_only_apply_when_tls_is_enabled() {
                 assert_eq!(imported, expected);
                 assert_eq!(subscription::parse(&body).unwrap(), expected);
             }
-            for invalid in [json!(true), json!(1), json!([]), json!({}), Value::Null] {
-                node["client-fingerprint"] = invalid;
-                let error = subscription::parse(&source(node.clone())).unwrap_err();
-                assert!(format!("{error:#}").contains("client-fingerprint"));
-            }
         }
         plain["tls"] = true.into();
+        for invalid in [json!(true), json!(1), json!([]), json!({}), Value::Null] {
+            let mut node = plain.clone();
+            node["client-fingerprint"] = invalid;
+            let error = subscription::parse(&source(node)).unwrap_err();
+            assert!(format!("{error:#}").contains("client-fingerprint"));
+        }
         for fingerprint in [
             None,
             Some(""),

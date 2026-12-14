@@ -5,22 +5,20 @@ use std::rc::Rc;
 
 #[derive(Default)]
 pub struct SettingsState {
-    pub baseline: Option<(Settings, bool)>,
+    pub baseline: Option<Settings>,
 }
 
 impl AppController {
     pub fn refresh_settings(&self) {
         let Some(win) = self.window() else { return };
         let settings = self.service.settings();
-        let login = self.service.autostart_enabled();
-        self.settings.borrow_mut().baseline = Some((settings.clone(), login));
+        self.settings.borrow_mut().baseline = Some(settings.clone());
         self.apply_theme_and_font(&settings.theme, settings.font_size);
 
         let version = option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         win.set_settings_form(SettingsData {
             theme_index: format::theme_to_index(&settings.theme),
             font_size_index: format::font_pt_to_index(settings.font_size),
-            autostart: login,
             system_proxy: settings.system_proxy,
             ipv6: settings.ipv6,
             bypass_lan: settings.bypass_lan,
@@ -47,13 +45,12 @@ impl AppController {
         let Some(win) = self.window() else {
             return false;
         };
-        let Some((base, base_login)) = self.settings.borrow().baseline.clone() else {
+        let Some(base) = self.settings.borrow().baseline.clone() else {
             return false;
         };
         let form = win.get_settings_form();
         form.theme_index != format::theme_to_index(&base.theme)
             || form.font_size_index != format::font_pt_to_index(base.font_size)
-            || form.autostart != base_login
             || form.system_proxy != base.system_proxy
             || form.ipv6 != base.ipv6
             || form.bypass_lan != base.bypass_lan
@@ -79,12 +76,12 @@ impl AppController {
     }
 
     pub fn revert_settings_preview(&self) {
-        if let Some((base, _)) = self.settings.borrow().baseline.clone() {
+        if let Some(base) = self.settings.borrow().baseline.clone() {
             self.apply_theme_and_font(&base.theme, base.font_size);
         }
     }
 
-    fn build_settings_from_form(&self, form: &SettingsData) -> anyhow::Result<(Settings, bool)> {
+    fn build_settings_from_form(&self, form: &SettingsData) -> anyhow::Result<Settings> {
         let live = self.service.settings();
         let tun_mtu: u32 = form
             .tun_mtu
@@ -117,12 +114,12 @@ impl AppController {
             test_timeout,
         };
         next.validate()?;
-        Ok((next, form.autostart))
+        Ok(next)
     }
 
     pub fn save_settings(self: &Rc<Self>, after: Option<super::DialogAction>) {
         let Some(win) = self.window() else { return };
-        let Some((previous, _)) = self.settings.borrow().baseline.clone() else {
+        let Some(previous) = self.settings.borrow().baseline.clone() else {
             return;
         };
         let mut form = win.get_settings_form();
@@ -130,7 +127,7 @@ impl AppController {
             return;
         }
         self.clear_settings_save_feedback();
-        let (next, login) = match self.build_settings_from_form(&form) {
+        let next = match self.build_settings_from_form(&form) {
             Ok(v) => v,
             Err(err) => {
                 self.service.log_error(format!("设置无效: {err:#}"));
@@ -144,7 +141,7 @@ impl AppController {
 
         let service = self.service.clone();
         self.spawn_job(
-            move || service.save_form(previous, next, login),
+            move || service.apply_settings_form(previous, next),
             move |ctrl, result| match result {
                 Ok(()) => {
                     ctrl.refresh_settings();
@@ -160,7 +157,6 @@ impl AppController {
                         let mut form = win.get_settings_form();
                         form.busy = false;
                         form.busy_label = "".into();
-                        form.autostart = ctrl.service.autostart_enabled();
                         win.set_settings_form(form);
                     }
                     ctrl.service.log_error(format!("保存失败: {err:#}"));
@@ -318,7 +314,7 @@ impl AppController {
                         open: true,
                         kind: "confirm".into(),
                         title: "恢复备份？".into(),
-                        body: "合并订阅和规则，替换当前设置。登录启动和窗口大小保持不变。".into(),
+                        body: "合并订阅和规则，替换当前设置。窗口大小保持不变。".into(),
                         cancel_label: "取消".into(),
                         secondary_label: "".into(),
                         primary_label: "选择备份".into(),
@@ -326,14 +322,13 @@ impl AppController {
                         secondary_destructive: false,
                     },
                     Some(Box::new(|ctrl| {
-                        let login = ctrl.service.autostart_enabled();
                         let service = ctrl.service.clone();
                         Service::executor().spawn_blocking(move || {
                             let picked = rfd::FileDialog::new()
                                 .set_title("选择 AeroBox 备份")
                                 .pick_file();
                             if let Some(path) = picked {
-                                let res = service.restore_backup_form(&path, login);
+                                let res = service.restore_backup(&path);
                                 Self::invoke_on_ui(move |ctrl| match res {
                                     Ok((subs, rules)) => {
                                         ctrl.refresh_settings();
@@ -371,13 +366,12 @@ impl AppController {
                         secondary_destructive: false,
                     },
                     Some(Box::new(|ctrl| {
-                        let Some((previous, login)) = ctrl.settings.borrow().baseline.clone()
-                        else {
+                        let Some(previous) = ctrl.settings.borrow().baseline.clone() else {
                             return;
                         };
                         let service = ctrl.service.clone();
                         ctrl.spawn_job(
-                            move || service.reset_form(previous, login),
+                            move || service.reset_settings(previous),
                             move |ctrl, result| match result {
                                 Ok(()) => {
                                     ctrl.refresh_settings();

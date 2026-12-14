@@ -165,8 +165,8 @@ pub fn read(path: &Path) -> Result<(State, HashMap<String, Vec<u8>>)> {
 }
 
 /// Merge resources under fresh IDs, retaining current subscriptions and rules.
-/// Restored selection follows the backup. Login autostart and window dimensions
-/// remain local to this desktop.
+/// Restored selection follows the backup. Window dimensions remain local to
+/// this desktop.
 pub fn merge(
     current: &State,
     imported: State,

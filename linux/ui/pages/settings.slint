@@ -112,7 +112,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 SettingRow {
                     title: "字号";
-                    pos: 2;
+                    pos: 3;
                     DropdownSelect {
                         width: root.select-w;
                         options: ["跟随系统", "9 pt", "10 pt", "11 pt", "12 pt", "13 pt", "14 pt", "15 pt", "16 pt", "17 pt", "18 pt"];
@@ -122,19 +122,6 @@ export component SettingsPage inherits Rectangle {
                         selected(i) => {
                             root.form.font-size-index = i;
                             root.font-size-changed(i);
-                            root.form-edited();
-                        }
-                    }
-                }
-                SettingRow {
-                    title: "登录时启动";
-                    pos: 3;
-                    ToggleSwitch {
-                        checked: root.form.autostart;
-                        enabled: !root.form.busy;
-                        y: (parent.height - self.height) / 2;
-                        toggled(v) => {
-                            root.form.autostart = v;
                             root.form-edited();
                         }
                     }

@@ -5,8 +5,18 @@ use std::{
     io::Read,
     net::IpAddr,
     num::NonZeroU16,
+    sync::Once,
     time::{Duration, Instant},
 };
+
+/// Install AeroBox's pure-RustCrypto provider once so `reqwest` shares the same
+/// TLS backend as the proxy core without linking a duplicate `aws-lc-sys` stack.
+pub fn ensure_tls_provider() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::CryptoProvider::install_default(aerobox_crypto::provider());
+    });
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct NetworkInfo {
@@ -64,6 +74,7 @@ fn safe_redirect_policy() -> reqwest::redirect::Policy {
 }
 
 fn client_builder(port: Option<NonZeroU16>) -> Result<reqwest::blocking::ClientBuilder> {
+    ensure_tls_provider();
     let mut builder = Client::builder()
         .no_proxy()
         .redirect(safe_redirect_policy())

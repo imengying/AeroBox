@@ -9,7 +9,6 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpListener,
-    process::Command,
     sync::{Arc, atomic::Ordering, mpsc},
     thread,
     time::Duration,
@@ -605,108 +604,6 @@ fn concurrent_manual_and_automatic_updates_do_not_override_an_edit() {
     server_worker.join().unwrap();
     assert!(service.snapshot().subscriptions[0].nodes.is_empty());
     assert_eq!(service.snapshot().subscriptions[0].source, "edited.json");
-}
-
-#[test]
-fn isolated_autostart_form_failure_helper() {
-    use std::os::unix::fs::PermissionsExt;
-    let Ok(directory) = std::env::var("AEROBOX_TEST_AUTOSTART_DIRECTORY") else {
-        return;
-    };
-    let service = support::service(Store::open(Some(directory.clone().into())).unwrap());
-    let previous = service.snapshot().settings;
-    let mut next = previous.clone();
-    next.font_size = 15;
-    service.save_form(previous.clone(), next, true).unwrap_err();
-    assert!(!aerobox_for_linux::platform::autostart_enabled());
-    assert_eq!(service.snapshot().settings, previous);
-    fs::remove_file(
-        std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("autostart"),
-    )
-    .unwrap();
-    let startup = model::config_home()
-        .unwrap()
-        .join("autostart")
-        .join(format!("{}.desktop", aerobox_for_linux::platform::APP_ID));
-    let backup = service.dir().join("rollback-backup.json");
-    service.export_backup(&backup).unwrap();
-    let saved_state = fs::read(service.dir().join("state.json")).unwrap();
-    for form in ["save", "reset", "restore"] {
-        for login in [false, true] {
-            // Enabling starts with no entry. Disabling must restore the exact
-            // existing launcher, rather than generating a replacement.
-            if login {
-                let _ = fs::remove_file(&startup);
-            } else {
-                fs::create_dir_all(startup.parent().unwrap()).unwrap();
-                fs::write(&startup, b"[Desktop Entry]\nName=custom launcher\n").unwrap();
-                fs::set_permissions(&startup, fs::Permissions::from_mode(0o640)).unwrap();
-            }
-            let original = fs::read(&startup).ok();
-            let blocked = BlockStateWrite::new(&service.dir());
-            let result = match form {
-                "save" => service.save_form(previous.clone(), previous.clone(), login),
-                "reset" => service.reset_form(previous.clone(), login),
-                "restore" => service.restore_backup_form(&backup, login).map(|_| ()),
-                _ => unreachable!(),
-            };
-            drop(blocked);
-            let message = format!("{:#}", result.unwrap_err());
-            assert!(
-                message.contains("登录启动项已恢复"),
-                "{form}/{login}: {message}"
-            );
-            assert_eq!(service.snapshot().settings, previous, "{form}/{login}");
-            assert_eq!(
-                fs::read(service.dir().join("state.json")).unwrap(),
-                saved_state
-            );
-            assert_eq!(fs::read(&startup).ok(), original, "{form}/{login}");
-            if !login {
-                assert_eq!(
-                    fs::metadata(&startup).unwrap().permissions().mode() & 0o777,
-                    0o640
-                );
-            }
-        }
-    }
-    let mut next = previous.clone();
-    next.font_size = 15;
-    service.save_form(previous, next.clone(), true).unwrap();
-    assert_eq!(service.snapshot().settings, next);
-    assert!(aerobox_for_linux::platform::autostart_enabled());
-    service.reset_form(next, false).unwrap();
-    assert!(!aerobox_for_linux::platform::autostart_enabled());
-    service.restore_backup_form(&backup, true).unwrap();
-    assert!(aerobox_for_linux::platform::autostart_enabled());
-    println!("all form transactions restore startup files and application state on failure");
-}
-
-#[test]
-fn autostart_form_failures_do_not_change_application_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
-    let config = dir.path().join("config");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(config.join("autostart"), b"not a directory").unwrap();
-    let service = support::service(Store::open(Some(data.clone())).unwrap());
-    service
-        .update(|state| {
-            state.settings.system_proxy = false;
-            Ok(())
-        })
-        .unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "isolated_autostart_form_failure_helper",
-            "--nocapture",
-        ])
-        .env("AEROBOX_TEST_AUTOSTART_DIRECTORY", data)
-        .env("XDG_CONFIG_HOME", config)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 #[test]
