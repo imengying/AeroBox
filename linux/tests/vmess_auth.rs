@@ -76,7 +76,7 @@ fn vmess_and_vless_import_uuid_and_named_identities() {
 }
 
 #[test]
-fn unsupported_fields_use_the_same_validation_regardless_of_value() {
+fn extra_subscription_fields_are_ignored_while_native_outbounds_stay_strict() {
     let good = json!({"type":"socks", "tag":"good", "server":"127.0.0.1", "server_port":1080});
     for (native_field, clash_field, link_field) in [
         ("unknown_option", "unknown_option", "unknown_option"),
@@ -93,15 +93,13 @@ fn unsupported_fields_use_the_same_validation_regardless_of_value() {
             clash[clash_field] = value.clone();
             let mut body = link_body();
             body[link_field] = value;
-            for (source, field) in [
-                (json!({"proxies":[clash]}).to_string(), clash_field),
-                (
-                    format!("vmess://{}", STANDARD.encode(body.to_string())),
-                    link_field,
-                ),
+            for source in [
+                json!({"proxies":[clash]}).to_string(),
+                format!("vmess://{}", STANDARD.encode(body.to_string())),
             ] {
-                let error = format!("{:#}", subscription::parse(&source).unwrap_err());
-                assert!(error.contains(&format!("不支持参数: {field}")), "{error}");
+                let parsed = subscription::parse(&source).unwrap();
+                assert_eq!(parsed.len(), 1);
+                assert!(parsed[0].get(native_field).is_none());
             }
             let (accepted, skipped) =
                 subscription::parse_with_skips(&json!([native, good]).to_string()).unwrap();
@@ -114,30 +112,20 @@ fn unsupported_fields_use_the_same_validation_regardless_of_value() {
 }
 
 #[test]
-fn common_inactive_clash_fields_do_not_hide_live_settings() {
+fn inactive_clash_tls_fields_are_ignored_and_live_settings_stay_validated() {
     let mut node = clash();
     node["tls"] = false.into();
-    node["skip-cert-verify"] = false.into();
-    node["sni"] = "".into();
-    node["servername"] = "".into();
-    node["alpn"] = json!([]);
+    node["skip-cert-verify"] = true.into();
+    node["sni"] = "unused.example".into();
+    node["servername"] = "unused.example".into();
+    node["alpn"] = json!(["h2"]);
     node["client-fingerprint"] = "chrome".into();
     node["tfo"] = false.into();
     node["mptcp"] = false.into();
     let source = |node: Value| json!({"proxies":[node]}).to_string();
     let imported = subscription::parse(&source(node.clone())).unwrap();
     assert!(imported[0].get("tls").is_none());
-    for (field, value) in [
-        ("skip-cert-verify", json!(true)),
-        ("skip-cert-verify", json!("false")),
-        ("sni", json!("front.example")),
-        ("servername", json!("front.example")),
-        ("alpn", json!(["h2"])),
-        ("alpn", json!("")),
-        ("client-fingerprint", json!(true)),
-        ("tfo", json!("true")),
-        ("mptcp", json!("true")),
-    ] {
+    for (field, value) in [("tfo", json!("true")), ("mptcp", json!("true"))] {
         let mut invalid = node.clone();
         invalid[field] = value;
         assert!(
@@ -146,39 +134,52 @@ fn common_inactive_clash_fields_do_not_hide_live_settings() {
         );
     }
     node["tls"] = true.into();
+    node["skip-cert-verify"] = false.into();
     node["sni"] = "front.example".into();
+    node["servername"] = "".into();
+    node["alpn"] = json!([]);
     node["client-fingerprint"] = "".into();
     let imported = subscription::parse(&source(node.clone())).unwrap();
     assert_eq!(imported[0]["tls"]["server_name"], "front.example");
     assert!(imported[0]["tls"].get("utls").is_none());
-    node["servername"] = "conflicting.example".into();
-    assert!(subscription::parse(&source(node)).is_err());
+    for (field, value) in [
+        ("skip-cert-verify", json!("false")),
+        ("client-fingerprint", json!(true)),
+        ("servername", json!("conflicting.example")),
+    ] {
+        let mut invalid = node.clone();
+        invalid[field] = value;
+        assert!(
+            subscription::parse(&source(invalid)).is_err(),
+            "silently ignored {field}"
+        );
+    }
 }
 
 #[test]
 fn skipped_node_reports_keep_names_fields_and_actionable_reasons() {
     let mut invalid = clash();
-    invalid["test_option"] = "broken".into();
+    invalid["network"] = "kcp".into();
     let mut plugin = json!({"type":"ss", "name":"plugin-node", "server":"offline.invalid", "port":443, "cipher":"aes-128-gcm", "password":"secret", "plugin":"unknown-plugin"});
     let body = json!({"proxies":[invalid, plugin]}).to_string();
     let error = format!("{:#}", subscription::parse_with_skips(&body).unwrap_err());
     for expected in [
         "fixture",
-        "test_option",
-        "不支持参数",
+        "kcp",
+        "不支持的 Clash 传输",
         "plugin-node",
         "plugin",
     ] {
         assert!(error.contains(expected), "{error}");
     }
     let messages = vec![
-        "节点「a」：Clash 节点 不支持参数: test_option".into(),
-        "节点「b」：Clash 节点 不支持参数: test_option".into(),
-        "节点「c」：Clash 节点 不支持参数: another_option".into(),
+        "节点「a」：不支持的 Clash 传输: kcp".into(),
+        "节点「b」：不支持的 Clash 传输: kcp".into(),
+        "节点「c」：不支持的 Clash 协议: snell".into(),
     ];
     let summary = subscription::skipped_summary(&messages);
-    assert_eq!(summary.matches("test_option").count(), 1);
-    assert!(summary.contains("不支持参数: another_option"));
+    assert_eq!(summary.matches("kcp").count(), 1);
+    assert!(summary.contains("不支持的 Clash 协议: snell"));
     assert!(summary.contains("跳过 3 个节点"));
     assert!(
         subscription::skipped_summary(&["错误".repeat(1000)])
@@ -186,14 +187,14 @@ fn skipped_node_reports_keep_names_fields_and_actionable_reasons() {
             .count()
             < 230
     );
-    // A supported node survives, while the rejection identifies the exact field.
+    // A supported node survives, while the rejection identifies the exact reason.
     plugin.as_object_mut().unwrap().remove("plugin");
     let (kept, skipped) =
         subscription::parse_with_skips(&json!({"proxies":[invalid, plugin]}).to_string()).unwrap();
     assert_eq!(kept.len(), 1);
     let summary = subscription::skipped_summary(&skipped);
     assert!(
-        summary.contains("test_option") && summary.contains("不支持参数"),
+        summary.contains("kcp") && summary.contains("不支持的 Clash 传输"),
         "{summary}"
     );
 }

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 // Android share-link names and the corresponding Clash spellings. Aliases
 // identify the same setting; two spellings must never overwrite one another.
-pub(super) const OPTIONAL_FIELDS: &[(&str, &str, bool)] = &[
+const OPTIONAL_FIELDS: &[(&str, &str, bool)] = &[
     ("fragment", "fragment", true),
     ("tls_fragment", "fragment", true),
     ("tls-fragment", "fragment", true),
@@ -34,18 +34,6 @@ const ECH_FIELDS: &[(&str, &str)] = &[
     ("ech-config-path", "config_path"),
     ("ech_query_server_name", "query_server_name"),
     ("ech-query-server-name", "query_server_name"),
-];
-
-pub(super) const CLASH_FIELDS: &[&str] = &[
-    "certificate",
-    "private-key",
-    "fingerprint",
-    "certificate-sha256",
-    "certificate-public-key-sha256",
-    "min-version",
-    "max-version",
-    "cipher-suites",
-    "curve-preferences",
 ];
 
 pub(super) fn clash(source: &Value, tls: &mut Value) -> Result<()> {

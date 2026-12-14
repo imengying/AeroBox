@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 /// Subscription spellings map to one transport representation before validation.
@@ -20,7 +20,7 @@ pub(super) fn clash(options: &Value) -> Result<Value> {
             "seq-placement" => "seq_placement",
             "seq-key" => "seq_key",
             "uplink-http-method" => "uplink_http_method",
-            _ => bail!("Clash xhttp-opts 不支持参数: {key}"),
+            _ => continue,
         };
         transport[target] = value.clone();
     }
@@ -46,7 +46,7 @@ pub(super) fn link(path: &str, host: &str, mode: &str, extra: &str) -> Result<Va
                 "seqPlacement" => "seq_placement",
                 "seqKey" => "seq_key",
                 "uplinkHTTPMethod" => "uplink_http_method",
-                _ => bail!("XHTTP extra 不支持参数: {key}"),
+                _ => continue,
             };
             transport[target] = value.clone();
         }

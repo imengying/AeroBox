@@ -620,25 +620,6 @@ export component DropdownSelect inherits Rectangle {
     }
 }
 
-export component BusyPill inherits Rectangle {
-    in property <string> label: "处理中…";
-    height: Math.round(24 * Theme.scale) * 1px;
-    border-radius: Theme.radius-pill;
-    background: Theme.primary-container;
-
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        Text {
-            text: root.label;
-            color: Theme.on-primary-container;
-            font-size: Theme.font-xs;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-}
-
 export component EmptyView inherits VerticalLayout {
     in property <string> icon;
     in property <string> title;

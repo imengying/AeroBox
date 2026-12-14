@@ -11,7 +11,6 @@ impl AppController {
         let state = self.service.snapshot();
         let active = state.settings.active_subscription;
         let now = model::now();
-        let switching = self.switching_sub.borrow().clone();
         let updating = self.updating_sub.borrow().clone();
 
         let items: Vec<SubscriptionItem> = state
@@ -43,7 +42,6 @@ impl AppController {
                 };
                 SubscriptionItem {
                     selected: sub.id == active,
-                    switching: switching.as_deref() == Some(sub.id.as_str()),
                     updating: updating.as_deref() == Some(sub.id.as_str()),
                     has_source: !sub.source.trim().is_empty(),
                     expired: sub.expires > 0 && sub.expires <= now,
@@ -221,14 +219,11 @@ impl AppController {
         if self.jobs.get() > 0 {
             return;
         }
-        *self.switching_sub.borrow_mut() = Some(id.clone());
-        self.refresh_subscriptions();
 
         let service = self.service.clone();
         self.spawn_job(
             move || service.select_subscription(&id),
             move |ctrl, result| {
-                *ctrl.switching_sub.borrow_mut() = None;
                 if let Err(err) = result {
                     ctrl.show_error("切换订阅失败", &err);
                 }

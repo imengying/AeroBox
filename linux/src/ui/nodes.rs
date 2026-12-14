@@ -11,7 +11,6 @@ pub struct NodesState {
     pub subscription_id: String,
     source: (u64, Option<u64>),
     epoch: u64,
-    pub selecting_tag: Option<String>,
     pub batch_testing: bool,
     pub testing_tags: HashSet<String>,
     pub delays: HashMap<String, Result<u64, ()>>,
@@ -59,7 +58,6 @@ impl AppController {
             if ns.subscription_id != sub_id || ns.source != source {
                 ns.cancel_probes();
                 ns.delays.clear();
-                ns.selecting_tag = None;
                 ns.subscription_id = sub_id.clone();
                 ns.source = source;
             }
@@ -77,7 +75,6 @@ impl AppController {
                     .map(format_delay)
                     .unwrap_or_default();
                 NodeItem {
-                    selecting: ns.selecting_tag.as_deref() == Some(n.node_tag.as_str()),
                     testing: ns.testing_tags.contains(&n.node_tag),
                     tag: n.node_tag.into(),
                     protocol: n.protocol.into(),
@@ -94,21 +91,15 @@ impl AppController {
 
     pub fn select_node(self: &Rc<Self>, tag: String) {
         let sub_id = self.nodes.borrow().subscription_id.clone();
-        if sub_id.is_empty() || self.jobs.get() > 0 || self.nodes.borrow().selecting_tag.is_some() {
+        if sub_id.is_empty() || self.jobs.get() > 0 {
             return;
         }
-        {
-            let mut ns = self.nodes.borrow_mut();
-            ns.cancel_probes();
-            ns.selecting_tag = Some(tag.clone());
-        }
-        self.refresh_nodes();
+        self.nodes.borrow_mut().cancel_probes();
 
         let service = self.service.clone();
         self.spawn_job(
             move || service.select_subscription_node(&sub_id, &tag),
             move |ctrl, result| {
-                ctrl.nodes.borrow_mut().selecting_tag = None;
                 if let Err(err) = result {
                     ctrl.show_error("选择节点失败", &err);
                 }
@@ -120,12 +111,12 @@ impl AppController {
 
     pub fn test_single_node(self: &Rc<Self>, tag: String) {
         let sub_id = self.nodes.borrow().subscription_id.clone();
-        if sub_id.is_empty() {
+        if sub_id.is_empty() || self.jobs.get() > 0 {
             return;
         }
         {
             let ns = self.nodes.borrow();
-            if ns.selecting_tag.is_some() || ns.batch_testing || ns.testing_tags.contains(&tag) {
+            if ns.batch_testing || ns.testing_tags.contains(&tag) {
                 return;
             }
         }
@@ -134,12 +125,12 @@ impl AppController {
 
     pub fn test_all_nodes(self: &Rc<Self>) {
         let sub_id = self.nodes.borrow().subscription_id.clone();
-        if sub_id.is_empty() {
+        if sub_id.is_empty() || self.jobs.get() > 0 {
             return;
         }
         {
             let ns = self.nodes.borrow();
-            if ns.selecting_tag.is_some() || ns.batch_testing || !ns.testing_tags.is_empty() {
+            if ns.batch_testing || !ns.testing_tags.is_empty() {
                 return;
             }
         }

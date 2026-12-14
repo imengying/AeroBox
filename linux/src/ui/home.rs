@@ -28,6 +28,9 @@ pub struct HomeState {
     pub ip_probing: bool,
     pub probe_seq: Arc<AtomicU64>,
     pub last_network_state: NetworkState,
+    pub start_in_flight: bool,
+    pub tun_in_flight: bool,
+    pub mode_in_flight: bool,
 }
 
 impl AppController {
@@ -37,21 +40,30 @@ impl AppController {
         let status = self.service.status();
         let mode = self.service.runtime_mode();
 
+        let (in_flight, mode_in_flight) = {
+            let hs = self.home.borrow();
+            (hs.start_in_flight || hs.tun_in_flight, hs.mode_in_flight)
+        };
+
         let node_title = home_state
             .selected_node
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or("未选择节点");
         win.set_home_node_title(node_title.into());
-        win.set_home_running(status.running);
         win.set_home_can_start(home_state.can_start);
-        win.set_home_routing_mode_index(if mode == "global" { 1 } else { 0 });
-        win.set_home_system_proxy(if status.running {
-            status.proxy
-        } else {
-            home_state.settings.system_proxy
-        });
-        win.set_home_tun_enabled(home_state.settings.tun_enabled);
+        if !mode_in_flight {
+            win.set_home_routing_mode_index(if mode == "global" { 1 } else { 0 });
+        }
+        if !in_flight {
+            win.set_home_running(status.running);
+            win.set_home_system_proxy(if status.running {
+                status.proxy
+            } else {
+                home_state.settings.system_proxy
+            });
+            win.set_home_tun_enabled(home_state.settings.tun_enabled);
+        }
         win.set_home_uptime_text(format::duration(status.uptime).into());
 
         if !status.running {
@@ -268,12 +280,14 @@ impl AppController {
     }
 
     pub fn home_toggle_start(self: &Rc<Self>) {
-        let Some(win) = self.window() else { return };
         let running = self.service.status().running;
-        if !running && self.jobs.get() > 0 {
-            return;
+        {
+            let mut hs = self.home.borrow_mut();
+            if hs.start_in_flight || (!running && self.jobs.get() > 0) {
+                return;
+            }
+            hs.start_in_flight = true;
         }
-        win.set_home_start_busy(true);
         let service = self.service.clone();
         self.spawn_job(
             move || {
@@ -287,9 +301,7 @@ impl AppController {
                 }
             },
             move |ctrl, result| {
-                if let Some(win) = ctrl.window() {
-                    win.set_home_start_busy(false);
-                }
+                ctrl.home.borrow_mut().start_in_flight = false;
                 if let Err(err) = result {
                     ctrl.show_error("操作失败", &err);
                 }
@@ -310,17 +322,15 @@ impl AppController {
         if self.service.runtime_mode() == mode {
             return;
         }
+        self.home.borrow_mut().mode_in_flight = true;
         if let Some(win) = self.window() {
-            win.set_home_mode_busy(true);
             win.set_home_routing_mode_index(idx);
         }
         let service = self.service.clone();
         self.spawn_job(
             move || service.set_routing_mode(mode),
             move |ctrl, result| {
-                if let Some(win) = ctrl.window() {
-                    win.set_home_mode_busy(false);
-                }
+                ctrl.home.borrow_mut().mode_in_flight = false;
                 if let Err(err) = result {
                     ctrl.show_error("切换失败", &err);
                 }
@@ -333,6 +343,9 @@ impl AppController {
         if self.jobs.get() > 0 {
             self.refresh_home();
             return;
+        }
+        if let Some(win) = self.window() {
+            win.set_home_system_proxy(enabled);
         }
         let service = self.service.clone();
         self.spawn_job(
@@ -351,10 +364,12 @@ impl AppController {
             self.refresh_home();
             return;
         }
+        self.home.borrow_mut().tun_in_flight = true;
         let service = self.service.clone();
         self.spawn_job(
             move || service.set_tun_enabled(enabled),
             move |ctrl, result| {
+                ctrl.home.borrow_mut().tun_in_flight = false;
                 if let Err(err) = result {
                     ctrl.show_error("设置失败", &err);
                 }

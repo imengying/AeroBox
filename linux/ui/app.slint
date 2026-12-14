@@ -60,7 +60,6 @@ export component AppWindow inherits Window {
     in property <string> home-download-total: "累计 —";
     /// 0 = rule, 1 = global
     in property <int> home-routing-mode-index: 0;
-    in property <bool> home-mode-busy: false;
     in property <bool> home-system-proxy: true;
     in property <bool> home-tun-enabled: false;
     in property <string> home-connections-text: "—";
@@ -68,7 +67,6 @@ export component AppWindow inherits Window {
     in property <string> home-memory-text: "—";
     in property <bool> home-running: false;
     in property <bool> home-can-start: false;
-    in property <bool> home-start-busy: false;
 
     // Nodes state
     in property <bool> nodes-has-subscription: false;
@@ -361,16 +359,13 @@ export component AppWindow inherits Window {
                         download-unit: root.home-download-unit;
                         download-total: root.home-download-total;
                         routing-mode-index: root.home-routing-mode-index;
-                        mode-busy: root.home-mode-busy;
                         system-proxy: root.home-system-proxy;
                         tun-enabled: root.home-tun-enabled;
-                        controls-enabled: !root.job-busy || root.home-start-busy;
                         connections-text: root.home-connections-text;
                         uptime-text: root.home-uptime-text;
                         memory-text: root.home-memory-text;
                         running: root.home-running;
                         can-start: root.home-can-start;
-                        start-busy: root.home-start-busy;
 
                         probe-ip => { root.home-probe-ip(); }
                         set-routing-mode(i) => { root.home-set-routing-mode(i); }

@@ -5,7 +5,7 @@ use base64::{
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashSet};
+use std::collections::HashSet;
 use url::Url;
 mod quic;
 mod ss_plugin;
@@ -183,19 +183,6 @@ fn redact_node_error(node: &Value, message: &str) -> String {
         .filter(|c| !c.is_control())
         .take(500)
         .collect()
-}
-
-fn known_fields(value: &Value, allowed: &[&str], context: &str) -> Result<()> {
-    let fields = value
-        .as_object()
-        .with_context(|| format!("{context} 须为对象"))?;
-    for field in fields.keys() {
-        ensure!(
-            allowed.contains(&field.as_str()),
-            "{context} 不支持参数: {field}"
-        );
-    }
-    Ok(())
 }
 
 fn query_bool(value: &str, key: &str) -> Result<bool> {
@@ -439,37 +426,8 @@ pub fn import_input(input: &str) -> Result<crate::model::Subscription> {
 pub fn uri(input: &str) -> Result<Value> {
     if let Some(v) = input.strip_prefix("vmess://") {
         let v: Value = serde_json::from_str(&decode(v)?)?;
-        let mut fields = vec![
-            "v",
-            "ps",
-            "add",
-            "port",
-            "id",
-            "scy",
-            "net",
-            "type",
-            "host",
-            "path",
-            "tls",
-            "sni",
-            "alpn",
-            "fp",
-            "packetEncoding",
-            "packet_encoding",
-            "packet-encoding",
-            "global_padding",
-            "authenticated_length",
-        ];
-        fields.extend(DIAL_FIELDS);
-        fields.extend(tls::link_fields());
-        fields.extend(TRANSPORT_KEEPALIVE_FIELDS.iter().map(|(alias, _)| *alias));
-        if v["net"] == "xhttp" {
-            fields.extend(["mode", "extra"]);
-        }
-        known_fields(&v, &fields, "VMess 链接")?;
-        for field in [
-            "type", "net", "scy", "tls", "sni", "alpn", "fp", "host", "path",
-        ] {
+        v.as_object().context("VMess 链接须为对象")?;
+        for field in ["type", "net", "scy", "tls"] {
             ensure!(
                 v.get(field).is_none_or(Value::is_string),
                 "VMess {field} 须为文本"
@@ -511,6 +469,12 @@ pub fn uri(input: &str) -> Result<Value> {
             }
         }
         if v["tls"] == "tls" {
+            for field in ["sni", "alpn", "fp"] {
+                ensure!(
+                    v.get(field).is_none_or(Value::is_string),
+                    "VMess {field} 须为文本"
+                );
+            }
             node["tls"] = json!({"enabled":true,"server_name":v["sni"].as_str().unwrap_or("")});
             if let Some(alpn) = v["alpn"].as_str().filter(|v| !v.is_empty()) {
                 node["tls"]["alpn"] = json!(alpn.split(',').collect::<Vec<_>>());
@@ -519,27 +483,16 @@ pub fn uri(input: &str) -> Result<Value> {
                 node["tls"]["utls"] = json!({"enabled":true,"fingerprint":fingerprint});
             }
             tls::link(&v, &mut node["tls"], false)?;
-        } else {
-            for field in ["sni", "alpn", "fp"] {
-                ensure!(
-                    v[field].as_str().is_none_or(str::is_empty),
-                    "未启用 TLS 时不支持参数 {field}"
-                );
-            }
-            for field in tls::link_fields() {
-                ensure!(v.get(field).is_none(), "未启用 TLS 时不支持参数 {field}");
-            }
         }
         match v["net"].as_str().unwrap_or("tcp") {
-            "tcp" | "" => {
+            "tcp" | "" => {}
+            "xhttp" => {
                 for field in ["host", "path"] {
                     ensure!(
-                        v[field].as_str().is_none_or(str::is_empty),
-                        "VMess TCP 不支持参数 {field}"
+                        v.get(field).is_none_or(Value::is_string),
+                        "VMess {field} 须为文本"
                     );
                 }
-            }
-            "xhttp" => {
                 node["transport"] = xhttp::link(
                     v["path"].as_str().unwrap_or(""),
                     v["host"].as_str().unwrap_or(""),
@@ -558,15 +511,15 @@ pub fn uri(input: &str) -> Result<Value> {
                 )?;
             }
             "quic" => {
-                for field in ["host", "path"] {
-                    ensure!(
-                        v[field].as_str().is_none_or(str::is_empty),
-                        "QUIC 传输不支持参数 {field}"
-                    );
-                }
                 node["transport"] = json!({"type":"quic"});
             }
             "ws" | "httpupgrade" => {
+                for field in ["host", "path"] {
+                    ensure!(
+                        v.get(field).is_none_or(Value::is_string),
+                        "VMess {field} 须为文本"
+                    );
+                }
                 node["transport"] = link_transport(
                     v["net"].as_str().unwrap(),
                     v["path"].as_str().unwrap_or(""),
@@ -575,13 +528,19 @@ pub fn uri(input: &str) -> Result<Value> {
             }
             "grpc" => {
                 ensure!(
-                    v["host"].as_str().is_none_or(str::is_empty),
-                    "VMess gRPC 不支持参数 host"
+                    v.get("path").is_none_or(Value::is_string),
+                    "VMess path 须为文本"
                 );
                 node["transport"] =
                     json!({"type":"grpc","service_name":v["path"].as_str().unwrap_or("")})
             }
             "http" | "h2" => {
+                for field in ["host", "path"] {
+                    ensure!(
+                        v.get(field).is_none_or(Value::is_string),
+                        "VMess {field} 须为文本"
+                    );
+                }
                 node["transport"] = link_transport(
                     "http",
                     v["path"].as_str().unwrap_or(""),
@@ -653,9 +612,7 @@ pub fn uri(input: &str) -> Result<Value> {
     for (key, _) in u.query_pairs() {
         ensure!(query_keys.insert(key.into_owned()), "节点链接包含重复参数");
     }
-    let consumed = RefCell::new(HashSet::new());
     let q = |key: &str| {
-        consumed.borrow_mut().insert(key.to_owned());
         u.query_pairs()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.into_owned())
@@ -867,12 +824,6 @@ pub fn uri(input: &str) -> Result<Value> {
     if !keepalive.as_object().unwrap().is_empty() {
         transport_keepalive(&keepalive, &mut node["transport"], "节点链接")?;
     }
-    for key in query_keys {
-        ensure!(
-            consumed.borrow().contains(&key),
-            "节点链接不支持参数: {key}"
-        );
-    }
     validate_server(&node)?;
     Ok(node)
 }
@@ -886,6 +837,7 @@ fn validate_server(node: &Value) -> Result<()> {
 }
 
 fn clash(v: &Value) -> Result<Value> {
+    v.as_object().context("Clash 节点 须为对象")?;
     let typ = match v["type"].as_str().unwrap_or("") {
         "ss" | "shadowsocks" => "shadowsocks",
         "socks5" => "socks",
@@ -910,29 +862,6 @@ fn clash(v: &Value) -> Result<Value> {
         .contains(&typ),
         "不支持的 Clash 协议: {typ}"
     );
-    let mut fields = vec![
-        "name",
-        "type",
-        "server",
-        "port",
-        "password",
-        "username",
-        "uuid",
-        "flow",
-        "congestion-controller",
-        "udp-relay-mode",
-        "packet-encoding",
-        "packet_encoding",
-        "global-padding",
-        "authenticated-length",
-        "udp",
-        "tls",
-        "network",
-        "obfs",
-        "obfs-password",
-        "tfo",
-        "mptcp",
-    ];
     const DIAL_ALIASES: [(&str, &str); 6] = [
         ("udp-fragment", "udp_fragment"),
         ("interface-name", "bind_interface"),
@@ -941,81 +870,6 @@ fn clash(v: &Value) -> Result<Value> {
         ("tcp-keep-alive", "tcp_keep_alive"),
         ("tcp-keep-alive-interval", "tcp_keep_alive_interval"),
     ];
-    fields.extend(DIAL_FIELDS);
-    fields.extend(DIAL_ALIASES.iter().map(|(alias, _)| *alias));
-    if matches!(typ, "shadowsocks" | "vmess") {
-        fields.push("cipher");
-    }
-    if typ == "shadowsocks" {
-        fields.extend(["plugin", "plugin-opts", "plugin_opts"]);
-    }
-    if typ == "vless" {
-        fields.push("encryption");
-        // Clash subscription generators often copy VMess's alterId field onto VLESS nodes.
-        // VLESS has no alter ID, so ignore any spelling of it instead of rejecting the node.
-        if let Some(obj) = v.as_object() {
-            for key in obj.keys() {
-                if matches!(
-                    key.to_ascii_lowercase().as_str(),
-                    "alterid" | "alter-id" | "alter_id"
-                ) {
-                    fields.push(key.as_str());
-                }
-            }
-        }
-    }
-    if matches!(typ, "shadowsocks" | "anytls" | "socks" | "naive") {
-        fields.extend(["udp-over-tcp", "udp_over_tcp", "udp-over-tcp-version"]);
-    }
-    if matches!(typ, "shadowsocks" | "vmess" | "vless" | "trojan") {
-        fields.push("smux");
-    }
-    if typ == "anytls" {
-        fields.extend([
-            "idle-session-check-interval",
-            "idle-session-timeout",
-            "min-idle-session",
-            "disable-reuse",
-            "client-metadata",
-        ]);
-    }
-    if typ == "hysteria2" {
-        fields.extend([
-            "ports",
-            "hop-interval",
-            "up",
-            "down",
-            "disable-loss-compensation",
-            "obfs-min-packet-size",
-            "obfs-max-packet-size",
-        ]);
-    }
-    if typ == "tuic" {
-        fields.extend([
-            "heartbeat-interval",
-            "disable-sni",
-            "reduce-rtt",
-            "udp-over-stream",
-        ]);
-    }
-    if typ == "naive" {
-        fields.extend([
-            "quic",
-            "quic-session-receive-window",
-            "stream-receive-window",
-            "insecure-concurrency",
-        ]);
-    }
-    if typ == "http" {
-        fields.extend([
-            "http-version",
-            "disable-version-fallback",
-            "headers",
-            "path",
-            "idle-timeout",
-            "ping-timeout",
-        ]);
-    }
     let tls_enabled = v["tls"] == true
         || v["type"] == "https"
         || ["trojan", "hysteria2", "tuic", "anytls", "naive"].contains(&typ);
@@ -1037,61 +891,6 @@ fn clash(v: &Value) -> Result<Value> {
             "Clash quic 参数须为开关"
         );
     }
-    fields.extend([
-        "servername",
-        "sni",
-        "skip-cert-verify",
-        "alpn",
-        "client-fingerprint",
-    ]);
-    ensure!(
-        v.get("skip-cert-verify").is_none_or(Value::is_boolean),
-        "Clash skip-cert-verify 须为开关"
-    );
-    for field in ["servername", "sni", "client-fingerprint"] {
-        ensure!(
-            v.get(field).is_none_or(Value::is_string),
-            "Clash {field} 须为文本"
-        );
-    }
-    if tls_enabled {
-        fields.extend(tls::CLASH_FIELDS);
-        fields.push("reality-opts");
-        fields.push("handshake-timeout");
-        fields.push("ech-opts");
-        fields.extend(tls::OPTIONAL_FIELDS.iter().map(|(alias, _, _)| *alias));
-    } else {
-        ensure!(
-            v["skip-cert-verify"] != true,
-            "未启用 TLS 时 skip-cert-verify 只能为 false"
-        );
-        // Subscriptions may attach a browser profile to every node. It only
-        // affects TLS handshakes; without TLS it must not discard the node.
-        for field in ["servername", "sni"] {
-            ensure!(
-                v.get(field).is_none_or(|value| value == ""),
-                "未启用 TLS 时 {field} 只能为空"
-            );
-        }
-        ensure!(
-            v.get("alpn")
-                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
-            "未启用 TLS 时 alpn 只能为空列表"
-        );
-    }
-    match v["network"].as_str().unwrap_or("") {
-        "ws" => fields.push("ws-opts"),
-        "grpc" => fields.extend([
-            "grpc-opts",
-            "grpc_permit_without_stream",
-            "grpc-permit-without-stream",
-        ]),
-        "http" | "httpupgrade" => fields.push("http-opts"),
-        "h2" => fields.push("h2-opts"),
-        "xhttp" => fields.push("xhttp-opts"),
-        _ => {}
-    }
-    known_fields(v, &fields, "Clash 节点")?;
     let mut n = json!({"type":typ,"tag":v["name"]});
     if typ == "shadowsocks" {
         ss_plugin::clash(v, &mut n)?;
@@ -1182,24 +981,57 @@ fn clash(v: &Value) -> Result<Value> {
             n["insecure_concurrency"] = concurrency.clone()
         }
     }
-    for (from, to) in [
-        ("password", "password"),
-        ("username", "username"),
-        ("uuid", "uuid"),
-        ("flow", "flow"),
-        ("congestion-controller", "congestion_control"),
-        ("udp-relay-mode", "udp_relay_mode"),
-        ("packet-encoding", "packet_encoding"),
-        ("packet_encoding", "packet_encoding"),
-        ("global-padding", "global_padding"),
-        ("authenticated-length", "authenticated_length"),
-    ] {
-        if let Some(value) = v.get(from) {
-            ensure!(
-                to != "packet_encoding" || n.get(to).is_none(),
-                "Clash 节点重复设置 UDP 编码"
-            );
-            n[to] = value.clone()
+    if matches!(
+        typ,
+        "shadowsocks" | "trojan" | "anytls" | "hysteria2" | "tuic" | "naive" | "socks" | "http"
+    ) && let Some(value) = v.get("password")
+    {
+        n["password"] = value.clone();
+    }
+    if matches!(typ, "naive" | "socks" | "http")
+        && let Some(value) = v.get("username")
+    {
+        n["username"] = value.clone();
+    }
+    if matches!(typ, "vmess" | "vless" | "tuic")
+        && let Some(value) = v.get("uuid")
+    {
+        n["uuid"] = value.clone();
+    }
+    if typ == "vless"
+        && let Some(value) = v.get("flow")
+    {
+        n["flow"] = value.clone();
+    }
+    if matches!(typ, "hysteria2" | "tuic" | "naive")
+        && let Some(value) = v.get("congestion-controller")
+    {
+        n["congestion_control"] = value.clone();
+    }
+    if typ == "tuic"
+        && let Some(value) = v.get("udp-relay-mode")
+    {
+        n["udp_relay_mode"] = value.clone();
+    }
+    if matches!(typ, "vmess" | "vless") {
+        for from in ["packet-encoding", "packet_encoding"] {
+            if let Some(value) = v.get(from) {
+                ensure!(
+                    n.get("packet_encoding").is_none(),
+                    "Clash 节点重复设置 UDP 编码"
+                );
+                n["packet_encoding"] = value.clone();
+            }
+        }
+    }
+    if typ == "vmess" {
+        for (from, to) in [
+            ("global-padding", "global_padding"),
+            ("authenticated-length", "authenticated_length"),
+        ] {
+            if let Some(value) = v.get(from) {
+                n[to] = value.clone();
+            }
         }
     }
     if typ == "shadowsocks" {
@@ -1230,19 +1062,10 @@ fn clash(v: &Value) -> Result<Value> {
             n["udp_over_tcp"] = options;
         }
     };
-    if let Some(mux) = v.get("smux") {
-        known_fields(
-            mux,
-            &[
-                "enabled",
-                "protocol",
-                "max-connections",
-                "min-streams",
-                "max-streams",
-                "padding",
-            ],
-            "Clash smux",
-        )?;
+    if matches!(typ, "shadowsocks" | "vmess" | "vless" | "trojan")
+        && let Some(mux) = v.get("smux")
+    {
+        mux.as_object().context("Clash smux 须为对象")?;
         let mut options = json!({});
         for (from, to) in [
             ("enabled", "enabled"),
@@ -1273,6 +1096,16 @@ fn clash(v: &Value) -> Result<Value> {
         )
     }
     if tls_enabled {
+        ensure!(
+            v.get("skip-cert-verify").is_none_or(Value::is_boolean),
+            "Clash skip-cert-verify 须为开关"
+        );
+        for field in ["servername", "sni", "client-fingerprint"] {
+            ensure!(
+                v.get(field).is_none_or(Value::is_string),
+                "Clash {field} 须为文本"
+            );
+        }
         let mut tls = json!({"enabled":true});
         if let Some(value) = v.get("handshake-timeout") {
             tls["handshake_timeout"] = if let Some(seconds) = value.as_u64() {
@@ -1309,11 +1142,7 @@ fn clash(v: &Value) -> Result<Value> {
         tls::copy_optional(v, &mut tls, false, "Clash 节点")?;
         tls::clash(v, &mut tls)?;
         if let Some(ech) = v.get("ech-opts") {
-            known_fields(
-                ech,
-                &["enable", "config", "config-path", "query-server-name"],
-                "Clash ech-opts",
-            )?;
+            ech.as_object().context("Clash ech-opts 须为对象")?;
             let mut options = json!({"enabled":ech.get("enable").cloned().unwrap_or(json!(false))});
             for (from, to) in [
                 ("config", "config"),
@@ -1337,7 +1166,7 @@ fn clash(v: &Value) -> Result<Value> {
             tls["utls"] = json!({"enabled":true,"fingerprint":fp})
         };
         if let Some(r) = v.get("reality-opts") {
-            known_fields(r, &["public-key", "short-id"], "Clash reality-opts")?;
+            r.as_object().context("Clash reality-opts 须为对象")?;
             tls["reality"] = json!({"enabled":true,"public_key":r["public-key"]});
             if let Some(short_id) = r.get("short-id") {
                 tls["reality"]["short_id"] = short_id.clone();
@@ -1349,16 +1178,7 @@ fn clash(v: &Value) -> Result<Value> {
         "" | "tcp" => {}
         "ws" => {
             if let Some(options) = v.get("ws-opts") {
-                known_fields(
-                    options,
-                    &[
-                        "path",
-                        "headers",
-                        "max-early-data",
-                        "early-data-header-name",
-                    ],
-                    "Clash ws-opts",
-                )?;
+                options.as_object().context("Clash ws-opts 须为对象")?;
             }
             n["transport"] = json!({"type":"ws"});
             if let Some(path) = v["ws-opts"].get("path") {
@@ -1380,10 +1200,8 @@ fn clash(v: &Value) -> Result<Value> {
             }
         }
         "grpc" => {
-            let mut fields = vec!["grpc-service-name"];
-            fields.extend(TRANSPORT_KEEPALIVE_FIELDS.iter().map(|(alias, _)| *alias));
             if let Some(options) = v.get("grpc-opts") {
-                known_fields(options, &fields, "Clash grpc-opts")?;
+                options.as_object().context("Clash grpc-opts 须为对象")?;
             }
             let mut transport = json!({"type":"grpc"});
             if let Some(service_name) = v["grpc-opts"].get("grpc-service-name") {
@@ -1401,20 +1219,7 @@ fn clash(v: &Value) -> Result<Value> {
                 "http-opts"
             }];
             if !options.is_null() {
-                known_fields(
-                    options,
-                    &[
-                        "path",
-                        "method",
-                        "headers",
-                        "host",
-                        "idle_timeout",
-                        "idle-timeout",
-                        "ping_timeout",
-                        "ping-timeout",
-                    ],
-                    "Clash HTTP 传输",
-                )?;
+                options.as_object().context("Clash HTTP 传输 须为对象")?;
             }
             if let Some(path) = options.get("path") {
                 let path = single_transport_text(path, "Clash HTTP path")?;
@@ -1453,9 +1258,11 @@ fn clash(v: &Value) -> Result<Value> {
         }
         "httpupgrade" => {
             if let Some(options) = v.get("http-opts") {
-                known_fields(options, &["path", "headers"], "Clash HTTPUpgrade")?;
+                options.as_object().context("Clash HTTPUpgrade 须为对象")?;
                 if let Some(headers) = options.get("headers") {
-                    known_fields(headers, &["Host"], "Clash HTTPUpgrade headers")?;
+                    headers
+                        .as_object()
+                        .context("Clash HTTPUpgrade headers 须为对象")?;
                 }
             }
             let mut transport = json!({"type":"httpupgrade"});
@@ -1477,19 +1284,21 @@ fn clash(v: &Value) -> Result<Value> {
         "quic" => n["transport"] = json!({"type":"quic"}),
         other => bail!("不支持的 Clash 传输: {other}"),
     }
-    let mut obfs = serde_json::Map::new();
-    for (key, field) in [
-        ("obfs", "type"),
-        ("obfs-password", "password"),
-        ("obfs-min-packet-size", "min_packet_size"),
-        ("obfs-max-packet-size", "max_packet_size"),
-    ] {
-        if let Some(value) = v.get(key) {
-            obfs.insert(field.into(), value.clone());
+    if typ == "hysteria2" {
+        let mut obfs = serde_json::Map::new();
+        for (key, field) in [
+            ("obfs", "type"),
+            ("obfs-password", "password"),
+            ("obfs-min-packet-size", "min_packet_size"),
+            ("obfs-max-packet-size", "max_packet_size"),
+        ] {
+            if let Some(value) = v.get(key) {
+                obfs.insert(field.into(), value.clone());
+            }
         }
-    }
-    if !obfs.is_empty() {
-        n["obfs"] = obfs.into();
+        if !obfs.is_empty() {
+            n["obfs"] = obfs.into();
+        }
     }
     validate_server(&n)?;
     Ok(n)
@@ -1755,85 +1564,95 @@ mod import_boundary_tests {
     }
 
     #[test]
-    fn uri_conversion_rejects_unconsumed_and_invalid_parameters() {
+    fn uri_conversion_ignores_extra_parameters_and_rejects_invalid_used_values() {
         for query in [
             "unknown_option=1",
             "type=grpc&path=ignored",
             "type=tcp&host=ignored",
+            "plugin_opts=ignored",
+            "alterId=0&cipher=auto",
+        ] {
+            let link = format!(
+                "vless://00000000-0000-4000-8000-000000000001@example.com:443?{query}#lenient"
+            );
+            assert!(uri(&link).is_ok(), "rejected harmless parameters: {query}");
+        }
+        for query in [
             "security=unimplemented",
             "security=tls&insecure=maybe",
             "type=ws&type=tcp",
-            "plugin_opts=ignored",
         ] {
             let link = format!(
                 "vless://00000000-0000-4000-8000-000000000001@example.com:443?{query}#strict"
             );
-            assert!(uri(&link).is_err(), "accepted parameters: {query}");
+            assert!(uri(&link).is_err(), "accepted invalid parameters: {query}");
         }
         let mut vmess = json!({"v":"2","ps":"VMess","add":"example.com","port":"443","id":"00000000-0000-4000-8000-000000000001","net":"tcp","type":"none","host":"","path":"","tls":"","scy":"aes-128-gcm"});
         let link = |v: &Value| format!("vmess://{}", STANDARD.encode(v.to_string()));
         assert_eq!(parse(&link(&vmess)).unwrap()[0]["security"], "aes-128-gcm");
-        vmess["unsupported_tls_option"] = json!(true);
-        assert!(parse(&link(&vmess)).is_err());
+        vmess["aid"] = json!("0");
+        vmess["extra_unused_field"] = json!(true);
+        assert_eq!(parse(&link(&vmess)).unwrap()[0]["security"], "aes-128-gcm");
     }
 
     #[test]
-    fn clash_vless_ignores_alter_id_variants() {
+    fn clash_ignores_unused_fields_and_keeps_validating_used_fields() {
         let base = json!({
             "type": "vless",
-            "name": "vless-alterid",
+            "name": "vless-extra",
             "server": "example.com",
             "port": 443,
             "uuid": "00000000-0000-4000-8000-000000000001",
             "tls": true,
             "servername": "example.com"
         });
-        for field in ["alterId", "alterid", "alter-id", "alter_id", "AlterId"] {
-            for value in [json!(0), json!(64), json!("0"), Value::Null] {
-                let mut node = base.clone();
-                node[field] = value;
-                let parsed = parse(&json!({"proxies": [node]}).to_string())
-                    .unwrap_or_else(|err| panic!("rejected Clash VLESS {field}: {err:#}"));
-                assert_eq!(parsed.len(), 1);
-                assert_eq!(parsed[0]["type"], "vless");
-                assert!(parsed[0].get("alter_id").is_none());
-                assert!(parsed[0].get(field).is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn clash_conversion_rejects_unrepresented_settings_and_transport_options() {
-        let base = json!({"type":"vless","name":"strict","server":"example.com","port":443,"uuid":"00000000-0000-4000-8000-000000000001"});
         for (field, value) in [
-            ("unknown_option", json!(true)),
             ("cipher", json!("auto")),
+            ("alterId", json!(0)),
+            ("alterid", json!(0)),
+            ("alter-id", json!(0)),
+            ("alter_id", json!(0)),
+            ("unknown_option", json!(true)),
+            ("xudp", json!(true)),
+            ("dialer-proxy", json!("relay")),
             ("detour", json!("discarded-node")),
+            ("password", json!("unused-on-vless")),
+            ("ws-opts", json!({"path": "/ignored-on-tcp"})),
+        ] {
+            let mut node = base.clone();
+            node[field] = value;
+            let parsed = parse(&json!({"proxies": [node]}).to_string())
+                .unwrap_or_else(|err| panic!("rejected Clash VLESS {field}: {err:#}"));
+            assert_eq!(parsed.len(), 1);
+            assert_eq!(parsed[0]["type"], "vless");
+            assert!(parsed[0].get(field).is_none());
+        }
+        let mut http_extra = base.clone();
+        http_extra["network"] = json!("http");
+        http_extra["http-opts"] = json!({"path": "/a", "unknown_transport_option": true});
+        assert!(parse(&json!({"proxies": [http_extra]}).to_string()).is_ok());
+
+        for (field, value) in [
             ("client-fingerprint", json!(true)),
             ("network", json!("kcp")),
-            ("ws-opts", json!({"path":"/ignored"})),
             ("udp", json!("not a boolean")),
         ] {
             let mut node = base.clone();
             node[field] = value;
             assert!(
-                parse(&json!({"proxies":[node]}).to_string()).is_err(),
-                "accepted {field}"
+                parse(&json!({"proxies": [node]}).to_string()).is_err(),
+                "accepted invalid {field}"
             );
         }
-        for options in [
-            json!({"path":["/a","/b"]}),
-            json!({"path":"/a","unknown_transport_option":true}),
-        ] {
-            let mut node = base.clone();
-            node["network"] = json!("http");
-            node["http-opts"] = options;
-            assert!(parse(&json!({"proxies":[node]}).to_string()).is_err());
-        }
+        let mut bad_http = base.clone();
+        bad_http["network"] = json!("http");
+        bad_http["http-opts"] = json!({"path": ["/a", "/b"]});
+        assert!(parse(&json!({"proxies": [bad_http]}).to_string()).is_err());
+
         for protocol in ["shadowtls", "snell"] {
             let mut node = base.clone();
             node["type"] = protocol.into();
-            assert!(parse(&json!({"proxies":[node]}).to_string()).is_err());
+            assert!(parse(&json!({"proxies": [node]}).to_string()).is_err());
         }
     }
 }

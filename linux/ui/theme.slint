@@ -4,7 +4,6 @@ export struct NodeItem {
     tag: string,
     protocol: string,
     selected: bool,
-    selecting: bool,
     testing: bool,
     delay-text: string,
     /// 0 = untested, 1 = good, 2 = medium, 3 = bad
@@ -15,7 +14,6 @@ export struct SubscriptionItem {
     id: string,
     name: string,
     selected: bool,
-    switching: bool,
     updating: bool,
     has-source: bool,
     expiry-text: string,

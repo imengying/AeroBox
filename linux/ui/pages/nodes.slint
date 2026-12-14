@@ -79,24 +79,13 @@ export component NodesPage inherits Rectangle {
                     spacing: 2px;
                     alignment: space-between;
 
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: item.tag;
-                            color: item.selected ? Theme.accent-fg : Theme.fg;
-                            font-size: Theme.font-sm;
-                            font-weight: 600;
-                            overflow: elide;
-                            vertical-alignment: center;
-                        }
-                        if item.selecting: Text {
-                            text: "…";
-                            color: item.selected ? Theme.accent-fg : Theme.muted;
-                            font-size: Theme.font-sm;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
+                    Text {
+                        text: item.tag;
+                        color: item.selected ? Theme.accent-fg : Theme.fg;
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                        overflow: elide;
+                        vertical-alignment: center;
                     }
 
                     HorizontalLayout {
