@@ -113,7 +113,7 @@ rust-argon2 = "*"
 rustc-hash = "*"
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli-decompress"] }
 shake = "*"
 smoltcp = { version = "*", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
 socket2 = { version = "*", features = ["all"] }
@@ -150,6 +150,7 @@ opt-level = "s"
 strip = true
 lto = true
 codegen-units = 1
+panic = "abort"
 
 # Keep hot crypto and packet-processing crates at peak optimization.
 [profile.release.package.aerobox-crypto]

@@ -269,6 +269,9 @@ impl Client {
                 let Some(carrier) = slot.carrier.get() else {
                     continue;
                 };
+                if carrier.closed() {
+                    continue;
+                }
                 if slot.active() >= carrier.capacity(self.config.limits.request_limit()) {
                     continue;
                 }

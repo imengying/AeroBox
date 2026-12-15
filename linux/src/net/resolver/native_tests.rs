@@ -807,3 +807,41 @@ async fn benchmark_native_cache_hits_and_cold_miss_suppression() {
         hit_elapsed.as_nanos() / HITS as u128
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn optimistic_stale_hit_returns_immediately_and_refreshes_once_in_background() {
+    let lookup = Arc::new(FakeLookup::default());
+    let resolver =
+        CachingNativeResolver::with_lookup(lookup.clone(), 60).with_optimistic_stale(300);
+
+    let first_fut = resolver.resolve_location(&location(443));
+    tokio::pin!(first_fut);
+    assert!(futures::poll!(&mut first_fut).is_pending());
+    assert_eq!(lookup.calls(), 1);
+    lookup.reply(Ok(vec![SocketAddr::from(([198, 51, 100, 1], 0))]));
+    assert_eq!(
+        first_fut.await.unwrap(),
+        vec![SocketAddr::from(([198, 51, 100, 1], 443))]
+    );
+
+    // Advance past fresh TTL (60s) but inside stale grace window (300s).
+    tokio::time::advance(Duration::from_secs(90)).await;
+
+    // Two concurrent stale callers both get the stale IP immediately, and only
+    // ONE background refresh is spawned.
+    let stale1 = resolver.resolve_location(&location(443)).await.unwrap();
+    let stale2 = resolver.resolve_location(&location(8443)).await.unwrap();
+    assert_eq!(stale1, vec![SocketAddr::from(([198, 51, 100, 1], 443))]);
+    assert_eq!(stale2, vec![SocketAddr::from(([198, 51, 100, 1], 8443))]);
+    tokio::task::yield_now().await;
+    assert_eq!(lookup.calls(), 2);
+
+    // Complete background refresh with updated IP.
+    lookup.reply(Ok(vec![SocketAddr::from(([198, 51, 100, 2], 0))]));
+    tokio::task::yield_now().await;
+
+    // Subsequent lookup hits the refreshed fresh cache without a third upstream call.
+    let fresh = resolver.resolve_location(&location(443)).await.unwrap();
+    assert_eq!(fresh, vec![SocketAddr::from(([198, 51, 100, 2], 443))]);
+    assert_eq!(lookup.calls(), 2);
+}

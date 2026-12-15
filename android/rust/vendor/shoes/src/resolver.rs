@@ -554,6 +554,8 @@ pub struct CachingNativeResolver {
     participants: Arc<Semaphore>,
     lookup: Arc<dyn Resolver>,
     result_timeout_secs: u64,
+    optimistic_stale_secs: u64,
+    refresh_tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
 }
 
 type NativeLookupResult = Result<Arc<[SocketAddr]>, Arc<std::io::Error>>;
@@ -568,18 +570,33 @@ struct CachedResolveResult {
     addrs: Arc<[SocketAddr]>,
 }
 
+enum CachedLookup {
+    Fresh(Arc<[SocketAddr]>),
+    Stale(Arc<[SocketAddr]>),
+    Miss,
+}
+
 impl NativeResolverState {
-    fn cached(&mut self, address: &Address, max_age: Duration) -> Option<Arc<[SocketAddr]>> {
+    fn cached(
+        &mut self,
+        address: &Address,
+        max_age: Duration,
+        stale_window: Duration,
+    ) -> CachedLookup {
         if max_age.is_zero() {
-            return None;
+            return CachedLookup::Miss;
         }
-        if let Some(cached) = self.cache.get(address)
-            && cached.completed_at.elapsed() < max_age
-        {
-            return Some(cached.addrs.clone());
+        if let Some(cached) = self.cache.get(address) {
+            let age = cached.completed_at.elapsed();
+            if age < max_age {
+                return CachedLookup::Fresh(cached.addrs.clone());
+            }
+            if !stale_window.is_zero() && age < max_age.saturating_add(stale_window) {
+                return CachedLookup::Stale(cached.addrs.clone());
+            }
         }
         self.cache.pop(address);
-        None
+        CachedLookup::Miss
     }
 }
 
@@ -656,15 +673,26 @@ impl std::fmt::Debug for CachingNativeResolver {
 impl CachingNativeResolver {
     /// Conservative application result age, not an authoritative DNS record TTL.
     pub const DEFAULT_RESULT_TIMEOUT_SECS: u64 = 60;
+    /// Grace window for optimistic stale-while-revalidate hits (sing-box 1.14 style).
+    pub const DEFAULT_OPTIMISTIC_STALE_SECS: u64 = 300;
 
     pub fn new() -> Self {
         Self::with_timeout(Self::DEFAULT_RESULT_TIMEOUT_SECS)
+            .with_optimistic_stale(Self::DEFAULT_OPTIMISTIC_STALE_SECS)
     }
 
     /// Sets the maximum successful result age, not a lookup deadline or DNS TTL.
     /// Zero disables completed-result caching but still coalesces concurrent misses.
     pub fn with_timeout(result_timeout_secs: u64) -> Self {
         Self::with_lookup(Arc::new(NativeResolver::new()), result_timeout_secs)
+    }
+
+    /// Enables optimistic stale-while-revalidate caching: entries expired by less
+    /// than `stale_secs` are returned immediately while one deduplicated background
+    /// refresh updates the cache.
+    pub fn with_optimistic_stale(mut self, stale_secs: u64) -> Self {
+        self.optimistic_stale_secs = stale_secs;
+        self
     }
 
     pub(crate) fn with_lookup(lookup: Arc<dyn Resolver>, result_timeout_secs: u64) -> Self {
@@ -676,7 +704,51 @@ impl CachingNativeResolver {
             participants: Arc::new(Semaphore::new(CACHING_NATIVE_RESOLVER_MAX_PARTICIPANTS)),
             lookup,
             result_timeout_secs,
+            optimistic_stale_secs: 0,
+            refresh_tasks: Arc::new(Mutex::new(tokio::task::JoinSet::new())),
         }
+    }
+
+    fn spawn_optimistic_refresh(&self, address: &Address) {
+        let Ok(permit) = self.participants.clone().try_acquire_owned() else {
+            return;
+        };
+        let owner = {
+            let mut locked = self.state.lock();
+            if locked.inflight.contains_key(address) {
+                return;
+            }
+            let (sender, _) = broadcast::channel(1);
+            locked.inflight.insert(address.clone(), sender);
+            NativeLookupOwner {
+                state: self.state.clone(),
+                address: address.clone(),
+                registered: true,
+            }
+        };
+        let query_location = NetLocation::new(address.clone(), 0);
+        let lookup = self.lookup.clone();
+        let mut tasks = self.refresh_tasks.lock();
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(async move {
+            let _permit = permit;
+            let result = lookup
+                .resolve_location(&query_location)
+                .await
+                .and_then(|mut addrs| {
+                    addrs.retain(|addr| !addr.ip().is_unspecified());
+                    if addrs.is_empty() {
+                        Err(std::io::Error::other(format!(
+                            "DNS lookup returned no addresses for {}",
+                            query_location.address()
+                        )))
+                    } else {
+                        Ok(Arc::from(addrs))
+                    }
+                })
+                .map_err(Arc::new);
+            owner.publish(&result, true);
+        });
     }
 }
 
@@ -689,11 +761,24 @@ impl Default for CachingNativeResolver {
 impl Resolver for CachingNativeResolver {
     fn resolve_location(&self, location: &NetLocation) -> ResolveFuture {
         let max_age = Duration::from_secs(self.result_timeout_secs);
+        let stale_window = Duration::from_secs(self.optimistic_stale_secs);
         let cache_enabled = self.result_timeout_secs > 0;
         let caller_port = location.port();
-        if let Some(addrs) = self.state.lock().cached(location.address(), max_age) {
-            let addrs = native_addrs_with_port(&addrs, caller_port);
-            return Box::pin(async move { Ok(addrs) });
+        let cached = self
+            .state
+            .lock()
+            .cached(location.address(), max_age, stale_window);
+        match cached {
+            CachedLookup::Fresh(addrs) => {
+                let addrs = native_addrs_with_port(&addrs, caller_port);
+                return Box::pin(async move { Ok(addrs) });
+            }
+            CachedLookup::Stale(addrs) => {
+                self.spawn_optimistic_refresh(location.address());
+                let addrs = native_addrs_with_port(&addrs, caller_port);
+                return Box::pin(async move { Ok(addrs) });
+            }
+            CachedLookup::Miss => {}
         }
 
         // Tokio's (host, u16) lookup delegates to std, which passes a null service
@@ -710,7 +795,9 @@ impl Resolver for CachingNativeResolver {
                 let role = {
                     let mut locked = state.lock();
                     // Rechecks after future creation or cancellation of an owner.
-                    if let Some(addrs) = locked.cached(query_location.address(), max_age) {
+                    if let CachedLookup::Fresh(addrs) =
+                        locked.cached(query_location.address(), max_age, Duration::ZERO)
+                    {
                         return Ok(native_addrs_with_port(&addrs, caller_port));
                     }
                     if let Some(sender) = locked.inflight.get(query_location.address())
