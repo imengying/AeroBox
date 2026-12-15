@@ -10,6 +10,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SubscriptionFieldParsingTest {
+    @Test fun shareLinksReuseQueryOptionsAndReportInvalidEntriesIndividually() {
+        val batch = UriNodeParser.parseUriList(
+            """
+            SS://aes-128-gcm:fixture@proxy.test:443?network=tcp&uot=2&tcp_fast_open=bad&tfo=true&bind_interface=&interface-name=wlan0#node?network=udp
+            ss://aes-128-gcm:fixture@proxy.test:1080
+            HY2://fixture@proxy.test?disable_loss_compensation=bad
+            socks5://proxy.test:1080?uot=bad
+            ss://aes-128-gcm:fixture@proxy.test:0
+            unknown://proxy.test
+            """.trimIndent()
+        )
+        assertEquals(listOf(443, 1080), batch.nodes.map { it.port })
+        assertEquals("tcp", batch.nodes.first().network)
+        assertEquals(2, batch.nodes.first().udpOverTcpVersion)
+        assertEquals(true, batch.nodes.first().tcpFastOpen)
+        assertEquals("wlan0", batch.nodes.first().bindInterface)
+        assertNull(batch.nodes.last().network)
+        assertEquals(mapOf(
+            "invalid_node_option:disable_loss_compensation" to 1,
+            "invalid_node_option:udp_over_tcp" to 1,
+            "invalid_or_unsupported_shadowsocks_uri" to 1,
+            "unsupported_uri_scheme" to 1
+        ), batch.diagnostics.reasonCounts)
+        assertEquals(
+            mapOf("value" to "a=b==", "empty" to "", "flag" to ""),
+            UriNodeParser.parseUriParams("value=a=b==&empty=&flag")
+        )
+    }
+
+    @Test fun uriTransportUsesGrpcPathAsServiceNameAndPreservesTlsOptions() {
+        val node = ProxyNode(name = "uri", type = ProxyType.TROJAN, server = "proxy.test", port = 443, tls = true)
+        val params = UriNodeParser.parseUriParams(
+            "authority=example.test&path=service&certificate-path=ca.pem&ech-enabled=true&ech_config=fixture"
+        )
+        with(UriNodeParser) {
+            val grpc = node.copy(transportType = "grpc").withUriTransportOptions(params).withUriTlsOptions(params)
+            assertEquals("example.test", grpc.transportHost)
+            assertNull(grpc.transportPath)
+            assertEquals("service", grpc.transportServiceName)
+            assertEquals("ca.pem", grpc.tlsCertificatePath)
+            assertEquals(true, grpc.echEnabled)
+            assertEquals("fixture", grpc.echConfig)
+            val ws = node.copy(transportType = "ws").withUriTransportOptions(params)
+            assertEquals("service", ws.transportPath)
+            assertNull(ws.transportServiceName)
+        }
+    }
+
     @Test fun anytlsSessionFieldsPreserveUnitsAndExplicitZero() {
         val yaml = clash("anytls", """
             idle-session-check-interval: 45

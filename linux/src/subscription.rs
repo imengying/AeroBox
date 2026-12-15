@@ -242,13 +242,11 @@ fn parse_inner(body: &str, tolerant: bool) -> Result<(Vec<Value>, Vec<String>)> 
         }
         return finish_nodes(nodes, skipped, tolerant);
     }
-    let decoded = if !body.contains("://") {
-        decode(body)?
-    } else {
-        body.to_owned()
-    };
+    let decoded = (!body.contains("://")).then(|| decode(body)).transpose()?;
     let mut nodes = vec![];
     for (index, line) in decoded
+        .as_deref()
+        .unwrap_or(body)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))

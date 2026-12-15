@@ -67,7 +67,7 @@ internal data class ImportedNodeOptions(
     )
 
     companion object {
-        fun read(type: ProxyType?, source: Any?, format: Format): ImportedNodeOptions {
+        fun read(type: ProxyType, source: Any?, format: Format): ImportedNodeOptions {
             val reader = Reader(source, format)
             if (!reader.text("detour").isNullOrBlank()) throw InvalidField("detour")
             val network = if (format == Format.URI) reader.text("network") else reader.text("network", "net")
@@ -139,7 +139,7 @@ internal data class ImportedNodeOptions(
             value.toString().trim().toIntOrNull() ?: throw InvalidField(keys.first())
         }
 
-        fun transport(type: ProxyType?, network: String?, policy: String?): String? {
+        fun transport(type: ProxyType, network: String?, policy: String?): String? {
             val stream = type == ProxyType.VMESS || type == ProxyType.VLESS || type == ProxyType.TROJAN
             val inferred = UriNodeParser.resolveTransportType(network)
             if (!network.isNullOrBlank() && policy == null && inferred == null) throw InvalidField("network")

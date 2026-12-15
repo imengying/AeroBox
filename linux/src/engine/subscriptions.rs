@@ -89,11 +89,12 @@ impl Service {
     ) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let current = before
+        let index = before
             .subscriptions
             .iter()
-            .find(|sub| sub.id == original.id)
+            .position(|sub| sub.id == original.id)
             .context("订阅已被删除，请重新打开编辑器")?;
+        let current = &before.subscriptions[index];
         // Downloaded nodes and quota are live data, not form fields. Preserve
         // them while still rejecting a source/settings edit from an old form.
         ensure!(
@@ -104,18 +105,14 @@ impl Service {
             "订阅在编辑期间已被修改，请重新打开编辑器"
         );
         let mut candidate = (*before).clone();
-        let target = candidate
-            .subscriptions
-            .iter_mut()
-            .find(|sub| sub.id == original.id)
-            .context("订阅已被删除")?;
-        let mut next = next;
-        copy_subscription_data(&mut next, current);
-        next.selected_node = current.selected_node.clone();
+        let target = &mut candidate.subscriptions[index];
         if next.source != current.source {
-            next.updated = 0;
+            target.updated = 0;
         }
-        *target = next;
+        target.name = next.name;
+        target.source = next.source;
+        target.auto_update = next.auto_update;
+        target.update_interval_minutes = next.update_interval_minutes;
         self.commit_state(&before, candidate)
     }
 
@@ -126,11 +123,10 @@ impl Service {
     ) -> Result<()> {
         model::validate_nodes(&nodes)?;
         ensure!(model::has_selectable_node(&nodes), "订阅没有可连接节点");
-        let mut next = original.clone();
-        next.nodes = nodes;
-        next.import_issues.clear();
-        next.updated = now();
-        self.apply_subscription_update(&original.id, original, &next)
+        self.apply_subscription_update(original, |target| {
+            target.nodes = nodes;
+            target.import_issues.clear();
+        })
     }
 
     pub fn import_subscription(&self, mut sub: model::Subscription) -> Result<()> {
@@ -147,8 +143,8 @@ impl Service {
         } else {
             ensure!(!sub.nodes.is_empty(), "订阅没有节点");
             model::validate_nodes(&sub.nodes)?;
-            sub.updated = now();
         }
+        sub.updated = now();
         ensure!(model::has_selectable_node(&sub.nodes), "订阅没有可连接节点");
         let name = sub.name.clone();
         let _op = self.operation.lock().unwrap();
@@ -236,13 +232,21 @@ impl Service {
             ..Default::default()
         };
         self.fetch_subscription(&mut sub, false)?;
-        self.apply_subscription_update(id, original, &sub)
+        self.apply_subscription_update(original, |target| {
+            target.nodes = sub.nodes;
+            target.import_issues = sub.import_issues;
+            target.upload = sub.upload;
+            target.download = sub.download;
+            target.total = sub.total;
+            target.expires = sub.expires;
+        })
     }
 
     fn fetch_subscription(&self, sub: &mut model::Subscription, importing: bool) -> Result<()> {
         ensure!(!sub.source.trim().is_empty(), "请填写订阅来源");
         (sub.upload, sub.download, sub.total, sub.expires) = (0, 0, 0, 0);
-        let bytes = if model::is_online_source(&sub.source) {
+        let online = model::is_online_source(&sub.source);
+        let bytes = if online {
             let (bytes, headers) = self.download(&sub.source, subscription::USER_AGENT)?;
             if importing {
                 if sub.name == "新订阅"
@@ -295,7 +299,7 @@ impl Service {
                 .context("无法读取订阅文件")?
         };
         let (mut nodes, skipped) = subscription::parse_with_skips(std::str::from_utf8(&bytes)?)?;
-        if model::is_online_source(&sub.source) {
+        if online {
             for node in &mut nodes {
                 strip_untrusted_local_paths(node);
             }
@@ -309,25 +313,22 @@ impl Service {
         }
         sub.nodes = nodes;
         sub.import_issues = skipped;
-        ensure!(!sub.nodes.is_empty(), "订阅没有节点");
-        model::validate_nodes(&sub.nodes)?;
-        sub.updated = now();
-        Ok(())
+        model::validate_nodes(&sub.nodes)
     }
 
     fn apply_subscription_update(
         &self,
-        id: &str,
         original: &model::Subscription,
-        sub: &model::Subscription,
+        edit: impl FnOnce(&mut model::Subscription),
     ) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let current = before
+        let index = before
             .subscriptions
             .iter()
-            .find(|sub| sub.id == id)
+            .position(|sub| sub.id == original.id)
             .context("订阅已被删除")?;
+        let current = &before.subscriptions[index];
         ensure!(
             current.source == original.source
                 && current.updated == original.updated
@@ -335,16 +336,11 @@ impl Service {
             "订阅在更新期间已被编辑，请重试"
         );
         let mut candidate = (*before).clone();
-        copy_subscription_data(
-            candidate
-                .subscriptions
-                .iter_mut()
-                .find(|sub| sub.id == id)
-                .unwrap(),
-            sub,
-        );
+        let target = &mut candidate.subscriptions[index];
+        edit(target);
+        target.updated = now();
         self.commit_state(&before, candidate)?;
-        self.log(format!("订阅「{}」更新完成", sub.name));
+        self.log(format!("订阅「{}」更新完成", current.name));
         Ok(())
     }
     pub fn update_all_subscriptions(&self) -> Result<usize> {
@@ -369,16 +365,6 @@ fn due(subscription: &model::Subscription) -> bool {
         && !subscription.source.trim().is_empty()
         && now().saturating_sub(subscription.updated)
             >= u64::from(subscription.update_interval_minutes) * 60
-}
-
-fn copy_subscription_data(target: &mut model::Subscription, source: &model::Subscription) {
-    target.nodes.clone_from(&source.nodes);
-    target.import_issues.clone_from(&source.import_issues);
-    target.updated = source.updated;
-    target.upload = source.upload;
-    target.download = source.download;
-    target.total = source.total;
-    target.expires = source.expires;
 }
 
 fn strip_untrusted_local_paths(node: &mut Value) {

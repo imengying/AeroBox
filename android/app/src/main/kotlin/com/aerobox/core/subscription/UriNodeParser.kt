@@ -44,32 +44,14 @@ internal object UriNodeParser {
         return NodeParseBatch(nodes = nodes, diagnostics = diagnostics)
     }
 
-    internal sealed interface UriParseResult {
+    private sealed interface UriParseResult {
         data class Success(val node: ProxyNode) : UriParseResult
         data class Ignored(val reason: String) : UriParseResult
     }
 
-    internal fun parseUriNode(uri: String): UriParseResult {
+    private fun parseUriNode(uri: String): UriParseResult {
         return runCatching {
-            val reasonPrefix = when {
-                uri.startsWith("ss://", ignoreCase = true) -> "invalid_or_unsupported_shadowsocks_uri"
-                uri.startsWith("vmess://", ignoreCase = true) -> "invalid_or_unsupported_vmess_uri"
-                uri.startsWith("vless://", ignoreCase = true) -> "invalid_or_unsupported_vless_uri"
-                uri.startsWith("trojan://", ignoreCase = true) -> "invalid_or_unsupported_trojan_uri"
-                uri.startsWith("anytls://", ignoreCase = true) -> "invalid_or_unsupported_anytls_uri"
-                uri.startsWith("hysteria2://", ignoreCase = true) || uri.startsWith("hy2://", ignoreCase = true) ->
-                    "invalid_or_unsupported_hysteria2_uri"
-                uri.startsWith("tuic://", ignoreCase = true) -> "invalid_or_unsupported_tuic_uri"
-                uri.startsWith("naive+https://", ignoreCase = true) ||
-                    uri.startsWith("naive+quic://", ignoreCase = true) ||
-                    uri.startsWith("naive://", ignoreCase = true) -> "invalid_or_unsupported_naive_uri"
-                uri.startsWith("socks://", ignoreCase = true) ||
-                    uri.startsWith("socks5://", ignoreCase = true) -> "invalid_or_unsupported_socks_uri"
-                uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true) ->
-                    "invalid_or_unsupported_http_uri"
-                else -> return UriParseResult.Ignored("unsupported_uri_scheme")
-            }
-            val optionType = when (uri.substringBefore("://").lowercase()) {
+            val type = when (uri.substringBefore("://", "").lowercase(Locale.ROOT)) {
                 "ss" -> ProxyType.SHADOWSOCKS
                 "vmess" -> ProxyType.VMESS
                 "trojan" -> ProxyType.TROJAN
@@ -80,39 +62,32 @@ internal object UriNodeParser {
                 "socks", "socks5" -> ProxyType.SOCKS
                 "http", "https" -> ProxyType.HTTP
                 "vless" -> ProxyType.VLESS
-                else -> null
+                else -> return UriParseResult.Ignored("unsupported_uri_scheme")
             }
             val params = parseUriParams(uri.substringBefore('#').substringAfter('?', ""))
-            val importedOptions = ImportedNodeOptions.read(optionType, params, ImportedNodeOptions.Format.URI)
-            val node = when {
-                uri.startsWith("ss://", ignoreCase = true) -> parseShadowsocksUri(uri)
-                uri.startsWith("vmess://", ignoreCase = true) -> parseVmessUri(uri)
-                uri.startsWith("vless://", ignoreCase = true) -> parseVlessUri(uri, params, importedOptions.transportType)
-                uri.startsWith("trojan://", ignoreCase = true) -> parseTrojanUri(uri, params, importedOptions.transportType)
-                uri.startsWith("anytls://", ignoreCase = true) -> parseAnyTlsUri(uri)
-                uri.startsWith("hysteria2://", ignoreCase = true) || uri.startsWith("hy2://", ignoreCase = true) -> parseHysteria2Uri(uri)
-                uri.startsWith("tuic://", ignoreCase = true) -> parseTuicUri(uri)
-                uri.startsWith("naive+https://", ignoreCase = true) ||
-                    uri.startsWith("naive+quic://", ignoreCase = true) ||
-                    uri.startsWith("naive://", ignoreCase = true) -> parseNaiveUri(uri)
-                uri.startsWith("socks://", ignoreCase = true) ||
-                    uri.startsWith("socks5://", ignoreCase = true) -> parseSocksUri(uri)
-                uri.startsWith("http://", ignoreCase = true) -> parseHttpProxyUri(uri)
-                uri.startsWith("https://", ignoreCase = true) -> parseHttpProxyUri(uri)
-                else -> null
-            }
-            if (node == null) return UriParseResult.Ignored(reasonPrefix)
-            UriParseResult.Success(importedOptions.applyTo(node))
+            val options = if (params.isEmpty()) null else ImportedNodeOptions.read(type, params, ImportedNodeOptions.Format.URI)
+            val node = when (type) {
+                ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022 -> parseShadowsocksUri(uri, params)
+                ProxyType.VMESS -> parseVmessUri(uri)
+                ProxyType.VLESS -> parseVlessUri(uri, params, options?.transportType)
+                ProxyType.TROJAN -> parseTrojanUri(uri, params, options?.transportType)
+                ProxyType.ANYTLS -> parseAnyTlsUri(uri, params)
+                ProxyType.HYSTERIA2 -> parseHysteria2Uri(uri, params)
+                ProxyType.TUIC -> parseTuicUri(uri, params)
+                ProxyType.NAIVE -> parseNaiveUri(uri, params)
+                ProxyType.SOCKS -> parseSocksUri(uri, params)
+                ProxyType.HTTP -> parseHttpProxyUri(uri, params)
+            } ?: return UriParseResult.Ignored("invalid_or_unsupported_${type.name.lowercase(Locale.ROOT)}_uri")
+            UriParseResult.Success(options?.applyTo(node.withUriSharedOptions(params)) ?: node)
         }.getOrElse { error ->
             UriParseResult.Ignored(if (error is ImportedNodeOptions.InvalidField) "invalid_node_option:${error.field}" else "uri_parse_exception")
         }
     }
 
-    internal fun parseShadowsocksUri(uri: String): ProxyNode? {
-        val raw = if (uri.startsWith("ss://", ignoreCase = true)) uri.substring(5) else uri
+    private fun parseShadowsocksUri(uri: String, params: Map<String, String>): ProxyNode? {
+        val raw = uri.substringAfter("://")
         val mainAndQuery = raw.substringBefore('#')
         val name = decodeName(raw.substringAfter('#', "Shadowsocks"))
-        val params = parseUriParams(mainAndQuery.substringAfter('?', ""))
         val pluginSpec = parseShadowsocksPlugin(params["plugin"])
 
         val core = mainAndQuery.substringBefore('?')
@@ -141,15 +116,13 @@ internal object UriNodeParser {
             port = port,
             password = password,
             method = method,
-            network = normalizeEnabledNetwork(params["network"]),
             plugin = pluginSpec.first,
             pluginOpts = pluginSpec.second
-        ).withUriSharedOptions(params)
+        )
     }
 
-    internal fun parseVmessUri(uri: String): ProxyNode? {
-        val payload = if (uri.startsWith("vmess://", ignoreCase = true)) uri.substring(8) else uri
-        val decoded = tryBase64Decode(payload)
+    private fun parseVmessUri(uri: String): ProxyNode? {
+        val decoded = tryBase64Decode(uri.substringAfter("://"))
         if (decoded.isBlank()) return null
         val json = JSONObject(decoded)
 
@@ -221,17 +194,6 @@ internal object UriNodeParser {
             transportType = transportType,
             tls = params["security"].equals("tls", true) || params["security"].equals("reality", true),
             sni = params["sni"],
-            transportHost = firstNonBlank(params["host"], params["authority"]),
-            transportPath = if (transportType == "grpc") {
-                null
-            } else {
-                params["path"]
-            },
-            transportServiceName = firstNonBlank(
-                params["serviceName"],
-                params["service_name"],
-                if (transportType == "grpc") params["path"] else null
-            ),
             alpn = params["alpn"],
             fingerprint = normalizeTlsFingerprint(params["fp"]),
             publicKey = firstNonBlank(params["pbk"], params["public-key"], params["public_key"]),
@@ -240,15 +202,10 @@ internal object UriNodeParser {
                 params["packetEncoding"],
                 params["packet-encoding"],
                 params["packet_encoding"]
-            ),
-            allowInsecure = parseBooleanField(
-                params["allowInsecure"],
-                params["insecure"]
             )
         )
             .withUriTransportOptions(params)
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
     private fun parseTrojanUri(uri: String, params: Map<String, String>, transportType: String?): ProxyNode? {
@@ -267,38 +224,20 @@ internal object UriNodeParser {
             tls = true,
             sni = params["sni"],
             transportType = transportType,
-            transportHost = firstNonBlank(params["host"], params["authority"]),
-            transportPath = if (transportType == "grpc") {
-                null
-            } else {
-                params["path"]
-            },
-            transportServiceName = firstNonBlank(
-                params["serviceName"],
-                params["service_name"],
-                if (transportType == "grpc") params["path"] else null
-            ),
             alpn = params["alpn"],
-            fingerprint = normalizeTlsFingerprint(firstNonBlank(params["fp"], params["fingerprint"])),
             publicKey = if (isReality) firstNonBlank(params["pbk"], params["public-key"], params["public_key"]) else null,
-            shortId = if (isReality) firstNonBlank(params["sid"], params["short-id"], params["short_id"]) else null,
-            allowInsecure = parseBooleanField(
-                params["allowInsecure"],
-                params["insecure"]
-            )
+            shortId = if (isReality) firstNonBlank(params["sid"], params["short-id"], params["short_id"]) else null
         )
             .withUriTransportOptions(params)
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
-    internal fun parseHysteria2Uri(uri: String): ProxyNode? {
+    private fun parseHysteria2Uri(uri: String, params: Map<String, String>): ProxyNode? {
         val parsed = uri.toUri()
         val endpoint = parseTlsUriEndpoint(
             decodeName(parsed.encodedAuthority?.substringAfterLast('@') ?: return null),
             allowPortHopping = true
         ) ?: return null
-        val params = parseUriParams(parsed.encodedQuery)
 
         return ProxyNode(
             name = parsed.fragment ?: "Hysteria2",
@@ -306,7 +245,6 @@ internal object UriNodeParser {
             server = endpoint.server,
             port = endpoint.port,
             password = extractUserInfo(parsed),
-            network = normalizeEnabledNetwork(params["network"]),
             tls = true,
             sni = params["sni"],
             alpn = params["alpn"],
@@ -322,24 +260,18 @@ internal object UriNodeParser {
             hopInterval = firstNonBlank(params["hop_interval"], params["hop-interval"]),
             upMbps = parseIntField(params["up_mbps"], params["upmbps"]),
             downMbps = parseIntField(params["down_mbps"], params["downmbps"]),
-            brutalDebug = parseBooleanOrNull(params["brutal_debug"], params["brutal-debug"]),
-            allowInsecure = parseBooleanField(
-                params["allowInsecure"],
-                params["insecure"]
-            )
+            brutalDebug = parseBooleanOrNull(params["brutal_debug"], params["brutal-debug"])
         )
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
-    internal fun parseAnyTlsUri(uri: String): ProxyNode? {
+    private fun parseAnyTlsUri(uri: String, params: Map<String, String>): ProxyNode? {
         val parsed = uri.toUri()
         val endpoint = parseTlsUriEndpoint(
             decodeName(parsed.encodedAuthority?.substringAfterLast('@') ?: return null),
             allowPortHopping = false
         ) ?: return null
         val password = extractUserInfo(parsed)?.takeIf { it.isNotBlank() } ?: return null
-        val params = parseUriParams(parsed.encodedQuery)
 
         return ProxyNode(
             name = parsed.fragment ?: "AnyTLS",
@@ -347,7 +279,6 @@ internal object UriNodeParser {
             server = endpoint.server,
             port = endpoint.port,
             password = password,
-            network = normalizeEnabledNetwork(params["network"]),
             tls = true,
             sni = firstNonBlank(
                 params["sni"],
@@ -358,7 +289,6 @@ internal object UriNodeParser {
         )
             .withUriAnyTlsOptions(params)
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
     internal fun ProxyNode.withUriAnyTlsOptions(params: Map<String, String>): ProxyNode = copy(
@@ -376,11 +306,10 @@ internal object UriNodeParser {
         ) ?: anytlsMinIdleSession
     )
 
-    internal fun parseTuicUri(uri: String): ProxyNode? {
+    private fun parseTuicUri(uri: String, params: Map<String, String>): ProxyNode? {
         val parsed = uri.toUri()
         val server = parsed.host ?: return null
         val port = parsed.port.takeIf { it in 1..65535 } ?: return null
-        val params = parseUriParams(parsed.encodedQuery)
 
         val userInfo = extractUserInfo(parsed).orEmpty()
         val uuid = userInfo.substringBefore(':', userInfo)
@@ -393,7 +322,6 @@ internal object UriNodeParser {
             port = port,
             uuid = uuid.ifBlank { null },
             password = password.ifBlank { null },
-            network = normalizeEnabledNetwork(params["network"]),
             tls = true,
             sni = params["sni"],
             alpn = params["alpn"],
@@ -411,27 +339,21 @@ internal object UriNodeParser {
                 params["zero-rtt-handshake"],
                 params["0rtt"]
             ),
-            heartbeat = firstNonBlank(params["heartbeat"], params["tuic-heartbeat"], params["tuic_heartbeat"]),
-            allowInsecure = parseBooleanField(
-                params["allowInsecure"],
-                params["insecure"]
-            )
+            heartbeat = firstNonBlank(params["heartbeat"], params["tuic-heartbeat"], params["tuic_heartbeat"])
         )
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
-    internal fun parseNaiveUri(uri: String): ProxyNode? {
+    private fun parseNaiveUri(uri: String, params: Map<String, String>): ProxyNode? {
         val parsed = uri.toUri()
         val authority = parsed.encodedAuthority?.substringAfterLast('@') ?: return null
         val endpoint = parseTlsUriEndpoint(authority, allowPortHopping = false) ?: return null
-        val params = parseUriParams(parsed.encodedQuery)
         val protocol = resolveNaiveProtocol(
             parsed.scheme,
             params["protocol"],
             params["proto"],
             parseBooleanOrNull(params["quic"])
-        ) ?: return null
+        )
         val userInfo = extractUserInfo(parsed)
         val username = userInfo?.substringBefore(':', userInfo)?.ifBlank { null }
         val password = userInfo?.substringAfter(':', "")?.ifBlank { null }
@@ -462,38 +384,13 @@ internal object UriNodeParser {
             naiveQuicSessionReceiveWindow = firstNonBlank(
                 params["quic-session-receive-window"],
                 params["quic_session_receive_window"]
-            ),
-            tlsCertificate = firstNonBlank(params["cert"], params["certificate"]),
-            tlsCertificatePath = firstNonBlank(
-                params["certificate-path"],
-                params["certificate_path"]
-            ),
-            echEnabled = parseBooleanOrNull(
-                params["ech"],
-                params["ech-enabled"],
-                params["ech_enabled"]
-            ),
-            echConfig = firstNonBlank(
-                params["ech-config"],
-                params["ech_config"]
-            ),
-            echConfigPath = firstNonBlank(
-                params["ech-config-path"],
-                params["ech_config_path"]
-            ),
-            echQueryServerName = firstNonBlank(
-                params["ech-query-server-name"],
-                params["ech_query_server_name"]
             )
         )
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
-    internal fun parseSocksUri(uri: String): ProxyNode? {
-        val normalized = "socks://${uri.substringAfter("://")}"
-        val parsed = normalized.toUri()
-        val params = parseUriParams(parsed.encodedQuery)
+    private fun parseSocksUri(uri: String, params: Map<String, String>): ProxyNode? {
+        val parsed = uri.toUri()
         val server = parsed.host ?: return null
         val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         val userInfo = extractUserInfo(parsed)
@@ -508,15 +405,14 @@ internal object UriNodeParser {
             username = username,
             password = password,
             socksVersion = params["version"] ?: "5"
-        ).withUriSharedOptions(params)
+        )
     }
 
-    internal fun parseHttpProxyUri(uri: String): ProxyNode? {
+    private fun parseHttpProxyUri(uri: String, params: Map<String, String>): ProxyNode? {
         val parsed = uri.toUri()
         val server = parsed.host ?: return null
         val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         val path = parsed.path.orEmpty()
-        val params = parseUriParams(parsed.encodedQuery)
         val userInfo = extractUserInfo(parsed)
         val username = userInfo?.substringBefore(':', userInfo)
         val password = userInfo?.substringAfter(':', "")?.ifBlank { null }
@@ -529,18 +425,25 @@ internal object UriNodeParser {
             port = port,
             username = username,
             password = password,
-            network = normalizeEnabledNetwork(params["network"]),
             tls = useTls,
             sni = firstNonBlank(params["sni"], params["server_name"], params["servername"]),
             transportHost = params["host"],
             transportPath = path.takeIf { it.isNotBlank() && it != "/" }
         )
             .withUriTlsOptions(params)
-            .withUriSharedOptions(params)
     }
 
     internal fun ProxyNode.withUriTransportOptions(params: Map<String, String>): ProxyNode {
+        if (params.isEmpty()) return this
+        val grpc = transportType == "grpc"
         return copy(
+            transportHost = firstNonBlank(params["host"], params["authority"]),
+            transportPath = if (grpc) null else params["path"],
+            transportServiceName = firstNonBlank(
+                params["serviceName"],
+                params["service_name"],
+                if (grpc) params["path"] else null
+            ),
             wsEarlyDataHeaderName = uriStringParam(
                 params,
                 "eh",
@@ -565,7 +468,7 @@ internal object UriNodeParser {
         )
     }
 
-    internal fun ProxyNode.withUriSharedOptions(params: Map<String, String>): ProxyNode {
+    private fun ProxyNode.withUriSharedOptions(params: Map<String, String>): ProxyNode {
         return copy(
             bindInterface = uriStringParam(params, "bind_interface", "bind-interface", "interface_name", "interface-name")
                 ?: bindInterface,
@@ -595,6 +498,7 @@ internal object UriNodeParser {
     }
 
     internal fun ProxyNode.withUriTlsOptions(params: Map<String, String>): ProxyNode {
+        if (params.isEmpty()) return this
         return copy(
             alpn = uriStringParam(params, "alpn") ?: alpn,
             fingerprint = normalizeTlsFingerprint(
@@ -668,45 +572,33 @@ internal object UriNodeParser {
         )
     }
 
-    internal fun parseUriParams(query: String?): Map<String, String> {
-        if (query.isNullOrBlank()) return emptyMap()
-        return query.split("&")
-            .mapNotNull { entry ->
-                val parts = entry.split("=", limit = 2)
-                if (parts.isEmpty()) return@mapNotNull null
-                val key = decodeName(parts[0])
-                val value = decodeName(parts.getOrElse(1) { "" })
-                key to value
+    internal fun parseUriParams(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        return buildMap {
+            for (entry in query.splitToSequence('&')) {
+                put(decodeName(entry.substringBefore('=')), decodeName(entry.substringAfter('=', "")))
             }
-            .toMap()
+        }
     }
 
-    internal fun uriStringParam(params: Map<String, String>, vararg keys: String): String? {
-        return firstNonBlank(*keys.map { params[it] }.toTypedArray())
-    }
+    private fun uriStringParam(params: Map<String, String>, vararg keys: String): String? =
+        keys.firstNotNullOfOrNull { params[it]?.trim()?.takeIf(String::isNotEmpty) }
 
-    internal fun uriBooleanParam(params: Map<String, String>, vararg keys: String): Boolean? {
-        return parseBooleanOrNull(*keys.map { params[it] }.toTypedArray())
-    }
+    private fun uriBooleanParam(params: Map<String, String>, vararg keys: String): Boolean? =
+        keys.firstNotNullOfOrNull { key -> params[key]?.let { parseBooleanOrNull(it) } }
 
     internal fun resolveNaiveProtocol(
         schemeOrType: String?,
         protocol: String?,
         proto: String?,
         quic: Boolean?
-    ): String? {
-        val normalizedSource = schemeOrType?.trim()?.lowercase(Locale.ROOT)
-        val configuredProtocol = firstNonBlank(protocol, proto)?.lowercase(Locale.ROOT)
-        return when {
-            normalizedSource == "naive+quic" || quic == true || configuredProtocol == "quic" -> "quic"
-            normalizedSource == "naive+https" || normalizedSource == "naive" -> "https"
-            normalizedSource?.contains("naive") == true -> "https"
-            configuredProtocol == "https" -> "https"
-            else -> null
-        }
+    ): String {
+        val useQuic = schemeOrType?.trim().equals("naive+quic", ignoreCase = true) ||
+            quic == true || firstNonBlank(protocol, proto).equals("quic", ignoreCase = true)
+        return if (useQuic) "quic" else "https"
     }
 
-    internal fun normalizeTransportType(value: String?): String? {
+    private fun normalizeTransportType(value: String?): String? {
         val normalized = value?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
         return when (normalized) {
             "websocket" -> "ws"
@@ -933,12 +825,6 @@ internal object UriNodeParser {
         val authority = uri.encodedAuthority ?: return null
         if (!authority.contains('@')) return null
         return decodeName(authority.substringBefore('@'))
-    }
-
-    internal fun parseBooleanField(vararg values: String?): Boolean {
-        return values.any { v ->
-            v != null && (v == "1" || v.equals("true", true))
-        }
     }
 
     internal fun parseIntField(vararg values: String?): Int? {

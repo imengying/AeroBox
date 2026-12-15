@@ -109,7 +109,7 @@ object ClashParser {
             else -> null
         } ?: return ProxyParseResult.Ignored("missing_clash_endpoint")
         val naiveProtocol = if (type == ProxyType.NAIVE) {
-            resolveNaiveProtocol(
+            UriNodeParser.resolveNaiveProtocol(
                 typeStr,
                 stringValue(map, "protocol"),
                 stringValue(map, "proto"),
@@ -695,12 +695,6 @@ object ClashParser {
 
     private fun firstNonBlank(vararg values: String?): String? =
         UriNodeParser.firstNonBlank(*values)
-
-    // Clash entries already matched a Naive type above, so unknown/blank protocol
-    // values can safely fall back to the default HTTPS transport.
-    private fun resolveNaiveProtocol(type: String, protocol: String?, proto: String?, quic: Boolean?): String {
-        return UriNodeParser.resolveNaiveProtocol(type, protocol, proto, quic) ?: "https"
-    }
 
     private fun headersValue(value: Any?): String? {
         return when (value) {

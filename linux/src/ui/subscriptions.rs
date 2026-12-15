@@ -333,7 +333,14 @@ impl AppController {
             return;
         };
         self.clear_editor_feedback();
-        self.editors.borrow_mut().sub_original = Some(sub.clone());
+        self.editors.borrow_mut().sub_original = Some(model::Subscription {
+            id: sub.id.clone(),
+            name: sub.name.clone(),
+            source: sub.source.clone(),
+            auto_update: sub.auto_update,
+            update_interval_minutes: sub.update_interval_minutes,
+            ..Default::default()
+        });
         win.set_sub_editor(SubEditorState {
             open: true,
             id: sub.id.as_str().into(),
@@ -408,26 +415,25 @@ impl AppController {
                 let parsed = subscription::import_input(source)?;
                 ensure!(!parsed.source.is_empty(), "这里需要订阅地址");
             }
-            let mut next = original.clone();
-            next.name = name.to_owned();
-            next.source = source.to_owned();
-            if !source.is_empty() {
-                next.auto_update = st.auto_update;
-                if next.auto_update {
-                    let mins: u32 = st
-                        .interval_minutes
-                        .trim()
-                        .parse()
-                        .context("更新间隔须为整数分钟")?;
-                    ensure!(
-                        (1..=model::UPDATE_INTERVAL_MAX_MINUTES).contains(&mins),
-                        "更新间隔须在 1 到 {} 分钟之间",
-                        model::UPDATE_INTERVAL_MAX_MINUTES
-                    );
-                    next.update_interval_minutes = mins;
-                }
-            } else {
-                next.auto_update = false;
+            let mut next = model::Subscription {
+                name: name.to_owned(),
+                source: source.to_owned(),
+                auto_update: !source.is_empty() && st.auto_update,
+                update_interval_minutes: original.update_interval_minutes,
+                ..Default::default()
+            };
+            if next.auto_update {
+                next.update_interval_minutes = st
+                    .interval_minutes
+                    .trim()
+                    .parse()
+                    .context("更新间隔须为整数分钟")?;
+                ensure!(
+                    (1..=model::UPDATE_INTERVAL_MAX_MINUTES)
+                        .contains(&next.update_interval_minutes),
+                    "更新间隔须在 1 到 {} 分钟之间",
+                    model::UPDATE_INTERVAL_MAX_MINUTES
+                );
             }
             Ok(next)
         })();
