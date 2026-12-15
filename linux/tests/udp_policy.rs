@@ -130,6 +130,7 @@ fn tcp_only_nodes_keep_tcp_and_never_fall_back_for_udp() {
                 core,
                 runtime: &runtime,
             };
+            aerobox_for_linux::network::ensure_tls_provider();
             let client = reqwest::blocking::Client::builder()
                 .no_proxy()
                 .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{inbound}")).unwrap())
@@ -222,6 +223,7 @@ fn udp_only_nodes_keep_datagrams_and_block_tcp_without_switching_nodes() {
                     .unwrap(),
                 runtime: &runtime,
             };
+            aerobox_for_linux::network::ensure_tls_provider();
             let client = reqwest::blocking::Client::builder()
                 .no_proxy()
                 .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{inbound}")).unwrap())

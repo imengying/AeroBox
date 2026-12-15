@@ -131,6 +131,7 @@ fn store(directory: &Path, peer: &Peer, bootstrap: &BootstrapDns) -> Store {
 }
 
 fn http(ipv6: bool) -> reqwest::Result<String> {
+    aerobox_for_linux::network::ensure_tls_provider();
     reqwest::blocking::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(2))
@@ -308,6 +309,7 @@ fn recover_network(service: &Service, peer: &Peer, bootstrap: &BootstrapDns) {
     ip(&["route", "del", "default"]);
     ip(&["-6", "route", "del", "default"]);
     wait_until("old flow closing while offline", || closed(&mut existing));
+    aerobox_for_linux::network::ensure_tls_provider();
     let client = reqwest::blocking::Client::builder()
         .proxy(
             reqwest::Proxy::http(format!("http://127.0.0.1:{}", service.local_proxy_port()))

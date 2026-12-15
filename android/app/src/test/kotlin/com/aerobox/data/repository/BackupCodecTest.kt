@@ -17,14 +17,14 @@ class BackupCodecTest {
         .put("fingerprint", "").put("obfsMinPacketSize", 0).put("obfsMaxPacketSize", 2048).put("tlsKernelTx", 1).put("tlsKernelRx", 0)
 
     private fun encode(codec: BackupCodec, groups: Int = 1, nodes: Int = 1): ByteArray =
-        codec.encode(3, "test", settings, (1..groups).asSequence().map { group }, (1..nodes).asSequence().map { node })
+        codec.encode(1, "test", settings, (1..groups).asSequence().map { group }, (1..nodes).asSequence().map { node })
 
     @Test fun roundTripPreservesEnvelopeSettingsAndRows() {
         val codec = BackupCodec()
         val restored = codec.read(encode(codec).inputStream())
         assertEquals("aerobox-backup", restored.getString("format"))
         assertEquals(1, restored.getInt("version"))
-        assertEquals(3, restored.getInt("schema"))
+        assertEquals(1, restored.getInt("schema"))
         assertEquals("test", restored.getString("appVersion"))
         assertEquals("深色 🌙", restored.getJSONObject("settings").getString("theme"))
         assertEquals(7L, restored.getJSONArray("subscriptions").getJSONObject(0).getLong("id"))

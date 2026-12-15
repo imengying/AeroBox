@@ -278,6 +278,7 @@ fn aead_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_trans
             support::respond(&mut stream, &bytes).unwrap();
         });
         let payload: Vec<_> = (0..128 * 1024).map(|index| (index % 251) as u8).collect();
+        aerobox_for_linux::network::ensure_tls_provider();
         let response = reqwest::blocking::Client::builder()
             .no_proxy()
             .proxy(
@@ -773,6 +774,7 @@ fn subscription_transports_exchange_payload_with_an_independent_server() {
             stream.flush().unwrap();
         });
         let upload: Vec<_> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
+        aerobox_for_linux::network::ensure_tls_provider();
         let response = reqwest::blocking::Client::builder()
             .no_proxy()
             .proxy(
@@ -808,6 +810,7 @@ fn subscription_transports_exchange_payload_with_an_independent_server() {
             // HTTP payloads do not exercise Vision's inner-TLS detection.
             let https = https_echo(&certified);
             for entry in ["http", "socks5h"] {
+                aerobox_for_linux::network::ensure_tls_provider();
                 let response = reqwest::blocking::Client::builder()
                     .no_proxy()
                     .proxy(
@@ -985,6 +988,7 @@ fn xhttp_subscriptions_reach_xray_through_application_start_and_selection() {
                     .start()
                     .unwrap_or_else(|error| panic!("{version}/{mode}: {error:#}\n{}", peer.logs()));
                 let port = app.service.local_proxy_port();
+                aerobox_for_linux::network::ensure_tls_provider();
                 let client = reqwest::blocking::Client::builder()
                     .no_proxy()
                     .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())

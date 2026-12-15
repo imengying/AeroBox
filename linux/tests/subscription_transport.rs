@@ -64,6 +64,7 @@ fn imported_websocket_links_send_default_path_and_server_host() {
             app.import("link", subscription::parse(&source).unwrap());
             app.service.start().unwrap();
             let port = app.service.local_proxy_port();
+            aerobox_for_linux::network::ensure_tls_provider();
             let client = reqwest::blocking::Client::builder()
                 .no_proxy()
                 .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())
@@ -351,6 +352,7 @@ fn imported_xhttp_nodes_exchange_tcp_and_udp() {
                 .unwrap_or_else(|error| panic!("{description} import: {error:#}"))
                 .remove(0);
             let (peer, port) = transport_runtime(&runtime, node, server);
+            aerobox_for_linux::network::ensure_tls_provider();
             let client = reqwest::blocking::Client::builder()
                 .no_proxy()
                 .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())
@@ -433,6 +435,7 @@ fn http_proxy_negotiates_h2_and_falls_back_before_sending_connect() {
         let app = support::App::new();
         app.import("HTTP", vec![node]);
         app.service.start().unwrap();
+        aerobox_for_linux::network::ensure_tls_provider();
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
             .proxy(
@@ -489,6 +492,7 @@ fn http_proxy_negotiates_h2_and_falls_back_before_sending_connect() {
             .unwrap()
             .remove(0);
         let (peer, port) = transport_runtime(&runtime, node, server);
+        aerobox_for_linux::network::ensure_tls_provider();
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
             .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())

@@ -252,6 +252,7 @@ pub fn request(service: &Service, url: &str) -> reqwest::Result<String> {
     request_via(service, url, "http")
 }
 pub fn request_via(service: &Service, url: &str, scheme: &str) -> reqwest::Result<String> {
+    aerobox_for_linux::network::ensure_tls_provider();
     reqwest::blocking::Client::builder()
         .no_proxy()
         .proxy(reqwest::Proxy::all(format!(

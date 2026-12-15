@@ -204,6 +204,7 @@ fn android_protocols_carry_tcp_and_udp_payloads_and_release_listeners() {
                 )
                 .unwrap();
         });
+        aerobox_for_linux::network::ensure_tls_provider();
         let result = reqwest::blocking::Client::builder()
             .no_proxy()
             .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{inbound}")).unwrap())
