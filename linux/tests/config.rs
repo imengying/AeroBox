@@ -186,9 +186,14 @@ fn android_rule_seeds_are_accepted_without_an_external_compiler() {
     let source = app.service.rule_source(model::BUILTIN_ADS_ID).unwrap();
     assert!(serde_json::from_str::<Value>(&source).unwrap()["rules"].is_array());
     let updated = r#"{"version":3,"rules":[{"domain_suffix":["ads.example.test"]}]}"#;
-    app.service
-        .save_rule_source(model::BUILTIN_ADS_ID, updated)
+    let original = app
+        .service
+        .snapshot()
+        .rulesets
+        .into_iter()
+        .find(|r| r.id == model::BUILTIN_ADS_ID)
         .unwrap();
+    app.service.save_rule_source(&original, updated).unwrap();
     let rule = app
         .service
         .snapshot()
@@ -386,11 +391,12 @@ fn disabled_rules_are_not_loaded_and_invalid_route_actions_are_rejected() {
     let app = setup();
     let rule = RuleSet {
         name: "disabled".into(),
+        source: "http://127.0.0.1:9/unavailable.srs".into(),
         binary: true,
         enabled: false,
         ..RuleSet::default()
     };
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     app.service.set_routing_mode("rule").unwrap();
     app.service.check_current().unwrap();
     let invalid = RuleSet {
@@ -398,7 +404,86 @@ fn disabled_rules_are_not_loaded_and_invalid_route_actions_are_rejected() {
         content: json!({"version":3,"rules":[]}),
         ..RuleSet::default()
     };
-    assert!(app.service.save_ruleset(invalid).is_err());
+    assert!(app.service.save_ruleset(None, invalid).is_err());
+}
+
+#[test]
+fn missing_srs_data_cannot_break_a_stopped_profile_or_its_backup() {
+    let app = setup();
+    app.service.set_routing_mode("rule").unwrap();
+    let path = app.dir.path().join("state.json");
+    let original = fs::read(&path).unwrap();
+    for enabled in [true, false] {
+        let invalid = RuleSet {
+            source: "  ".into(),
+            binary: true,
+            enabled,
+            ..Default::default()
+        };
+        assert!(
+            app.service
+                .save_ruleset(None, invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("SRS")
+        );
+    }
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert!(app.service.snapshot().rulesets.is_empty());
+    app.service.generate_current().unwrap();
+    app.service
+        .export_backup(&app.dir.path().join("backup.json"))
+        .unwrap();
+}
+
+#[test]
+fn stale_rule_forms_cannot_overwrite_refreshes_or_restore_deleted_rules() {
+    let app = setup();
+    let source = app.dir.path().join("local.json");
+    fs::write(&source, r#"{"version":3,"rules":[]}"#).unwrap();
+    app.service
+        .save_ruleset(
+            None,
+            RuleSet {
+                source: source.to_str().unwrap().into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let original = app.service.snapshot().rulesets.remove(0);
+    let mut edit = original.clone();
+    edit.name = "renamed".into();
+    fs::write(
+        &source,
+        r#"{"version":3,"rules":[{"domain":["new.example"]}]}"#,
+    )
+    .unwrap();
+    app.service.update_ruleset(&original.id).unwrap();
+    let path = app.dir.path().join("state.json");
+    let updated = fs::read(&path).unwrap();
+    assert!(
+        app.service
+            .save_ruleset(Some(&original), edit.clone())
+            .is_err()
+    );
+    assert!(
+        app.service
+            .save_rule_source(&original, &original.content.to_string())
+            .is_err()
+    );
+    assert!(app.service.save_ruleset(None, edit.clone()).is_err());
+    assert_eq!(fs::read(path).unwrap(), updated);
+    assert!(
+        app.service
+            .rule_source(&original.id)
+            .unwrap()
+            .contains("new.example")
+    );
+    app.service
+        .delete_resource("rulesets", &original.id)
+        .unwrap();
+    assert!(app.service.save_ruleset(Some(&original), edit).is_err());
+    assert!(app.service.snapshot().rulesets.is_empty());
 }
 
 #[test]
@@ -414,11 +499,14 @@ fn invalid_json_rules_are_rejected_while_stopped_even_when_disabled() {
         ] {
             assert!(
                 app.service
-                    .save_ruleset(RuleSet {
-                        enabled,
-                        content,
-                        ..RuleSet::default()
-                    })
+                    .save_ruleset(
+                        None,
+                        RuleSet {
+                            enabled,
+                            content,
+                            ..RuleSet::default()
+                        }
+                    )
                     .is_err()
             );
             assert_eq!(

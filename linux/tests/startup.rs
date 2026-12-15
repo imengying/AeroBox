@@ -44,12 +44,15 @@ fn configure_rule(app: &App, source: &Server, node: &Server) {
     app.import("rule fetch", vec![socks_node("forwarder", node.address)]);
     app.service.set_routing_mode("rule").unwrap();
     app.service
-        .save_ruleset(RuleSet {
-            name: "first download".into(),
-            source: format!("http://{}/rules.srs", source.address),
-            binary: true,
-            ..RuleSet::default()
-        })
+        .save_ruleset(
+            None,
+            RuleSet {
+                name: "first download".into(),
+                source: format!("http://{}/rules.srs", source.address),
+                binary: true,
+                ..RuleSet::default()
+            },
+        )
         .unwrap();
 }
 
@@ -188,7 +191,7 @@ fn first_remote_json_download_is_applied_before_start_and_preserved_for_offline_
         ..RuleSet::default()
     };
     let rule_id = rule.id.clone();
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     let service = app.service.clone();
     let (finished_tx, finished_rx) = mpsc::channel();
     let starting = thread::spawn(move || {
@@ -256,7 +259,7 @@ fn stopping_cancels_an_online_rule_edit_and_keeps_the_saved_rules() {
     let service = app.service.clone();
     let (edited_tx, edited_rx) = mpsc::channel();
     let editing = thread::spawn(move || {
-        edited_tx.send(service.save_ruleset(rule)).unwrap();
+        edited_tx.send(service.save_ruleset(None, rule)).unwrap();
     });
     if let Err(error) = entered.recv_timeout(Duration::from_secs(4)) {
         panic!(
@@ -333,7 +336,7 @@ fn consecutive_manual_rule_updates_cannot_reuse_an_older_runtime_cache() {
         ..RuleSet::default()
     };
     let id = rule.id.clone();
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     for index in [1, 2] {
         generation.store(index, Ordering::Relaxed);
         app.service.update_ruleset(&id).unwrap();

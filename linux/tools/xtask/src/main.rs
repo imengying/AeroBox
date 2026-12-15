@@ -69,6 +69,19 @@ fn run() -> Result<()> {
         Some("network") => network()?,
         Some("test") => {
             network()?;
+            let common = "../crates/net-common/Cargo.toml";
+            cargo(&["fmt", "--manifest-path", common, "--check"])?;
+            cargo(&[
+                "clippy",
+                "--manifest-path",
+                common,
+                "--all-targets",
+                "--locked",
+                "--",
+                "-D",
+                "warnings",
+            ])?;
+            cargo(&["test", "--manifest-path", common, "--locked"])?;
             cargo(&["fmt", "--all", "--check"])?;
             cargo(&[
                 "clippy",

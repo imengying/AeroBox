@@ -58,7 +58,7 @@ class BackupRepository(
     }
 
     suspend fun restore(uri: Uri): Int = withContext(Dispatchers.IO) {
-        val (backup, settings, subscriptions, nodes) = try {
+        val (backup, settings, subscriptions, nodes, nodeCounts) = try {
             val parsed = DocumentIo.read(context, uri, codec::read)
             require(parsed.getString("format") == "aerobox-backup" && parsed.getInt("version") == 1) {
                 context.getString(R.string.backup_invalid)
@@ -67,7 +67,7 @@ class BackupRepository(
             PreferenceManager.validateSettings(parsedSettings)
             val parsedSubscriptions = parsed.getJSONArray("subscriptions")
             val parsedNodes = parsed.getJSONArray("proxy_nodes")
-            ParsedBackupPayload(parsed, parsedSettings, parsedSubscriptions, parsedNodes)
+            ParsedBackupPayload(parsed, parsedSettings, parsedSubscriptions, parsedNodes, restoredNodeCounts(parsedNodes))
         } catch (error: BackupLimitExceededException) {
             throw LocalizedException(R.string.backup_too_large, cause = error)
         } catch (error: JSONException) {
@@ -89,16 +89,13 @@ class BackupRepository(
                             val url = row.getString("url")
                             require(url.isBlank() || validSubscriptionUrl(url))
                             require(row.getLong("updateInterval") > 0L)
-                            row.put("nodeCount", 0)
+                            row.put("nodeCount", nodeCounts[row.getLong("id")] ?: 0)
                         })
                         val nodeIds = insertRows(db, "proxy_nodes", nodes) { row ->
                             ProxyType.valueOf(row.getString("type"))
                             require(row.getInt("port") in 1..65535 && row.getString("server").isNotBlank())
                             val groupId = requireNotNull(groupIds[row.getLong("subscriptionId")])
                             row.put("subscriptionId", groupId)
-                        }
-                        groupIds.values.filter { it > 0 }.forEach { id ->
-                            database.subscriptionDao().updateNodeCount(id, database.proxyNodeDao().countBySubscription(id))
                         }
                         val selectedId = nodeIds[settings.getLong("last_selected_node_id")]
                             ?: nodeIds.values.firstOrNull() ?: previousSettings.getLong("last_selected_node_id")
@@ -135,14 +132,13 @@ class BackupRepository(
                 while (cursor.moveToNext()) add(Column(cursor.getString(1), cursor.getString(2), cursor.getInt(3) != 0))
             }
         }
-        val names = columns.map { it.name }.toSet()
         repeat(rows.length()) { index ->
             val row = rows.getJSONObject(index)
-            require(row.keys().asSequence().toSet() == names) { context.getString(R.string.backup_invalid) }
+            require(row.length() == columns.size) { context.getString(R.string.backup_invalid) }
             columns.forEach { column ->
-                val value = row.get(column.name)
+                val value = row.opt(column.name)
                 require(when {
-                    value == JSONObject.NULL -> !column.required
+                    value === JSONObject.NULL -> !column.required
                     column.type == "TEXT" -> value is String
                     column.type == "INTEGER" -> value is Int || value is Long
                     else -> false
@@ -184,6 +180,7 @@ class BackupRepository(
         val backup: JSONObject,
         val settings: JSONObject,
         val subscriptions: JSONArray,
-        val nodes: JSONArray
+        val nodes: JSONArray,
+        val nodeCounts: Map<Long, Int>
     )
 }

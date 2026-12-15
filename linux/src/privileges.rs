@@ -140,7 +140,7 @@ pub fn initialize_desktop() -> io::Result<()> {
     initialize(&std::env::current_exe()?)
 }
 
-#[cfg(feature = "network-fixtures")]
+#[cfg(any(test, feature = "network-fixtures"))]
 pub fn initialize_test_desktop() -> io::Result<()> {
     // The namespace fixture starts privileged to prepare its disposable network,
     // then exercises attaching a helper after the GUI/runtime already exists.

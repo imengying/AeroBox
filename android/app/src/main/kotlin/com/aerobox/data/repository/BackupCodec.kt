@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStreamWriter
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class BackupLimits(
@@ -13,6 +14,16 @@ internal data class BackupLimits(
 )
 
 internal class BackupLimitExceededException : IOException("Backup limit exceeded")
+
+/** Count original group IDs before the restore transaction remaps them. */
+internal fun restoredNodeCounts(nodes: JSONArray): Map<Long, Int> {
+    val counts = HashMap<Long, Int>()
+    repeat(nodes.length()) { index ->
+        val id = nodes.getJSONObject(index).getLong("subscriptionId")
+        if (id != 0L) counts[id] = (counts[id] ?: 0) + 1
+    }
+    return counts
+}
 
 /** The same byte and row limits apply in both directions, including UTF-8 encoding. */
 internal class BackupCodec(private val limits: BackupLimits = BackupLimits()) {

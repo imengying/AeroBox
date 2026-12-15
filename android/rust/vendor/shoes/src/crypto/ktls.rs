@@ -1,6 +1,8 @@
 //! TLS record offload with rustls retaining ownership of key derivation and tickets.
 //! A direction may stay in userspace; both paths share the same control-message
 //! parser, record limits, cancellation-safe output and close-notify handling.
+// The standalone TLS stream tests load this file with #[path].
+#[path = "ktls/sys.rs"]
 mod sys;
 use super::tls_deframer::TlsDeframer;
 use crate::async_stream::AsyncStream;

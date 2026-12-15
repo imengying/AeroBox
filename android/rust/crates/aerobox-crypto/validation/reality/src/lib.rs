@@ -4,8 +4,7 @@
 #![allow(dead_code)]
 use std::sync::Arc;
 
-#[path = "../../../../../vendor/shoes/src/buf_reader.rs"]
-mod buf_reader;
+use aerobox_net_common::buf_reader;
 mod crypto;
 mod clock {
     pub fn unix_seconds() -> std::io::Result<u64> {

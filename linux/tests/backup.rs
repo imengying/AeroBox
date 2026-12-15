@@ -349,11 +349,14 @@ fn restoring_an_empty_remote_json_snapshot_works_offline() {
     let (server, fetched) = support::http(br#"{"version":3,"rules":[]}"#.to_vec());
     source
         .service
-        .save_ruleset(RuleSet {
-            name: "empty remote snapshot".into(),
-            source: format!("http://{}/empty.json", server.address),
-            ..Default::default()
-        })
+        .save_ruleset(
+            None,
+            RuleSet {
+                name: "empty remote snapshot".into(),
+                source: format!("http://{}/empty.json", server.address),
+                ..Default::default()
+            },
+        )
         .unwrap();
     source.service.start().unwrap();
     source.service.stop().unwrap();
@@ -398,7 +401,7 @@ fn new_local_rule_files_are_imported_and_backed_up_before_starting() {
             ..Default::default()
         };
         let id = rule.id.clone();
-        service.save_ruleset(rule).unwrap();
+        service.save_ruleset(None, rule).unwrap();
         fs::remove_file(path).unwrap();
         let content: Value = serde_json::from_str(&service.rule_source(&id).unwrap()).unwrap();
         assert!(!content["rules"].as_array().unwrap().is_empty());
@@ -407,6 +410,20 @@ fn new_local_rule_files_are_imported_and_backed_up_before_starting() {
         let (state, files) = backup::read(&backup).unwrap();
         if binary {
             assert_eq!(files[&id], bytes);
+            let (_restored_dir, restored) = self::service();
+            restored.restore_backup(&backup).unwrap();
+            let original = restored
+                .snapshot()
+                .rulesets
+                .into_iter()
+                .find(|rule| rule.binary)
+                .unwrap();
+            assert!(original.source.is_empty());
+            let mut edit = original.clone();
+            edit.name = "renamed".into();
+            restored.save_ruleset(Some(&original), edit).unwrap();
+            restored.export_backup(&backup).unwrap();
+            assert_eq!(backup::read(&backup).unwrap().1[&original.id], bytes);
         } else {
             assert_eq!(state.rulesets[0].content, content);
         }
@@ -608,17 +625,19 @@ fn running_restore_failure_rolls_back_rule_files_and_actual_traffic() {
     );
     let rule = RuleSet {
         name: "original binary rule".into(),
+        source: app.dir.path().join("input.srs").to_str().unwrap().into(),
         binary: true,
         enabled: false,
         ..RuleSet::default()
     };
     let rule_id = rule.id.clone();
-    app.service.save_ruleset(rule).unwrap();
+    let rule_bytes = include_bytes!("../resources/rules/geoip-cn.srs");
+    fs::write(&rule.source, rule_bytes).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     let rules_dir = app.dir.path().join("rules");
     fs::create_dir_all(&rules_dir).unwrap();
     let original_file = rules_dir.join(format!("{rule_id}.srs"));
-    let rule_bytes = include_bytes!("../resources/rules/geoip-cn.srs");
-    fs::write(&original_file, rule_bytes).unwrap();
+    assert_eq!(fs::read(&original_file).unwrap(), rule_bytes);
     app.service.start().unwrap();
     let before = app.service.snapshot();
     let path = app.dir.path().join("backup.json");

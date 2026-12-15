@@ -1,7 +1,7 @@
 use bytes::{Bytes, BytesMut};
-use futures::ready;
 use std::io;
 use std::pin::Pin;
+use std::task::ready;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, ReadBuf};
 

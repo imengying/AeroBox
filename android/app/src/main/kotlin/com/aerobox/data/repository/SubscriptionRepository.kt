@@ -90,8 +90,7 @@ class SubscriptionRepository(
 
         data class Success(
             val subscription: Subscription,
-            val existingNodes: List<ProxyNode>,
-            val persistedNodes: List<ProxyNode>,
+            val replacementId: Long?,
             val summary: SubscriptionUpdateSummary
         ) : RefreshCommitOutcome
 
@@ -349,7 +348,7 @@ class SubscriptionRepository(
         reconfigureSchedule: Boolean = true
     ): List<Result<SubscriptionUpdateResult>> {
         val dueSubscriptions = subscriptions.filter { subscription ->
-            shouldAutoUpdate(subscription, now)
+            subscription.nextAutoUpdateAt()?.let { it <= now } == true
         }
         val results = refreshSubscriptions(dueSubscriptions)
         if (reconfigureSchedule && results.any { it.isSuccess }) {
@@ -407,7 +406,7 @@ class SubscriptionRepository(
         if (node.subscriptionId <= 0L) return null
 
         val subscriptionNodes = proxyNodeDao.getNodesBySubscription(node.subscriptionId)
-        return ProxyNodeMatcher(subscriptionNodes).takeBestMatch(node)
+        return ProxyNodeMatcher(subscriptionNodes).takeBestMatch(node)?.node
     }
 
     // Parse inline content without touching the database. Pair the result with
@@ -439,8 +438,11 @@ class SubscriptionRepository(
     ): SubscriptionImportResult = withContext(Dispatchers.Default) {
         runCatching {
             when (target) {
-                is ImportGroupTarget.Ungrouped -> subscriptionMutationLock(0L).withLock { commitToUngrouped(prepared) }
-                is ImportGroupTarget.Existing -> commitToExistingLocalGroup(prepared, target.subscriptionId)
+                is ImportGroupTarget.Ungrouped -> commitToLocalGroup(prepared, 0L)
+                is ImportGroupTarget.Existing -> {
+                    require(target.subscriptionId > 0L) { appContext.getString(R.string.error_target_group_not_found) }
+                    commitToLocalGroup(prepared, target.subscriptionId)
+                }
                 is ImportGroupTarget.New -> commitToNewLocalGroup(prepared, target.name)
             }
         }.getOrElse { error ->
@@ -455,51 +457,19 @@ class SubscriptionRepository(
         }
     }
 
-    private suspend fun commitToUngrouped(
-        prepared: PreparedLocalImport
-    ): SubscriptionImportResult {
-        val existingFingerprints = proxyNodeDao.getNodesBySubscription(0L)
-            .asSequence()
-            .map { it.connectionFingerprint() }
-            .toSet()
-        val nodes = prepareNodesForLocalGroup(
-            prepared = prepared,
-            subscriptionId = 0L,
-            existingFingerprints = existingFingerprints
-        )
-        return persistLocalImportNodes(
-            subscriptionId = 0L,
-            nodes = nodes,
-            prepared = prepared
-        )
-    }
-
-    private suspend fun commitToExistingLocalGroup(
+    private suspend fun commitToLocalGroup(
         prepared: PreparedLocalImport,
         subscriptionId: Long
-    ): SubscriptionImportResult {
-        return subscriptionMutationLock(subscriptionId).withLock {
+    ): SubscriptionImportResult = subscriptionMutationLock(subscriptionId).withLock {
+        if (subscriptionId != 0L) {
             val subscription = subscriptionDao.getById(subscriptionId)
                 ?: throw IllegalStateException(appContext.getString(R.string.error_target_group_not_found))
-            if (!subscription.isLocalGroup()) {
-                throw IllegalStateException(LOCAL_GROUP_TARGET_INVALID_ERROR)
-            }
-
-            val existingFingerprints = proxyNodeDao.getNodesBySubscription(subscription.id)
-                .asSequence()
-                .map { it.connectionFingerprint() }
-                .toSet()
-            val nodes = prepareNodesForLocalGroup(
-                prepared = prepared,
-                subscriptionId = subscription.id,
-                existingFingerprints = existingFingerprints
-            )
-            persistLocalImportNodes(
-                subscriptionId = subscription.id,
-                nodes = nodes,
-                prepared = prepared
-            )
+            if (!subscription.isLocalGroup()) throw IllegalStateException(LOCAL_GROUP_TARGET_INVALID_ERROR)
         }
+        val existing = proxyNodeDao.getNodesBySubscription(subscriptionId)
+        val fingerprints = existing.mapTo(HashSet(existing.size)) { it.connectionFingerprint() }
+        val nodes = prepareNodesForLocalGroup(prepared, subscriptionId, fingerprints)
+        persistLocalImportNodes(subscriptionId, nodes, prepared)
     }
 
     private suspend fun commitToNewLocalGroup(
@@ -516,34 +486,24 @@ class SubscriptionRepository(
             )
         }
 
-        val (subscriptionId, nodes) = database.withTransaction {
-            val insertedId = subscriptionDao.insert(buildLocalGroup(trimmedName))
+        val subscriptionId = database.withTransaction {
+            val insertedId = subscriptionDao.insert(
+                Subscription(name = trimmedName, url = "", nodeCount = prepared.nodes.size)
+            )
             val preparedNodes = prepareNodesForLocalGroup(
                 prepared = prepared,
                 subscriptionId = insertedId,
                 existingFingerprints = emptySet()
             )
             proxyNodeDao.insertAll(preparedNodes)
-            recomputeLocalGroupCount(insertedId)
-            insertedId to preparedNodes
+            insertedId
         }
 
         return SubscriptionImportResult(
             subscriptionId = subscriptionId,
-            nodeCount = nodes.size,
+            nodeCount = prepared.nodes.size,
             metadataFromHeader = prepared.metadataFromHeader,
             diagnostics = prepared.diagnostics
-        )
-    }
-
-    private fun buildLocalGroup(name: String): Subscription {
-        val trimmed = name.trim().ifBlank { appContext.getString(R.string.local_group_label) }
-        return Subscription(
-            name = trimmed,
-            url = "",
-            autoUpdate = false,
-            updateInterval = DEFAULT_UPDATE_INTERVAL_MS,
-            createdAt = System.currentTimeMillis()
         )
     }
 
@@ -552,20 +512,17 @@ class SubscriptionRepository(
         subscriptionId: Long,
         existingFingerprints: Set<String>
     ): List<ProxyNode> {
-        val nameHint = prepared.resolvedName
-        val total = prepared.nodes.size
-        val filtered = prepared.nodes
-            .filterNot { it.connectionFingerprint() in existingFingerprints }
-            .mapIndexed { index, node ->
-                val fallbackName = nameHint
-                    ?.takeIf { total == 1 }
-                    ?: appContext.getString(R.string.imported_node_default_name_format, index + 1)
-                node.copy(
-                    name = node.name.ifBlank { fallbackName },
-                    subscriptionId = subscriptionId
-                )
+        val baseTimestamp = System.currentTimeMillis()
+        return buildList {
+            for (node in prepared.nodes) {
+                if (existingFingerprints.isNotEmpty() && node.connectionFingerprint() in existingFingerprints) continue
+                val name = node.name.ifBlank {
+                    prepared.resolvedName?.takeIf { prepared.nodes.size == 1 }
+                        ?: appContext.getString(R.string.imported_node_default_name_format, size + 1)
+                }
+                add(node.copy(name = name, subscriptionId = subscriptionId, createdAt = baseTimestamp + size))
             }
-        return assignFetchedNodeOrder(filtered, subscriptionId)
+        }
     }
 
     private suspend fun persistLocalImportNodes(
@@ -635,14 +592,6 @@ class SubscriptionRepository(
         }
     }
 
-    private fun shouldAutoUpdate(subscription: Subscription, now: Long): Boolean {
-        if (subscription.isLocalGroup()) return false
-        if (!subscription.autoUpdate) return false
-        val interval = normalizeUpdateInterval(subscription.updateInterval)
-        if (subscription.updateTime <= 0L) return true
-        return now - subscription.updateTime >= interval
-    }
-
     private suspend fun updateSubscriptionInternal(subscription: Subscription): SubscriptionUpdateResult {
         return subscriptionRefreshLock(subscription.id).withLock {
             var snapshot = subscriptionMutationLock(subscription.id).withLock {
@@ -685,16 +634,13 @@ class SubscriptionRepository(
                             }
                             RefreshCommitOutcome.Success(
                                 subscription = current,
-                                existingNodes = existingNodes,
-                                persistedNodes = if (plan.added.isEmpty()) plan.nodes else {
+                                replacementId = plan.replacementFor(selectedNodeId) {
                                     proxyNodeDao.getNodesBySubscription(current.id)
                                 },
                                 summary = plan.summary
                             )
                         }
-                        NodeSelectionCommit(committed, if (committed is RefreshCommitOutcome.Success) {
-                            SubscriptionUpdatePlanner.selectionAfterRefresh(selectedNodeId, committed.existingNodes, committed.persistedNodes)
-                        } else null)
+                        NodeSelectionCommit(committed, (committed as? RefreshCommitOutcome.Success)?.replacementId)
                     }
                 }
 
@@ -744,10 +690,6 @@ class SubscriptionRepository(
 
     fun isValidRemoteSubscriptionUrl(url: String): Boolean =
         SubscriptionMetadataParser.isValidRemoteSubscriptionUrl(url)
-
-    private fun normalizeUpdateInterval(interval: Long): Long {
-        return interval.coerceAtLeast(MIN_UPDATE_INTERVAL_MS)
-    }
 
     /** Prevent untrusted subscriptions, QR codes, or deep links from pointing Rust to local files. */
     private fun stripUntrustedLocalPaths(node: ProxyNode): ProxyNode {

@@ -27,14 +27,14 @@ cargo clean
 
 应用的本机代理入口固定为 `127.0.0.1:2080`，设置中不保存监听端口或局域网开关。普通集成测试通过独立服务实例使用临时目录、回环地址和临时端口，验证实际流量、节点与模式切换、回滚、下载、测速和启停，不依赖外部内核，不启动特权 TUN。慢规则下载测试同时持续查询状态，验证在线更新不会被首页轮询打断；传输测试检查分享链接缺省路径、Host 和免认证 SOCKS 的实际请求。
 
-应用与 `src/net/` 共用 Linux Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承 `linux/Cargo.toml` 的 `[workspace.package]`，构建与测试共用 `linux/Cargo.lock`。`cargo xtask test` 和 GitHub Actions 统一使用 `network-fixtures,ui-smoke` 执行工作区 Clippy 与测试，复用同一组开发构建；`cargo test --workspace --features network-fixtures,ui-smoke --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
+应用与 `src/net/` 共用 Linux Cargo 包；共享加密库 `crates/crypto`、测试辅助库和 `tools/xtask` 属于同一个 Cargo 工作区。四个包的版本统一继承 `linux/Cargo.toml` 的 `[workspace.package]`，构建与测试共用 `linux/Cargo.lock`。`cargo xtask test` 和 Linux CI 也会验证共享库 `../crates/net-common`。单独测试该库可运行 `cargo test --manifest-path ../crates/net-common/Cargo.toml --locked`。Linux 工作区统一使用 `network-fixtures,ui-smoke` 执行工作区 Clippy 与测试，复用同一组开发构建；`cargo test --workspace --features network-fixtures,ui-smoke --locked -- --test-threads=1` 可直接运行这些回归。`scripts/test-protocols.sh --crypto` 只运行密码组件，`--unit` 运行常用协议与密码回归。无需复制锁文件，也不需要 Go、独立协议服务端或内核 kTLS。测试串行运行，避免进程级资源限额与日志配置相互干扰。
 
 `cargo xtask network` 检查网络任务的归属和独立 fuzz 工作区的格式。开发工具的格式、Clippy、Vision 状态机及基准工具测试统一由工作区检查执行一次。CI 在安装本地构建库之前先运行 `cargo test --locked -p aerobox-xtask --bin xtask package::tests::`，直接复用生产程序的版本输出代码检查打包契约；后续工作区测试跳过这些用例，避免重复。CI 的开发检查统一启用 `network-fixtures,ui-smoke`，同一次工作区测试包含进程重载、恢复及进程契约测试；本地不带 feature 的默认测试不会包含这些用例。持续模糊测试、性能对比与连接日志说明见 [网络诊断与验证](network-validation.md)。这些开发工具不随应用安装。`tools/xtask/fuzz` 保持 cargo-fuzz 所需的独立测试工作区和锁文件，引用根工作区的 xtask 状态机库；它不属于应用构建或发布产物。
 
 测试精简依据见 [2026-12-03 维护检查](maintenance-review-2026-12-03.md)；后续实现、TUN 基线入口和上游能力边界见 [2026-12-04 维护改进](maintenance-followup-2026-12-04.md)。
 
 
-Linux 日常工作流位于仓库根目录的 `.github/workflows/linux-*.yml`。`linux-ci.yml` 和 `linux-protocol-interop.yml` 在 main 推送或 pull request 时，只匹配 `linux/**` 与各自的工作流文件；单独修改 Android、根 README 或 LICENSE 不触发 Linux 构建。手动运行各工作流也只执行 Linux 任务。`linux-ci.yml` 使用只读仓库权限，验收通过的 amd64 测试包保存为 `linux-ci-amd64` artifact，不发布 Release。`run` 步骤从 `linux/` 执行，缓存和上传等 action 的路径则从仓库根目录解析。
+Linux 日常工作流位于仓库根目录的 `.github/workflows/linux-*.yml`。`linux-ci.yml` 和 `linux-protocol-interop.yml` 在 main 推送或 pull request 时，跟踪各自的 Linux 源码、根目录 `crates/**` 和对应工作流文件；单独修改 Android、根 README 或 LICENSE 不触发 Linux 构建。手动运行各工作流也只执行 Linux 任务。`linux-ci.yml` 使用只读仓库权限，验收通过的 amd64 测试包保存为 `linux-ci-amd64` artifact，不发布 Release。`run` 步骤从 `linux/` 执行，缓存和上传等 action 的路径则从仓库根目录解析。
 
 `Linux protocol interoperability` 是独立工作流，除上述路径触发外还支持每周及手动运行。使用 ubuntu-latest、固定 Go 工具链和依赖，以及经过 SHA256 校验的 sing-box 1.14.8、Xray 26.11.9，覆盖 XHTTP、Naive HTTP/2 / HTTP/3、VMess、SS 插件、TUIC、ECH、TLS 与应用协议互通，不重复运行应用单元测试。`linux-ci.yml` 执行 Rust 应用、网络组件、Slint 无头界面渲染和安装包检查，不构建外部 Go 测试服务或运行性能基准工具。参考服务端仅用于开发验证，不打包进 Release；打标签前检查主分支的 Linux CI 和互通工作流。kTLS 和特权 TUN 环境测试仍单独运行。
 
@@ -78,7 +78,7 @@ kTLS 测试显式运行，要求 Linux 6.14+、`CONFIG_TLS` 以及 AES-GCM / Cha
 
 界面测试通过 Slint 内置的 `MinimalSoftwareWindow` 无头软件渲染执行，不依赖 Weston、Sway 或显示服务器。`cargo xtask ui` 构建启用 `ui-smoke` 的开发程序并运行 `scripts/test-ui.sh`，测试数据、截图逻辑及 `--smoke-test` 入口仅在该选项下编译，正式构建不启用此选项。`AEROBOX_TEST_SCALE=1.25 cargo xtask ui` 验证 1.25 倍缩放，`AEROBOX_TEST_SCALE=2 cargo xtask ui` 验证 2 倍缩放，`AEROBOX_TEST_WIDTH=480 cargo xtask ui` 检查窄窗口，`AEROBOX_TEST_WIDTH=1920 cargo xtask ui` 检查宽屏。截图输出在 `target/ui-smoke/`，覆盖浅色/深色首页、全部 7 个页面、规则编辑器、下拉菜单与启动恢复窗口。可通过 `CARGO_TARGET_DIR` 将生成文件放到仓库外。
 
-`src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine.rs` 管理连接生命周期和事务回滚，并通过 `watch` 通道经 `slint::invoke_from_event_loop` 唤醒界面线程；会话退出主动触发清理，旧会话的通知不能停止新会话。界面按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 保存 Slint 声明式界面，`src/ui/` 为 Rust 控制器。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64。
+`src/runtime.rs` 将订阅边界数据编译为 Rust 配置对象，启动和重载直接传递对象，JSON 只用于导入、持久化和诊断导出。`src/net/` 保存应用内的协议、DNS、路由、TUN 与会话实现，与界面共用 Cargo 包、版本和依赖锁文件。`engine/` 下的 `rules.rs`、`subscriptions.rs` 和 `backup.rs` 分别管理规则、订阅和备份。规则编辑器提交打开时的快照，保存前核对当前记录，避免覆盖后续更新。`engine.rs` 管理连接生命周期和事务回滚，并通过 `watch` 通道经 `slint::invoke_from_event_loop` 唤醒界面线程；会话退出主动触发清理，旧会话的通知不能停止新会话。界面按秒采样流量和运行时长。`protocol/` 严格转换节点参数，`model.rs` 管理数据与原子存储，`ui/` 保存 Slint 声明式界面，`src/ui/` 为 Rust 控制器。`vendor/` 保存带本项目修改的第三方源码，`tests/` 包含集成测试。GitHub Actions 使用 `ubuntu-latest`，仅构建 amd64。
 
 应用自身的 DNS、入口、路由和选择组由 `src/runtime/configuration.rs` 直接构造。节点选择，以及外观、日志、测速选项等非网络设置，复用已验证配置，不重新读取规则源或转换全部节点；网络字段和规则变化仍重新准备配置。普通重载由 Session 完成一次检查和编译，必须停止旧入口的拓扑变更先预检。规则文件回收只发生在成功提交后，保留当前设置、活动会话及离线待用配置引用的文件，并检查缓存租约和逐文件更新锁。
 

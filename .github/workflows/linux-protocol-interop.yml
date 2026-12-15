@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - "linux/**"
-      - "crates/tls-cert-policy/**"
+      - "crates/**"
       - "!linux/src/ui/**"
       - "!linux/ui/**"
       - "!linux/resources/icons/**"
@@ -14,7 +14,7 @@ on:
   pull_request:
     paths:
       - "linux/**"
-      - "crates/tls-cert-policy/**"
+      - "crates/**"
       - "!linux/src/ui/**"
       - "!linux/ui/**"
       - "!linux/resources/icons/**"

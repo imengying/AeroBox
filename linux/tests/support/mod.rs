@@ -96,14 +96,17 @@ pub fn socks_node(name: &str, address: SocketAddr) -> Value {
 pub fn route_all_direct(app: &App) {
     app.service.set_routing_mode("rule").unwrap();
     app.service
-        .save_ruleset(aerobox_for_linux::model::RuleSet {
-            name: "direct fixture destinations".into(),
-            action: "direct".into(),
-            content: json!({"version":3,"rules":[
-                {"domain_regex":[".*"]}, {"ip_cidr":["0.0.0.0/0","::/0"]}
-            ]}),
-            ..Default::default()
-        })
+        .save_ruleset(
+            None,
+            aerobox_for_linux::model::RuleSet {
+                name: "direct fixture destinations".into(),
+                action: "direct".into(),
+                content: json!({"version":3,"rules":[
+                    {"domain_regex":[".*"]}, {"ip_cidr":["0.0.0.0/0","::/0"]}
+                ]}),
+                ..Default::default()
+            },
+        )
         .unwrap();
 }
 

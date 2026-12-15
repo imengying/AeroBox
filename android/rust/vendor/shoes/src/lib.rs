@@ -33,7 +33,7 @@ compile_error!("AeroBox supports Android arm64 and Linux amd64/arm64");
 mod address;
 mod anytls;
 mod async_stream;
-mod buf_reader;
+use aerobox_net_common::buf_reader;
 mod certificates;
 mod clash_api;
 mod client_proxy_chain;

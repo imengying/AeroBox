@@ -1,5 +1,5 @@
 use super::*;
-use futures::task::noop_waker_ref;
+use std::task::Waker;
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
@@ -9,7 +9,7 @@ async fn poll_read_record_retains_partial_data_across_pending() {
         let (mut reader, mut writer) = tokio::io::duplex(64);
         let mut deframer = TlsDeframer::new();
         let mut scratch = [0; 32];
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(Waker::noop());
         writer.write_all(&record[..split]).await.unwrap();
         assert!(
             deframer
@@ -35,7 +35,7 @@ fn bounded_record_read_leaves_the_next_record_on_the_transport() {
         let data = [&record[split..], b"opaque tail"].concat();
         let mut reader = data.as_slice();
         let mut scratch = [0; 64];
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(Waker::noop());
         let Poll::Ready(Ok(Some(received))) =
             deframer.poll_read_record(&mut reader, &mut cx, &mut scratch, false)
         else {
@@ -54,7 +54,7 @@ fn poll_read_record_distinguishes_clean_and_truncated_eof() {
         let mut reader = &record[..length];
         let mut deframer = TlsDeframer::new();
         let mut scratch = [0; 32];
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(Waker::noop());
         let result = deframer.poll_read_record(&mut reader, &mut cx, &mut scratch, true);
         if length == 0 {
             assert!(matches!(result, Poll::Ready(Ok(None))));

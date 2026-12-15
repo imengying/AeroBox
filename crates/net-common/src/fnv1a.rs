@@ -2,6 +2,12 @@ pub struct Fnv1aHasher(u32);
 
 const FNV_PRIME: u32 = 16777619;
 
+impl Default for Fnv1aHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Fnv1aHasher {
     pub fn new() -> Self {
         Self(0x811c9dc5)

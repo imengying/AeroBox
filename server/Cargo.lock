@@ -61,6 +61,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aerobox-net-common"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "regex",
+ "tokio",
+]
+
+[[package]]
 name = "aerobox-primitives"
 version = "0.1.0"
 dependencies = [
@@ -3116,6 +3125,7 @@ name = "shoes"
 version = "0.3.8"
 dependencies = [
  "aerobox-crypto",
+ "aerobox-net-common",
  "aerobox-primitives",
  "aerobox-tls-cert-policy",
  "aho-corasick",

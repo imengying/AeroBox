@@ -161,11 +161,10 @@ fn offline_dns_allows_start_and_recovers_without_restarting_or_bypassing_proxy()
     let app = App::new();
     configure(&app, &node, &direct, &remote);
     app.service
-        .save_ruleset(rule(
-            "IP route",
-            "proxy",
-            json!([{"ip_cidr":["203.0.113.0/24"]}]),
-        ))
+        .save_ruleset(
+            None,
+            rule("IP route", "proxy", json!([{"ip_cidr":["203.0.113.0/24"]}])),
+        )
         .unwrap();
 
     // These DNS upstream names can only be resolved by our unavailable bootstrap.
@@ -183,11 +182,10 @@ fn offline_dns_allows_start_and_recovers_without_restarting_or_bypassing_proxy()
     app.service.set_routing_mode("global").unwrap();
     app.service.set_routing_mode("rule").unwrap();
     app.service
-        .save_ruleset(rule(
-            "local",
-            "direct",
-            json!([{"ip_cidr":["127.0.0.1/32"]}]),
-        ))
+        .save_ruleset(
+            None,
+            rule("local", "direct", json!([{"ip_cidr":["127.0.0.1/32"]}])),
+        )
         .unwrap();
     let (local, _) = support::http(b"offline-local".to_vec());
     assert_eq!(
@@ -325,11 +323,14 @@ fn policy_lookups_request_recursion_for_both_address_families() {
     // Force domain requests through IP-based routing, as the built-in China
     // IP rules do. The proxy must receive traffic after remote DNS succeeds.
     app.service
-        .save_ruleset(rule(
-            "IP route",
-            "proxy",
-            json!([{"ip_cidr":["203.0.113.0/24", "2001:db8::/32"]}]),
-        ))
+        .save_ruleset(
+            None,
+            rule(
+                "IP route",
+                "proxy",
+                json!([{"ip_cidr":["203.0.113.0/24", "2001:db8::/32"]}]),
+            ),
+        )
         .unwrap();
     app.service.start().unwrap();
     for entry in ["http", "socks5h"] {
@@ -400,16 +401,19 @@ fn custom_rules_control_dns_and_traffic_before_builtin_lists() {
         json!([{"domain_suffix":["example.test"]}]),
     );
     builtin.id = model::BUILTIN_DOMESTIC_ID.into();
-    app.service.save_ruleset(builtin).unwrap();
+    app.service.save_ruleset(None, builtin).unwrap();
     let mut builtin_ip = rule("domestic IP", "direct", json!([{"ip_cidr":["0.0.0.0/0"]}]));
     builtin_ip.id = model::BUILTIN_CHINA_IP_ID.into();
-    app.service.save_ruleset(builtin_ip).unwrap();
+    app.service.save_ruleset(None, builtin_ip).unwrap();
     app.service
-        .save_ruleset(rule(
-            "custom proxy",
-            "proxy",
-            json!([{"domain":["proxy.example.test"]}]),
-        ))
+        .save_ruleset(
+            None,
+            rule(
+                "custom proxy",
+                "proxy",
+                json!([{"domain":["proxy.example.test"]}]),
+            ),
+        )
         .unwrap();
     let blocked = rule(
         "blocked",
@@ -417,7 +421,7 @@ fn custom_rules_control_dns_and_traffic_before_builtin_lists() {
         json!([{"domain":["blocked.example.test"]}]),
     );
     let blocked_id = blocked.id.clone();
-    app.service.save_ruleset(blocked).unwrap();
+    app.service.save_ruleset(None, blocked).unwrap();
     app.service.start().unwrap();
     for (name, choice) in [
         ("local.example.test", "direct"),
@@ -567,7 +571,7 @@ fn remote_rule_updates_change_dns_policy_and_keep_cached_behavior_after_restart(
         ..RuleSet::default()
     };
     let id = remote_rule.id.clone();
-    app.service.save_ruleset(remote_rule).unwrap();
+    app.service.save_ruleset(None, remote_rule).unwrap();
     app.service.start().unwrap();
     dns_choice(&app, &direct, &remote, "old.example.test", "direct");
     *body.lock().unwrap() = br#"{"version":3,"rules":[{"domain":["new.example.test"]}]}"#.to_vec();

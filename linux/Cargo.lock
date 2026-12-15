@@ -73,6 +73,7 @@ name = "aerobox-for-linux"
 version = "0.1.0"
 dependencies = [
  "aerobox-crypto",
+ "aerobox-net-common",
  "aerobox-test-support",
  "aerobox-tls-cert-policy",
  "aes",
@@ -158,6 +159,15 @@ dependencies = [
  "yaml-rust2",
  "yamux",
  "zeroize",
+]
+
+[[package]]
+name = "aerobox-net-common"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "regex",
+ "tokio",
 ]
 
 [[package]]

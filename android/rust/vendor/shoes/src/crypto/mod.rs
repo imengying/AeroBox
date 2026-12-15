@@ -4,7 +4,7 @@ mod crypto_handshake;
 mod crypto_tls_stream;
 mod tls_connection;
 mod ktls;
-pub mod tls_deframer;
+pub use aerobox_net_common::tls_deframer;
 mod tls_reader_writer;
 pub(crate) mod rustcrypto_kx;
 

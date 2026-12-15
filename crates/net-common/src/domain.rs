@@ -2,7 +2,9 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io;
 
-use super::invalid;
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
 
 pub fn normalize(name: &str) -> io::Result<Cow<'_, str>> {
     let name = name.strip_suffix('.').unwrap_or(name);
@@ -34,7 +36,7 @@ pub enum Names {
 }
 
 impl Names {
-    pub(super) fn retained_bytes(&self) -> usize {
+    pub fn retained_bytes(&self) -> usize {
         match self {
             Self::Small(names) => names.iter().map(|name| name.len() + 32).sum(),
             Self::Indexed(names) => {

@@ -41,6 +41,9 @@ pub mod async_stream {
         fn plain_tcp(&self) -> Option<&tokio::net::TcpStream> {
             None
         }
+        fn negotiated_alpn(&self) -> Option<&[u8]> {
+            None
+        }
     }
     impl AsyncPing for tokio::net::TcpStream {
         fn supports_ping(&self) -> bool {

@@ -646,7 +646,7 @@ fn selected_nodes_subscriptions_and_modes_change_actual_traffic() {
         ..RuleSet::default()
     };
     let rule_id = rule.id.clone();
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     assert_eq!(request(&app.service, &url).unwrap(), "direct");
     app.service.apply_ruleset_enabled(&rule_id, false).unwrap();
     assert_eq!(request(&app.service, &url).unwrap(), "node B");
@@ -706,7 +706,7 @@ fn desktop_preferences_reuse_live_rules_and_keep_node_switching_working() {
         .path()
         .join("rules")
         .join(format!("{}.srs", rule.id));
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     app.service.start().unwrap();
     let generation = app.service.status().generation;
     assert_eq!(request(&app.service, &url).unwrap(), "node A");
@@ -812,7 +812,7 @@ fn rule_versions_are_reclaimed_only_after_a_successful_transaction() {
         content: json!({"version":3,"rules":[{"ip_cidr":["127.0.0.1/32"]}]}),
         ..Default::default()
     };
-    app.service.save_ruleset(rule.clone()).unwrap();
+    app.service.save_ruleset(None, rule.clone()).unwrap();
     app.service.start().unwrap();
     let url = format!("http://{}/rules", origin.address);
     let runtime = app.dir.path().join("rules/runtime");
@@ -823,12 +823,19 @@ fn rule_versions_are_reclaimed_only_after_a_successful_transaction() {
         .unwrap()
         .path();
     let blocked = BlockStateWrite::new(app.dir.path());
+    let original_rule = rule.clone();
     rule.content = json!({"version":3,"rules":[{"ip_cidr":["192.0.2.0/24"]}]});
-    assert!(app.service.save_ruleset(rule.clone()).is_err());
+    assert!(
+        app.service
+            .save_ruleset(Some(&original_rule), rule.clone())
+            .is_err()
+    );
     assert!(original.exists());
     assert_eq!(request(&app.service, &url).unwrap(), "direct");
     drop(blocked);
-    app.service.save_ruleset(rule).unwrap();
+    app.service
+        .save_ruleset(Some(&original_rule), rule)
+        .unwrap();
     assert!(!original.exists());
     assert_eq!(fs::read_dir(&runtime).unwrap().count(), 1);
     assert_eq!(request(&app.service, &url).unwrap(), "proxy");

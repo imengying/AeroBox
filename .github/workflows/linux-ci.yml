@@ -5,12 +5,12 @@ on:
     branches: [main]
     paths:
       - "linux/**"
-      - "crates/tls-cert-policy/**"
+      - "crates/**"
       - ".github/workflows/linux-ci.yml"
   pull_request:
     paths:
       - "linux/**"
-      - "crates/tls-cert-policy/**"
+      - "crates/**"
       - ".github/workflows/linux-ci.yml"
   workflow_dispatch:
 
@@ -56,6 +56,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev dbus-daemon dconf-cli dconf-service libglib2.0-bin gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux desktop-file-utils
       - name: Check formatting and lint
         run: |
+          cargo fmt --manifest-path ../crates/net-common/Cargo.toml --check
+          cargo clippy --manifest-path ../crates/net-common/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path ../crates/net-common/Cargo.toml --locked
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --features "$AEROBOX_TEST_FEATURES" --locked -- -D warnings
       - name: Check network task ownership and fuzz formatting

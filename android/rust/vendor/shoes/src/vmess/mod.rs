@@ -1,5 +1,4 @@
-mod crc32;
-mod fnv1a;
+use aerobox_net_common::{crc32, fnv1a};
 mod legacy;
 mod md5;
 mod nonce;

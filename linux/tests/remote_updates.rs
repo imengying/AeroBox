@@ -24,13 +24,16 @@ fn config(app: &App, node: &Server, source: &Server) -> (serde_json::Value, Path
     app.import("rules", vec![socks_node("forwarder", node.address)]);
     app.service.set_routing_mode("rule").unwrap();
     app.service
-        .save_ruleset(RuleSet {
-            name: "slow automatic update".into(),
-            source: format!("http://{}/rules.json", source.address),
-            content: json!({"version":3,"rules":[{"ip_cidr":["192.0.2.1/32"]}]}),
-            updated: 1,
-            ..Default::default()
-        })
+        .save_ruleset(
+            None,
+            RuleSet {
+                name: "slow automatic update".into(),
+                source: format!("http://{}/rules.json", source.address),
+                content: json!({"version":3,"rules":[{"ip_cidr":["192.0.2.1/32"]}]}),
+                updated: 1,
+                ..Default::default()
+            },
+        )
         .unwrap();
     let mut config = app.service.generate_current().unwrap();
     let source = config
@@ -166,16 +169,17 @@ fn editing_rule_sources_refreshes_content_and_failed_edits_preserve_actual_route
         content: json!({"version":3,"rules":[{"ip_cidr":["192.0.2.1/32"]}]}),
         ..Default::default()
     };
-    app.service.save_ruleset(rule.clone()).unwrap();
+    app.service.save_ruleset(None, rule.clone()).unwrap();
     app.service.start().unwrap();
     let url = format!("http://{}/", origin.address);
     assert_eq!(
         support::request(&app.service, &url).unwrap(),
         "direct after source change"
     );
-    let mut changed = rule;
+    let original = rule;
+    let mut changed = original.clone();
     changed.source = format!("http://{}/changed.json", source.address);
-    app.service.save_ruleset(changed).unwrap();
+    app.service.save_ruleset(Some(&original), changed).unwrap();
     assert_eq!(
         fetched.load(Ordering::Relaxed),
         1,
@@ -187,10 +191,11 @@ fn editing_rule_sources_refreshes_content_and_failed_edits_preserve_actual_route
     );
 
     let before = serde_json::to_value(app.service.snapshot()).unwrap();
-    let mut changed = app.service.snapshot().rulesets[0].clone();
+    let original = app.service.snapshot().rulesets[0].clone();
+    let mut changed = original.clone();
     let (invalid, _) = support::http(b"not a rule set".to_vec());
     changed.source = format!("http://{}/invalid.json", invalid.address);
-    assert!(app.service.save_ruleset(changed).is_err());
+    assert!(app.service.save_ruleset(Some(&original), changed).is_err());
     assert_eq!(
         serde_json::to_value(app.service.snapshot()).unwrap(),
         before
@@ -202,10 +207,11 @@ fn editing_rule_sources_refreshes_content_and_failed_edits_preserve_actual_route
     // validate the selected format before the next start.
     let local = app.dir.path().join("source.srs");
     fs::write(&local, include_bytes!("fixtures/dns-routing.srs")).unwrap();
-    let mut changed = app.service.snapshot().rulesets[0].clone();
+    let original = app.service.snapshot().rulesets[0].clone();
+    let mut changed = original.clone();
     changed.source = local.to_str().unwrap().into();
     changed.binary = true;
-    app.service.save_ruleset(changed).unwrap();
+    app.service.save_ruleset(Some(&original), changed).unwrap();
     let backup = app.dir.path().join("edited-source-backup.json");
     app.service.export_backup(&backup).unwrap();
     let (state, bytes) = aerobox_for_linux::backup::read(&backup).unwrap();
@@ -245,7 +251,7 @@ fn failed_rule_save_cannot_leave_candidate_cache_for_the_next_retry() {
         ..Default::default()
     };
     let id = rule.id.clone();
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     app.service.start().unwrap();
     *body.lock().unwrap() = NEW_RULE.to_vec();
     let blocked = support::BlockStateWrite::new(app.dir.path());
@@ -290,19 +296,21 @@ fn retrying_an_edited_remote_rule_never_reuses_a_rejected_content_seed() {
         updated: aerobox_for_linux::model::now() + 3600,
         ..Default::default()
     };
-    app.service.save_ruleset(rule.clone()).unwrap();
+    app.service.save_ruleset(None, rule.clone()).unwrap();
     app.service.start().unwrap();
     let mut edited = rule.clone();
     edited.content = serde_json::from_slice(NEW_RULE).unwrap();
     let blocked = support::BlockStateWrite::new(app.dir.path());
-    let result = app.service.save_ruleset(edited.clone());
+    let result = app.service.save_ruleset(Some(&rule), edited.clone());
     drop(blocked);
     assert!(result.is_err());
     let (origin, _) = support::http(b"kept direct rule".to_vec());
     let url = format!("http://{}/", origin.address);
     assert!(support::request(&app.service, &url).is_ok());
     edited.content = json!({"version":3,"rules":[{"ip_cidr":["192.0.2.3/32"]}]});
-    app.service.save_ruleset(edited.clone()).unwrap();
+    app.service
+        .save_ruleset(Some(&rule), edited.clone())
+        .unwrap();
     let actual: serde_json::Value =
         serde_json::from_str(&app.service.rule_source(&rule.id).unwrap()).unwrap();
     assert_eq!(actual, edited.content);

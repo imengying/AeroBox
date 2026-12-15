@@ -53,8 +53,8 @@ val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
         exclude("crates/*/tests/**", "crates/*/validation/**")
         exclude("vendor/shoes/tests/**", "vendor/shoes/benches/**", "vendor/shoes/examples/**", "vendor/shoes/scripts/**")
     })
-    inputs.files(rootProject.fileTree("../crates/tls-cert-policy") {
-        exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md", "tests/**")
+    inputs.files(rootProject.fileTree("../crates") {
+        exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md", "*/tests/**")
     })
     inputs.property("abis", rustAbis)
     inputs.property("profile", rustProfile)
@@ -122,6 +122,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        // The Android package targets arm64-v8a only. ChromeOS is out of scope.
+        disable += "ChromeOsAbiSupport"
     }
 
     splits {

@@ -20,6 +20,7 @@ OUTPUT = SERVER / "licenses/dependencies.txt"
 PROJECT_PACKAGES = {
     "aerobox-server",
     "aerobox-crypto",
+    "aerobox-net-common",
     "aerobox-primitives",
     "aerobox-tls-cert-policy",
     "shoes",  # Its complete license is copied separately by package.sh.

@@ -51,6 +51,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aerobox-net-common"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "regex",
+ "tokio",
+]
+
+[[package]]
 name = "aerobox-primitives"
 version = "0.1.0"
 dependencies = [
@@ -342,17 +351,6 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
-]
-
-[[package]]
-name = "brotli"
-version = "8.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
- "brotli-decompressor",
 ]
 
 [[package]]
@@ -2822,7 +2820,6 @@ dependencies = [
 name = "rustls"
 version = "0.23.46"
 dependencies = [
- "brotli",
  "brotli-decompressor",
  "log",
  "once_cell",
@@ -3085,6 +3082,7 @@ name = "shoes"
 version = "0.3.8"
 dependencies = [
  "aerobox-crypto",
+ "aerobox-net-common",
  "aerobox-primitives",
  "aerobox-tls-cert-policy",
  "aho-corasick",

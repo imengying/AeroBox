@@ -3,6 +3,7 @@ package com.aerobox.data.repository
 import com.aerobox.data.model.NodeLatencyState
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -10,6 +11,31 @@ class SubscriptionUpdatePlannerTest {
     private val first = ProxyNode(id = 1L, name = "A", type = ProxyType.SHADOWSOCKS,
         server = "192.0.2.1", port = 443, password = "old", method = "aes-128-gcm",
         subscriptionId = 8L, latency = 30, createdAt = 100L)
+
+    @Test fun unchangedRefreshReusesTheStoredNodesAndKeepsLatency() {
+        val existing = listOf(first, first.copy(id = 2L, name = "B", createdAt = 110L))
+        val fresh = existing.map { it.copy(id = 0L, subscriptionId = 0L, createdAt = 999L, latency = -1) }
+        val plan = SubscriptionUpdatePlanner.plan(existing, fresh, 8L, 999L)
+        assertSame(existing, plan.nodes)
+        assertTrue(plan.changed.isEmpty())
+        assertEquals(0, plan.summary.changedCount)
+    }
+
+    @Test fun collidingTimestampsAreStillRepairedOnAnOtherwiseUnchangedRefresh() {
+        val existing = listOf(first, first.copy(id = 2L, name = "B"))
+        val plan = SubscriptionUpdatePlanner.plan(existing, existing.map { it.copy(id = 0L) }, 8L, 999L)
+        assertEquals(101L, plan.changed.single().createdAt)
+        assertEquals(0, plan.summary.changedCount)
+    }
+
+    @Test fun duplicateNamesMatchExactConnectionsBeforeFallingBackToEndpoint() {
+        val second = first.copy(id = 2L, password = "different", latency = 90, createdAt = 101L)
+        val fresh = listOf(second.copy(id = 0), first.copy(id = 0, password = "updated"))
+        val plan = SubscriptionUpdatePlanner.plan(listOf(first, second), fresh, 8L, 999L)
+        assertEquals(listOf(2L, 1L), plan.nodes.map { it.id })
+        assertEquals(listOf(90, NodeLatencyState.UNTESTED), plan.nodes.map { it.latency })
+        assertEquals(1, plan.summary.updatedCount)
+    }
 
     @Test fun renamePreservesIdentityAndLatencyButCountsAsAnUpdate() {
         val plan = SubscriptionUpdatePlanner.plan(listOf(first), listOf(first.copy(id = 0, name = "renamed")), 8L, 999L)
@@ -66,5 +92,17 @@ class SubscriptionUpdatePlannerTest {
         assertEquals(0L, plan.added.single().id)
         assertEquals(8L, plan.added.single().subscriptionId)
         assertEquals(SubscriptionUpdateSummary(addedCount = 1, deletedCount = 1), plan.summary)
+    }
+
+    @Test fun onlyRemovedSelectionsWithNewNodesNeedAnotherDatabaseRead() = runTest {
+        val added = first.copy(id = 0, name = "new", server = "192.0.2.2")
+        val retained = first.copy(id = 2L, name = "existing", server = "192.0.2.3")
+        val plan = SubscriptionUpdatePlanner.plan(listOf(first, retained), listOf(added, retained), 8L, 999L)
+        assertNull(plan.replacementFor(retained.id) { error("retained selection") })
+        assertNull(plan.replacementFor(77L) { error("another subscription") })
+        assertEquals(99L, plan.replacementFor(first.id) { listOf(added.copy(id = 99L), retained) })
+
+        val deleted = SubscriptionUpdatePlanner.plan(listOf(first, retained), listOf(retained), 8L, 999L)
+        assertEquals(retained.id, deleted.replacementFor(first.id) { error("no generated IDs") })
     }
 }

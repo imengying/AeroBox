@@ -1,10 +1,21 @@
 package com.aerobox.data.repository
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class BackupCodecTest {
+    @Test fun restoreCountsUseOriginalIdsAndExcludeUngroupedNodes() {
+        val nodes = JSONArray()
+        for (id in listOf(0L, 42L, 7L, 42L, 0L, Long.MAX_VALUE)) {
+            nodes.put(JSONObject().put("subscriptionId", id))
+        }
+        assertEquals(mapOf(42L to 2, 7L to 1, Long.MAX_VALUE to 1), restoredNodeCounts(nodes))
+        assertTrue(restoredNodeCounts(JSONArray()).isEmpty())
+        assertEquals(42L, nodes.getJSONObject(1).getLong("subscriptionId"))
+    }
+
     private val settings = JSONObject().put("theme", "深色 🌙")
     private val group = JSONObject().put("id", 7L).put("name", "订阅")
     private val node = JSONObject().put("id", 42L).put("password", "fixture-only").put("optional", JSONObject.NULL)

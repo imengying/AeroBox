@@ -8,7 +8,7 @@ on:
       - "android/rust/vendor/**"
       - "android/rust/crates/aerobox-crypto/**"
       - "android/rust/crates/aerobox-primitives/**"
-      - "crates/tls-cert-policy/**"
+      - "crates/**"
       - ".github/workflows/server-ci.yml"
   pull_request:
     paths:
@@ -16,7 +16,7 @@ on:
       - "android/rust/vendor/**"
       - "android/rust/crates/aerobox-crypto/**"
       - "android/rust/crates/aerobox-primitives/**"
-      - "crates/tls-cert-policy/**"
+      - "crates/**"
       - ".github/workflows/server-ci.yml"
   workflow_dispatch:
   workflow_call:

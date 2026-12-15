@@ -1,6 +1,6 @@
 mod compile;
 mod config;
-pub mod domain;
+pub use aerobox_net_common::domain;
 pub mod ip;
 
 use std::io;

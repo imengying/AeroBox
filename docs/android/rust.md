@@ -2,7 +2,7 @@
 
 # Rust + Kotlin 开发
 
-Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工程目录：Rust 源码位于 `rust/`，Kotlin 平台桥接位于 `app/src/main/kotlin/com/aerobox/core/native/`，由同一次提交维护。工程不再依赖相邻 `core` 仓库、外部 AAR 或单独的内核仓库变量。
+Android 工程位于 AeroBox 仓库的 `android/`。下文路径均相对此工程目录：Rust 源码位于 `rust/`，Kotlin 平台桥接位于 `app/src/main/kotlin/com/aerobox/core/native/`，由同一次提交维护。共用的网络解析和证书策略代码位于仓库根目录的 `crates/`，Gradle 与 JNI 缓存跟踪这些源码。工程不再依赖相邻 `core` 仓库、外部 AAR 或单独的内核仓库变量。
 
 ## 功能范围
 
@@ -36,6 +36,8 @@ Android 保持单个 `app` Gradle 模块，通过包和依赖注入划分职责�
 | `rust` | 配置验证、协议、路由、DNS、TUN 数据处理及密码运算 |
 
 `SubscriptionMessages` 单独整理订阅结果的提示文案，`DiagnosticReport` 生成日志导出的诊断内容。`UiOperationState` 统一跟踪并发操作，所有操作结束后才清除忙碌状态，协程取消不会变成失败提示。分组改名与文件操作由 ViewModel 持有任务，避免页面重建中断任务。
+
+自动更新只处理启用了自动更新的远程订阅。`SubscriptionUpdateScheduler` 使用最短更新间隔作为周期，在首次调度及每次成功更新后通过 `setNextScheduleTimeOverride` 指定最早到期时间。WorkManager 的最小周期间隔、联网条件与系统调度仍会影响实际执行时间。
 
 只保留当前 Room schema 和备份格式。`PendingRestore` 用于当前数据库与设置之间的崩溃恢复；自动更新任务调度失败只记录错误，不能把已提交的恢复报成失败。已删除未使用的节点分享导出入口，字段回归直接覆盖生产用的出站配置生成器，备份继续通过独立的备份编解码器处理。
 

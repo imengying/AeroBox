@@ -59,7 +59,7 @@ struct DialogCallbacks {
 #[derive(Clone)]
 pub enum CodeEditorTarget {
     SubscriptionNodes(Subscription),
-    RuleContent(String),
+    RuleContent(RuleSet),
 }
 
 #[derive(Default)]

@@ -366,7 +366,7 @@ fn subscription_and_rule_downloads_follow_the_running_proxy_then_use_direct_when
         ..RuleSet::default()
     };
     let rule_id = rule.id.clone();
-    app.service.save_ruleset(rule).unwrap();
+    app.service.save_ruleset(None, rule).unwrap();
     app.service.update_ruleset(&rule_id).unwrap();
     assert_eq!(
         app.service.snapshot().rulesets[0].content["rules"][0]["domain"][0],

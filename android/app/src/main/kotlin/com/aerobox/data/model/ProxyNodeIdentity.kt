@@ -23,18 +23,14 @@ private fun String.normalizedServerValue(): String {
     return "$address%$zone"
 }
 
-private fun encodeIdentityParts(parts: List<String>): String {
-    return buildString {
-        parts.forEach { value ->
-            append(value.length)
-            append(':')
-            append(value)
-        }
-    }
+private fun StringBuilder.add(value: String) {
+    append(value.length)
+    append(':')
+    append(value)
 }
 
-fun ProxyNode.connectionFingerprint(includeName: Boolean = true): String {
-    val parts = buildList {
+fun ProxyNode.connectionFingerprint(includeName: Boolean = true): String =
+    buildString(320) {
         if (includeName) add(name.identityValue())
         add(type.name)
         add(server.normalizedServerValue())
@@ -150,10 +146,10 @@ fun ProxyNode.connectionFingerprint(includeName: Boolean = true): String {
         add(tcpKeepAlive.identityValue())
         add(tcpKeepAliveInterval.identityValue())
     }
-    return encodeIdentityParts(parts)
-}
 
 internal class ProxyNodeMatcher(nodes: List<ProxyNode>) {
+    class Match(val node: ProxyNode, val sameConnection: Boolean)
+
     private class Candidate(val node: ProxyNode) {
         val name = node.type to node.name.normalizedTokenValue()
         val fingerprint = node.connectionFingerprint(includeName = false)
@@ -161,18 +157,26 @@ internal class ProxyNodeMatcher(nodes: List<ProxyNode>) {
     }
 
     private val candidates = nodes.map(::Candidate)
-    private val byName = candidates.groupBy { it.name }.mapValues { it.value.toMutableSet() }
-    private val byFingerprint = candidates.groupBy { it.fingerprint }.mapValues { it.value.toMutableSet() }
-    private val byEndpoint = candidates.groupBy { it.endpoint }.mapValues { it.value.toMutableSet() }
-    private val byNameAndEndpoint = candidates.groupBy { it.name to it.endpoint }
-        .mapValues { it.value.toMutableSet() }
+    private val byName = indexBy { it.name }
+    private val byFingerprint = indexBy { it.fingerprint }
+    private val byEndpoint = indexBy { it.endpoint }
+    private val byNameAndEndpoint = indexBy { it.name to it.endpoint }
 
-    fun takeBestMatch(node: ProxyNode): ProxyNode? {
+    private inline fun <K> indexBy(key: (Candidate) -> K): Map<K, MutableSet<Candidate>> {
+        val index = HashMap<K, MutableSet<Candidate>>()
+        for (candidate in candidates) {
+            index.getOrPut(key(candidate)) { LinkedHashSet(2) }.add(candidate)
+        }
+        return index
+    }
+
+    fun takeBestMatch(node: ProxyNode): Match? {
         val name = node.name.normalizedTokenValue()
         val nameKey = node.type to name
         val endpointKey = Triple(node.type, node.server.normalizedServerValue(), node.port)
         val named = byName[nameKey]?.takeIf { name.isNotEmpty() }
-        val exact = byFingerprint[node.connectionFingerprint(includeName = false)]
+        val fingerprint = node.connectionFingerprint(includeName = false)
+        val exact = byFingerprint[fingerprint]
         val namedEndpoint = byNameAndEndpoint[nameKey to endpointKey]?.takeIf { name.isNotEmpty() }
         val endpoint = byEndpoint[endpointKey]
         // Preserve the original priority and insertion-order tie breaking.
@@ -187,6 +191,6 @@ internal class ProxyNodeMatcher(nodes: List<ProxyNode>) {
         byFingerprint[matched.fingerprint]?.remove(matched)
         byEndpoint[matched.endpoint]?.remove(matched)
         byNameAndEndpoint[matched.name to matched.endpoint]?.remove(matched)
-        return matched.node
+        return Match(matched.node, matched.fingerprint == fingerprint)
     }
 }
