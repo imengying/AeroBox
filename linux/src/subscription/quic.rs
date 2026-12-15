@@ -18,7 +18,7 @@ pub(super) fn ports(text: &str) -> Result<Value> {
     Ok(json!(ranges))
 }
 
-fn bandwidth(value: &Value) -> Result<f64> {
+pub(super) fn bandwidth(value: &Value) -> Result<f64> {
     // Clash uses decimal bit rates; an omitted unit means Mbps. Preserve
     // fractional rates rather than rounding a kbit/s limit to whole Mbit/s.
     let result = if let Some(number) = value.as_f64() {

@@ -83,19 +83,12 @@ internal object UriNodeParser {
                 else -> null
             }
             val params = parseUriParams(uri.substringBefore('#').substringAfter('?', ""))
-            UnsupportedNodeOptions.find(optionType, params)?.let {
-                return UriParseResult.Ignored("unsupported_node_option:$it")
-            }
-            val importedOptions = try {
-                ImportedNodeOptions.read(optionType, params, ImportedNodeOptions.Format.URI)
-            } catch (error: ImportedNodeOptions.InvalidField) {
-                return UriParseResult.Ignored("invalid_node_option:${error.field}")
-            }
+            val importedOptions = ImportedNodeOptions.read(optionType, params, ImportedNodeOptions.Format.URI)
             val node = when {
                 uri.startsWith("ss://", ignoreCase = true) -> parseShadowsocksUri(uri)
                 uri.startsWith("vmess://", ignoreCase = true) -> parseVmessUri(uri)
-                uri.startsWith("vless://", ignoreCase = true) -> parseVlessUri(uri)
-                uri.startsWith("trojan://", ignoreCase = true) -> parseTrojanUri(uri)
+                uri.startsWith("vless://", ignoreCase = true) -> parseVlessUri(uri, params, importedOptions.transportType)
+                uri.startsWith("trojan://", ignoreCase = true) -> parseTrojanUri(uri, params, importedOptions.transportType)
                 uri.startsWith("anytls://", ignoreCase = true) -> parseAnyTlsUri(uri)
                 uri.startsWith("hysteria2://", ignoreCase = true) || uri.startsWith("hy2://", ignoreCase = true) -> parseHysteria2Uri(uri)
                 uri.startsWith("tuic://", ignoreCase = true) -> parseTuicUri(uri)
@@ -108,7 +101,8 @@ internal object UriNodeParser {
                 uri.startsWith("https://", ignoreCase = true) -> parseHttpProxyUri(uri)
                 else -> null
             }
-            if (node != null) UriParseResult.Success(importedOptions.applyTo(node)) else UriParseResult.Ignored(reasonPrefix)
+            if (node == null) return UriParseResult.Ignored(reasonPrefix)
+            UriParseResult.Success(importedOptions.applyTo(node))
         }.getOrElse { error ->
             UriParseResult.Ignored(if (error is ImportedNodeOptions.InvalidField) "invalid_node_option:${error.field}" else "uri_parse_exception")
         }
@@ -120,7 +114,6 @@ internal object UriNodeParser {
         val name = decodeName(raw.substringAfter('#', "Shadowsocks"))
         val params = parseUriParams(mainAndQuery.substringAfter('?', ""))
         val pluginSpec = parseShadowsocksPlugin(params["plugin"])
-        if (pluginSpec.first.equals("shadow-tls", ignoreCase = true)) return null
 
         val core = mainAndQuery.substringBefore('?')
         val normalizedCore = if (core.contains('@')) {
@@ -159,11 +152,10 @@ internal object UriNodeParser {
         val decoded = tryBase64Decode(payload)
         if (decoded.isBlank()) return null
         val json = JSONObject(decoded)
-        if (UnsupportedNodeOptions.find(ProxyType.VMESS, json) != null) return null
 
         val name = json.optString("ps", "VMess")
         val server = json.optString("add").ifBlank { return null }
-        val port = json.optString("port").toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        val port = parsePort(json.opt("port")) ?: return null
         val rawTransport = json.optString("net", "tcp")
         val transportType = resolveTransportType(
             rawNetwork = rawTransport,
@@ -213,16 +205,11 @@ internal object UriNodeParser {
         ))
     }
 
-    internal fun parseVlessUri(uri: String): ProxyNode? {
+    private fun parseVlessUri(uri: String, params: Map<String, String>, transportType: String?): ProxyNode? {
         val parsed = uri.toUri()
         val userInfo = extractUserInfo(parsed) ?: return null
         val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
-        val params = parseUriParams(parsed.encodedQuery)
-        val rawTransport = firstNonBlank(params["type"], params["network"])
-        val transportType = resolveTransportType(rawTransport)
-        if (rawTransport != null && rawTransport.lowercase() != "tcp" && transportType == null) return null
-
+        val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         return ProxyNode(
             name = parsed.fragment ?: "VLESS",
             type = ProxyType.VLESS,
@@ -264,15 +251,10 @@ internal object UriNodeParser {
             .withUriSharedOptions(params)
     }
 
-    internal fun parseTrojanUri(uri: String): ProxyNode? {
+    private fun parseTrojanUri(uri: String, params: Map<String, String>, transportType: String?): ProxyNode? {
         val parsed = uri.toUri()
         val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
-        val params = parseUriParams(parsed.encodedQuery)
-        val rawTransport = firstNonBlank(params["type"], params["network"])
-        val transportType = resolveTransportType(rawTransport)
-        if (rawTransport != null && rawTransport.lowercase() != "tcp" && transportType == null) return null
-
+        val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         val security = params["security"]?.lowercase()
         val isReality = security == "reality"
 
@@ -397,7 +379,7 @@ internal object UriNodeParser {
     internal fun parseTuicUri(uri: String): ProxyNode? {
         val parsed = uri.toUri()
         val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
+        val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         val params = parseUriParams(parsed.encodedQuery)
 
         val userInfo = extractUserInfo(parsed).orEmpty()
@@ -441,8 +423,8 @@ internal object UriNodeParser {
 
     internal fun parseNaiveUri(uri: String): ProxyNode? {
         val parsed = uri.toUri()
-        val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: 443
+        val authority = parsed.encodedAuthority?.substringAfterLast('@') ?: return null
+        val endpoint = parseTlsUriEndpoint(authority, allowPortHopping = false) ?: return null
         val params = parseUriParams(parsed.encodedQuery)
         val protocol = resolveNaiveProtocol(
             parsed.scheme,
@@ -457,8 +439,8 @@ internal object UriNodeParser {
         return ProxyNode(
             name = parsed.fragment ?: "Naive",
             type = ProxyType.NAIVE,
-            server = server,
-            port = port,
+            server = endpoint.server,
+            port = endpoint.port,
             username = username,
             password = password,
             tls = true,
@@ -511,8 +493,9 @@ internal object UriNodeParser {
     internal fun parseSocksUri(uri: String): ProxyNode? {
         val normalized = "socks://${uri.substringAfter("://")}"
         val parsed = normalized.toUri()
+        val params = parseUriParams(parsed.encodedQuery)
         val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
+        val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         val userInfo = extractUserInfo(parsed)
         val username = userInfo?.substringBefore(':', userInfo)
         val password = userInfo?.substringAfter(':', "")?.ifBlank { null }
@@ -524,14 +507,14 @@ internal object UriNodeParser {
             port = port,
             username = username,
             password = password,
-            socksVersion = "5"
-        ).withUriSharedOptions(parseUriParams(parsed.encodedQuery))
+            socksVersion = params["version"] ?: "5"
+        ).withUriSharedOptions(params)
     }
 
     internal fun parseHttpProxyUri(uri: String): ProxyNode? {
         val parsed = uri.toUri()
         val server = parsed.host ?: return null
-        val port = parsed.port.takeIf { it > 0 } ?: return null
+        val port = parsed.port.takeIf { it in 1..65535 } ?: return null
         val path = parsed.path.orEmpty()
         val params = parseUriParams(parsed.encodedQuery)
         val userInfo = extractUserInfo(parsed)
@@ -752,6 +735,11 @@ internal object UriNodeParser {
         return resolved.takeIf { it in supportedProxyTransports }
     }
 
+    internal fun parsePort(value: Any?): Int? = when (value) {
+        is Number, is String -> value.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 }
+        else -> null
+    }
+
     internal fun parseServerPort(raw: String): Pair<String, Int>? {
         val value = raw.trim()
         if (value.isBlank()) return null
@@ -760,14 +748,15 @@ internal object UriNodeParser {
             val closingBracket = value.indexOf(']')
             if (closingBracket <= 1 || closingBracket >= value.lastIndex) return null
             val host = value.substring(1, closingBracket)
-            val port = value.substring(closingBracket + 1).removePrefix(":").toIntOrNull() ?: return null
+            if (value[closingBracket + 1] != ':') return null
+            val port = parsePort(value.substring(closingBracket + 2)) ?: return null
             return host to port
         }
 
         val separatorIndex = value.lastIndexOf(':')
         if (separatorIndex <= 0 || separatorIndex >= value.lastIndex) return null
         val host = value.substring(0, separatorIndex)
-        val port = value.substring(separatorIndex + 1).toIntOrNull() ?: return null
+        val port = parsePort(value.substring(separatorIndex + 1)) ?: return null
         return host to port
     }
 
@@ -810,14 +799,8 @@ internal object UriNodeParser {
     }
 
     internal fun firstPortFromPortList(serverPorts: String?): Int? {
-        return serverPorts
-            ?.split(",")
-            ?.firstNotNullOfOrNull { entry ->
-                portPattern.find(entry)
-                    ?.value
-                    ?.toIntOrNull()
-                    ?.takeIf { it in 1..65535 }
-            }
+        val first = serverPorts?.substringBefore(',')?.substringBefore(':')?.substringBefore('-') ?: return null
+        return parsePort(first)
     }
 
     internal fun extractHostHeader(headers: JSONObject?): String? {

@@ -1,11 +1,10 @@
-use crate::model::validate_nodes;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use url::Url;
 mod quic;
 mod ss_plugin;
@@ -241,13 +240,7 @@ fn parse_inner(body: &str, tolerant: bool) -> Result<(Vec<Value>, Vec<String>)> 
                 Err(error) => bail!("{}", node_error(v, error)),
             }
         }
-        ensure!(
-            !nodes.is_empty(),
-            "订阅没有可用的节点{}",
-            skip_hint(&skipped)
-        );
-        validate_nodes(&nodes)?;
-        return Ok((nodes, skipped));
+        return finish_nodes(nodes, skipped, tolerant);
     }
     let decoded = if !body.contains("://") {
         decode(body)?
@@ -284,12 +277,46 @@ fn parse_inner(body: &str, tolerant: bool) -> Result<(Vec<Value>, Vec<String>)> 
             }
         }
     }
+    finish_nodes(nodes, skipped, tolerant)
+}
+
+fn finish_nodes(
+    mut nodes: Vec<Value>,
+    skipped: Vec<String>,
+    tolerant: bool,
+) -> Result<(Vec<Value>, Vec<String>)> {
     ensure!(
         !nodes.is_empty(),
         "订阅没有可用的节点{}",
         skip_hint(&skipped)
     );
-    validate_nodes(&nodes)?;
+    // Each node has already passed protocol validation. Reserve every original
+    // name before numbering duplicates, so "Paris (2)" keeps its own name.
+    let mut suffixes = HashMap::with_capacity(nodes.len());
+    let mut duplicates = Vec::new();
+    for (index, node) in nodes.iter().enumerate() {
+        let tag = node["tag"].as_str().context("节点缺少名称")?;
+        if suffixes.insert(tag, 2usize).is_some() {
+            ensure!(tolerant, "节点名称为空或重复: {tag}");
+            duplicates.push((index, tag));
+        }
+    }
+    let mut renamed = Vec::with_capacity(duplicates.len());
+    for (index, tag) in duplicates {
+        let mut suffix = suffixes[tag];
+        loop {
+            let name = format!("{tag} ({suffix})");
+            suffix += 1;
+            if !suffixes.contains_key(name.as_str()) {
+                suffixes.insert(tag, suffix);
+                renamed.push((index, name));
+                break;
+            }
+        }
+    }
+    for (index, name) in renamed {
+        nodes[index]["tag"] = name.into();
+    }
     Ok((nodes, skipped))
 }
 
@@ -608,15 +635,32 @@ pub fn uri(input: &str) -> Result<Value> {
     let port = u.port_or_known_default().unwrap_or(443);
     let tag = unescape(u.fragment().unwrap_or(server));
     let mut node = json!({"type":typ,"tag":tag,"server":server,"server_port":port});
-    let mut query_keys = HashSet::new();
-    for (key, _) in u.query_pairs() {
-        ensure!(query_keys.insert(key.into_owned()), "节点链接包含重复参数");
+    let mut query = HashMap::new();
+    for (key, value) in u.query_pairs() {
+        let key = match key.as_ref() {
+            "udp-over-tcp" | "uot" => "udp_over_tcp",
+            "udp-over-tcp-version" => "udp_over_tcp_version",
+            "hop-interval" => "hop_interval",
+            "hop-interval-max" => "hop_interval_max",
+            "upmbps" => "up_mbps",
+            "downmbps" => "down_mbps",
+            "idle-session-check-interval" => "idle_session_check_interval",
+            "idle-session-timeout" => "idle_session_timeout",
+            "min-idle-session" => "min_idle_session",
+            "http_version" | "http-version" if typ == "http" => "version",
+            "disable-version-fallback" => "disable_version_fallback",
+            key => key,
+        };
+        ensure!(
+            query.insert(key.to_owned(), value.into_owned()).is_none(),
+            "节点链接包含重复参数"
+        );
     }
-    let q = |key: &str| {
-        u.query_pairs()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.into_owned())
-            .unwrap_or_default()
+    let q = |key: &str| query.get(key).map(String::as_str).unwrap_or_default();
+    let integer = |key: &str| -> Result<u32> {
+        q(key)
+            .parse()
+            .with_context(|| format!("节点链接的 {key} 须为非负整数"))
     };
     let user = unescape(u.username());
     let pass = unescape(u.password().unwrap_or(""));
@@ -632,14 +676,14 @@ pub fn uri(input: &str) -> Result<Value> {
                 .context("无效 Shadowsocks 凭据")?;
             node["method"] = json!(method);
             node["password"] = json!(password);
-            if query_keys.contains("plugin") {
-                ss_plugin::link(&q("plugin"), &mut node)?;
+            if query.contains_key("plugin") {
+                ss_plugin::link(q("plugin"), &mut node)?;
             }
         }
         "vless" => {
             node["uuid"] = json!(user);
             for field in ["packetEncoding", "packet_encoding", "packet-encoding"] {
-                if query_keys.contains(field) {
+                if query.contains_key(field) {
                     ensure!(
                         node.get("packet_encoding").is_none(),
                         "节点链接重复设置 UDP 编码"
@@ -647,7 +691,7 @@ pub fn uri(input: &str) -> Result<Value> {
                     node["packet_encoding"] = q(field).into();
                 }
             }
-            if query_keys.contains("encryption") {
+            if query.contains_key("encryption") {
                 node["encryption"] = q("encryption").into();
             }
             if !q("flow").is_empty() {
@@ -668,7 +712,7 @@ pub fn uri(input: &str) -> Result<Value> {
                         ("minPacketSize", "min_packet_size"),
                         ("maxPacketSize", "max_packet_size"),
                     ] {
-                        if query_keys.contains(key) {
+                        if query.contains_key(key) {
                             node["obfs"][field] = q(key)
                                 .parse::<u16>()
                                 .with_context(|| format!("无效的 {key}"))?
@@ -677,16 +721,29 @@ pub fn uri(input: &str) -> Result<Value> {
                     }
                 }
             }
-            if typ == "hysteria2" && query_keys.contains("disable_loss_compensation") {
+            if typ == "hysteria2" && query.contains_key("disable_loss_compensation") {
                 node["disable_loss_compensation"] =
-                    query_bool(&q("disable_loss_compensation"), "disable_loss_compensation")?
-                        .into();
+                    query_bool(q("disable_loss_compensation"), "disable_loss_compensation")?.into();
             }
-            if typ == "hysteria2" && query_keys.contains("congestion_control") {
+            if typ == "hysteria2" && query.contains_key("congestion_control") {
                 node["congestion_control"] = q("congestion_control").into();
             }
-            if typ == "hysteria2" && query_keys.contains("mport") {
-                node["server_ports"] = quic::ports(&q("mport"))?;
+            if typ == "hysteria2" {
+                if let Some(ports) = query.get("mport") {
+                    node["server_ports"] = quic::ports(ports)?;
+                }
+                for field in ["hop_interval", "hop_interval_max"] {
+                    if let Some(value) = query.get(field) {
+                        node[field] = value.as_str().into();
+                    }
+                }
+                for field in ["up_mbps", "down_mbps"] {
+                    if let Some(value) = query.get(field) {
+                        node[field] = quic::bandwidth(&json!(value))
+                            .with_context(|| format!("无效的 {field}"))?
+                            .into();
+                    }
+                }
             }
         }
         "tuic" => {
@@ -696,21 +753,21 @@ pub fn uri(input: &str) -> Result<Value> {
                 node["congestion_control"] = json!(q("congestion_control"))
             }
             for field in ["udp_relay_mode", "heartbeat"] {
-                if query_keys.contains(field) {
+                if query.contains_key(field) {
                     node[field] = q(field).into();
                 }
             }
-            if query_keys.contains("udp_over_stream") {
+            if query.contains_key("udp_over_stream") {
                 node["udp_over_stream"] =
-                    query_bool(&q("udp_over_stream"), "udp_over_stream")?.into();
+                    query_bool(q("udp_over_stream"), "udp_over_stream")?.into();
             }
             for field in ["zero_rtt_handshake", "zero-rtt-handshake", "0rtt"] {
-                if query_keys.contains(field) {
+                if query.contains_key(field) {
                     ensure!(
                         node.get("zero_rtt_handshake").is_none(),
                         "节点链接重复设置 zero_rtt_handshake"
                     );
-                    node["zero_rtt_handshake"] = query_bool(&q(field), field)?.into();
+                    node["zero_rtt_handshake"] = query_bool(q(field), field)?.into();
                 }
             }
         }
@@ -720,11 +777,20 @@ pub fn uri(input: &str) -> Result<Value> {
             } else {
                 format!("{user}:{pass}")
             });
-            if query_keys.contains("disable_reuse") {
-                node["disable_reuse"] = query_bool(&q("disable_reuse"), "disable_reuse")?.into();
+            if query.contains_key("disable_reuse") {
+                node["disable_reuse"] = query_bool(q("disable_reuse"), "disable_reuse")?.into();
             }
-            if query_keys.contains("client_metadata") {
-                node["client_metadata"] = q("client_metadata").into();
+            for field in [
+                "client_metadata",
+                "idle_session_check_interval",
+                "idle_session_timeout",
+            ] {
+                if let Some(value) = query.get(field) {
+                    node[field] = value.as_str().into();
+                }
+            }
+            if query.contains_key("min_idle_session") {
+                node["min_idle_session"] = integer("min_idle_session")?.into();
             }
         }
         "naive" => {
@@ -733,7 +799,7 @@ pub fn uri(input: &str) -> Result<Value> {
                 node["password"] = json!(pass)
             };
             // naive+quic or ?quic=1 switches the outbound to HTTP/3.
-            let quic_query = query_bool(&q("quic"), "quic")?;
+            let quic_query = query_bool(q("quic"), "quic")?;
             let quic = u.scheme() == "naive+quic" || quic_query;
             if quic {
                 node["quic"] = json!(true);
@@ -742,30 +808,66 @@ pub fn uri(input: &str) -> Result<Value> {
                 }
             }
         }
-        "socks" | "http" if !user.is_empty() => {
-            node["username"] = json!(user);
-            node["password"] = json!(pass)
+        "socks" | "http" => {
+            if !user.is_empty() {
+                node["username"] = json!(user);
+                node["password"] = json!(pass);
+            }
+            if typ == "http" {
+                if query.contains_key("version") {
+                    node["version"] = integer("version")?.into();
+                }
+                if let Some(value) = query.get("disable_version_fallback") {
+                    node["disable_version_fallback"] =
+                        query_bool(value, "disable_version_fallback")?.into();
+                }
+                if let Some(path) = query.get("path") {
+                    node["path"] = path.as_str().into();
+                }
+            } else if let Some(version) = query.get("version") {
+                node["version"] = version.as_str().into();
+            }
         }
         _ => {}
     }
+    if let Some(network) = query.get("network") {
+        node["network"] = network.as_str().into();
+    }
+    if matches!(typ, "shadowsocks" | "socks" | "naive" | "anytls")
+        && (query.contains_key("udp_over_tcp") || query.contains_key("udp_over_tcp_version"))
+    {
+        let enabled = match query.get("udp_over_tcp").map(String::as_str) {
+            None | Some("2") => true,
+            Some(value) => query_bool(value, "udp_over_tcp")?,
+        };
+        node["udp_over_tcp"] = if enabled && query.contains_key("udp_over_tcp_version") {
+            ensure!(
+                q("udp_over_tcp") != "2",
+                "节点链接重复设置 udp_over_tcp_version"
+            );
+            json!({"enabled":true, "version":integer("udp_over_tcp_version")?})
+        } else {
+            enabled.into()
+        };
+    }
     let security = q("security");
     ensure!(
-        matches!(security.as_str(), "" | "none" | "tls" | "reality"),
+        matches!(security, "" | "none" | "tls" | "reality"),
         "不支持的 security 参数"
     );
     if ["trojan", "hysteria2", "tuic", "anytls", "naive"].contains(&typ)
         || u.scheme() == "https"
-        || ["tls", "reality"].contains(&security.as_str())
+        || ["tls", "reality"].contains(&security)
     {
         let mut tls = json!({"enabled":true});
-        if query_keys.contains("handshake_timeout") {
+        if query.contains_key("handshake_timeout") {
             tls["handshake_timeout"] = q("handshake_timeout").into();
         }
         if !q("sni").is_empty() {
             tls["server_name"] = json!(q("sni"))
         };
-        let insecure = query_bool(&q("insecure"), "insecure")?;
-        let allow_insecure = query_bool(&q("allowInsecure"), "allowInsecure")?;
+        let insecure = query_bool(q("insecure"), "insecure")?;
+        let allow_insecure = query_bool(q("allowInsecure"), "allowInsecure")?;
         if insecure || allow_insecure {
             tls["insecure"] = json!(true)
         }
@@ -780,32 +882,30 @@ pub fn uri(input: &str) -> Result<Value> {
         };
         let mut optional = json!({});
         for field in tls::link_fields() {
-            if query_keys.contains(field) {
+            if query.contains_key(field) {
                 optional[field] = q(field).into();
             }
         }
         tls::link(&optional, &mut tls, true)?;
         node["tls"] = tls;
     }
-    match q("type").as_str() {
+    match q("type") {
         "" | "tcp" => {}
-        "ws" => node["transport"] = link_transport("ws", &q("path"), &q("host")),
+        "ws" => node["transport"] = link_transport("ws", q("path"), q("host")),
         "grpc" => node["transport"] = json!({"type":"grpc","service_name":q("serviceName")}),
-        "httpupgrade" => node["transport"] = link_transport("httpupgrade", &q("path"), &q("host")),
-        "http" | "h2" => node["transport"] = link_transport("http", &q("path"), &q("host")),
-        "xhttp" => {
-            node["transport"] = xhttp::link(&q("path"), &q("host"), &q("mode"), &q("extra"))?
-        }
+        "httpupgrade" => node["transport"] = link_transport("httpupgrade", q("path"), q("host")),
+        "http" | "h2" => node["transport"] = link_transport("http", q("path"), q("host")),
+        "xhttp" => node["transport"] = xhttp::link(q("path"), q("host"), q("mode"), q("extra"))?,
         "quic" => node["transport"] = json!({"type":"quic"}),
         other => bail!("不支持的传输方式: {other}"),
     }
     for key in DIAL_FIELDS {
-        if query_keys.contains(key) {
+        if query.contains_key(key) {
             node[key] = if matches!(
                 key,
                 "disable_tcp_keep_alive" | "tcp_fast_open" | "tcp_multi_path" | "udp_fragment"
             ) {
-                query_bool(&q(key), key)?.into()
+                query_bool(q(key), key)?.into()
             } else {
                 q(key).into()
             };
@@ -813,9 +913,14 @@ pub fn uri(input: &str) -> Result<Value> {
     }
     let mut keepalive = json!({});
     for (alias, field) in TRANSPORT_KEEPALIVE_FIELDS {
-        if query_keys.contains(alias) {
+        if query.contains_key(alias) {
+            if typ == "http" && field != "permit_without_stream" {
+                ensure!(node.get(field).is_none(), "节点链接重复设置 {field}");
+                node[field] = q(alias).into();
+                continue;
+            }
             keepalive[alias] = if field == "permit_without_stream" {
-                query_bool(&q(alias), alias)?.into()
+                query_bool(q(alias), alias)?.into()
             } else {
                 q(alias).into()
             };
@@ -898,6 +1003,11 @@ fn clash(v: &Value) -> Result<Value> {
     n["server"] = v["server"].clone();
     n["server_port"] = json!(number(&v["port"]));
     quic::clash(v, typ, &mut n)?;
+    if typ == "socks"
+        && let Some(version) = v.get("version")
+    {
+        n["version"] = version.clone();
+    }
     if typ == "http" {
         for (source, target) in [
             ("http-version", "version"),
@@ -1043,23 +1153,31 @@ fn clash(v: &Value) -> Result<Value> {
             "Clash 节点重复设置 udp-over-tcp"
         );
         let uot = v.get("udp-over-tcp").or_else(|| v.get("udp_over_tcp"));
-        if uot.is_some() || v.get("udp-over-tcp-version").is_some() {
-            let mut options = match uot {
-                None => json!({"enabled":false}),
-                Some(Value::Bool(enabled)) => json!({"enabled":enabled}),
-                Some(options) => {
-                    ensure!(options.is_object(), "Clash udp-over-tcp 须为开关或对象");
-                    options.clone()
-                }
+        if let Some(uot) = uot {
+            let enabled = match uot {
+                Value::Bool(enabled) => *enabled,
+                Value::Object(options) => match options.get("enabled") {
+                    Some(value) => value
+                        .as_bool()
+                        .context("Clash udp-over-tcp.enabled 须为开关")?,
+                    None => options.contains_key("version"),
+                },
+                _ => bail!("Clash udp-over-tcp 须为开关或对象"),
             };
-            if let Some(version) = v.get("udp-over-tcp-version") {
+            if enabled {
+                let version = uot.get("version");
+                let separate = v.get("udp-over-tcp-version");
                 ensure!(
-                    options.get("version").is_none(),
+                    version.is_none() || separate.is_none(),
                     "Clash 节点重复设置 udp-over-tcp version"
                 );
-                options["version"] = version.clone();
+                n["udp_over_tcp"] = match version.or(separate) {
+                    Some(version) => json!({"enabled":true, "version":version}),
+                    None => true.into(),
+                };
+            } else if uot == false || uot["enabled"] == false {
+                n["udp_over_tcp"] = false.into();
             }
-            n["udp_over_tcp"] = options;
         }
     };
     if matches!(typ, "shadowsocks" | "vmess" | "vless" | "trojan")

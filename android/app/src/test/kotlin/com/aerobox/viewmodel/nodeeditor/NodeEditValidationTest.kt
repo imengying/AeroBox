@@ -20,6 +20,14 @@ class NodeEditValidationTest {
     private fun outbound(draft: NodeEditDraft) = nodeOutbound(draft.node())
     private fun assertValid(draft: NodeEditDraft) = assertEquals(emptyMap<String, Int>(), draft.errors())
 
+    @Test fun httpOnlyOffersNetworksThatIncludeTcp() {
+        val http = node.copy(type = ProxyType.HTTP)
+        assertEquals(listOf("", "tcp"), NodeEditFields.byKey.getValue("network").choices(http))
+        assertTrue(NodeEditDraft(http).change("network", "udp").errors().containsKey("network"))
+        assertValid(NodeEditDraft(http).change("network", "tcp"))
+        assertTrue(NodeEditFields.byKey.getValue("network").choices(node).contains("udp"))
+    }
+
     @Test fun naiveConcurrencyDoesNotTreatZeroAsTheDefault() {
         val draft = NodeEditDraft(node.copy(type = ProxyType.NAIVE))
         assertEquals(R.string.node_edit_invalid_naive_concurrency,

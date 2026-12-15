@@ -264,23 +264,16 @@ class SubscriptionFieldParsingTest {
         assertEquals("Sec-WebSocket-Protocol", ws.wsEarlyDataHeaderName)
     }
 
-    @Test fun unsupportedDetoursAndServerDecryptionAreRejectedBeforeLosingTheirMeaning() {
-        val cases = listOf(
-            Triple("hysteria2", "detour", "other-proxy"),
-            Triple("anytls", "detour", "other-proxy"),
-            Triple("vless", "decryption", "none")
-        )
-        for ((type, field, value) in cases) {
-            val expected = mapOf("unsupported_node_option:$field" to 1)
-            val yamlResult = clash(type, "${field.replace('_', '-')}: '$value'")
-            assertTrue("$type/$field", yamlResult.nodes.isEmpty())
-            assertEquals(expected, yamlResult.diagnostics.reasonCounts)
-            val jsonResult = json(type, "\"$field\":\"$value\"")
-            assertTrue("$type/$field", jsonResult.nodes.isEmpty())
-            assertEquals(expected, jsonResult.diagnostics.reasonCounts)
-            val uriResult = UriNodeParser.parseUriList("$type://fixture@proxy.test:443?$field=$value")
-            assertTrue("$type/$field", uriResult.nodes.isEmpty())
-            assertEquals(expected, uriResult.diagnostics.reasonCounts)
+    @Test fun serverOnlyOptionsAreIgnoredAndExplicitDetoursCannotBecomeDirectConnections() {
+        val expected = mapOf("invalid_node_option:detour" to 1)
+        assertEquals(expected, clash("hysteria2", "detour: other-proxy").diagnostics.reasonCounts)
+        assertEquals(expected, json("anytls", "\"detour\":\"other-proxy\"").diagnostics.reasonCounts)
+        assertEquals(expected, UriNodeParser.parseUriList("vless://fixture@proxy.test:443?detour=other-proxy").diagnostics.reasonCounts)
+        for (node in listOf(
+            json("vless", "\"decryption\":\"none\"").nodes.single(),
+            clash("vless", "decryption: none").nodes.single()
+        )) {
+            assertFalse(nodeOutbound(node).has("decryption"))
         }
         assertEquals(1, json("vless", "\"encryption\":\"none\"").nodes.size)
         assertEquals(1, json("vless", "\"detour\":\"\"").nodes.size)

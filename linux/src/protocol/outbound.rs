@@ -23,6 +23,12 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     let udp = match network.as_deref() {
         None | Some("") | Some("tcp,udp") | Some("udp,tcp") => true,
         Some("tcp") => false,
+        Some("udp") if kind == "http" => {
+            return Err(error(
+                format!("{path}.network"),
+                "HTTP CONNECT requires TCP",
+            ));
+        }
         Some("udp") => {
             client["tcp_enabled"] = false.into();
             true
@@ -258,7 +264,7 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                     }
                 }
                 p["udp_enabled"] = udp.into();
-                f.default_only("version", &[json!(""), json!("5")])?;
+                f.default_only("version", &[json!(""), json!("5"), json!(5)])?;
             } else {
                 let mut settings = json!({});
                 for key in ["path", "headers"] {

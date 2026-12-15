@@ -88,12 +88,6 @@ object ClashParser {
             "http", "https" -> ProxyType.HTTP
             else -> return ProxyParseResult.Ignored("unsupported_clash_type")
         }
-        if ((type == ProxyType.SHADOWSOCKS || type == ProxyType.SHADOWSOCKS_2022) && isShadowTlsSsPlugin(map)) {
-            return ProxyParseResult.Ignored("unsupported_clash_type")
-        }
-        UnsupportedNodeOptions.find(type, map)?.let {
-            return ProxyParseResult.Ignored("unsupported_node_option:$it")
-        }
         val importedOptions = try {
             ImportedNodeOptions.read(type, map, ImportedNodeOptions.Format.CLASH)
         } catch (error: ImportedNodeOptions.InvalidField) {
@@ -107,10 +101,13 @@ object ClashParser {
             joinedValue(map, "ports"),
             joinedValue(map, "mport")
         )
-        val port: Int = intValue(map, "port")
-            ?: (if (type == ProxyType.HYSTERIA2) UriNodeParser.firstPortFromPortList(hysteriaServerPorts) else null)
-            ?: (if (type == ProxyType.NAIVE) 443 else null)
-            ?: return ProxyParseResult.Ignored("missing_clash_endpoint")
+        val port = when {
+            map.keys.any { it.toString().equals("port", ignoreCase = true) } ->
+                UriNodeParser.parsePort(value(map, "port")) ?: return ProxyParseResult.Ignored("invalid_node_option:port")
+            type == ProxyType.HYSTERIA2 -> UriNodeParser.firstPortFromPortList(hysteriaServerPorts)
+            type == ProxyType.NAIVE -> 443
+            else -> null
+        } ?: return ProxyParseResult.Ignored("missing_clash_endpoint")
         val naiveProtocol = if (type == ProxyType.NAIVE) {
             resolveNaiveProtocol(
                 typeStr,
@@ -141,25 +138,7 @@ object ClashParser {
             else -> false
         }
 
-        val network = firstNonBlank(
-            stringValue(map, "network"),
-            stringValue(map, "net")
-        ) ?: when {
-            hasValue(map, "ws-opts", "path") || hasValue(map, "ws-opts", "headers", "Host") || hasValue(map, "ws-path") -> "ws"
-            hasValue(map, "grpc-opts", "grpc-service-name") || hasValue(map, "grpc-service-name") -> "grpc"
-            hasValue(map, "h2-opts", "path") || hasValue(map, "h2-opts", "host") -> "h2"
-            hasValue(map, "http-opts", "path") || hasValue(map, "http-opts", "host") || hasValue(map, "http-opts", "headers", "Host") -> "http"
-            hasValue(map, "http-upgrade-path") || hasValue(map, "http-upgrade-host") -> "httpupgrade"
-            else -> null
-        }
-        val transportType = if (type == ProxyType.NAIVE && naiveProtocol == "quic") {
-            "quic"
-        } else {
-            UriNodeParser.resolveTransportType(network)
-        }
-        if (network != null && network.lowercase() != "tcp" && transportType == null) {
-            return ProxyParseResult.Ignored("unsupported_clash_transport")
-        }
+        val transportType = if (naiveProtocol == "quic") "quic" else importedOptions.transportType
         val wsOpts = value(map, "ws-opts")
         val smux = value(map, "smux")
         val muxValues = mapOf(
@@ -623,10 +602,6 @@ object ClashParser {
         )
     }
 
-    private fun isShadowTlsSsPlugin(map: Map<*, *>): Boolean {
-        return stringValue(map, "plugin")?.equals("shadow-tls", ignoreCase = true) == true
-    }
-
     private fun insecureEnabled(source: Any?): Boolean {
         return insecureOptionKeys.any { key ->
             booleanValue(source, key) == true || booleanValue(source, "tls", key) == true
@@ -642,10 +617,6 @@ object ClashParser {
             }?.value
         }
         return current
-    }
-
-    private fun hasValue(source: Any?, vararg path: String): Boolean {
-        return value(source, *path) != null
     }
 
     private fun firstNonNullValue(vararg values: Any?): Any? {
@@ -676,14 +647,6 @@ object ClashParser {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
-    }
-
-    private fun intValue(source: Any?, vararg path: String): Int? {
-        val resolved = value(source, *path) ?: return null
-        return when (resolved) {
-            is Number -> resolved.toInt()
-            else -> resolved.toString().trim().toIntOrNull()
-        }
     }
 
     // Mihomo rates are decimal bits/bytes per second; the model stores whole Mbps.

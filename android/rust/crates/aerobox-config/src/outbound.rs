@@ -43,6 +43,12 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     // This restricts routed user flows, not the carrier used by DNS or probes.
     // document::normalize_value applies it at each route selecting this outbound.
     match f.string("network")?.as_deref() {
+        Some("udp") if kind == "http" => {
+            return Err(error(
+                format!("{path}.network"),
+                "HTTP CONNECT requires TCP",
+            ));
+        }
         None | Some("" | "tcp,udp" | "udp,tcp" | "tcp" | "udp") => {}
         Some(_) => {
             return Err(error(

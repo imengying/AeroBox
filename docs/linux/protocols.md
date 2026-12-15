@@ -2,9 +2,20 @@
 
 # 协议与订阅
 
-支持 Shadowsocks（含 SS2022）、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、Naive、SOCKS 和 HTTP。受支持的传输和安全参数按实际实现转换；未知字段和未实现参数会明确报告位置，避免导入后静默丢失设置。不提供 ShadowTLS、Snell。最近的上游检查、修复和待补功能见 [2026-12-01 协议检查](protocol-review-2026-12-01.md)。
+支持 Shadowsocks（含 SS2022）、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、Naive、SOCKS5 和 HTTP。不提供 ShadowTLS、Snell。最近的上游检查、修复和待补功能见 [2026-12-01 协议检查](protocol-review-2026-12-01.md)。
 
-节点只接受对应协议已支持的字段；未识别字段统一报告为不支持参数，即使值为零或空值也不会被忽略。Clash 订阅为未使用 TLS 的节点附带 `client-fingerprint` 时，该字段不参与连接，也不会导致节点被跳过。
+原生出站配置严格检查字段。Clash 和分享链接忽略额外元数据，转换时会校验参与连接的参数。VMess 仅使用 AEAD 认证，导入时忽略旧的 `alterId` 和 `aid` 字段。HTTP CONNECT 需要 TCP，不能指定仅允许 UDP 的 `network`。
+
+订阅导入和刷新会跳过无效节点并记录原因。多个有效节点同名时保留首个原名，其余按出现顺序添加编号，避开所有原名。例如，依次导入 `A`、`A`、`A (2)`，结果为 `A`、`A (3)`、`A (2)`。手动编辑节点列表时要求名称唯一。
+
+分享链接支持以下查询参数。时长需带单位，如 `30s` 或 `2m`。
+
+| 协议 | 查询参数 | 约束 |
+| --- | --- | --- |
+| AnyTLS | `idle_session_check_interval`、`idle_session_timeout`、`min_idle_session` | 时长为整秒，会话数为非负整数 |
+| Hysteria2 | `mport`、`hop_interval`、`hop_interval_max`、`up_mbps`、`down_mbps` | 非零跳跃间隔需要端口列表，带宽允许小数 |
+| Shadowsocks、SOCKS5、Naive | `udp_over_tcp`、`udp_over_tcp_version` | 版本可选 1 或 2。分享链接仅提供版本时启用 UoT，Clash 需要显式开启。关闭时忽略版本 |
+| HTTP 代理 | `version`、`disable_version_fallback`、`idle_timeout`、`ping_timeout` | 版本可选 1 或 2，非零保活超时需要 HTTP/2 |
 
 Shadowsocks 支持应用内实现的 `obfs-local`（HTTP / TLS 混淆）和 `v2ray-plugin`（WebSocket、TLS、Xray mux 帧、QUIC）。Clash 的 `plugin-opts` 和 SIP003 分享链接参数会转换到同一实现；插件证书文件在启动时读取。原生 SS UDP 直接使用服务器的 UDP 端口，TCP 插件不会改变 UDP 的线协议。WebSocket mux 当前每个连接使用一个逻辑流，不跨连接共享会话；QUIC 则复用会话中的双向流。
 

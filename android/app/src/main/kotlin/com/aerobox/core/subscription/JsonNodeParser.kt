@@ -70,17 +70,6 @@ internal object JsonNodeParser {
                     continue
                 }
             }
-            if ((type == ProxyType.SHADOWSOCKS || type == ProxyType.SHADOWSOCKS_2022) &&
-                obj.optString("plugin", "").equals("shadow-tls", ignoreCase = true)
-            ) {
-                diagnostics = diagnostics.withIgnored("unsupported_json_type")
-                continue
-            }
-            val unsupportedOption = UnsupportedNodeOptions.find(type, obj)
-            if (unsupportedOption != null) {
-                diagnostics = diagnostics.withIgnored("unsupported_node_option:$unsupportedOption")
-                continue
-            }
             val importedOptions = try {
                 ImportedNodeOptions.read(type, obj, ImportedNodeOptions.Format.JSON)
             } catch (error: ImportedNodeOptions.InvalidField) {
@@ -98,28 +87,25 @@ internal object JsonNodeParser {
                 obj.optString("ports", "").ifBlank { null },
                 obj.optString("mport", "").ifBlank { null }
             )
-            val resolvedPort = obj.optInt("server_port", obj.optInt("port", -1)).takeIf { it > 0 }
-                ?: (if (type == ProxyType.HYSTERIA2) UriNodeParser.firstPortFromPortList(serverPorts) else null)
-                ?: (if (type == ProxyType.NAIVE) 443 else null)
+            val portKey = when {
+                obj.has("server_port") -> "server_port"
+                obj.has("port") -> "port"
+                else -> null
+            }
+            val resolvedPort = when {
+                portKey != null -> UriNodeParser.parsePort(obj.opt(portKey)) ?: run {
+                    diagnostics = diagnostics.withIgnored("invalid_node_option:$portKey")
+                    continue
+                }
+                type == ProxyType.HYSTERIA2 -> UriNodeParser.firstPortFromPortList(serverPorts)
+                type == ProxyType.NAIVE -> 443
+                else -> null
+            }
             if (server.isBlank() || resolvedPort == null) {
                 diagnostics = diagnostics.withIgnored("missing_json_endpoint")
                 continue
             }
             val port: Int = resolvedPort
-            val configuredNetwork = UriNodeParser.firstNonBlank(
-                obj.optString("network", "").ifBlank { null },
-                obj.optString("net", "").ifBlank { null }
-            )
-            val resolvedTransportType = UriNodeParser.resolveTransportType(
-                rawNetwork = UriNodeParser.firstNonBlank(
-                    transport?.optString("type", "")?.ifBlank { null },
-                    configuredNetwork
-                ),
-                headerType = UriNodeParser.firstNonBlank(
-                    obj.optString("headerType", "").ifBlank { null },
-                    obj.optString("header_type", "").ifBlank { null }
-                )
-            )
             val naiveProtocol = if (type == ProxyType.NAIVE) {
                 UriNodeParser.resolveNaiveProtocol(
                     typeRaw,
@@ -130,23 +116,7 @@ internal object JsonNodeParser {
             } else {
                 null
             }
-            val transportType = if (type == ProxyType.NAIVE && naiveProtocol == "quic") {
-                "quic"
-            } else {
-                resolvedTransportType
-            }
-            val enabledNetwork = UriNodeParser.normalizeEnabledNetwork(configuredNetwork)
-            if (!configuredNetwork.isNullOrBlank() && transport == null && transportType == null && enabledNetwork == null) {
-                diagnostics = diagnostics.withIgnored("unsupported_json_network")
-                continue
-            }
-            if (transport != null &&
-                !transport.optString("type", "").isNullOrBlank() &&
-                transportType == null
-            ) {
-                diagnostics = diagnostics.withIgnored("unsupported_json_transport")
-                continue
-            }
+            val transportType = if (naiveProtocol == "quic") "quic" else importedOptions.transportType
 
             val anytlsMinIdleSession = UriNodeParser.jsonScalarString(obj.opt("min_idle_session"))?.toIntOrNull()
             if (type == ProxyType.ANYTLS && !obj.isNull("min_idle_session") &&
@@ -229,7 +199,6 @@ internal object JsonNodeParser {
                 method = obj.optString("method", "").ifBlank { null },
                 flow = obj.optString("flow", "").ifBlank { null },
                 security = if (type == ProxyType.NAIVE) null else obj.optString("security", "").ifBlank { null },
-                network = enabledNetwork,
                 transportType = transportType,
                 tls = type == ProxyType.NAIVE
                         || type == ProxyType.ANYTLS

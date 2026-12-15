@@ -7,6 +7,8 @@ import org.json.JSONObject
 
 /** Shared typed reads keep JSON, Clash and URI options from turning invalid values into defaults. */
 internal data class ImportedNodeOptions(
+    val transportType: String? = null,
+    val network: String? = null,
     val alterId: Int? = null,
     val wsMaxEarlyData: Int? = null,
     val naiveInsecureConcurrency: Int? = null,
@@ -36,6 +38,8 @@ internal data class ImportedNodeOptions(
     class InvalidField(val field: String) : IllegalArgumentException(field)
 
     fun applyTo(node: ProxyNode): ProxyNode = node.copy(
+        transportType = transportType ?: node.transportType,
+        network = network ?: node.network,
         alterId = alterId ?: node.alterId,
         wsMaxEarlyData = wsMaxEarlyData ?: node.wsMaxEarlyData,
         naiveInsecureConcurrency = naiveInsecureConcurrency ?: node.naiveInsecureConcurrency,
@@ -65,16 +69,21 @@ internal data class ImportedNodeOptions(
     companion object {
         fun read(type: ProxyType?, source: Any?, format: Format): ImportedNodeOptions {
             val reader = Reader(source, format)
-            reader.validateTransportOptions()
+            if (!reader.text("detour").isNullOrBlank()) throw InvalidField("detour")
+            val network = if (format == Format.URI) reader.text("network") else reader.text("network", "net")
+            val policy = UriNodeParser.normalizeEnabledNetwork(network)
+            if (policy == "udp" && (type == ProxyType.HTTP || format == Format.CLASH)) throw InvalidField("network")
+            val transport = reader.transport(type, network, policy)
             val hopping = if (type == ProxyType.HYSTERIA2) reader.hopping() else null to null
-            val udpOverTcp = reader.udpOverTcp()
-            val uotEnabled = udpOverTcp.first ?: (udpOverTcp.second != null)
-            if (uotEnabled && type !in setOf(ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022, ProxyType.SOCKS, ProxyType.NAIVE)) {
-                throw InvalidField("udp_over_tcp")
+            val udpOverTcp = when (type) {
+                ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022, ProxyType.SOCKS, ProxyType.NAIVE -> reader.udpOverTcp()
+                else -> null to null
             }
             return ImportedNodeOptions(
+                transportType = transport,
+                network = policy.takeUnless { format == Format.CLASH },
                 alterId = if (type == ProxyType.VMESS) reader.integer("alter_id", "alterid", "aid", textAllowed = true) else null,
-                wsMaxEarlyData = if (type in setOf(ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN)) when (format) {
+                wsMaxEarlyData = if (transport == "ws") when (format) {
                     Format.JSON -> reader.integer("transport.max_early_data")
                     Format.CLASH -> reader.integer("ws_opts.max_early_data")
                     Format.URI -> reader.integer("ed", "max_early_data", "ws_max_early_data")
@@ -130,21 +139,33 @@ internal data class ImportedNodeOptions(
             value.toString().trim().toIntOrNull() ?: throw InvalidField(keys.first())
         }
 
-        // Raw transport options must not disappear while converting to the editor's
-        // shared fields. Inactive values already in an editor draft stay untouched.
-        fun validateTransportOptions() {
-            if (format != Format.JSON) return
-            val kind = text("transport.type")?.let(UriNodeParser::normalizeTransportType) ?: return
-            fun defaults(key: String, allowed: Set<String>) {
-                text("transport.$key")?.let { if (it !in allowed) throw InvalidField("transport.$key") }
+        fun transport(type: ProxyType?, network: String?, policy: String?): String? {
+            val stream = type == ProxyType.VMESS || type == ProxyType.VLESS || type == ProxyType.TROJAN
+            val inferred = UriNodeParser.resolveTransportType(network)
+            if (!network.isNullOrBlank() && policy == null && inferred == null) throw InvalidField("network")
+            val explicit = when (format) {
+                Format.JSON -> if (source is JSONObject && source.has("transport")) {
+                    text("transport.type") ?: throw InvalidField("transport.type")
+                } else null
+                Format.URI -> text("type")
+                Format.CLASH -> if (stream && network.isNullOrBlank()) clashTransport() else null
             }
-            if (kind == "grpc") {
-                defaults("path", setOf("", "/"))
-                defaults("method", setOf("", "POST"))
-            } else {
-                defaults("service_name", setOf(""))
-                if (kind == "httpupgrade") defaults("method", setOf("", "GET"))
-            }
+            val raw = UriNodeParser.firstNonBlank(explicit, network)
+            val header = if (format == Format.JSON && raw.equals("tcp", true)) text("headertype", "header_type") else null
+            val kind = UriNodeParser.resolveTransportType(raw, header)
+            if (!explicit.isNullOrBlank() && kind == null && !explicit.equals("tcp", true)) throw InvalidField("type")
+            if (inferred != null && inferred != kind) throw InvalidField("network")
+            if (kind != null && !stream && !(type == ProxyType.NAIVE && kind == "quic")) throw InvalidField("transport.type")
+            return kind
+        }
+
+        private fun clashTransport(): String? = when {
+            lookup("ws_opts.path") != null || lookup("ws_opts.headers.host") != null || lookup("ws_path") != null -> "ws"
+            lookup("grpc_opts.grpc_service_name") != null || lookup("grpc_service_name") != null -> "grpc"
+            lookup("h2_opts.path") != null || lookup("h2_opts.host") != null -> "h2"
+            lookup("http_opts.path") != null || lookup("http_opts.host") != null || lookup("http_opts.headers.host") != null -> "http"
+            lookup("http_upgrade_path") != null || lookup("http_upgrade_host") != null -> "httpupgrade"
+            else -> null
         }
 
         fun udpOverTcp(): Pair<Boolean?, Int?> {
@@ -155,14 +176,12 @@ internal data class ImportedNodeOptions(
                 null -> Unit
                 is Boolean -> enabled = value
                 is JSONObject, is Map<*, *> -> {
-                    val keys = if (value is JSONObject) value.keys().asSequence().toList() else (value as Map<*, *>).keys.map { it.toString() }
-                    keys.firstOrNull { normalize(it) !in setOf("enabled", "version") }?.let {
-                        throw InvalidField("udp_over_tcp.$it")
-                    }
                     val options = Reader(value, format)
                     try {
-                        enabled = options.boolean("enabled") ?: true
+                        enabled = options.boolean("enabled")
+                        if (enabled == false) return false to null
                         version = options.integer("version")
+                        if (version != null) enabled = true
                     } catch (error: InvalidField) {
                         throw InvalidField("udp_over_tcp.${error.field}")
                     }
@@ -177,13 +196,13 @@ internal data class ImportedNodeOptions(
                 }
                 else -> throw InvalidField("udp_over_tcp")
             }
+            if (enabled == false) return false to null
+            if (enabled == null && format == Format.CLASH) return null to null
             integer("udp_over_tcp_version")?.let {
                 if (version != null) throw InvalidField("udp_over_tcp.version")
                 version = it
             }
             version?.let { if (it !in 1..2) throw InvalidField("udp_over_tcp.version") }
-            // A version alone does not opt a Clash node into UoT.
-            if (enabled == null && version != null && format == Format.CLASH) enabled = false
             return enabled to version
         }
 

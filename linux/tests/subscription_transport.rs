@@ -122,7 +122,7 @@ fn malformed_clash_fields_cannot_silently_revert_to_defaults() {
         json!({"udp-over-tcp":true,"udp-over-tcp-version":"broken"}),
         json!({"udp-over-tcp":true,"udp_over_tcp":false}),
         json!({"udp-over-tcp":{"enabled":true,"version":1},"udp-over-tcp-version":2}),
-        json!({"udp-over-tcp-version":3}),
+        json!({"udp-over-tcp":true,"udp-over-tcp-version":3}),
     ] {
         let mut node = json!({"type":"ss","name":"ss","server":"127.0.0.1","port":443,"cipher":"aes-128-gcm","password":"test"});
         node.as_object_mut()
@@ -155,12 +155,33 @@ fn malformed_clash_fields_cannot_silently_revert_to_defaults() {
         for enabled in [false, true] {
             node["udp-over-tcp"] = enabled.into();
             let parsed = check_clash(node.clone()).unwrap().remove(0);
-            assert_eq!(
-                parsed["udp_over_tcp"],
-                json!({"enabled":enabled,"version":version})
-            );
+            if enabled {
+                assert_eq!(
+                    parsed["udp_over_tcp"],
+                    json!({"enabled":true,"version":version})
+                );
+            } else {
+                assert_eq!(parsed["udp_over_tcp"], false);
+            }
         }
     }
+}
+
+#[test]
+fn inactive_uot_options_do_not_change_the_protocol() {
+    let mut node = json!({"type":"socks5","name":"fixture","server":"offline.invalid","port":1080,"version":5,"udp-over-tcp-version":"unused"});
+    let parsed = check_clash(node.clone()).unwrap().remove(0);
+    assert!(parsed.get("udp_over_tcp").is_none());
+    node["udp-over-tcp"] = json!({"enabled":false,"version":-1,"other":1});
+    assert_eq!(check_clash(node).unwrap()[0]["udp_over_tcp"], false);
+    let link = "socks5://offline.invalid:1080?udp_over_tcp=0&udp_over_tcp_version=unused";
+    assert_eq!(subscription::parse(link).unwrap()[0]["udp_over_tcp"], false);
+    let link = format!("vless://{UUID}@offline.invalid:443?udp_over_tcp=unused");
+    assert!(
+        subscription::parse(&link).unwrap()[0]
+            .get("udp_over_tcp")
+            .is_none()
+    );
 }
 
 #[test]

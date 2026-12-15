@@ -38,6 +38,9 @@ fn node(kind: &str) -> Value {
 
 fn invalid_nodes() -> Vec<(Value, &'static str)> {
     let mut cases = Vec::new();
+    let mut invalid = node("http");
+    invalid["network"] = json!("udp");
+    cases.push((invalid, "network"));
     for kind in ["vmess", "vless", "tuic"] {
         let mut invalid = node(kind);
         invalid["uuid"] = "".into();
@@ -187,6 +190,93 @@ fn offline_validation_keeps_all_protocols_and_defers_certificate_files() {
             protocol::validate(&mixed).is_err(),
             "accepted invalid inline {inline_field}"
         );
+    }
+}
+
+#[test]
+fn refresh_reserves_original_names_before_numbering_duplicates() {
+    let tags = ["A", "A", "A (2)", "A"];
+    let nodes: Vec<_> = tags.iter().enumerate().map(|(i, name)| {
+        json!({"name":name,"type":"socks5","server":"offline.invalid","port":1080+i})
+    }).collect();
+    let links = tags
+        .iter()
+        .enumerate()
+        .map(|(i, name)| format!("socks5://offline.invalid:{}#{name}", 1080 + i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for source in [json!({"proxies":nodes}).to_string(), links] {
+        assert!(
+            subscription::parse(&source)
+                .unwrap_err()
+                .to_string()
+                .contains("重复")
+        );
+        let (accepted, skipped) = subscription::parse_with_skips(&source).unwrap();
+        assert!(skipped.is_empty());
+        assert_eq!(accepted.len(), tags.len());
+        for (i, tag) in ["A", "A (3)", "A (2)", "A (4)"].iter().enumerate() {
+            assert_eq!(accepted[i]["tag"], *tag);
+            assert_eq!(accepted[i]["server_port"], 1080 + i);
+        }
+    }
+}
+
+#[test]
+fn links_apply_protocol_options_to_the_converted_client() {
+    fn converted(link: &str) -> Value {
+        let node = subscription::parse(link).unwrap().remove(0);
+        let group = protocol::convert_outbound(node, "fixture").unwrap();
+        let mut protocol = &group["client_chains"][0]["chain"][0]["protocol"];
+        while protocol["type"] == "tls" {
+            protocol = &protocol["protocol"];
+        }
+        protocol.clone()
+    }
+    let any = converted(
+        "anytls://p@offline.invalid:443?idle_session_check_interval=15s&idle_session_timeout=2m&min_idle_session=2",
+    );
+    assert_eq!(any["idle_session_check_interval_secs"], 15);
+    assert_eq!(any["idle_session_timeout_secs"], 120);
+    assert_eq!(any["min_idle_session"], 2);
+    let hy = converted(
+        "hy2://p@offline.invalid:443?mport=443-445&hop_interval=30s&hop_interval_max=45s&up_mbps=2.5&down_mbps=10",
+    );
+    assert_eq!(
+        hy["hopping"],
+        json!({"ports":"443-445","min_interval_secs":30,"max_interval_secs":45})
+    );
+    assert_eq!(hy["up_mbps"], 2.5);
+    assert_eq!(hy["down_mbps"], 10.0);
+    let http = converted(
+        "https://offline.invalid:443?version=2&disable_version_fallback=1&idle_timeout=90s&ping-timeout=1500ms",
+    );
+    assert_eq!(http["http_version"], "h2");
+    assert_eq!(http["settings"]["alpn_fallback"], false);
+    assert_eq!(http["settings"]["idle_timeout_ms"], 90000);
+    assert_eq!(http["settings"]["ping_timeout_ms"], 1500);
+    let socks = converted("socks5://offline.invalid:1080?udp-over-tcp=true&udp_over_tcp_version=1");
+    assert_eq!(socks["type"], "udp_over_tcp");
+    assert_eq!(socks["version"], 1);
+    assert_eq!(socks["protocol"]["type"], "socks");
+}
+
+#[test]
+fn invalid_link_parameters_are_reported_instead_of_being_dropped() {
+    for link in [
+        "anytls://p@offline.invalid?min_idle_session=1.5",
+        "anytls://p@offline.invalid?idle_session_timeout=invalid",
+        "hy2://p@offline.invalid?up_mbps=-2",
+        "hy2://p@offline.invalid?hop_interval=5s",
+        "http://offline.invalid:8080?network=udp",
+        "https://offline.invalid?version=3",
+        "https://offline.invalid?version=1&http_version=2",
+        "https://offline.invalid?idle_timeout=5s&idle-timeout=1s",
+        "socks5://offline.invalid:1080?version=4",
+        "socks5://offline.invalid:1080?udp_over_tcp_version=3",
+        "socks5://offline.invalid:1080?udp_over_tcp=0&uot=1",
+    ] {
+        assert!(subscription::parse(link).is_err(), "accepted {link}");
     }
 }
 

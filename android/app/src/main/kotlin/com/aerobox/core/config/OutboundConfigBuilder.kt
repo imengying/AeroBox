@@ -38,9 +38,6 @@ internal object OutboundConfigBuilder {
         when (node.type) {
             ProxyType.SHADOWSOCKS,
             ProxyType.SHADOWSOCKS_2022 -> {
-                if (isUnsupportedShadowTlsNode(node)) {
-                    throw LocalizedException.of(R.string.error_unsupported_proxy_protocol, "ShadowTLS")
-                }
                 outbound.put("type", "shadowsocks")
                 outbound.put("method", node.method ?: "aes-128-gcm")
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
@@ -233,13 +230,6 @@ internal object OutboundConfigBuilder {
         if (usesReality && ConfigGenerator.isIpLiteral(cleanServer) && node.sni.isNullOrBlank()) {
             throw LocalizedException.of(R.string.error_reality_requires_sni)
         }
-    }
-
-    private fun isUnsupportedShadowTlsNode(node: ProxyNode): Boolean {
-        if (node.type != ProxyType.SHADOWSOCKS && node.type != ProxyType.SHADOWSOCKS_2022) {
-            return false
-        }
-        return node.plugin.equals("shadow-tls", ignoreCase = true)
     }
 
     private fun applyDialFields(outbound: JSONObject, node: ProxyNode) {

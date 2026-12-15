@@ -44,6 +44,17 @@ fn network_policy_follows_route_order_without_restricting_dns_or_probes() {
 }
 
 #[test]
+fn http_connect_requires_tcp() {
+    let mut node = json!({"type":"http","tag":"proxy","server":"127.0.0.1","server_port":8080,"network":"udp"});
+    let error = convert_outbound(node.clone(), "$.node").unwrap_err();
+    assert_eq!(error.path, "$.node.network");
+    for network in ["tcp", "", "tcp,udp", "udp,tcp"] {
+        node["network"] = network.into();
+        convert_outbound(node.clone(), "$.node").unwrap();
+    }
+}
+
+#[test]
 fn node_policy_preserves_protocol_capabilities_and_rejects_unknown_networks() {
     for network in ["tcp", "udp", "tcp,udp", "udp,tcp", ""] {
         let node = json!({"type":"vmess","tag":"proxy","server":"127.0.0.1","server_port":443,

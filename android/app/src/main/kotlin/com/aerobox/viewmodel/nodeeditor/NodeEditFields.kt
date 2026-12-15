@@ -538,7 +538,7 @@ object NodeEditFields {
             write = { n, v -> n.copy(udpOverTcpVersion = v.trim().toIntOrNull()) }),
         NodeEditField("network", R.string.node_edit_network, EditorSection.DIAL, EditorInput.TEXT,
             advanced = true,
-            choices = { listOf("", "tcp", "udp") },
+            choices = { n -> if (n.type == ProxyType.HTTP) listOf("", "tcp") else listOf("", "tcp", "udp") },
             read = { n -> n.network.orEmpty() },
             write = { n, v -> n.copy(network = v.trim().ifEmpty { null }) }),
         NodeEditField("bindInterface", R.string.node_edit_bind_interface, EditorSection.DIAL, EditorInput.TEXT,

@@ -128,7 +128,6 @@
     <!-- Parse diagnostics hints -->
     <string name="diag_unsupported_subscription_content">订阅内容不是受支持的 sing-box、Clash 或节点链接格式</string>
     <string name="diag_unsupported_type_or_scheme">订阅里包含当前不支持的节点类型或链接协议</string>
-    <string name="diag_unsupported_transport">订阅里包含当前不支持的传输配置</string>
     <string name="diag_missing_endpoint">部分节点缺少服务器地址或端口</string>
     <string name="diag_invalid_item">订阅里的部分节点条目格式不正确</string>
     <string name="diag_invalid_uri">节点链接格式不正确，或包含当前不支持的参数</string>
@@ -165,7 +164,6 @@
     <!-- Backend error messages -->
     <string name="error_node_server_empty">节点服务器地址为空</string>
     <string name="error_reality_requires_sni">Reality 节点使用 IP 地址时必须显式填写 SNI</string>
-    <string name="error_unsupported_proxy_protocol">%1$s 不是受支持的代理协议</string>
     <string name="error_no_new_nodes_imported">未导入新节点，可能已存在相同配置</string>
     <string name="imported_node_default_name_format">导入节点 %1$d</string>
     <string name="error_dns_invalid_format_generic">DNS 地址格式无效</string>

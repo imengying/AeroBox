@@ -173,6 +173,7 @@ class NativeConfigurationContractTest {
         }
 
         for ((invalid, field) in listOf(
+            nodes.first { it.type == ProxyType.SHADOWSOCKS }.copy(plugin = "shadow-tls") to ".plugin",
             nodes.first { it.type == ProxyType.SOCKS }.copy(socksVersion = "4") to ".version",
             nodes.first { it.type == ProxyType.SOCKS }.copy(socksVersion = "4a") to ".version",
             nodes.first { it.type == ProxyType.NAIVE }.copy(naiveInsecureConcurrency = 0) to "Naive concurrency must be positive",

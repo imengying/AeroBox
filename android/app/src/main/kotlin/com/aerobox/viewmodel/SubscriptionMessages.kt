@@ -105,9 +105,6 @@ internal class SubscriptionMessages(private val context: Context) {
     }
 
     private fun diagnosticsHint(reason: String): String? {
-        if (reason.startsWith("unsupported_node_option:")) {
-            return appString(R.string.diag_unsupported_node_option, reason.substringAfter(':'))
-        }
         if (reason.startsWith("invalid_multiplex_number:")) {
             return appString(R.string.diag_invalid_node_number, "multiplex.${reason.substringAfter(':')}")
         }
@@ -121,10 +118,6 @@ internal class SubscriptionMessages(private val context: Context) {
             "unsupported_json_type",
             "unsupported_clash_type",
             "unsupported_uri_scheme" -> R.string.diag_unsupported_type_or_scheme
-
-            "unsupported_json_transport",
-            "unsupported_clash_transport",
-            "unsupported_json_network" -> R.string.diag_unsupported_transport
 
             "missing_json_endpoint",
             "missing_clash_endpoint" -> R.string.diag_missing_endpoint
