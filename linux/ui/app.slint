@@ -516,6 +516,7 @@ export component AppWindow inherits Window {
         if root.toast-text != "": Rectangle {
             y: parent.height - self.height - 28px;
             x: (parent.width - self.width) / 2;
+            max-width: parent.width - 32px;
             height: Math.round(38 * Theme.scale) * 1px;
             border-radius: Theme.radius-pill;
             background: Theme.toast-bg;
@@ -528,6 +529,7 @@ export component AppWindow inherits Window {
                 padding-right: 18px;
                 Text {
                     text: root.toast-text;
+                    overflow: elide;
                     color: Theme.toast-fg;
                     font-size: Theme.font-sm;
                     font-weight: 500;

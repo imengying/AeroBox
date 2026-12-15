@@ -323,6 +323,11 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
                 !window.get_dialog().open && window.get_settings_save_feedback() == 2,
                 "保存设置失败应直接将按钮置红并显示叉号，不应弹出问题弹窗"
             );
+            ensure!(
+                window.get_toast_text().contains("MTU"),
+                "设置校验应提示具体错误字段"
+            );
+            window.set_toast_text("".into());
             // Editing restores normal save button state
             controller.update_settings_dirty_flag();
             ensure!(

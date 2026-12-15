@@ -1118,8 +1118,8 @@ fn closing_connections_and_stopping_releases_live_tunnels_and_the_proxy_port() {
     let mut previous_generation = None;
     for cycle in 0..3 {
         app.service.start().unwrap();
-        assert_ne!(app.service.status().generation, previous_generation);
-        previous_generation = app.service.status().generation;
+        let generation = app.service.status().generation.unwrap();
+        assert_ne!(Some(generation), previous_generation);
         let mut stream = support::echo_tunnel(&app.service, origin.address);
         stream.write_all(b"hello").unwrap();
         let mut reply = [0; 5];
@@ -1130,13 +1130,20 @@ fn closing_connections_and_stopping_releases_live_tunnels_and_the_proxy_port() {
             traffic.upload >= 5 && traffic.download >= 5
         });
         support::wait_for(|| !app.service.connections().unwrap().is_empty());
+        if let Some(previous) = previous_generation {
+            assert!(app.service.close_all_connections(previous).is_err());
+            stream.write_all(b"again").unwrap();
+            stream.read_exact(&mut reply).unwrap();
+            assert_eq!(&reply, b"again");
+        }
+        previous_generation = Some(generation);
         match cycle {
             0 => {
                 let connections = app.service.connections().unwrap();
                 let id = &connections[0].id;
                 app.service.close_connection(id).unwrap();
             }
-            1 => app.service.close_all_connections().unwrap(),
+            1 => app.service.close_all_connections(generation).unwrap(),
             _ => app.service.stop().unwrap(),
         }
         let closed = stream.read(&mut [0; 1]);

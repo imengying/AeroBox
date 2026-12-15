@@ -58,10 +58,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.aerobox.R
 import com.aerobox.core.native.TrackedConnection
 import com.aerobox.service.AeroBoxVpnService
+import com.aerobox.service.VpnStateManager
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.components.SettingItemPosition
 import com.aerobox.ui.components.settingItemPosition
@@ -83,17 +85,20 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
     val layoutDirection = LocalLayoutDirection.current
     val operationFailed by rememberUpdatedState(stringResource(R.string.operation_failed))
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var connections by remember { mutableStateOf(emptyList<TrackedConnection>()) }
+    val vpnState by VpnStateManager.vpnState.collectAsStateWithLifecycle()
+    val session = vpnState.generation.takeIf { vpnState.isConnected }
+    var connections by remember(session) { mutableStateOf(emptyList<TrackedConnection>()) }
     var processLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember(session) { mutableStateOf<String?>(null) }
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var expandedId by remember { mutableStateOf<String?>(null) }
-    var closingAll by remember { mutableStateOf(false) }
+    var expandedId by remember(session) { mutableStateOf<String?>(null) }
+    var closingAll by remember(session) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, session) {
+        if (session == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 val power = context.getSystemService(PowerManager::class.java)
@@ -105,6 +110,8 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
+                            connections = emptyList()
+                            expandedId = null
                             error = e.message ?: operationFailed
                         }
                     }
@@ -149,6 +156,7 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                 val appLabel = processLabels[row.process].orEmpty()
                 val outboundText = localizedOutboundLabel(row.outbound, proxyLabel, directLabel, rejectLabel)
                 row.domain.contains(keyword, ignoreCase = true) ||
+                    row.source.contains(keyword, ignoreCase = true) ||
                     row.destination.contains(keyword, ignoreCase = true) ||
                     row.process.contains(keyword, ignoreCase = true) ||
                     appLabel.contains(keyword, ignoreCase = true) ||
@@ -185,7 +193,7 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                             )
                         }
                     }
-                    if (connections.isNotEmpty()) {
+                    if (session != null && connections.isNotEmpty()) {
                         IconButton(
                             enabled = !closingAll,
                             onClick = {
@@ -193,7 +201,7 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                                 scope.launch {
                                     closingAll = true
                                     try {
-                                        AeroBoxVpnService.closeAllTrackedConnections()
+                                        AeroBoxVpnService.closeAllTrackedConnections(session)
                                         connections = emptyList()
                                         expandedId = null
                                     } catch (e: CancellationException) {
@@ -321,6 +329,7 @@ fun ConnectionsScreen(onNavigateBack: () -> Unit) {
                                     try {
                                         AeroBoxVpnService.closeTrackedConnection(row.id)
                                         connections = connections.filterNot { it.id == row.id }
+                                        if (expandedId == row.id) expandedId = null
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {

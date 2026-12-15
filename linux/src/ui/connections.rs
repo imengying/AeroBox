@@ -5,40 +5,60 @@ use std::{path::Path, rc::Rc};
 #[derive(Default)]
 pub struct ConnectionsState {
     pub raw: Vec<ConnectionSnapshot>,
+    generation: Option<u64>,
+    request: u64,
+}
+
+fn endpoint(ip: &str, port: &str) -> String {
+    if port.is_empty() || ip.is_empty() {
+        return ip.to_owned();
+    }
+    if ip.contains(':') && !ip.starts_with('[') {
+        format!("[{ip}]:{port}")
+    } else {
+        format!("{ip}:{port}")
+    }
 }
 
 impl AppController {
     pub fn refresh_connections(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
-        let running = self.service.status().running;
-        win.set_connections_running(running);
-        if !running {
-            self.connections.borrow_mut().raw.clear();
-            win.set_connections_loading(false);
+        let generation = self.service.status().generation;
+        let mut state = self.connections.borrow_mut();
+        state.request += 1;
+        let request = state.request;
+        if state.generation != generation {
+            state.raw.clear();
+            state.generation = generation;
             win.set_connections_total_count(0);
             self.conns_model.set_vec(Vec::new());
+        }
+        drop(state);
+        win.set_connections_running(generation.is_some());
+        win.set_connections_loading(generation.is_some());
+        if generation.is_none() {
             return;
         }
-        win.set_connections_loading(true);
         let service = self.service.clone();
         Service::executor().spawn_blocking(move || {
             let result = service.connections();
             Self::invoke_on_ui(move |ctrl| {
                 let Some(win) = ctrl.window() else { return };
+                if ctrl.connections.borrow().request != request {
+                    return;
+                }
                 win.set_connections_loading(false);
-                match result {
-                    Ok(list) => {
-                        ctrl.connections.borrow_mut().raw = list;
-                        ctrl.apply_connections_filter();
-                    }
+                let list = match result {
+                    Ok(list) => list,
                     Err(err) => {
-                        ctrl.connections.borrow_mut().raw.clear();
-                        ctrl.apply_connections_filter();
                         if ctrl.service.status().running {
                             ctrl.show_error("读取连接失败", &err);
                         }
+                        Vec::new()
                     }
-                }
+                };
+                ctrl.connections.borrow_mut().raw = list;
+                ctrl.apply_connections_filter();
             });
         });
     }
@@ -57,29 +77,28 @@ impl AppController {
                 if query.is_empty() {
                     return true;
                 }
-                let host = if c.metadata.host.is_empty() {
-                    &c.metadata.destination_ip
-                } else {
-                    &c.metadata.host
-                };
-                let process = if c.metadata.process_path.is_empty() {
-                    &c.metadata.process
-                } else {
-                    &c.metadata.process_path
-                };
-                host.to_lowercase().contains(query)
-                    || process.to_lowercase().contains(query)
-                    || c.metadata.source_ip.to_lowercase().contains(query)
+                let m = &c.metadata;
+                [
+                    &m.host,
+                    &m.sniff_host,
+                    &m.destination_ip,
+                    &m.remote_destination,
+                    &m.source_ip,
+                    &m.process_path,
+                    &m.process,
+                    &m.network,
+                ]
+                .into_iter()
+                .chain(&c.chains)
+                .any(|value| value.to_lowercase().contains(query))
             })
             .map(|c| {
-                let host = if c.metadata.host.is_empty() {
-                    format!(
-                        "{}:{}",
-                        c.metadata.destination_ip, c.metadata.destination_port
-                    )
-                } else {
-                    c.metadata.host.clone()
-                };
+                let m = &c.metadata;
+                let host = [&m.host, &m.sniff_host, &m.remote_destination]
+                    .into_iter()
+                    .find(|v| !v.trim().is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| endpoint(&m.destination_ip, &m.destination_port));
                 let proc_raw = if c.metadata.process_path.is_empty() {
                     &c.metadata.process
                 } else {
@@ -124,9 +143,12 @@ impl AppController {
     }
 
     pub fn close_all_connections(self: &Rc<Self>) {
+        let Some(generation) = self.connections.borrow().generation else {
+            return;
+        };
         let service = self.service.clone();
         self.spawn_job(
-            move || service.close_all_connections(),
+            move || service.close_all_connections(generation),
             move |ctrl, result| {
                 match result {
                     Ok(()) => ctrl.show_toast("所有连接已关闭"),
@@ -135,5 +157,18 @@ impl AppController {
                 ctrl.refresh_connections();
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connection_endpoints_format_ip_and_port_without_ambiguity() {
+        assert_eq!(endpoint("2001:db8::1", "443"), "[2001:db8::1]:443");
+        assert_eq!(endpoint("[::1]", "80"), "[::1]:80");
+        assert_eq!(endpoint("192.0.2.1", "80"), "192.0.2.1:80");
+        assert_eq!(endpoint("::1", ""), "::1");
     }
 }

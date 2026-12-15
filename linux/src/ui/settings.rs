@@ -131,6 +131,7 @@ impl AppController {
             Ok(v) => v,
             Err(err) => {
                 self.service.log_error(format!("设置无效: {err:#}"));
+                self.show_toast(&err.to_string());
                 self.flash_settings_save_feedback(2);
                 return;
             }
@@ -160,6 +161,7 @@ impl AppController {
                         win.set_settings_form(form);
                     }
                     ctrl.service.log_error(format!("保存失败: {err:#}"));
+                    ctrl.show_toast(&format!("保存失败，{err}"));
                     ctrl.flash_settings_save_feedback(2);
                 }
             },

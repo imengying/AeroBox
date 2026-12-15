@@ -79,8 +79,10 @@ class AeroBoxVpnService : VpnService() {
         suspend fun closeTrackedConnection(id: String) =
             withCoreSession { it.closeTrackedConnection(id) }
 
-        suspend fun closeAllTrackedConnections() =
-            withCoreSession(RustVpnSession::closeAllTrackedConnections)
+        suspend fun closeAllTrackedConnections(generation: Long) =
+            withCoreSession { session ->
+                if (VpnStateManager.vpnState.value.generation == generation) session.closeAllTrackedConnections()
+            }
 
         suspend fun cancelStartOperation(id: Long) = withContext(Dispatchers.Main.immediate) {
             val service = activeServiceReference?.get() ?: return@withContext

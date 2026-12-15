@@ -185,7 +185,9 @@ fn closing_live_connections_is_a_debug_lifecycle_event() {
     let mut response = [0; 5];
     tunnel.read_exact(&mut response).unwrap();
     assert_eq!(&response, b"alive");
-    app.service.close_all_connections().unwrap();
+    app.service
+        .close_all_connections(app.service.status().generation.unwrap())
+        .unwrap();
     drop(tunnel);
     let logs = await_log(&app, "flow cancelled");
     assert!(logs.contains("DEBUG connection"), "{logs}");

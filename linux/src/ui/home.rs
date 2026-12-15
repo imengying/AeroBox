@@ -173,11 +173,11 @@ impl AppController {
                 if let Some(bytes) = sample.memory.and_then(|mem| mem.total_bytes) {
                     win.set_home_memory_text(format::bytes(bytes).into());
                 }
-                if ctrl.jobs.get() == 0 {
-                    win.set_home_routing_mode_index(if sample.mode == "global" { 1 } else { 0 });
-                }
                 if sample.generation != ctrl.service.status().generation {
                     return;
+                }
+                if ctrl.jobs.get() == 0 {
+                    win.set_home_routing_mode_index(if sample.mode == "global" { 1 } else { 0 });
                 }
                 match sample.traffic {
                     Some(Ok(counters)) => {

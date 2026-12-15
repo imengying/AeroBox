@@ -1119,6 +1119,8 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
                         ctrl.refresh_nodes();
                     } else if ctrl.active_page() == 2 && rev_changed {
                         ctrl.refresh_subscriptions();
+                    } else if ctrl.active_page() == 4 && gen_changed {
+                        ctrl.refresh_connections();
                     }
                 });
             }
