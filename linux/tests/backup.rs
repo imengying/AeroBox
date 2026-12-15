@@ -198,7 +198,7 @@ fn incomplete_backups_and_invalid_selections_cannot_change_saved_data() {
     backup::export(&path, &original, |_| None).unwrap();
     let value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let saved = fs::read(service.dir().join("state.json")).unwrap();
-    let before = json_eq(&service.snapshot());
+    let before = json_eq(service.snapshot().as_ref());
     let mut invalid = vec![];
     for (path, field) in [
         ("/settings", "direct_dns"),
@@ -225,7 +225,7 @@ fn incomplete_backups_and_invalid_selections_cannot_change_saved_data() {
     for invalid in invalid {
         fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
         assert!(service.restore_backup(&path).is_err());
-        assert_eq!(json_eq(&service.snapshot()), before);
+        assert_eq!(json_eq(service.snapshot().as_ref()), before);
         assert_eq!(fs::read(service.dir().join("state.json")).unwrap(), saved);
     }
 }
@@ -313,7 +313,10 @@ fn service_export_restore_persists_files_and_does_not_overwrite_existing_data() 
         SRS
     );
     let reopened = support::service(Store::open(Some(target.dir().to_path_buf())).unwrap());
-    assert_eq!(json_eq(&reopened.snapshot()), json_eq(&restored));
+    assert_eq!(
+        json_eq(reopened.snapshot().as_ref()),
+        json_eq(restored.as_ref())
+    );
 
     assert_eq!(reopened.restore_backup(&path).unwrap(), (1, 1));
     assert_eq!(reopened.snapshot().subscriptions.len(), 2);
@@ -328,11 +331,14 @@ fn service_export_restore_persists_files_and_does_not_overwrite_existing_data() 
     fs::write(&path, b"invalid").unwrap();
     let before = reopened.snapshot();
     assert!(reopened.restore_backup(&path).is_err());
-    assert_eq!(json_eq(&reopened.snapshot()), json_eq(&before));
+    assert_eq!(
+        json_eq(reopened.snapshot().as_ref()),
+        json_eq(before.as_ref())
+    );
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(reopened.dir().join("state.json")).unwrap())
             .unwrap(),
-        serde_json::to_value(before).unwrap()
+        serde_json::to_value(before.as_ref()).unwrap()
     );
 }
 
@@ -412,16 +418,12 @@ fn new_local_rule_files_are_imported_and_backed_up_before_starting() {
             assert_eq!(files[&id], bytes);
             let (_restored_dir, restored) = self::service();
             restored.restore_backup(&backup).unwrap();
-            let original = restored
-                .snapshot()
-                .rulesets
-                .into_iter()
-                .find(|rule| rule.binary)
-                .unwrap();
+            let state = restored.snapshot();
+            let original = state.rulesets.iter().find(|rule| rule.binary).unwrap();
             assert!(original.source.is_empty());
             let mut edit = original.clone();
             edit.name = "renamed".into();
-            restored.save_ruleset(Some(&original), edit).unwrap();
+            restored.save_ruleset(Some(original), edit).unwrap();
             restored.export_backup(&backup).unwrap();
             assert_eq!(backup::read(&backup).unwrap().1[&original.id], bytes);
         } else {
@@ -477,7 +479,10 @@ fn restore_commit_failure_removes_new_rule_files_and_preserves_existing_files() 
         error.downcast_ref::<std::io::Error>().unwrap().kind(),
         std::io::ErrorKind::IsADirectory
     );
-    assert_eq!(json_eq(&target.snapshot()), json_eq(&before));
+    assert_eq!(
+        json_eq(target.snapshot().as_ref()),
+        json_eq(before.as_ref())
+    );
     assert_eq!(fs::read(&state_path).unwrap(), saved_bytes);
     assert_eq!(fs::read(&existing_path).unwrap(), SRS);
     let remaining = fs::read_dir(&rules_dir)
@@ -491,12 +496,12 @@ fn restore_commit_failure_removes_new_rule_files_and_preserves_existing_files() 
 fn resizing_with_settings_open_preserves_edits_and_the_latest_window_size() {
     let (dir, service) = service();
     let resize = |width, height| service.save_window_geometry(width, height);
-    let baseline = service.snapshot().settings;
+    let baseline = service.settings();
     let mut edited = baseline.clone();
     edited.direct_dns = "tls://dns.example.com".into();
     resize(1280, 800);
     service.apply_settings_form(baseline, edited).unwrap();
-    let saved = service.snapshot().settings;
+    let saved = service.settings();
     assert_eq!(saved.direct_dns, "tls://dns.example.com");
     assert_eq!(
         (
@@ -526,7 +531,7 @@ fn resizing_with_settings_open_preserves_edits_and_the_latest_window_size() {
 #[test]
 fn stale_settings_form_cannot_overwrite_newer_state() {
     let (_dir, service) = service();
-    let previous = service.snapshot().settings;
+    let previous = service.settings();
     let mut form = previous.clone();
     form.direct_dns = "tcp://223.5.5.5".into();
     form.font_size = 15;
@@ -591,7 +596,7 @@ fn reset_settings_preserves_resources_selection_and_window() {
         .apply_settings_form(before.settings.clone(), form)
         .unwrap();
     service.reset_settings(before.settings.clone()).unwrap_err();
-    let saved = service.snapshot().settings;
+    let saved = service.settings();
     service.reset_settings(saved).unwrap();
     let after = service.snapshot();
     assert_eq!(
@@ -651,7 +656,10 @@ fn running_restore_failure_rolls_back_rule_files_and_actual_traffic() {
     drop(block);
     assert_eq!(app.service.status().generation, generation);
     assert_eq!(app.service.runtime_mode(), "global");
-    assert_eq!(json_eq(&app.service.snapshot()), json_eq(&before));
+    assert_eq!(
+        json_eq(app.service.snapshot().as_ref()),
+        json_eq(before.as_ref())
+    );
     assert_eq!(
         support::request(&app.service, &url).unwrap(),
         "original proxy"
@@ -666,7 +674,7 @@ fn running_restore_failure_rolls_back_rule_files_and_actual_traffic() {
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(app.dir.path().join("state.json")).unwrap())
             .unwrap(),
-        json_eq(&before)
+        json_eq(before.as_ref())
     );
 }
 
@@ -684,7 +692,7 @@ fn corrupted_binary_rule_backups_are_rejected_without_changing_saved_data() {
     let path = service.dir().join("corrupt-backup.json");
     backup::export(&path, &imported, |_| Some(SRS.to_vec())).unwrap();
     let valid: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let before = json_eq(&service.snapshot());
+    let before = json_eq(service.snapshot().as_ref());
     let saved = fs::read(service.dir().join("state.json")).unwrap();
     for bytes in [
         b"SRS".as_slice(),
@@ -696,7 +704,7 @@ fn corrupted_binary_rule_backups_are_rejected_without_changing_saved_data() {
         fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
         let error = service.restore_backup(&path).unwrap_err();
         assert!(format!("{error:#}").contains("SRS 规则数据无效"));
-        assert_eq!(json_eq(&service.snapshot()), before);
+        assert_eq!(json_eq(service.snapshot().as_ref()), before);
         assert_eq!(fs::read(service.dir().join("state.json")).unwrap(), saved);
         assert!(!service.dir().join("rules").exists());
     }

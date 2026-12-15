@@ -16,6 +16,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+// EmbeddedCore has one process-wide owner, even across separate Tokio runtimes.
+static CORE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn assert_closed(stream: &mut TcpStream) {
     match timeout(Duration::from_secs(2), stream.read(&mut [0; 1]))
         .await
@@ -215,6 +218,7 @@ fn vless_config(address: SocketAddr) -> shoes::config::Config {
 
 #[tokio::test]
 async fn server_without_app_tracking_retains_connection_and_listener_ownership() {
+    let _owner = CORE.lock().await;
     timeout(Duration::from_secs(10), async {
         let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy = reservation.local_addr().unwrap();
@@ -320,6 +324,7 @@ async fn ss_blocks_loopback_targets_by_default() {
 
 #[tokio::test]
 async fn vless_blocks_loopback_targets_by_default() {
+    let _owner = CORE.lock().await;
     timeout(Duration::from_secs(10), async {
         let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(false);
         let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();

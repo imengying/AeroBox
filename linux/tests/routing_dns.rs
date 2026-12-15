@@ -142,7 +142,7 @@ fn node(remote: &Dns) -> (Server, Arc<AtomicUsize>) {
 }
 fn configure(app: &App, node: &Server, direct: &Dns, remote: &Dns) {
     app.import("DNS policy", vec![socks_node("selected", node.address)]);
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.routing_mode = "rule".into();
     settings.direct_dns = direct.url();
     settings.remote_dns = remote.url();
@@ -169,7 +169,7 @@ fn offline_dns_allows_start_and_recovers_without_restarting_or_bypassing_proxy()
 
     // These DNS upstream names can only be resolved by our unavailable bootstrap.
     // Preparing DoH must also work offline; no public DNS or server is contacted.
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.remote_dns = "https://offline-doh.example.test/dns-query".into();
     app.service.apply_settings(settings.clone()).unwrap();
     let started = std::time::Instant::now();
@@ -316,7 +316,7 @@ fn policy_lookups_request_recursion_for_both_address_families() {
     let (node, forwarded_dns) = node(&remote);
     let app = App::new();
     configure(&app, &node, &direct, &remote);
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.ipv6 = true;
     settings.log_level = "debug".into();
     app.service.apply_settings(settings).unwrap();
@@ -523,7 +523,7 @@ fn ipv6_toggle_controls_aaaa_responses_without_querying_upstream_when_disabled()
     for mode in ["rule", "global"] {
         app.service.set_routing_mode(mode).unwrap();
         for ipv6 in [false, true, false] {
-            let mut settings = app.service.snapshot().settings;
+            let mut settings = app.service.settings();
             settings.ipv6 = ipv6;
             app.service.apply_settings(settings).unwrap();
             for udp in [false, true] {

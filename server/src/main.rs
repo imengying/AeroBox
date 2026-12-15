@@ -32,9 +32,8 @@ fn shadowsocks_builder(
     builder
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match execute().await {
+fn main() -> ExitCode {
+    match execute() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("aerobox-server: {e:#}");
@@ -43,7 +42,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn execute() -> Result<()> {
+fn execute() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let (command, path, allow_loopback) = match args.as_slice() {
         [arg] if arg == "--help" || arg == "-h" => {
@@ -97,7 +96,16 @@ async fn execute() -> Result<()> {
         _ => bail!("{USAGE}"),
     };
     let listeners = config::Listeners::load(path)?;
-    if command == OsStr::new("check") {
+    handle_listeners(listeners, command == OsStr::new("check"), allow_loopback)
+}
+
+#[tokio::main]
+async fn handle_listeners(
+    listeners: config::Listeners,
+    check: bool,
+    allow_loopback: bool,
+) -> Result<()> {
+    if check {
         if !listeners.vless.is_empty() {
             EmbeddedCore::check(listeners.vless).await?;
         }

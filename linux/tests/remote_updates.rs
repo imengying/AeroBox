@@ -190,14 +190,14 @@ fn editing_rule_sources_refreshes_content_and_failed_edits_preserve_actual_route
         "old rules survived a source edit"
     );
 
-    let before = serde_json::to_value(app.service.snapshot()).unwrap();
+    let before = serde_json::to_value(app.service.snapshot().as_ref()).unwrap();
     let original = app.service.snapshot().rulesets[0].clone();
     let mut changed = original.clone();
     let (invalid, _) = support::http(b"not a rule set".to_vec());
     changed.source = format!("http://{}/invalid.json", invalid.address);
     assert!(app.service.save_ruleset(Some(&original), changed).is_err());
     assert_eq!(
-        serde_json::to_value(app.service.snapshot()).unwrap(),
+        serde_json::to_value(app.service.snapshot().as_ref()).unwrap(),
         before
     );
     assert!(support::request(&app.service, &url).is_err());

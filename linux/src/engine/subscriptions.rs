@@ -48,7 +48,7 @@ impl Service {
     pub fn select_subscription(&self, id: &str) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         ensure!(
             candidate
                 .subscriptions
@@ -62,7 +62,7 @@ impl Service {
     pub fn select_subscription_node(&self, id: &str, tag: &str) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         let sub = candidate
             .subscriptions
             .iter_mut()
@@ -103,7 +103,7 @@ impl Service {
                 && current.update_interval_minutes == original.update_interval_minutes,
             "订阅在编辑期间已被修改，请重新打开编辑器"
         );
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         let target = candidate
             .subscriptions
             .iter_mut()
@@ -157,7 +157,7 @@ impl Service {
             sub.source.is_empty() || !before.subscriptions.iter().any(|s| s.source == sub.source),
             "此订阅已导入"
         );
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.subscriptions.push(sub);
         self.commit_state(&before, candidate)?;
         self.log(format!("订阅「{name}」已导入"));
@@ -166,8 +166,9 @@ impl Service {
 
     pub fn update_due_subscriptions(&self) -> Result<usize> {
         let mut updated = 0;
-        for subscription in self.snapshot().subscriptions {
-            if self.begin_subscription_update(&subscription.id, true)?
+        for subscription in &self.snapshot().subscriptions {
+            if due(subscription)
+                && self.begin_subscription_update(&subscription.id, true)?
                 && self.finish_subscription_update(&subscription.id).is_ok()
             {
                 updated += 1;
@@ -178,24 +179,24 @@ impl Service {
 
     fn begin_subscription_update(&self, id: &str, only_due: bool) -> Result<bool> {
         let mut attempts = self.subscriptions.lock().unwrap();
-        let subscription = self
-            .snapshot()
+        let state = self.snapshot();
+        let subscription = state
             .subscriptions
-            .into_iter()
+            .iter()
             .find(|sub| sub.id == id)
             .context("订阅不存在")?;
+        // The schedule may have changed while an earlier download was in flight.
+        if only_due && !due(subscription) {
+            return Ok(false);
+        }
         let attempt = attempts.entry(id.into()).or_default();
         if attempt.pending {
             return Ok(false);
         }
         if only_due
-            && (!subscription.auto_update
-                || subscription.source.trim().is_empty()
-                || now().saturating_sub(subscription.updated)
-                    < u64::from(subscription.update_interval_minutes) * 60
-                || attempt
-                    .failed_at
-                    .is_some_and(|at| at.elapsed() < Duration::from_secs(300)))
+            && attempt
+                .failed_at
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(300))
         {
             return Ok(false);
         }
@@ -211,28 +212,31 @@ impl Service {
         attempt.failed_at = result.as_ref().err().map(|_| Instant::now());
         drop(attempts);
         if let Err(error) = &result {
-            let name = self
-                .snapshot()
+            let state = self.snapshot();
+            let name = state
                 .subscriptions
-                .into_iter()
+                .iter()
                 .find(|sub| sub.id == id)
-                .map(|sub| sub.name)
-                .unwrap_or_else(|| id.to_owned());
+                .map_or(id, |sub| sub.name.as_str());
             self.log_error(format!("订阅「{name}」更新失败：{error:#}"));
         }
         result
     }
 
     fn update_subscription_inner(&self, id: &str) -> Result<()> {
-        let original = self
-            .snapshot()
+        let state = self.snapshot();
+        let original = state
             .subscriptions
-            .into_iter()
+            .iter()
             .find(|s| s.id == id)
             .context("订阅不存在")?;
-        let mut sub = original.clone();
+        let mut sub = model::Subscription {
+            name: original.name.clone(),
+            source: original.source.clone(),
+            ..Default::default()
+        };
         self.fetch_subscription(&mut sub, false)?;
-        self.apply_subscription_update(id, &original, &sub)
+        self.apply_subscription_update(id, original, &sub)
     }
 
     fn fetch_subscription(&self, sub: &mut model::Subscription, importing: bool) -> Result<()> {
@@ -330,7 +334,7 @@ impl Service {
                 && current.nodes == original.nodes,
             "订阅在更新期间已被编辑，请重试"
         );
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         copy_subscription_data(
             candidate
                 .subscriptions
@@ -346,7 +350,7 @@ impl Service {
     pub fn update_all_subscriptions(&self) -> Result<usize> {
         let mut updated = 0;
         let mut errors = Vec::new();
-        for subscription in self.snapshot().subscriptions {
+        for subscription in &self.snapshot().subscriptions {
             if subscription.source.trim().is_empty() {
                 continue;
             }
@@ -358,6 +362,13 @@ impl Service {
         ensure!(errors.is_empty(), "{}", errors.join("\n"));
         Ok(updated)
     }
+}
+
+fn due(subscription: &model::Subscription) -> bool {
+    subscription.auto_update
+        && !subscription.source.trim().is_empty()
+        && now().saturating_sub(subscription.updated)
+            >= u64::from(subscription.update_interval_minutes) * 60
 }
 
 fn copy_subscription_data(target: &mut model::Subscription, source: &model::Subscription) {

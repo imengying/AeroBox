@@ -198,35 +198,37 @@ impl Service {
         );
         let state = self.snapshot();
         let context = ProbeContext {
-            settings: state.settings,
+            settings: state.settings.clone(),
             generation: self.status().generation,
             revision: self.subscription_revision(),
         };
-        // Move node values out of the single snapshot; discard unrelated rule
-        // data before waiting for network responses.
-        let mut sources: HashMap<_, _> = state
-            .subscriptions
-            .into_iter()
-            .flat_map(|subscription| {
-                subscription.nodes.into_iter().map(move |source| {
-                    (
-                        NodeSelection {
-                            subscription_id: subscription.id.clone(),
-                            node_tag: source["tag"].as_str().unwrap_or_default().into(),
-                        },
-                        source,
-                    )
-                })
-            })
-            .collect();
+        // Index the request, so testing one node never clones the rest of the subscription.
+        let mut pending = HashMap::with_capacity(requested.len());
+        for (index, key) in requested.iter().enumerate() {
+            ensure!(
+                pending
+                    .insert((key.subscription_id.as_str(), key.node_tag.as_str()), index)
+                    .is_none(),
+                "节点不存在或重复测速"
+            );
+        }
+        let mut sources = vec![None; requested.len()];
+        'groups: for subscription in &state.subscriptions {
+            for source in &subscription.nodes {
+                let tag = source["tag"].as_str().unwrap_or_default();
+                if let Some(index) = pending.remove(&(subscription.id.as_str(), tag)) {
+                    ensure!(model::is_connection_node(source), "节点不可测速");
+                    sources[index] = Some(source.clone());
+                    if pending.is_empty() {
+                        break 'groups;
+                    }
+                }
+            }
+        }
         let run = self.running.lock().unwrap();
         let mut nodes = Vec::with_capacity(requested.len());
-        for key in requested {
-            let source = sources.remove(&key).context("节点不存在或重复测速")?;
-            ensure!(
-                model::has_selectable_node(std::slice::from_ref(&source)),
-                "节点不可测速"
-            );
+        for (key, source) in requested.into_iter().zip(sources) {
+            let source = source.context("节点不存在或重复测速")?;
             let active = run
                 .session
                 .as_ref()
@@ -306,4 +308,52 @@ async fn measure(node: &ProbeNode, settings: &Settings) -> Result<u64> {
         .await?
     };
     Ok(u64::from(delay))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_selection_respects_group_and_request_order_and_rejects_duplicates() {
+        const CHILD: &str = "AEROBOX_PROBE_SELECTION_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            aerobox_test_support::isolated::run_isolated(
+                "engine::probes::tests::probe_selection_respects_group_and_request_order_and_rejects_duplicates",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let service = Service::new(Store::open(Some(directory.path().into())).unwrap());
+        service
+            .update(|state| {
+                for port in [1080, 1081] {
+                    state.subscriptions.push(model::Subscription {
+                        nodes: vec![serde_json::json!({
+                            "type":"socks", "server":"127.0.0.1", "server_port":port, "tag":"same"
+                        })],
+                        ..Default::default()
+                    });
+                }
+                Ok(())
+            })
+            .unwrap();
+        let state = service.snapshot();
+        let key = |i: usize| NodeSelection {
+            subscription_id: state.subscriptions[i].id.clone(),
+            node_tag: "same".to_owned(),
+        };
+        let prepare = |keys| service.prepare_node_tests(keys, &CancellationToken::new());
+        let (_, one) = prepare(vec![key(1)]).unwrap();
+        assert_eq!(one[0].source["server_port"], 1081);
+        let (_, reversed) = prepare(vec![key(1), key(0)]).unwrap();
+        assert_eq!(reversed[0].key, key(1));
+        assert_eq!(reversed[1].key, key(0));
+        assert!(prepare(vec![key(0), key(0)]).is_err());
+        let mut missing = key(0);
+        missing.node_tag.clear();
+        assert!(prepare(vec![missing]).is_err());
+    }
 }

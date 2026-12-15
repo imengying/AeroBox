@@ -30,7 +30,7 @@ impl AppController {
 
         let items: Vec<RuleItem> = state
             .rulesets
-            .into_iter()
+            .iter()
             .map(|r| {
                 let is_local = !r.is_remote();
                 let action_lbl = format::action_label(&r.action);
@@ -47,8 +47,8 @@ impl AppController {
                     action_label: action_lbl.into(),
                     subtitle: subtitle.into(),
                     enabled: r.enabled,
-                    id: r.id.into(),
-                    name: r.name.into(),
+                    id: r.id.as_str().into(),
+                    name: r.name.as_str().into(),
                 }
             })
             .collect();
@@ -99,13 +99,8 @@ impl AppController {
     }
 
     pub fn delete_rule(self: &Rc<Self>, id: String) {
-        let Some(rule) = self
-            .service
-            .snapshot()
-            .rulesets
-            .into_iter()
-            .find(|r| r.id == id)
-        else {
+        let state = self.service.snapshot();
+        let Some(rule) = state.rulesets.iter().find(|r| r.id == id) else {
             return;
         };
         let state = DialogState {
@@ -119,7 +114,7 @@ impl AppController {
             primary_destructive: true,
             secondary_destructive: false,
         };
-        let id_del = rule.id;
+        let id_del = id;
         self.show_dialog(
             state,
             Some(Box::new(move |ctrl| {
@@ -144,14 +139,8 @@ impl AppController {
     pub fn open_rule_editor(self: &Rc<Self>, existing_id: Option<String>) {
         let Some(win) = self.window() else { return };
         let (is_new, rule) = match existing_id {
-            Some(id) => match self
-                .service
-                .snapshot()
-                .rulesets
-                .into_iter()
-                .find(|r| r.id == id)
-            {
-                Some(r) => (false, r),
+            Some(id) => match self.service.snapshot().rulesets.iter().find(|r| r.id == id) {
+                Some(r) => (false, r.clone()),
                 None => return,
             },
             None => (true, RuleSet::default()),
@@ -330,13 +319,8 @@ impl AppController {
 
     pub fn open_rule_content_editor(self: &Rc<Self>, id: String) {
         let Some(win) = self.window() else { return };
-        let Some(rule) = self
-            .service
-            .snapshot()
-            .rulesets
-            .into_iter()
-            .find(|r| r.id == id)
-        else {
+        let state = self.service.snapshot();
+        let Some(rule) = state.rulesets.iter().find(|r| r.id == id) else {
             return;
         };
 
@@ -372,7 +356,6 @@ impl AppController {
                 save_feedback: 0,
             });
             let service = self.service.clone();
-            let id = rule.id;
             Service::executor().spawn_blocking(move || {
                 let res = service.rule_source(&id);
                 Self::invoke_on_ui(move |ctrl| {

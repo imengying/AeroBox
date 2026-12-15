@@ -7,6 +7,7 @@ use std::{
     io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -263,7 +264,7 @@ pub fn builtin_seed(id: &str) -> Option<&'static [u8]> {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub settings: Settings,
@@ -413,7 +414,7 @@ pub fn has_selectable_node(nodes: &[Value]) -> bool {
 
 pub struct Store {
     pub dir: PathBuf,
-    pub state: State,
+    pub state: Arc<State>,
 }
 impl Store {
     /// Archive the current state file without interpreting its contents. Restore
@@ -463,20 +464,27 @@ impl Store {
         if !path.exists() {
             atomic_write(&path, &serde_json::to_vec_pretty(&state)?, 0o600)?;
         }
-        Ok(Self { dir, state })
+        Ok(Self {
+            dir,
+            state: Arc::new(state),
+        })
     }
     // Commit only after serialization and atomic replacement have succeeded.
     pub fn update(&mut self, edit: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
-        let mut next = self.state.clone();
+        let mut next = (*self.state).clone();
         edit(&mut next)?;
         next.normalize_selection();
         next.validate()?;
+        self.persist_validated(next)
+    }
+
+    pub(crate) fn persist_validated(&mut self, next: State) -> Result<()> {
         atomic_write(
             &self.dir.join("state.json"),
             &serde_json::to_vec_pretty(&next)?,
             0o600,
         )?;
-        self.state = next;
+        self.state = Arc::new(next);
         Ok(())
     }
     pub fn rule_path(&self, r: &RuleSet) -> PathBuf {

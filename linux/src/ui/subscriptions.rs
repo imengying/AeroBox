@@ -9,13 +9,13 @@ use std::{rc::Rc, time::Duration};
 impl AppController {
     pub fn refresh_subscriptions(self: &Rc<Self>) {
         let state = self.service.snapshot();
-        let active = state.settings.active_subscription;
+        let active = &state.settings.active_subscription;
         let now = model::now();
         let updating = self.updating_sub.borrow().clone();
 
         let items: Vec<SubscriptionItem> = state
             .subscriptions
-            .into_iter()
+            .iter()
             .map(|sub| {
                 let used = sub.upload.saturating_add(sub.download);
                 let has_quota = sub.total > 0;
@@ -41,7 +41,7 @@ impl AppController {
                     String::new()
                 };
                 SubscriptionItem {
-                    selected: sub.id == active,
+                    selected: &sub.id == active,
                     updating: updating.as_deref() == Some(sub.id.as_str()),
                     has_source: !sub.source.trim().is_empty(),
                     expired: sub.expires > 0 && sub.expires <= now,
@@ -51,8 +51,8 @@ impl AppController {
                     usage_text: usage_text.into(),
                     updated_text: format::format_updated(sub.updated).into(),
                     node_count: model::selectable_nodes(&sub.nodes).count() as i32,
-                    id: sub.id.into(),
-                    name: sub.name.into(),
+                    id: sub.id.as_str().into(),
+                    name: sub.name.as_str().into(),
                 }
             })
             .collect();
@@ -187,7 +187,7 @@ impl AppController {
                 let count = service
                     .snapshot()
                     .subscriptions
-                    .into_iter()
+                    .iter()
                     .find(|s| s.id == sub_id)
                     .map(|s| model::selectable_nodes(&s.nodes).count())
                     .unwrap_or(0);
@@ -251,7 +251,7 @@ impl AppController {
                 let count = service
                     .snapshot()
                     .subscriptions
-                    .into_iter()
+                    .iter()
                     .find(|s| s.id == id_lookup)
                     .map(|s| model::selectable_nodes(&s.nodes).count())
                     .unwrap_or(0);
@@ -288,13 +288,8 @@ impl AppController {
     }
 
     pub fn delete_subscription(self: &Rc<Self>, id: String) {
-        let Some(sub) = self
-            .service
-            .snapshot()
-            .subscriptions
-            .into_iter()
-            .find(|s| s.id == id)
-        else {
+        let state = self.service.snapshot();
+        let Some(sub) = state.subscriptions.iter().find(|s| s.id == id) else {
             return;
         };
         let state = DialogState {
@@ -308,7 +303,7 @@ impl AppController {
             primary_destructive: true,
             secondary_destructive: false,
         };
-        let id_del = sub.id;
+        let id_del = id;
         self.show_dialog(
             state,
             Some(Box::new(move |ctrl| {
@@ -333,22 +328,17 @@ impl AppController {
 
     pub fn open_sub_editor(self: &Rc<Self>, id: String) {
         let Some(win) = self.window() else { return };
-        let Some(sub) = self
-            .service
-            .snapshot()
-            .subscriptions
-            .into_iter()
-            .find(|s| s.id == id)
-        else {
+        let state = self.service.snapshot();
+        let Some(sub) = state.subscriptions.iter().find(|s| s.id == id) else {
             return;
         };
         self.clear_editor_feedback();
         self.editors.borrow_mut().sub_original = Some(sub.clone());
         win.set_sub_editor(SubEditorState {
             open: true,
-            id: sub.id.into(),
-            name: sub.name.into(),
-            source: sub.source.into(),
+            id: sub.id.as_str().into(),
+            name: sub.name.as_str().into(),
+            source: sub.source.as_str().into(),
             auto_update: sub.auto_update,
             interval_minutes: sub.update_interval_minutes.to_string().into(),
             error: "".into(),
@@ -378,19 +368,15 @@ impl AppController {
     pub fn sub_editor_open_nodes(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
         let id = win.get_sub_editor().id.to_string();
-        let Some(sub) = self
-            .service
-            .snapshot()
-            .subscriptions
-            .into_iter()
-            .find(|s| s.id == id)
-        else {
+        let state = self.service.snapshot();
+        let Some(sub) = state.subscriptions.iter().find(|s| s.id == id) else {
             return;
         };
         let text = model::pretty(&sub.nodes);
         let title = format!("{} · 节点", sub.name);
         self.clear_editor_feedback();
-        self.editors.borrow_mut().code_target = Some(CodeEditorTarget::SubscriptionNodes(sub));
+        self.editors.borrow_mut().code_target =
+            Some(CodeEditorTarget::SubscriptionNodes(sub.clone()));
         win.set_code_editor(CodeEditorState {
             open: true,
             title: title.into(),

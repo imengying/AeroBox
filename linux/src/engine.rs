@@ -131,13 +131,18 @@ impl Service {
     pub fn dir(&self) -> PathBuf {
         self.store.lock().unwrap().dir.clone()
     }
-    pub fn snapshot(&self) -> State {
+    /// Readers keep a consistent view without copying node data or holding the store lock.
+    pub fn snapshot(&self) -> Arc<State> {
         self.store.lock().unwrap().state.clone()
     }
     pub fn update(&self, edit: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
+        self.write_store(|store| store.update(edit))
+    }
+
+    fn write_store(&self, write: impl FnOnce(&mut Store) -> Result<()>) -> Result<()> {
         let settings = {
             let mut store = self.store.lock().unwrap();
-            store.update(edit)?;
+            write(&mut store)?;
             store.state.settings.clone()
         };
         runtime::configure_logging(&settings, &self.logs);
@@ -392,7 +397,7 @@ impl Service {
     pub fn set_system_proxy_enabled(&self, enabled: bool) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.settings.system_proxy = enabled;
         self.commit_state(&before, candidate)
     }
@@ -409,7 +414,7 @@ impl Service {
         ensure!(matches!(mode, "rule" | "global"), "无效的出站模式");
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.settings.routing_mode = mode.into();
         self.commit_state(&before, candidate)
     }
@@ -460,7 +465,7 @@ impl Service {
         settings.validate()?;
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.settings = settings;
         self.commit_state(&before, candidate)
     }
@@ -477,7 +482,7 @@ impl Service {
             before.settings == previous,
             "其他操作已更改设置，请重新打开设置页后再保存"
         );
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.settings = settings;
         self.commit_state(&before, candidate)
     }
@@ -493,7 +498,7 @@ impl Service {
             before.settings == previous,
             "其他操作已更改设置，请重新打开设置页后再保存"
         );
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.settings = Settings {
             // These describe the local desktop and the live resource selection,
             // not preference defaults. Resources themselves remain untouched.
@@ -510,7 +515,7 @@ impl Service {
     ) -> Result<network::NetworkInfo> {
         let generation = self.status().generation;
         let revision = self.subscription_revision();
-        let settings = self.snapshot().settings;
+        let settings = self.settings();
         let client = network::exit_client(self.download_proxy_port())?;
         let info = network::detect(client, settings.ipv6, |info| {
             if self.status().generation == generation && self.subscription_revision() == revision {
@@ -668,7 +673,7 @@ impl Service {
         ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate.settings.tun_enabled = enabled;
         candidate.settings.validate()?;
         self.commit_state(&before, candidate)
@@ -717,15 +722,12 @@ impl Service {
     }
     /// Save an applied change only if its source state still matches.
     fn persist_if_current(&self, before: &State, candidate: State) -> Result<()> {
-        self.update(|state| {
+        self.write_store(|store| {
             ensure!(
-                state.settings == before.settings
-                    && state.subscriptions == before.subscriptions
-                    && state.rulesets == before.rulesets,
+                std::ptr::eq(store.state.as_ref(), before),
                 "数据在操作期间已改变，请重试"
             );
-            *state = candidate;
-            Ok(())
+            store.persist_validated(candidate)
         })
     }
 
@@ -872,7 +874,7 @@ impl Service {
     pub fn delete_resource(&self, kind: &str, id: &str) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         model::remove_resource(&mut candidate, kind, id)?;
         self.commit_state(&before, candidate)
     }
@@ -908,6 +910,44 @@ pub(crate) fn read_bounded_local_file(path: &Path, max_bytes: usize) -> Result<V
         max_bytes / (1024 * 1024)
     );
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_save_cannot_overwrite_a_newer_snapshot() {
+        const CHILD: &str = "AEROBOX_SNAPSHOT_SAVE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            aerobox_test_support::isolated::run_isolated(
+                "engine::state_tests::concurrent_save_cannot_overwrite_a_newer_snapshot",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let service = Service::new(Store::open(Some(directory.path().into())).unwrap());
+        let original = service.snapshot();
+        assert!(Arc::ptr_eq(&original, &service.snapshot()));
+        service
+            .update(|state| {
+                state.settings.sniff = !state.settings.sniff;
+                Ok(())
+            })
+            .unwrap();
+        let saved = service.snapshot();
+        assert_ne!(original.settings.sniff, saved.settings.sniff);
+        assert!(
+            service
+                .commit_state(&original, (*original).clone())
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&saved, &service.snapshot()));
+        let reopened = Store::open(Some(directory.path().into())).unwrap();
+        assert_eq!(saved, reopened.state);
+    }
 }
 
 #[cfg(test)]
@@ -998,19 +1038,25 @@ mod tun_activation_tests {
         service.select_subscription(&id).unwrap();
         service.start().unwrap();
         let generation = service.status().generation;
-        let state = serde_json::to_value(service.snapshot()).unwrap();
+        let state = serde_json::to_value(service.snapshot().as_ref()).unwrap();
         assert!(
             service
                 .change_tun(true, true, || bail!("cancelled"))
                 .is_err()
         );
         assert_eq!(service.status().generation, generation);
-        assert_eq!(serde_json::to_value(service.snapshot()).unwrap(), state);
+        assert_eq!(
+            serde_json::to_value(service.snapshot().as_ref()).unwrap(),
+            state
+        );
         // A successful dialog without a usable helper fails preflight. It must
         // preserve both the current proxy and settings instead of closing the app.
         assert!(service.change_tun(true, true, || Ok(())).is_err());
         assert_eq!(service.status().generation, generation);
-        assert_eq!(serde_json::to_value(service.snapshot()).unwrap(), state);
+        assert_eq!(
+            serde_json::to_value(service.snapshot().as_ref()).unwrap(),
+            state
+        );
         service.set_tun_enabled(false).unwrap();
         assert_eq!(service.status().generation, generation);
         service.shutdown().unwrap();

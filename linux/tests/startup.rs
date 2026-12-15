@@ -247,7 +247,7 @@ fn stopping_cancels_an_online_rule_edit_and_keeps_the_saved_rules() {
     app.import("connected", vec![socks_node("forwarder", node.address)]);
     app.service.set_routing_mode("rule").unwrap();
     app.service.start().unwrap();
-    let before = serde_json::to_value(app.service.snapshot()).unwrap();
+    let before = serde_json::to_value(app.service.snapshot().as_ref()).unwrap();
     let saved = std::fs::read(app.dir.path().join("state.json")).unwrap();
     let (source, entered, release) = pending_rule();
     let rule = RuleSet {
@@ -287,7 +287,7 @@ fn stopping_cancels_an_online_rule_edit_and_keeps_the_saved_rules() {
     );
     assert!(!app.service.status().running);
     assert_eq!(
-        serde_json::to_value(app.service.snapshot()).unwrap(),
+        serde_json::to_value(app.service.snapshot().as_ref()).unwrap(),
         before
     );
     assert_eq!(

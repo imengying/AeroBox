@@ -87,12 +87,12 @@ fn stopped_node_tests_run_concurrently_without_listeners_tun_or_proxy_changes() 
             socks_node("second", second.address),
         ],
     );
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.test_url = "http://1.1.1.1:12345/probe".into();
     settings.system_proxy = true;
     settings.tun_enabled = true;
     app.service.apply_settings(settings).unwrap();
-    let before = serde_json::to_value(app.service.snapshot()).unwrap();
+    let before = serde_json::to_value(app.service.snapshot().as_ref()).unwrap();
     // A listener already owns the app's port: outbound probes must not bind it.
     let _port = std::net::TcpListener::bind(("127.0.0.1", app.service.local_proxy_port())).unwrap();
     thread::scope(|scope| {
@@ -111,7 +111,7 @@ fn stopped_node_tests_run_concurrently_without_listeners_tun_or_proxy_changes() 
     assert_eq!(first_hits.load(Ordering::Relaxed), 1);
     assert_eq!(second_hits.load(Ordering::Relaxed), 1);
     assert_eq!(
-        serde_json::to_value(app.service.snapshot()).unwrap(),
+        serde_json::to_value(app.service.snapshot().as_ref()).unwrap(),
         before
     );
     assert!(!app.service.status().running && !app.service.status().proxy);
@@ -150,7 +150,7 @@ fn node_latency_reuses_the_tunnel_and_excludes_cold_handshakes() {
             .unwrap();
     });
     let id = app.import("warm probes", vec![socks_node("probe", proxy.address)]);
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.test_url = "http://1.1.1.1/probe".into();
     app.service.apply_settings(settings).unwrap();
     for running in [false, true] {
@@ -182,7 +182,7 @@ fn node_latency_preserves_the_cold_sample_when_server_closes() {
             .unwrap();
     });
     let id = app.import("closing probe", vec![socks_node("probe", proxy.address)]);
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.test_url = "http://1.1.1.1/probe".into();
     app.service.apply_settings(settings).unwrap();
     assert!(app.service.test_subscription_node(&id, "probe").unwrap() >= 120);
@@ -205,7 +205,7 @@ fn node_latency_keeps_one_deadline_for_both_requests() {
         assert_eq!(stream.read(&mut byte).unwrap(), 0);
     });
     let id = app.import("slow probe", vec![socks_node("probe", proxy.address)]);
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.test_url = "http://1.1.1.1/probe".into();
     settings.test_timeout = 500;
     app.service.apply_settings(settings).unwrap();
@@ -227,7 +227,7 @@ fn node_hostnames_use_the_configured_direct_resolver() {
     let remote_dns = Dns::new(false);
     let (node, hits) = support::socks_http(b"resolved node".to_vec());
     let hostname = format!("proxy-{}.example.test", uuid::Uuid::new_v4());
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.direct_dns = format!("udp://127.0.0.1:{}", direct_dns.port);
     settings.remote_dns = format!("udp://127.0.0.1:{}", remote_dns.port);
     settings.test_url = "http://1.1.1.1:12345/probe".into();
@@ -261,7 +261,7 @@ fn node_hostnames_use_the_configured_direct_resolver() {
 
     // When the probe URL happens to equal the node endpoint, the named DNS
     // context must still enforce the probe's ban on loopback destinations.
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.test_url = format!("http://{hostname}:{}/probe", node.address.port());
     app.service.apply_settings(settings).unwrap();
     assert!(app.service.test_subscription_node(&id, "resolved").is_err());

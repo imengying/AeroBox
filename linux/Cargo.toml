@@ -53,7 +53,7 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", 
 serde = { version = "1.0.229", features = ["derive", "std"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls-no-provider", "socks"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 base64 = "0.23.1"
 url = "2.5.8"
@@ -133,6 +133,7 @@ chacha20poly1305 = { version = "=0.10.1", default-features = false }
 slint-build = "1.19.1"
 
 [dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["socks"] }
 nftables = "0.6.3"
 hickory-net = { version = "*", default-features = false, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }
 tokio = { version = "1.54.1", features = ["test-util"] }

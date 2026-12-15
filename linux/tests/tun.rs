@@ -487,7 +487,7 @@ fn tun_namespace_worker() {
     let service: Arc<Service> = support::service(store(dir.path(), &peer, &bootstrap));
     assert!(service.tun_available().unwrap());
     for ipv6 in [false, true] {
-        let mut settings = service.snapshot().settings;
+        let mut settings = service.settings();
         settings.ipv6 = ipv6;
         service.apply_settings(settings).unwrap();
         service

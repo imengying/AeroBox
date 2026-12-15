@@ -17,7 +17,7 @@ impl Service {
     pub fn apply_ruleset_enabled(&self, id: &str, enabled: bool) -> Result<()> {
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         candidate
             .rulesets
             .iter_mut()
@@ -62,7 +62,7 @@ impl Service {
                 downloaded = Some(bytes);
             }
         }
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         if let Some(existing) = candidate.rulesets.iter_mut().find(|r| r.id == rule.id) {
             if downloaded.is_some() || existing.content != rule.content {
                 rule.updated = now().max(existing.updated.saturating_add(1));
@@ -82,8 +82,9 @@ impl Service {
         let mut r = self
             .snapshot()
             .rulesets
-            .into_iter()
+            .iter()
             .find(|r| r.id == id)
+            .cloned()
             .context("规则集不存在")?;
         let original_content = r.content.clone();
         let bytes = self.download_rule(&mut r)?;
@@ -101,7 +102,7 @@ impl Service {
                 && current.updated == r.updated,
             "规则集更新期间被编辑，请重试"
         );
-        let mut candidate = before.clone();
+        let mut candidate = (*before).clone();
         let target = candidate
             .rulesets
             .iter_mut()
@@ -198,13 +199,13 @@ impl Service {
         })?)
     }
     pub fn rule_source(&self, id: &str) -> Result<String> {
-        let rule = self
-            .snapshot()
+        let state = self.snapshot();
+        let rule = state
             .rulesets
-            .into_iter()
+            .iter()
             .find(|r| r.id == id)
             .context("规则集不存在")?;
-        let bytes = self.rule_bytes(&rule)?;
+        let bytes = self.rule_bytes(rule)?;
         if !rule.binary {
             return Ok(pretty(&serde_json::from_slice::<Value>(&bytes)?));
         }

@@ -1,18 +1,24 @@
 use std::{
     collections::HashSet,
+    io::BufReader,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use serde_json::json;
 use shadowsocks_service::shadowsocks::{
     ServerConfig,
     config::{Mode, ServerUser, ServerUserManager},
     crypto::CipherKind,
 };
-use shoes::{config::Config, dial_options::DialDuration};
+use shoes::{
+    config::{
+        self, Config, NetLocation, NoneOrSome, OneOrSome, RealityServerConfig, ServerProxyConfig,
+        TlsServerConfig, vless::VlessEncryptionSetting,
+    },
+    dial_options::DialDuration,
+};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -90,16 +96,9 @@ enum Pem {
 struct Reality {
     enabled: bool,
     private_key: String,
-    short_id: ShortIds,
+    short_id: OneOrSome<String>,
     handshake: Handshake,
     max_time_difference: Option<DialDuration>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ShortIds {
-    One(String),
-    Many(Vec<String>),
 }
 
 #[derive(Deserialize)]
@@ -133,7 +132,8 @@ impl Listeners {
     pub fn load(path: &Path) -> Result<Self> {
         let file =
             std::fs::File::open(path).with_context(|| format!("读取配置 {}", path.display()))?;
-        let doc: Document = serde_json::from_reader(file).context("解析服务端 JSON")?;
+        let doc: Document =
+            serde_json::from_reader(BufReader::new(file)).context("解析服务端 JSON")?;
         ensure!(!doc.inbounds.is_empty(), "inbounds 至少需要一个入站");
         let level = shoes::logging::parse_log_level(doc.log.level.as_deref().unwrap_or("error"))
             .context("未知日志级别")?;
@@ -256,19 +256,19 @@ fn vless(
             user.flow.as_deref().unwrap_or("") == flow,
             "同一 VLESS 入站的用户需要使用相同的 flow"
         );
-        ids.push(user.uuid);
+        ids.push(user.uuid.to_string());
     }
-    let encrypted = decryption
-        .as_deref()
-        .is_some_and(|v| !matches!(v, "" | "none"));
-    let mut protocol = json!({
-        "type": "vless",
-        "user_id": ids,
-        "vision": vision && encrypted,
-    });
-    if encrypted {
-        protocol["decryption"] = json!(decryption);
-    }
+    let decryption = VlessEncryptionSetting::from(decryption.unwrap_or_default());
+    let encrypted = !decryption.is_disabled();
+    let mut protocol = ServerProxyConfig::Vless {
+        user_id: OneOrSome::Some(ids),
+        decryption,
+        _invalid_encryption: (),
+        vision: vision && encrypted,
+        encryption_limits: None,
+        udp_enabled: true,
+        fallback: None,
+    };
     if let Some(tls) = tls {
         if tls.enabled {
             protocol = tls.wrap(protocol, vision && !encrypted, directory)?;
@@ -282,12 +282,18 @@ fn vless(
     } else {
         ensure!(!vision || encrypted, "Vision 需要 TLS 或 VLESS decryption");
     }
-    serde_json::from_value(json!({
-        "name": name,
-        "address": address.to_string(),
-        "protocol": protocol,
+    Ok(Config::Server(config::ServerConfig {
+        name,
+        sniff: false,
+        dns_hijack: false,
+        bind_location: NetLocation::from_ip_addr(address.ip(), address.port()).into(),
+        protocol,
+        transport: config::Transport::Tcp,
+        tcp_settings: None,
+        quic_settings: None,
+        rules: config::direct_allow_rule(),
+        dns: None,
     }))
-    .context("构造 VLESS 入站")
 }
 
 impl Tls {
@@ -301,32 +307,29 @@ impl Tls {
 
     fn wrap(
         self,
-        protocol: serde_json::Value,
+        protocol: ServerProxyConfig,
         vision: bool,
         directory: &Path,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<ServerProxyConfig> {
         if let Some(reality) = &self.reality {
             ensure!(
                 reality.enabled && self.cert_settings_empty(),
                 "REALITY 需要启用，且单独配置握手参数"
             );
+        }
+        if let Some(reality) = self.reality {
             let host = &reality.handshake.server;
             let port = reality.handshake.server_port;
             ensure!(port > 0 && !host.is_empty(), "无效的 REALITY 握手地址");
             let dest = match host.parse::<IpAddr>() {
-                Ok(ip) => SocketAddr::new(ip, port).to_string(),
-                Err(_) => format!("{}:{port}", dns_name(host)?),
+                Ok(ip) => NetLocation::from_ip_addr(ip, port),
+                Err(_) => NetLocation::from_str(&dns_name(host)?, Some(port))?,
             };
             let name = dns_name(self.server_name.as_deref().unwrap_or(host))?;
-            let ids = match &reality.short_id {
-                ShortIds::One(id) => vec![id],
-                ShortIds::Many(ids) => ids.iter().collect(),
-            };
             ensure!(
-                !ids.is_empty()
-                    && ids.iter().all(|id| id.len() <= 16
-                        && id.len() % 2 == 0
-                        && id.bytes().all(|b| b.is_ascii_hexdigit())),
+                reality.short_id.iter().all(|id| id.len() <= 16
+                    && id.len() % 2 == 0
+                    && id.bytes().all(|b| b.is_ascii_hexdigit())),
                 "无效的 REALITY short_id"
             );
             // Preserve REALITY's safe 60s default window when omitted; only explicit "0"
@@ -346,15 +349,26 @@ impl Tls {
                     )
                 }
             };
-            let target = json!({
-                "private_key": reality.private_key,
-                "dest": dest,
-                "short_ids": ids,
-                "max_time_diff": max_time_diff,
-                "vision": vision,
-                "protocol": protocol,
+            let target = RealityServerConfig {
+                private_key: reality.private_key,
+                dest,
+                short_ids: reality.short_id,
+                max_time_diff,
+                vision,
+                protocol,
+                mldsa65_seed: None,
+                min_client_version: None,
+                max_client_version: None,
+                cipher_suites: NoneOrSome::Unspecified,
+                dest_client_chain: NoneOrSome::Unspecified,
+                override_rules: NoneOrSome::Unspecified,
+            };
+            return Ok(ServerProxyConfig::Tls {
+                reality_targets: [(name, target)].into(),
+                tls_targets: Default::default(),
+                default_tls_target: None,
+                tls_buffer_size: None,
             });
-            return Ok(json!({"type": "tls", "reality_targets": {name: target}}));
         }
         let cert = pem(
             self.certificate,
@@ -363,16 +377,28 @@ impl Tls {
             "certificate",
         )?;
         let key = pem(self.key, self.key_path, directory, "key")?;
-        let target = json!({
-            "cert": cert,
-            "key": key,
-            "alpn_protocols": self.alpn,
-            "vision": vision,
-            "protocol": protocol,
-        });
-        Ok(match self.server_name {
-            Some(name) => json!({"type": "tls", "tls_targets": {(dns_name(&name)?): target}}),
-            None => json!({"type": "tls", "default_tls_target": target}),
+        let target = TlsServerConfig {
+            cert,
+            key,
+            alpn_protocols: NoneOrSome::Some(self.alpn),
+            vision,
+            protocol,
+            certificate_source: None,
+            certificate_binding: None,
+            key_exchange_groups: Default::default(),
+            client_ca_certs: NoneOrSome::Unspecified,
+            client_fingerprints: NoneOrSome::Unspecified,
+            override_rules: NoneOrSome::Unspecified,
+        };
+        let (tls_targets, default_tls_target) = match self.server_name {
+            Some(name) => ([(dns_name(&name)?, target)].into(), None),
+            None => (Default::default(), Some(Box::new(target))),
+        };
+        Ok(ServerProxyConfig::Tls {
+            tls_targets,
+            default_tls_target,
+            reality_targets: Default::default(),
+            tls_buffer_size: None,
         })
     }
 }
@@ -467,7 +493,65 @@ fn shadowsocks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shoes::config::ServerProxyConfig;
+    use serde_json::json;
+
+    #[test]
+    fn typed_listeners_preserve_user_order_and_tls_defaults() {
+        let ids = [Uuid::new_v4(), Uuid::new_v4()];
+        let address = "[::1]:8443".parse().unwrap();
+        for server_name in [None, Some("EXAMPLE.COM")] {
+            let tls = serde_json::from_value(json!({
+                "enabled": true,
+                "server_name": server_name,
+                "certificate": ["first", "second"],
+                "key": "inline",
+                "alpn": ["h2", "http/1.1"]
+            }))
+            .unwrap();
+            let users = ids.map(|uuid| VlessUser {
+                _name: None,
+                uuid,
+                flow: None,
+            });
+            let Config::Server(server) =
+                vless(address, None, users.into(), Some(tls), None, Path::new(".")).unwrap()
+            else {
+                panic!("expected a listener")
+            };
+            assert!(server.name.is_none());
+            let config::BindLocation::Address(bindings) = server.bind_location else {
+                panic!("expected a socket address");
+            };
+            assert_eq!(bindings.into_vec()[0].to_socket_addrs().unwrap(), [address]);
+            assert_eq!(server.transport, config::Transport::Tcp);
+            assert_eq!(server.rules.len(), 1);
+            let ServerProxyConfig::Tls {
+                tls_targets,
+                default_tls_target,
+                ..
+            } = server.protocol
+            else {
+                panic!("expected TLS")
+            };
+            let target = match server_name {
+                Some(_) => &tls_targets["example.com"],
+                None => default_tls_target.as_deref().unwrap(),
+            };
+            assert_eq!(target.cert, "first\nsecond");
+            assert_eq!(target.alpn_protocols.clone().into_vec(), ["h2", "http/1.1"]);
+            let ServerProxyConfig::Vless {
+                user_id,
+                decryption,
+                udp_enabled,
+                ..
+            } = &target.protocol
+            else {
+                panic!("expected VLESS")
+            };
+            assert!(*udp_enabled && decryption.is_disabled());
+            assert_eq!(user_id.clone().into_vec(), ids.map(|id| id.to_string()));
+        }
+    }
 
     #[test]
     fn reality_time_policy_defaults_to_safe_window_and_respects_explicit_zero() {

@@ -276,13 +276,13 @@ fn offline_settings_are_saved_without_starting_networking() {
     let settings = Settings {
         theme: "dark".into(),
         tun_enabled: true,
-        ..s.snapshot().settings
+        ..s.settings()
     };
     s.apply_settings(settings).unwrap();
     assert_eq!(s.snapshot().settings.theme, "dark");
     assert!(s.snapshot().settings.tun_enabled);
     assert!(!s.status().running);
-    let mut invalid = s.snapshot().settings;
+    let mut invalid = s.settings();
     for url in [
         "file:///tmp/not-a-network-test",
         "http://user@:80",
@@ -418,10 +418,7 @@ fn stale_subscription_source_edits_cannot_replace_a_newer_download() {
             )
             .is_err()
     );
-    assert_eq!(
-        serde_json::to_value(service.snapshot()).unwrap(),
-        serde_json::to_value(before).unwrap()
-    );
+    assert_eq!(service.snapshot(), before);
 }
 
 #[test]
@@ -456,10 +453,7 @@ fn failed_rule_commit_restores_the_previous_cached_file() {
     drop(blocked);
     assert!(result.is_err());
     assert_eq!(fs::read(&cache).unwrap(), b"original cache");
-    assert_eq!(
-        serde_json::to_value(service.snapshot()).unwrap(),
-        serde_json::to_value(before).unwrap()
-    );
+    assert_eq!(service.snapshot(), before);
 }
 
 #[test]
@@ -782,10 +776,7 @@ fn failed_persistence_restores_runtime_selection_modes_and_settings() {
             _ => app.service.apply_settings(settings.clone()),
         };
         assert!(result.is_err());
-        assert_eq!(
-            serde_json::to_value(app.service.snapshot()).unwrap(),
-            serde_json::to_value(&before).unwrap()
-        );
+        assert_eq!(app.service.snapshot(), before);
         assert_eq!(app.service.runtime_mode(), "global");
         assert_eq!(app.service.subscription_revision(), revision);
         assert_eq!(request(&app.service, &url).unwrap(), "original");
@@ -1083,7 +1074,7 @@ fn stopping_a_speed_test_discards_its_result_and_restart_can_measure_again() {
         let _ = support::respond(&mut stream, b"probe");
     });
     let id = app.import("measured", vec![socks_node("slow", node.address)]);
-    let mut settings = app.service.snapshot().settings;
+    let mut settings = app.service.settings();
     settings.test_url = "http://1.1.1.1:12345/probe".into();
     app.service.apply_settings(settings).unwrap();
     app.service.start().unwrap();

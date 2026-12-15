@@ -276,7 +276,7 @@ fn service_connect_timeout_bounds_tcp_quic_and_node_dns() {
         };
         if kind == "dns" {
             node["server"] = format!("dial-{}.example.test", uuid::Uuid::new_v4().simple()).into();
-            let mut settings = app.service.snapshot().settings;
+            let mut settings = app.service.settings();
             settings.direct_dns = format!("udp://{}", quiet_udp.local_addr().unwrap());
             app.service.apply_settings(settings).unwrap();
         }

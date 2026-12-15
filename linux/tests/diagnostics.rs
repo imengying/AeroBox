@@ -150,7 +150,7 @@ fn dns_negative_answers_and_failures_use_distinct_levels_and_obey_live_settings(
         assert!(logs.contains("stage=dns"), "{logs}");
         assert!(!logs.contains("ERROR connection"), "{logs}");
 
-        let mut settings = app.service.snapshot().settings;
+        let mut settings = app.service.settings();
         settings.log_level = "error".into();
         app.service.apply_settings(settings).unwrap();
         app.service.clear_logs();

@@ -32,6 +32,8 @@ mod tests;
 mod types;
 mod validate;
 
+pub use crate::address::NetLocation;
+pub use crate::option_util::{NoneOrSome, OneOrSome};
 #[cfg(unix)]
 pub(crate) use fake_dns::source_tun_endpoint_ips;
 pub(crate) use fake_dns::{protects_tun_endpoints, tun_endpoint_ips, validate_tun_endpoints};

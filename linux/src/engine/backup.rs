@@ -12,7 +12,7 @@ use std::{
 impl Service {
     pub fn export_backup(&self, path: &Path) -> Result<()> {
         let _op = self.operation.lock().unwrap();
-        let mut state = self.snapshot();
+        let mut state = (*self.snapshot()).clone();
         for rule in &mut state.rulesets {
             if !rule.binary && rule.is_remote() {
                 rule.content = serde_json::from_slice(&self.rule_bytes(rule)?)?;
@@ -63,12 +63,12 @@ impl Service {
             }
         }
         drop(store);
+        let counts = (
+            candidate.subscriptions.len() - before.subscriptions.len(),
+            candidate.rulesets.len() - before.rulesets.len(),
+        );
         self.commit_state(&before, candidate)?;
         DropGuard::dismiss(installed);
-        let counts = (
-            self.snapshot().subscriptions.len() - before.subscriptions.len(),
-            self.snapshot().rulesets.len() - before.rulesets.len(),
-        );
         self.log("备份已合并恢复");
         Ok(counts)
     }

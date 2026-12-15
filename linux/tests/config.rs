@@ -29,7 +29,7 @@ fn lan_bypass_survives_mode_changes_and_is_shared_with_tun() {
     let url = format!("http://{}/lan", origin.address);
     for mode in ["rule", "global", "rule", "global"] {
         for bypass in [true, false] {
-            let mut settings = app.service.snapshot().settings;
+            let mut settings = app.service.settings();
             settings.routing_mode = mode.into();
             settings.bypass_lan = bypass;
             app.service.apply_settings(settings).unwrap();
@@ -54,7 +54,7 @@ fn lan_bypass_survives_mode_changes_and_is_shared_with_tun() {
     app.service.stop().unwrap();
     for mode in ["rule", "global"] {
         for ipv6 in [false, true] {
-            let mut settings = app.service.snapshot().settings;
+            let mut settings = app.service.settings();
             settings.routing_mode = mode.into();
             settings.bypass_lan = true;
             settings.tun_enabled = true;
@@ -106,7 +106,7 @@ fn native_runtime_validates_dns_transports_and_domain_bootstrap() {
         "h3://cloudflare-dns.com/dns-query",
         "quic://dns.adguard-dns.com",
     ] {
-        let mut settings = app.service.snapshot().settings;
+        let mut settings = app.service.settings();
         settings.remote_dns = address.into();
         settings.direct_dns = "tls://dns.alidns.com".into();
         app.service.apply_settings(settings).unwrap();
@@ -119,7 +119,7 @@ fn native_runtime_validates_dns_transports_and_domain_bootstrap() {
 #[test]
 fn invalid_dns_ports_and_themes_cannot_replace_saved_settings() {
     let app = setup();
-    let before = app.service.snapshot().settings;
+    let before = app.service.settings();
     let state_path = app.dir.path().join("state.json");
     let saved = fs::read(&state_path).unwrap();
     for address in [
@@ -186,19 +186,17 @@ fn android_rule_seeds_are_accepted_without_an_external_compiler() {
     let source = app.service.rule_source(model::BUILTIN_ADS_ID).unwrap();
     assert!(serde_json::from_str::<Value>(&source).unwrap()["rules"].is_array());
     let updated = r#"{"version":3,"rules":[{"domain_suffix":["ads.example.test"]}]}"#;
-    let original = app
-        .service
-        .snapshot()
+    let state = app.service.snapshot();
+    let original = state
         .rulesets
-        .into_iter()
+        .iter()
         .find(|r| r.id == model::BUILTIN_ADS_ID)
         .unwrap();
-    app.service.save_rule_source(&original, updated).unwrap();
-    let rule = app
-        .service
-        .snapshot()
+    app.service.save_rule_source(original, updated).unwrap();
+    let state = app.service.snapshot();
+    let rule = state
         .rulesets
-        .into_iter()
+        .iter()
         .find(|rule| rule.id == model::BUILTIN_ADS_ID)
         .unwrap();
     assert!(!rule.binary, "editing SRS must persist portable JSON rules");
@@ -213,11 +211,11 @@ fn android_rule_seeds_are_accepted_without_an_external_compiler() {
 fn native_modes_and_network_settings_validate_without_binding_privileged_interfaces() {
     let _serial = support::runtime_lock();
     let app = setup();
-    let original = app.service.snapshot().subscriptions;
+    let original = app.service.snapshot();
     for mode in ["rule", "global"] {
         for ipv6 in [false, true] {
             for tun_enabled in [false, true] {
-                let mut settings = app.service.snapshot().settings;
+                let mut settings = app.service.settings();
                 settings.routing_mode = mode.into();
                 settings.ipv6 = ipv6;
                 settings.tun_enabled = tun_enabled;
@@ -246,8 +244,8 @@ fn native_modes_and_network_settings_validate_without_binding_privileged_interfa
             }
         }
     }
-    assert_eq!(app.service.snapshot().subscriptions, original);
-    let before = app.service.snapshot().settings;
+    assert_eq!(app.service.snapshot().subscriptions, original.subscriptions);
+    let before = app.service.settings();
     assert!(app.service.set_routing_mode("direct").is_err());
     let mut invalid = before.clone();
     invalid.routing_mode = "direct".into();
@@ -258,7 +256,7 @@ fn native_modes_and_network_settings_validate_without_binding_privileged_interfa
 #[test]
 fn invalid_stored_data_is_reported_without_overwriting_it() {
     let app = setup();
-    let mut state = app.service.snapshot();
+    let mut state = (*app.service.snapshot()).clone();
     state.rulesets.push(RuleSet::default());
     let original = serde_json::to_value(state).unwrap();
     let mut invalid = vec![
@@ -450,7 +448,7 @@ fn stale_rule_forms_cannot_overwrite_refreshes_or_restore_deleted_rules() {
             },
         )
         .unwrap();
-    let original = app.service.snapshot().rulesets.remove(0);
+    let original = app.service.snapshot().rulesets[0].clone();
     let mut edit = original.clone();
     edit.name = "renamed".into();
     fs::write(
@@ -489,7 +487,7 @@ fn stale_rule_forms_cannot_overwrite_refreshes_or_restore_deleted_rules() {
 #[test]
 fn invalid_json_rules_are_rejected_while_stopped_even_when_disabled() {
     let app = setup();
-    let before = serde_json::to_value(app.service.snapshot()).unwrap();
+    let before = serde_json::to_value(app.service.snapshot().as_ref()).unwrap();
     for enabled in [false, true] {
         for content in [
             json!({"version":3,"rules":"not an array"}),
@@ -510,7 +508,7 @@ fn invalid_json_rules_are_rejected_while_stopped_even_when_disabled() {
                     .is_err()
             );
             assert_eq!(
-                serde_json::to_value(app.service.snapshot()).unwrap(),
+                serde_json::to_value(app.service.snapshot().as_ref()).unwrap(),
                 before
             );
             assert_eq!(
