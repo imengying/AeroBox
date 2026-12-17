@@ -28,7 +28,10 @@ private val DarkColorScheme = darkColorScheme(
     outline = FallbackDarkOutline,
     secondaryContainer = FallbackDarkSecondaryContainer,
     tertiaryContainer = FallbackDarkTertiaryContainer,
-    surfaceContainerLow = FallbackDarkSurfaceContainerLow
+    surfaceContainerLow = FallbackDarkSurfaceContainerLow,
+    surfaceContainer = FallbackDarkSurfaceContainer,
+    surfaceContainerHigh = FallbackDarkSurfaceContainerHigh,
+    surfaceContainerHighest = FallbackDarkSurfaceContainerHighest
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -46,7 +49,10 @@ private val LightColorScheme = lightColorScheme(
     outline = FallbackLightOutline,
     secondaryContainer = FallbackLightSecondaryContainer,
     tertiaryContainer = FallbackLightTertiaryContainer,
-    surfaceContainerLow = FallbackLightSurfaceContainerLow
+    surfaceContainerLow = FallbackLightSurfaceContainerLow,
+    surfaceContainer = FallbackLightSurfaceContainer,
+    surfaceContainerHigh = FallbackLightSurfaceContainerHigh,
+    surfaceContainerHighest = FallbackLightSurfaceContainerHighest
 )
 
 @Composable

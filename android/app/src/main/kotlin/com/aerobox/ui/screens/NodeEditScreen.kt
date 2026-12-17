@@ -214,18 +214,19 @@ fun NodeEditScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 24.dp, top = 18.dp, end = 24.dp, bottom = 10.dp)
+                .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 16.dp)
         ) {
             Text(
                 text = stringResource(R.string.node_edit_unsaved_title),
                 style = MaterialTheme.typography.headlineSmall
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = stringResource(R.string.node_edit_unsaved_message),
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(24.dp))
             DialogActions {
                 TextButton(onClick = { confirmDiscard = null }) {
                     Text(stringResource(R.string.node_edit_keep_editing))
