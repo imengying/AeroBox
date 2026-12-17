@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +22,6 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +66,9 @@ import com.aerobox.R
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.service.VpnStateManager
+import com.aerobox.ui.components.AppDialog
 import com.aerobox.ui.components.AppSnackbarHost
+import com.aerobox.ui.components.DialogActions
 import com.aerobox.viewmodel.AppViewModelFactory
 import com.aerobox.viewmodel.NodeEditViewModel
 import com.aerobox.viewmodel.nodeeditor.EditorInput
@@ -207,21 +210,36 @@ fun NodeEditScreen(
             }
         }
     }
-    if (confirmDiscard != null) AlertDialog(
-        onDismissRequest = { confirmDiscard = null },
-        title = { Text(stringResource(R.string.node_edit_unsaved_title)) },
-        text = { Text(stringResource(R.string.node_edit_unsaved_message)) },
-        confirmButton = {
-            TextButton(onClick = {
-                val action = confirmDiscard
-                confirmDiscard = null
-                if (action == "reload") viewModel.reload() else viewModel.discardAndClose()
-            }) { Text(stringResource(R.string.node_edit_discard)) }
-        },
-        dismissButton = {
-            TextButton(onClick = { confirmDiscard = null }) { Text(stringResource(R.string.node_edit_keep_editing)) }
+    if (confirmDiscard != null) AppDialog(onDismissRequest = { confirmDiscard = null }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, top = 18.dp, end = 24.dp, bottom = 10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.node_edit_unsaved_title),
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.node_edit_unsaved_message),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(Modifier.height(16.dp))
+            DialogActions {
+                TextButton(onClick = { confirmDiscard = null }) {
+                    Text(stringResource(R.string.node_edit_keep_editing))
+                }
+                TextButton(onClick = {
+                    val action = confirmDiscard
+                    confirmDiscard = null
+                    if (action == "reload") viewModel.reload() else viewModel.discardAndClose()
+                }) {
+                    Text(stringResource(R.string.node_edit_discard))
+                }
+            }
         }
-    )
+    }
 }
 
 @Composable

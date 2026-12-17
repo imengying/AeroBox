@@ -62,6 +62,7 @@ impl AppController {
 
     pub fn open_import_subscription(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
+        self.clear_editor_feedback();
         win.set_import_sub_source("".into());
         win.set_import_sub(ImportSubState {
             open: true,
@@ -72,8 +73,8 @@ impl AppController {
             auto_update_enabled: true,
             auto_update: true,
             interval_minutes: model::UPDATE_INTERVAL_DEFAULT_MINUTES.to_string().into(),
-            error: "".into(),
             busy: false,
+            save_feedback: 0,
         });
     }
 
@@ -84,11 +85,7 @@ impl AppController {
                 win.set_import_sub_source(text.clone().into());
                 self.import_sub_source_edited(text);
             }
-            Err(err) => {
-                let mut st = win.get_import_sub();
-                st.error = format!("{err:#}").into();
-                win.set_import_sub(st);
-            }
+            Err(err) => self.show_toast(&format!("{err:#}")),
         }
     }
 
@@ -96,7 +93,7 @@ impl AppController {
         let Some(win) = self.window() else { return };
         let mut st = win.get_import_sub();
         let trimmed = raw.trim();
-        st.error = "".into();
+        st.save_feedback = 0;
         if trimmed.is_empty() {
             st.hint = "".into();
             st.hint_is_error = false;
@@ -169,50 +166,63 @@ impl AppController {
         let sub = match parsed {
             Ok(sub) => sub,
             Err(err) => {
-                st.error = format!("{err:#}").into();
-                win.set_import_sub(st);
+                self.flash_import_sub_error(&err);
                 return;
             }
         };
 
+        self.clear_editor_feedback();
         st.busy = true;
-        st.error = "".into();
+        st.save_feedback = 0;
         win.set_import_sub(st);
 
         let service = self.service.clone();
-        let sub_id = sub.id.clone();
         self.spawn_job(
-            move || {
-                service.import_subscription(sub)?;
-                let count = service
-                    .snapshot()
-                    .subscriptions
-                    .iter()
-                    .find(|s| s.id == sub_id)
-                    .map(|s| model::selectable_nodes(&s.nodes).count())
-                    .unwrap_or(0);
-                Ok(count)
-            },
+            move || service.import_subscription(sub),
             move |ctrl, result| {
-                if let Some(win) = ctrl.window() {
-                    let mut st = win.get_import_sub();
-                    st.busy = false;
-                    match result {
-                        Ok(count) => {
-                            st.open = false;
-                            win.set_import_sub(st);
-                            ctrl.refresh_subscriptions();
-                            ctrl.refresh_home();
-                            ctrl.show_toast(&format!("已导入 {count} 个节点"));
-                        }
-                        Err(err) => {
-                            st.error = format!("{err:#}").into();
-                            win.set_import_sub(st);
-                        }
+                let Some(win) = ctrl.window() else { return };
+                match result {
+                    Ok(()) => {
+                        let mut st = win.get_import_sub();
+                        st.busy = true;
+                        st.save_feedback = 1;
+                        win.set_import_sub(st);
+                        ctrl.refresh_subscriptions();
+                        ctrl.refresh_home();
+                        ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
+                            if let Some(win) = ctrl.window() {
+                                let mut st = win.get_import_sub();
+                                st.open = false;
+                                st.busy = false;
+                                st.save_feedback = 0;
+                                win.set_import_sub(st);
+                            }
+                        });
                     }
+                    Err(err) => ctrl.flash_import_sub_error(&err),
                 }
             },
         );
+    }
+
+    fn flash_import_sub_error(self: &Rc<Self>, err: &anyhow::Error) {
+        self.service.log_error(format!("导入订阅失败: {err:#}"));
+        self.show_toast(&format!("导入失败，{err:#}"));
+        if let Some(win) = self.window() {
+            let mut st = win.get_import_sub();
+            st.busy = false;
+            st.save_feedback = 2;
+            win.set_import_sub(st);
+            self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                if let Some(win) = ctrl.window() {
+                    let mut st = win.get_import_sub();
+                    if st.open && st.save_feedback == 2 {
+                        st.save_feedback = 0;
+                        win.set_import_sub(st);
+                    }
+                }
+            });
+        }
     }
 
     pub fn select_subscription(self: &Rc<Self>, id: String) {
@@ -294,7 +304,6 @@ impl AppController {
         };
         let state = DialogState {
             open: true,
-            kind: "confirm".into(),
             title: format!("删除「{}」？", sub.name).into(),
             body: "此操作无法撤销。".into(),
             cancel_label: "取消".into(),
@@ -348,7 +357,6 @@ impl AppController {
             source: sub.source.as_str().into(),
             auto_update: sub.auto_update,
             interval_minutes: sub.update_interval_minutes.to_string().into(),
-            error: "".into(),
             busy: false,
             save_feedback: 0,
         });
@@ -392,7 +400,6 @@ impl AppController {
             text: text.into(),
             loading: false,
             read_only: false,
-            error: "".into(),
             busy: false,
             save_feedback: 0,
         });
@@ -441,26 +448,13 @@ impl AppController {
         let next = match validated {
             Ok(next) => next,
             Err(err) => {
-                self.service.log_error(format!("保存订阅失败: {err:#}"));
-                st.error = format!("{err:#}").into();
-                st.save_feedback = 2;
-                win.set_sub_editor(st);
-                self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
-                    if let Some(win) = ctrl.window() {
-                        let mut st = win.get_sub_editor();
-                        if st.open && st.save_feedback == 2 {
-                            st.save_feedback = 0;
-                            win.set_sub_editor(st);
-                        }
-                    }
-                });
+                self.flash_sub_editor_error(&err);
                 return;
             }
         };
 
         self.clear_editor_feedback();
         st.busy = true;
-        st.error = "".into();
         st.save_feedback = 0;
         win.set_sub_editor(st);
 
@@ -468,45 +462,49 @@ impl AppController {
         self.spawn_job(
             move || service.save_subscription(&original, next),
             move |ctrl, result| {
-                if let Some(win) = ctrl.window() {
-                    let mut st = win.get_sub_editor();
-                    match result {
-                        Ok(()) => {
-                            st.busy = true;
-                            st.save_feedback = 1;
-                            win.set_sub_editor(st);
-                            ctrl.refresh_subscriptions();
-                            ctrl.refresh_home();
-                            ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
-                                if let Some(win) = ctrl.window() {
-                                    let mut st = win.get_sub_editor();
-                                    st.open = false;
-                                    st.busy = false;
-                                    st.save_feedback = 0;
-                                    win.set_sub_editor(st);
-                                }
-                                ctrl.editors.borrow_mut().sub_original = None;
-                            });
-                        }
-                        Err(err) => {
-                            ctrl.service.log_error(format!("保存订阅失败: {err:#}"));
-                            st.busy = false;
-                            st.error = format!("{err:#}").into();
-                            st.save_feedback = 2;
-                            win.set_sub_editor(st);
-                            ctrl.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
-                                if let Some(win) = ctrl.window() {
-                                    let mut st = win.get_sub_editor();
-                                    if st.open && st.save_feedback == 2 {
-                                        st.save_feedback = 0;
-                                        win.set_sub_editor(st);
-                                    }
-                                }
-                            });
-                        }
+                let Some(win) = ctrl.window() else { return };
+                match result {
+                    Ok(()) => {
+                        let mut st = win.get_sub_editor();
+                        st.busy = true;
+                        st.save_feedback = 1;
+                        win.set_sub_editor(st);
+                        ctrl.refresh_subscriptions();
+                        ctrl.refresh_home();
+                        ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
+                            if let Some(win) = ctrl.window() {
+                                let mut st = win.get_sub_editor();
+                                st.open = false;
+                                st.busy = false;
+                                st.save_feedback = 0;
+                                win.set_sub_editor(st);
+                            }
+                            ctrl.editors.borrow_mut().sub_original = None;
+                        });
                     }
+                    Err(err) => ctrl.flash_sub_editor_error(&err),
                 }
             },
         );
+    }
+
+    fn flash_sub_editor_error(self: &Rc<Self>, err: &anyhow::Error) {
+        self.service.log_error(format!("保存订阅失败: {err:#}"));
+        self.show_toast(&format!("保存失败，{err:#}"));
+        if let Some(win) = self.window() {
+            let mut st = win.get_sub_editor();
+            st.busy = false;
+            st.save_feedback = 2;
+            win.set_sub_editor(st);
+            self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                if let Some(win) = ctrl.window() {
+                    let mut st = win.get_sub_editor();
+                    if st.open && st.save_feedback == 2 {
+                        st.save_feedback = 0;
+                        win.set_sub_editor(st);
+                    }
+                }
+            });
+        }
     }
 }

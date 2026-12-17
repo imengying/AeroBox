@@ -184,7 +184,6 @@ impl AppController {
         let state = if let Some(action) = action_label {
             DialogState {
                 open: true,
-                kind: "unsaved".into(),
                 title: "有未保存的更改".into(),
                 body: format!("保存当前设置后{action}，或放弃未保存的修改。").into(),
                 cancel_label: "取消".into(),
@@ -196,7 +195,6 @@ impl AppController {
         } else {
             DialogState {
                 open: true,
-                kind: "unsaved".into(),
                 title: "保存设置更改？".into(),
                 body: "当前设置尚未保存。保存后离开，或放弃本次修改。".into(),
                 cancel_label: "继续编辑".into(),
@@ -253,7 +251,6 @@ impl AppController {
                         ctrl.show_dialog(
                             DialogState {
                                 open: true,
-                                kind: "diagnostics".into(),
                                 title: "连接诊断".into(),
                                 body: body.into(),
                                 cancel_label: "关闭".into(),
@@ -314,7 +311,6 @@ impl AppController {
                 ctrl.show_dialog(
                     DialogState {
                         open: true,
-                        kind: "confirm".into(),
                         title: "恢复备份？".into(),
                         body: "合并订阅和规则，替换当前设置。窗口大小保持不变。".into(),
                         cancel_label: "取消".into(),
@@ -358,7 +354,6 @@ impl AppController {
                 ctrl.show_dialog(
                     DialogState {
                         open: true,
-                        kind: "confirm".into(),
                         title: "恢复默认设置？".into(),
                         body: "恢复默认设置，保留订阅、节点和规则。".into(),
                         cancel_label: "取消".into(),

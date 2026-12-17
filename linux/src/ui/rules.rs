@@ -105,7 +105,6 @@ impl AppController {
         };
         let state = DialogState {
             open: true,
-            kind: "confirm".into(),
             title: format!("删除「{}」？", rule.name).into(),
             body: "此操作无法撤销。".into(),
             cancel_label: "取消".into(),
@@ -166,7 +165,6 @@ impl AppController {
             content_json: content_json.into(),
             quick_kind_index: 0,
             quick_value: "".into(),
-            error: "".into(),
             busy: false,
             save_feedback: 0,
         });
@@ -194,13 +192,10 @@ impl AppController {
             Ok(updated) => {
                 st.content_json = updated.into();
                 st.quick_value = "".into();
-                st.error = "".into();
+                win.set_rule_editor(st);
             }
-            Err(err) => {
-                st.error = format!("{err:#}").into();
-            }
+            Err(err) => self.show_toast(&format!("{err:#}")),
         }
-        win.set_rule_editor(st);
     }
 
     pub fn submit_rule_editor(self: &Rc<Self>) {
@@ -248,19 +243,7 @@ impl AppController {
         let next = match validated {
             Ok(next) => next,
             Err(err) => {
-                self.service.log_error(format!("保存规则失败: {err:#}"));
-                st.error = format!("{err:#}").into();
-                st.save_feedback = 2;
-                win.set_rule_editor(st);
-                self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
-                    if let Some(win) = ctrl.window() {
-                        let mut st = win.get_rule_editor();
-                        if st.open && st.save_feedback == 2 {
-                            st.save_feedback = 0;
-                            win.set_rule_editor(st);
-                        }
-                    }
-                });
+                self.flash_rule_editor_error(&err);
                 return;
             }
         };
@@ -268,7 +251,6 @@ impl AppController {
         self.clear_editor_feedback();
         let expected = (!st.is_new).then_some(original);
         st.busy = true;
-        st.error = "".into();
         st.save_feedback = 0;
         win.set_rule_editor(st);
 
@@ -276,45 +258,49 @@ impl AppController {
         self.spawn_job(
             move || service.save_ruleset(expected.as_ref(), next),
             move |ctrl, result| {
-                if let Some(win) = ctrl.window() {
-                    let mut st = win.get_rule_editor();
-                    match result {
-                        Ok(()) => {
-                            st.busy = true;
-                            st.save_feedback = 1;
-                            win.set_rule_editor(st);
-                            ctrl.refresh_rules();
-                            ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
-                                if let Some(win) = ctrl.window() {
-                                    let mut st = win.get_rule_editor();
-                                    st.open = false;
-                                    st.busy = false;
-                                    st.save_feedback = 0;
-                                    win.set_rule_editor(st);
-                                }
-                                ctrl.editors.borrow_mut().rule_original = None;
-                            });
-                        }
-                        Err(err) => {
-                            ctrl.service.log_error(format!("保存规则失败: {err:#}"));
-                            st.busy = false;
-                            st.error = format!("{err:#}").into();
-                            st.save_feedback = 2;
-                            win.set_rule_editor(st);
-                            ctrl.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
-                                if let Some(win) = ctrl.window() {
-                                    let mut st = win.get_rule_editor();
-                                    if st.open && st.save_feedback == 2 {
-                                        st.save_feedback = 0;
-                                        win.set_rule_editor(st);
-                                    }
-                                }
-                            });
-                        }
+                let Some(win) = ctrl.window() else { return };
+                match result {
+                    Ok(()) => {
+                        let mut st = win.get_rule_editor();
+                        st.busy = true;
+                        st.save_feedback = 1;
+                        win.set_rule_editor(st);
+                        ctrl.refresh_rules();
+                        ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
+                            if let Some(win) = ctrl.window() {
+                                let mut st = win.get_rule_editor();
+                                st.open = false;
+                                st.busy = false;
+                                st.save_feedback = 0;
+                                win.set_rule_editor(st);
+                            }
+                            ctrl.editors.borrow_mut().rule_original = None;
+                        });
                     }
+                    Err(err) => ctrl.flash_rule_editor_error(&err),
                 }
             },
         );
+    }
+
+    fn flash_rule_editor_error(self: &Rc<Self>, err: &anyhow::Error) {
+        self.service.log_error(format!("保存规则失败: {err:#}"));
+        self.show_toast(&format!("保存失败，{err:#}"));
+        if let Some(win) = self.window() {
+            let mut st = win.get_rule_editor();
+            st.busy = false;
+            st.save_feedback = 2;
+            win.set_rule_editor(st);
+            self.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                if let Some(win) = ctrl.window() {
+                    let mut st = win.get_rule_editor();
+                    if st.open && st.save_feedback == 2 {
+                        st.save_feedback = 0;
+                        win.set_rule_editor(st);
+                    }
+                }
+            });
+        }
     }
 
     pub fn open_rule_content_editor(self: &Rc<Self>, id: String) {
@@ -338,7 +324,6 @@ impl AppController {
                 text: text.into(),
                 loading: false,
                 read_only: false,
-                error: "".into(),
                 busy: false,
                 save_feedback: 0,
             });
@@ -351,7 +336,6 @@ impl AppController {
                 text: "".into(),
                 loading: true,
                 read_only: false,
-                error: "".into(),
                 busy: false,
                 save_feedback: 0,
             });
@@ -369,10 +353,18 @@ impl AppController {
                     }
                     st.loading = false;
                     match res {
-                        Ok(text) => st.text = text.into(),
-                        Err(err) => st.error = format!("读取规则失败：{err:#}").into(),
+                        Ok(text) => {
+                            st.text = text.into();
+                            win.set_code_editor(st);
+                        }
+                        Err(err) => {
+                            st.open = false;
+                            win.set_code_editor(st);
+                            ctrl.editors.borrow_mut().code_target = None;
+                            ctrl.service.log_error(format!("读取规则失败: {err:#}"));
+                            ctrl.show_toast(&format!("读取规则失败，{err:#}"));
+                        }
                     }
-                    win.set_code_editor(st);
                 });
             });
         }
@@ -390,120 +382,72 @@ impl AppController {
         self.clear_editor_feedback();
         let text = st.text.to_string();
         st.busy = true;
-        st.error = "".into();
         st.save_feedback = 0;
         win.set_code_editor(st);
 
         let service = self.service.clone();
-        match target {
-            CodeEditorTarget::SubscriptionNodes(sub) => {
-                self.spawn_job(
-                    move || {
-                        let nodes = aerobox_for_linux::subscription::parse(&text)?;
-                        service.save_subscription_nodes(&sub, nodes)
-                    },
-                    move |ctrl, result| {
-                        if let Some(win) = ctrl.window() {
-                            let mut st = win.get_code_editor();
-                            match result {
-                                Ok(()) => {
-                                    st.busy = true;
-                                    st.save_feedback = 1;
+        let is_nodes = matches!(target, CodeEditorTarget::SubscriptionNodes(_));
+        self.spawn_job(
+            move || match target {
+                CodeEditorTarget::SubscriptionNodes(sub) => {
+                    let nodes = aerobox_for_linux::subscription::parse(&text)?;
+                    service.save_subscription_nodes(&sub, nodes)
+                }
+                CodeEditorTarget::RuleContent(original) => {
+                    format::validate_rules_json(&text)?;
+                    service.save_rule_source(&original, &text)
+                }
+            },
+            move |ctrl, result| {
+                let Some(win) = ctrl.window() else { return };
+                match result {
+                    Ok(()) => {
+                        let mut st = win.get_code_editor();
+                        st.busy = true;
+                        st.save_feedback = 1;
+                        win.set_code_editor(st);
+                        if is_nodes {
+                            ctrl.refresh_subscriptions();
+                            ctrl.refresh_home();
+                        } else {
+                            ctrl.refresh_rules();
+                        }
+                        ctrl.schedule_editor_feedback(Duration::from_millis(650), |ctrl| {
+                            if let Some(win) = ctrl.window() {
+                                let mut st = win.get_code_editor();
+                                st.open = false;
+                                st.busy = false;
+                                st.save_feedback = 0;
+                                win.set_code_editor(st);
+                            }
+                            ctrl.editors.borrow_mut().code_target = None;
+                        });
+                    }
+                    Err(err) => {
+                        let label = if is_nodes {
+                            "保存节点数据失败"
+                        } else {
+                            "保存规则内容失败"
+                        };
+                        ctrl.service.log_error(format!("{label}: {err:#}"));
+                        ctrl.show_toast(&format!("保存失败，{err:#}"));
+                        let mut st = win.get_code_editor();
+                        st.busy = false;
+                        st.save_feedback = 2;
+                        win.set_code_editor(st);
+                        ctrl.schedule_editor_feedback(Duration::from_millis(1500), |ctrl| {
+                            if let Some(win) = ctrl.window() {
+                                let mut st = win.get_code_editor();
+                                if st.open && st.save_feedback == 2 {
+                                    st.save_feedback = 0;
                                     win.set_code_editor(st);
-                                    ctrl.refresh_subscriptions();
-                                    ctrl.refresh_home();
-                                    ctrl.schedule_editor_feedback(
-                                        Duration::from_millis(650),
-                                        |ctrl| {
-                                            if let Some(win) = ctrl.window() {
-                                                let mut st = win.get_code_editor();
-                                                st.open = false;
-                                                st.busy = false;
-                                                st.save_feedback = 0;
-                                                win.set_code_editor(st);
-                                            }
-                                            ctrl.editors.borrow_mut().code_target = None;
-                                        },
-                                    );
-                                }
-                                Err(err) => {
-                                    ctrl.service.log_error(format!("保存节点数据失败: {err:#}"));
-                                    st.busy = false;
-                                    st.error = format!("{err:#}").into();
-                                    st.save_feedback = 2;
-                                    win.set_code_editor(st);
-                                    ctrl.schedule_editor_feedback(
-                                        Duration::from_millis(1500),
-                                        |ctrl| {
-                                            if let Some(win) = ctrl.window() {
-                                                let mut st = win.get_code_editor();
-                                                if st.open && st.save_feedback == 2 {
-                                                    st.save_feedback = 0;
-                                                    win.set_code_editor(st);
-                                                }
-                                            }
-                                        },
-                                    );
                                 }
                             }
-                        }
-                    },
-                );
-            }
-            CodeEditorTarget::RuleContent(original) => {
-                self.spawn_job(
-                    move || {
-                        format::validate_rules_json(&text)?;
-                        service.save_rule_source(&original, &text)
-                    },
-                    move |ctrl, result| {
-                        if let Some(win) = ctrl.window() {
-                            let mut st = win.get_code_editor();
-                            match result {
-                                Ok(()) => {
-                                    st.busy = true;
-                                    st.save_feedback = 1;
-                                    win.set_code_editor(st);
-                                    ctrl.refresh_rules();
-                                    ctrl.schedule_editor_feedback(
-                                        Duration::from_millis(650),
-                                        |ctrl| {
-                                            if let Some(win) = ctrl.window() {
-                                                let mut st = win.get_code_editor();
-                                                st.open = false;
-                                                st.busy = false;
-                                                st.save_feedback = 0;
-                                                win.set_code_editor(st);
-                                            }
-                                            ctrl.editors.borrow_mut().code_target = None;
-                                        },
-                                    );
-                                }
-                                Err(err) => {
-                                    ctrl.service.log_error(format!("保存规则内容失败: {err:#}"));
-                                    st.busy = false;
-                                    st.error = format!("{err:#}").into();
-                                    st.save_feedback = 2;
-                                    win.set_code_editor(st);
-                                    ctrl.schedule_editor_feedback(
-                                        Duration::from_millis(1500),
-                                        |ctrl| {
-                                            if let Some(win) = ctrl.window() {
-                                                let mut st = win.get_code_editor();
-                                                if st.open && st.save_feedback == 2 {
-                                                    st.save_feedback = 0;
-                                                    win.set_code_editor(st);
-                                                }
-                                            }
-                                        },
-                                    );
-                                }
-                            }
-                        }
-                    },
-                );
-            }
-        }
+                        });
+                    }
+                }
+            },
+        );
     }
 }
 

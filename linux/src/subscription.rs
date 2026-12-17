@@ -1282,20 +1282,10 @@ fn clash(v: &Value) -> Result<Value> {
             tls["utls"] = json!({"enabled":true,"fingerprint":fp})
         };
         if let Some(r) = v.get("reality-opts") {
-            let opts = r.as_object().context("Clash reality-opts 须为对象")?;
-            let public_key = match (opts.get("public-key"), opts.get("public_key")) {
-                (Some(_), Some(_)) => bail!("Clash reality-opts 重复设置 public-key"),
-                (Some(value), None) | (None, Some(value)) => value.clone(),
-                (None, None) => Value::Null,
-            };
-            tls["reality"] = json!({"enabled":true,"public_key":public_key});
-            let short_ids: Vec<_> = ["short-id", "short_id", "shortid"]
-                .into_iter()
-                .filter_map(|key| opts.get(key))
-                .collect();
-            ensure!(short_ids.len() <= 1, "Clash reality-opts 重复设置 short-id");
-            if let Some(short_id) = short_ids.first() {
-                tls["reality"]["short_id"] = (*short_id).clone();
+            r.as_object().context("Clash reality-opts 须为对象")?;
+            tls["reality"] = json!({"enabled":true,"public_key":r["public-key"]});
+            if let Some(short_id) = r.get("short-id") {
+                tls["reality"]["short_id"] = short_id.clone();
             }
         };
         n["tls"] = tls
@@ -1575,30 +1565,6 @@ mod protocol_tests {
         let reality = &converted["client_chains"][0]["chain"][0]["protocol"];
         assert_eq!(reality["client_fingerprint"], "firefox");
         assert_eq!(reality["short_id"], "ab");
-    }
-
-    #[test]
-    fn clash_reality_opts_accepts_underscore_aliases_and_rejects_duplicates() {
-        let key = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk";
-        let yaml = json!({"proxies":[
-            {"name":"r1","type":"vless","server":"example.com","port":443,
-             "uuid":"00000000-0000-4000-8000-000000000001","tls":true,
-             "servername":"example.com","reality-opts":{"public_key":key,"short_id":"abcd"}},
-            {"name":"r2","type":"vless","server":"example.com","port":443,
-             "uuid":"00000000-0000-4000-8000-000000000001","tls":true,
-             "servername":"example.com","reality-opts":{"public-key":key,"shortid":"ef01"}}
-        ]});
-        let nodes = parse(&yaml.to_string()).unwrap();
-        assert_eq!(nodes[0]["tls"]["reality"]["public_key"], key);
-        assert_eq!(nodes[0]["tls"]["reality"]["short_id"], "abcd");
-        assert_eq!(nodes[1]["tls"]["reality"]["short_id"], "ef01");
-
-        let dup = json!({"proxies":[
-            {"name":"dup","type":"vless","server":"example.com","port":443,
-             "uuid":"00000000-0000-4000-8000-000000000001","tls":true,
-             "servername":"example.com","reality-opts":{"public-key":key,"public_key":key}}
-        ]});
-        assert!(parse(&dup.to_string()).is_err());
     }
 
     #[test]

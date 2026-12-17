@@ -5,17 +5,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +44,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aerobox.R
 import com.aerobox.service.VpnStateManager
+import com.aerobox.ui.components.AppDialog
+import com.aerobox.ui.components.DialogActions
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.components.SettingItem
 import com.aerobox.ui.components.SettingItemPosition
@@ -137,23 +140,34 @@ fun BackupScreen(
         }
     }
     restoreUri?.let { uri ->
-        AlertDialog(
-            onDismissRequest = { restoreUri = null },
-            title = { Text(stringResource(R.string.backup_restore)) },
-            text = { Text(stringResource(R.string.backup_merge_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = { restoreUri = null; viewModel.restoreBackup(uri.toUri()) },
-                    enabled = !busy && !serviceActive
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { restoreUri = null }) {
-                    Text(stringResource(R.string.cancel))
+        AppDialog(onDismissRequest = { restoreUri = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, top = 18.dp, end = 24.dp, bottom = 10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.backup_restore),
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.backup_merge_confirm),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(16.dp))
+                DialogActions {
+                    TextButton(onClick = { restoreUri = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    TextButton(
+                        onClick = { restoreUri = null; viewModel.restoreBackup(uri.toUri()) },
+                        enabled = !busy && !serviceActive
+                    ) {
+                        Text(stringResource(R.string.confirm))
+                    }
                 }
             }
-        )
+        }
     }
 }

@@ -271,7 +271,6 @@ impl AppController {
         self.show_dialog(
             DialogState {
                 open: true,
-                kind: "alert".into(),
                 title: title.into(),
                 body: message.into(),
                 cancel_label: "".into(),
@@ -646,7 +645,9 @@ impl AppController {
                 if let Some(win) = ctrl.window() {
                     let mut st = win.get_import_sub();
                     if !st.busy {
+                        ctrl.clear_editor_feedback();
                         st.open = false;
+                        st.save_feedback = 0;
                         win.set_import_sub(st);
                     }
                 }
@@ -810,7 +811,9 @@ impl AppController {
         }
         let mut imp = win.get_import_sub();
         if imp.open && !imp.busy {
+            self.clear_editor_feedback();
             imp.open = false;
+            imp.save_feedback = 0;
             win.set_import_sub(imp);
         }
     }

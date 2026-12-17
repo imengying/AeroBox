@@ -17,6 +17,36 @@ import {
     Segmented2,
 } from "widgets.slint";
 
+component ModalSurface inherits Rectangle {
+    in property <length> max-dialog-width: Math.round(520 * Theme.scale) * 1px;
+    in property <length> fixed-dialog-height: 0px;
+    in property <length> margin: 40px;
+
+    background: Theme.scrim;
+    TouchArea {}
+
+    Rectangle {
+        width: Math.min(root.max-dialog-width, parent.width - root.margin);
+        height: root.fixed-dialog-height > 0px
+            ? Math.min(root.fixed-dialog-height, parent.height - root.margin)
+            : Math.min(body.preferred-height, parent.height - root.margin);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 20px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.divider;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000050;
+
+        body := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            @children
+        }
+    }
+}
+
 component FormBody inherits AppScrollView {
     preferred-height: fields.preferred-height;
     content-width: self.visible-width;
@@ -31,7 +61,7 @@ component FormBody inherits AppScrollView {
     }
 }
 
-export component ImportSubOverlay inherits Rectangle {
+export component ImportSubOverlay inherits ModalSurface {
     in-out property <ImportSubState> state;
     in-out property <string> source;
 
@@ -40,149 +70,116 @@ export component ImportSubOverlay inherits Rectangle {
     callback cancel();
     callback submit();
 
-    background: Theme.scrim;
-    TouchArea {}
+    max-dialog-width: Math.round(520 * Theme.scale) * 1px;
 
-    Rectangle {
-        width: Math.min(Math.round(540 * Theme.scale) * 1px, parent.width - 40px);
-        height: Math.min(import-body.preferred-height, parent.height - 40px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 22px;
-        background: Theme.bg;
-        border-width: 1px;
-        border-color: Theme.divider;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000050;
+    Text {
+        text: "导入订阅";
+        color: Theme.fg;
+        font-size: Theme.font-title;
+        font-weight: 700;
+    }
 
-        import-body := VerticalLayout {
-            padding: 20px;
-            spacing: 14px;
-            alignment: start;
+    FormBody {
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "名称（可选）"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
+            StyledInput {
+                text <=> root.state.name;
+                placeholder: "留空时自动识别";
+                enabled: !root.state.busy;
+            }
+        }
 
+        VerticalLayout {
+            spacing: 6px;
             HorizontalLayout {
                 spacing: 8px;
-                PillButton {
-                    label: "取消";
-                    variant: "ghost";
-                    enabled: !root.state.busy;
-                    clicked => { root.cancel(); }
-                }
                 Text {
                     horizontal-stretch: 1;
-                    text: "导入订阅";
-                    color: Theme.fg;
-                    font-size: Theme.font-title;
+                    text: "订阅链接或节点内容";
+                    color: Theme.muted;
+                    font-size: Theme.font-xs;
                     font-weight: 600;
-                    horizontal-alignment: center;
                     vertical-alignment: center;
                 }
                 PillButton {
-                    label: root.state.busy ? "导入中…" : "导入";
-                    variant: "primary";
-                    enabled: !root.state.busy && root.state.can-submit;
-                    clicked => { root.submit(); }
+                    label: "粘贴";
+                    icon: "paste";
+                    variant: "ghost";
+                    enabled: !root.state.busy;
+                    height: Math.round(28 * Theme.scale) * 1px;
+                    clicked => { root.paste-clicked(); }
                 }
             }
-
-            FormBody {
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "名称（可选）"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
-                    StyledInput {
-                        text <=> root.state.name;
-                        placeholder: "留空时自动识别";
-                        enabled: !root.state.busy;
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: "订阅链接或节点内容";
-                            color: Theme.muted;
-                            font-size: Theme.font-xs;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                        PillButton {
-                            label: "粘贴";
-                            icon: "paste";
-                            variant: "ghost";
-                            enabled: !root.state.busy;
-                            height: Math.round(28 * Theme.scale) * 1px;
-                            clicked => { root.paste-clicked(); }
-                        }
-                    }
-                    StyledTextArea {
-                        height: Math.round(112 * Theme.scale) * 1px;
-                        text <=> root.source;
-                        placeholder: "粘贴订阅链接（https://...）、节点分享链接或 YAML / JSON 内容";
-                        enabled: !root.state.busy;
-                        edited(v) => { root.source-edited(v); }
-                    }
-                    if root.state.hint != "": Text {
-                        text: root.state.hint;
-                        color: root.state.hint-is-error ? Theme.error : Theme.accent-text;
-                        font-size: Theme.font-xs;
-                        wrap: word-wrap;
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: "自动更新";
-                        color: Theme.fg;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                    }
-                    ToggleSwitch {
-                        checked: root.state.auto-update;
-                        enabled: !root.state.busy && root.state.auto-update-enabled;
-                        toggled(v) => { root.state.auto-update = v; }
-                    }
-                }
-
-                if root.state.auto-update && root.state.auto-update-enabled: HorizontalLayout {
-                    spacing: 12px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: "更新间隔（分钟）";
-                        color: Theme.fg;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                    }
-                    StyledInput {
-                        width: Math.round(120 * Theme.scale) * 1px;
-                        text <=> root.state.interval-minutes;
-                        enabled: !root.state.busy;
-                    }
-                }
-
-                if root.state.error != "": Rectangle {
-                    border-radius: 10px;
-                    background: Theme.error-bg;
-                    HorizontalLayout {
-                        padding: 10px;
-                        Text {
-                            text: root.state.error;
-                            color: Theme.error-fg;
-                            font-size: Theme.font-xs;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
+            StyledTextArea {
+                height: Math.round(112 * Theme.scale) * 1px;
+                text <=> root.source;
+                placeholder: "粘贴订阅链接（https://...）、节点分享链接或 YAML / JSON 内容";
+                enabled: !root.state.busy;
+                edited(v) => { root.source-edited(v); }
             }
+            if root.state.hint != "": Text {
+                text: root.state.hint;
+                color: root.state.hint-is-error ? Theme.error : Theme.accent-text;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: "自动更新";
+                color: Theme.fg;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+            ToggleSwitch {
+                checked: root.state.auto-update;
+                enabled: !root.state.busy && root.state.auto-update-enabled;
+                toggled(v) => { root.state.auto-update = v; }
+            }
+        }
+
+        if root.state.auto-update && root.state.auto-update-enabled: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: "更新间隔（分钟）";
+                color: Theme.fg;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+            StyledInput {
+                width: Math.round(120 * Theme.scale) * 1px;
+                text <=> root.state.interval-minutes;
+                enabled: !root.state.busy;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+
+        PillButton {
+            label: "取消";
+            variant: "ghost";
+            enabled: !root.state.busy;
+            clicked => { root.cancel(); }
+        }
+        PillButton {
+            label: root.state.busy ? "导入中…" : "导入";
+            variant: "primary";
+            enabled: !root.state.busy && root.state.can-submit;
+            feedback: root.state.save-feedback;
+            clicked => { root.submit(); }
         }
     }
 }
 
-export component SubEditorOverlay inherits Rectangle {
+export component SubEditorOverlay inherits ModalSurface {
     in-out property <SubEditorState> state;
 
     callback pick-file();
@@ -190,140 +187,107 @@ export component SubEditorOverlay inherits Rectangle {
     callback cancel();
     callback submit();
 
-    background: Theme.scrim;
-    TouchArea {}
+    max-dialog-width: Math.round(540 * Theme.scale) * 1px;
 
-    Rectangle {
-        width: Math.min(Math.round(560 * Theme.scale) * 1px, parent.width - 40px);
-        height: Math.min(sub-editor-body.preferred-height, parent.height - 40px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 22px;
-        background: Theme.bg;
-        border-width: 1px;
-        border-color: Theme.divider;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000050;
+    Text {
+        text: "编辑订阅";
+        color: Theme.fg;
+        font-size: Theme.font-title;
+        font-weight: 700;
+    }
 
-        sub-editor-body := VerticalLayout {
-            padding: 20px;
-            spacing: 14px;
-            alignment: start;
+    FormBody {
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "名称"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
+            StyledInput {
+                text <=> root.state.name;
+                enabled: !root.state.busy;
+            }
+        }
 
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "订阅地址或文件路径（留空可手动编辑节点）"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
             HorizontalLayout {
                 spacing: 8px;
-                PillButton {
-                    label: "取消";
-                    variant: "ghost";
-                    enabled: !root.state.busy;
-                    clicked => { root.cancel(); }
-                }
-                Text {
+                StyledInput {
                     horizontal-stretch: 1;
-                    text: "编辑订阅";
-                    color: Theme.fg;
-                    font-size: Theme.font-title;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                PillButton {
-                    label: root.state.busy ? "保存中…" : "保存";
-                    variant: "primary";
+                    text <=> root.state.source;
+                    placeholder: "https://... 或本地文件路径";
                     enabled: !root.state.busy;
-                    feedback: root.state.save-feedback;
-                    clicked => { root.submit(); }
+                }
+                IconBtn {
+                    icon: "folder";
+                    btn-size: Theme.control-h;
+                    icon-size: Theme.icon-md;
+                    enabled: !root.state.busy;
+                    clicked => { root.pick-file(); }
                 }
             }
+        }
 
-            FormBody {
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "名称"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
-                    StyledInput {
-                        text <=> root.state.name;
-                        enabled: !root.state.busy;
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "订阅地址或文件路径（留空可手动编辑节点）"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        StyledInput {
-                            horizontal-stretch: 1;
-                            text <=> root.state.source;
-                            placeholder: "https://... 或本地文件路径";
-                            enabled: !root.state.busy;
-                        }
-                        IconBtn {
-                            icon: "folder";
-                            btn-size: Theme.control-h;
-                            icon-size: Theme.icon-md;
-                            enabled: !root.state.busy;
-                            clicked => { root.pick-file(); }
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: "自动更新";
-                        color: Theme.fg;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                    }
-                    ToggleSwitch {
-                        checked: root.state.auto-update;
-                        enabled: !root.state.busy && root.state.source != "";
-                        toggled(v) => { root.state.auto-update = v; }
-                    }
-                }
-
-                if root.state.auto-update && root.state.source != "": HorizontalLayout {
-                    spacing: 12px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: "更新间隔（分钟）";
-                        color: Theme.fg;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                    }
-                    StyledInput {
-                        width: Math.round(120 * Theme.scale) * 1px;
-                        text <=> root.state.interval-minutes;
-                        enabled: !root.state.busy;
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    PillButton {
-                        label: "编辑节点数据";
-                        icon: "edit";
-                        variant: "tonal";
-                        enabled: !root.state.busy;
-                        clicked => { root.open-nodes-editor(); }
-                    }
-                }
-
-                if root.state.error != "": Rectangle {
-                    border-radius: 10px;
-                    background: Theme.error-bg;
-                    HorizontalLayout {
-                        padding: 10px;
-                        Text { text: root.state.error; color: Theme.error-fg; font-size: Theme.font-xs; wrap: word-wrap; }
-                    }
-                }
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: "自动更新";
+                color: Theme.fg;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
             }
+            ToggleSwitch {
+                checked: root.state.auto-update;
+                enabled: !root.state.busy && root.state.source != "";
+                toggled(v) => { root.state.auto-update = v; }
+            }
+        }
+
+        if root.state.auto-update && root.state.source != "": HorizontalLayout {
+            spacing: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: "更新间隔（分钟）";
+                color: Theme.fg;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+            StyledInput {
+                width: Math.round(120 * Theme.scale) * 1px;
+                text <=> root.state.interval-minutes;
+                enabled: !root.state.busy;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        PillButton {
+            label: "编辑节点数据";
+            icon: "edit";
+            variant: "tonal";
+            enabled: !root.state.busy;
+            clicked => { root.open-nodes-editor(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        PillButton {
+            label: "取消";
+            variant: "ghost";
+            enabled: !root.state.busy;
+            clicked => { root.cancel(); }
+        }
+        PillButton {
+            label: root.state.busy ? "保存中…" : "保存";
+            variant: "primary";
+            enabled: !root.state.busy;
+            feedback: root.state.save-feedback;
+            clicked => { root.submit(); }
         }
     }
 }
 
-export component RuleEditorOverlay inherits Rectangle {
+export component RuleEditorOverlay inherits ModalSurface {
     in-out property <RuleEditorState> state;
     property <length> field-width: Math.min(Math.round(176 * Theme.scale) * 1px, root.width * 0.42);
     in property <bool> show-content-tab: false;
@@ -334,334 +298,255 @@ export component RuleEditorOverlay inherits Rectangle {
     callback cancel();
     callback submit();
 
-    background: Theme.scrim;
-    TouchArea {}
+    max-dialog-width: Math.round(600 * Theme.scale) * 1px;
 
-    Rectangle {
-        width: Math.min(Math.round(620 * Theme.scale) * 1px, parent.width - 40px);
-        height: Math.min(rule-body.preferred-height, parent.height - 40px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 22px;
-        background: Theme.bg;
-        border-width: 1px;
-        border-color: Theme.divider;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000050;
+    Text {
+        text: root.state.is-new ? "导入规则" : "编辑规则";
+        color: Theme.fg;
+        font-size: Theme.font-title;
+        font-weight: 700;
+    }
 
-        rule-body := VerticalLayout {
-            padding: 20px;
-            spacing: 14px;
+    if root.show-content-tab: Segmented2 {
+        left-label: "基本信息";
+        right-label: "规则内容";
+        selected-index: root.state.active-tab;
+        enabled: !root.state.busy;
+        selected(i) => { root.state.active-tab = i; }
+    }
 
-            HorizontalLayout {
-                spacing: 8px;
-                PillButton {
-                    label: "取消";
-                    variant: "ghost";
-                    enabled: !root.state.busy;
-                    clicked => { root.cancel(); }
-                }
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.state.is-new ? "导入规则" : "编辑规则";
-                    color: Theme.fg;
-                    font-size: Theme.font-title;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                PillButton {
-                    label: root.state.busy ? (root.state.is-new ? "导入中…" : "保存中…")
-                        : (root.state.is-new ? "导入" : "保存");
-                    variant: "primary";
-                    enabled: !root.state.busy;
-                    feedback: root.state.save-feedback;
-                    clicked => { root.submit(); }
-                }
-            }
+    if root.state.active-tab == 0 || !root.show-content-tab: FormBody {
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "名称"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
+            StyledInput { text <=> root.state.name; enabled: !root.state.busy; }
+        }
 
-            if root.show-content-tab: Segmented2 {
-                left-label: "基本信息";
-                right-label: "规则内容";
-                selected-index: root.state.active-tab;
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "规则链接或本地文件（留空则内联编辑 JSON）"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
+            StyledInput {
+                text <=> root.state.source;
+                placeholder: "https://... 或本地文件路径";
                 enabled: !root.state.busy;
-                selected(i) => { root.state.active-tab = i; }
+                edited(_) => { root.source-or-format-changed(); }
             }
+        }
 
-            if root.state.active-tab == 0 || !root.show-content-tab: FormBody {
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "名称"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
-                    StyledInput { text <=> root.state.name; enabled: !root.state.busy; }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "规则链接或本地文件（留空则内联编辑 JSON）"; color: Theme.muted; font-size: Theme.font-xs; font-weight: 600; }
-                    StyledInput {
-                        text <=> root.state.source;
-                        placeholder: "https://... 或本地文件路径";
-                        enabled: !root.state.busy;
-                        edited(_) => { root.source-or-format-changed(); }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text { horizontal-stretch: 1; text: "文件格式"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
-                    DropdownSelect {
-                        width: root.field-width;
-                        options: ["JSON 源文件", "SRS 二进制文件"];
-                        current-index: root.state.format-index;
-                        enabled: !root.state.busy;
-                        selected(i) => {
-                            root.state.format-index = i;
-                            root.source-or-format-changed();
-                        }
-                    }
-                }
-
-                if root.show-interval: HorizontalLayout {
-                    spacing: 12px;
-                    Text { horizontal-stretch: 1; text: "自动更新间隔（分钟）"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
-                    StyledInput { width: root.field-width; text <=> root.state.interval-minutes; enabled: !root.state.busy; }
-                }
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text { horizontal-stretch: 1; text: "匹配后"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
-                    DropdownSelect {
-                        width: root.field-width;
-                        options: ["直连", "代理", "拦截"];
-                        current-index: root.state.action-index;
-                        enabled: !root.state.busy;
-                        selected(i) => { root.state.action-index = i; }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text { horizontal-stretch: 1; text: "启用"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
-                    ToggleSwitch {
-                        checked: root.state.enabled;
-                        enabled: !root.state.busy;
-                        toggled(v) => { root.state.enabled = v; }
-                    }
+        HorizontalLayout {
+            spacing: 12px;
+            Text { horizontal-stretch: 1; text: "文件格式"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
+            DropdownSelect {
+                width: root.field-width;
+                options: ["JSON 源文件", "SRS 二进制文件"];
+                current-index: root.state.format-index;
+                enabled: !root.state.busy;
+                selected(i) => {
+                    root.state.format-index = i;
+                    root.source-or-format-changed();
                 }
             }
+        }
 
-            if root.state.active-tab == 1 && root.show-content-tab: VerticalLayout {
-                preferred-height: Math.round(348 * Theme.scale) * 1px;
-                vertical-stretch: 1;
-                spacing: 10px;
+        if root.show-interval: HorizontalLayout {
+            spacing: 12px;
+            Text { horizontal-stretch: 1; text: "自动更新间隔（分钟）"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
+            StyledInput { width: root.field-width; text <=> root.state.interval-minutes; enabled: !root.state.busy; }
+        }
 
-                HorizontalLayout {
-                    spacing: 8px;
-                    DropdownSelect {
-                        options: ["域名", "域名后缀", "域名关键字", "IP 网段", "端口"];
-                        current-index: root.state.quick-kind-index;
-                        enabled: !root.state.busy;
-                        selected(i) => { root.state.quick-kind-index = i; }
-                    }
-                    StyledInput {
-                        horizontal-stretch: 1;
-                        text <=> root.state.quick-value;
-                        placeholder: "匹配值";
-                        enabled: !root.state.busy;
-                        accepted(_) => { root.quick-add-rule(); }
-                    }
-                    PillButton {
-                        label: "添加规则";
-                        variant: "tonal";
-                        enabled: !root.state.busy;
-                        clicked => { root.quick-add-rule(); }
-                    }
-                }
-
-                StyledTextArea {
-                    vertical-stretch: 1;
-                    text <=> root.state.content-json;
-                    enabled: !root.state.busy;
-                }
+        HorizontalLayout {
+            spacing: 12px;
+            Text { horizontal-stretch: 1; text: "匹配后"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
+            DropdownSelect {
+                width: root.field-width;
+                options: ["直连", "代理", "拦截"];
+                current-index: root.state.action-index;
+                enabled: !root.state.busy;
+                selected(i) => { root.state.action-index = i; }
             }
+        }
 
-            if root.state.error != "": Rectangle {
-                border-radius: 10px;
-                background: Theme.error-bg;
-                HorizontalLayout {
-                    padding: 10px;
-                    Text { text: root.state.error; color: Theme.error-fg; font-size: Theme.font-xs; wrap: word-wrap; }
-                }
+        HorizontalLayout {
+            spacing: 12px;
+            Text { horizontal-stretch: 1; text: "启用"; color: Theme.fg; font-size: Theme.font-sm; vertical-alignment: center; }
+            ToggleSwitch {
+                checked: root.state.enabled;
+                enabled: !root.state.busy;
+                toggled(v) => { root.state.enabled = v; }
             }
+        }
+    }
+
+    if root.state.active-tab == 1 && root.show-content-tab: VerticalLayout {
+        preferred-height: Math.round(348 * Theme.scale) * 1px;
+        vertical-stretch: 1;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            DropdownSelect {
+                options: ["域名", "域名后缀", "域名关键字", "IP 网段", "端口"];
+                current-index: root.state.quick-kind-index;
+                enabled: !root.state.busy;
+                selected(i) => { root.state.quick-kind-index = i; }
+            }
+            StyledInput {
+                horizontal-stretch: 1;
+                text <=> root.state.quick-value;
+                placeholder: "匹配值";
+                enabled: !root.state.busy;
+                accepted(_) => { root.quick-add-rule(); }
+            }
+            PillButton {
+                label: "添加规则";
+                variant: "tonal";
+                enabled: !root.state.busy;
+                clicked => { root.quick-add-rule(); }
+            }
+        }
+
+        StyledTextArea {
+            vertical-stretch: 1;
+            text <=> root.state.content-json;
+            enabled: !root.state.busy;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+
+        PillButton {
+            label: "取消";
+            variant: "ghost";
+            enabled: !root.state.busy;
+            clicked => { root.cancel(); }
+        }
+        PillButton {
+            label: root.state.busy ? (root.state.is-new ? "导入中…" : "保存中…")
+                : (root.state.is-new ? "导入" : "保存");
+            variant: "primary";
+            enabled: !root.state.busy;
+            feedback: root.state.save-feedback;
+            clicked => { root.submit(); }
         }
     }
 }
 
-export component CodeEditorOverlay inherits Rectangle {
+export component CodeEditorOverlay inherits ModalSurface {
     in-out property <CodeEditorState> state;
 
     callback cancel();
     callback submit();
 
-    background: Theme.scrim;
-    TouchArea {}
+    max-dialog-width: 840px;
+    fixed-dialog-height: 660px;
 
-    Rectangle {
-        width: Math.min(860px, parent.width - 40px);
-        height: Math.min(680px, parent.height - 40px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 22px;
-        background: Theme.bg;
-        border-width: 1px;
-        border-color: Theme.divider;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000050;
+    VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: root.state.title;
+            color: Theme.fg;
+            font-size: Theme.font-title;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if root.state.subtitle != "" || root.state.hint != "": Text {
+            text: root.state.hint != "" ? root.state.hint : root.state.subtitle;
+            color: Theme.muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
 
-        VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
+    if root.state.loading: Rectangle {
+        vertical-stretch: 1;
+        Text {
+            text: "正在读取并反编译规则…";
+            color: Theme.muted;
+            font-size: Theme.font-base;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
 
-            HorizontalLayout {
-                spacing: 8px;
-                PillButton {
-                    label: root.state.read-only ? "关闭" : "取消";
-                    variant: "ghost";
-                    enabled: !root.state.busy;
-                    clicked => { root.cancel(); }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    Text {
-                        text: root.state.title;
-                        color: Theme.fg;
-                        font-size: Theme.font-title;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        overflow: elide;
-                    }
-                    if root.state.subtitle != "": Text {
-                        text: root.state.subtitle;
-                        color: Theme.muted;
-                        font-size: Theme.font-xs;
-                        horizontal-alignment: center;
-                    }
-                }
-                if !root.state.read-only: PillButton {
-                    label: root.state.busy ? "保存中…" : "保存";
-                    variant: "primary";
-                    enabled: !root.state.busy && !root.state.loading;
-                    feedback: root.state.save-feedback;
-                    clicked => { root.submit(); }
-                }
-            }
+    if !root.state.loading: StyledTextArea {
+        vertical-stretch: 1;
+        text <=> root.state.text;
+        read-only: root.state.read-only || root.state.busy;
+    }
 
-            if root.state.hint != "": Text {
-                text: root.state.hint;
-                color: Theme.muted;
-                font-size: Theme.font-xs;
-            }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
 
-            if root.state.loading: Rectangle {
-                vertical-stretch: 1;
-                Text {
-                    text: "正在读取并反编译规则…";
-                    color: Theme.muted;
-                    font-size: Theme.font-base;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            if !root.state.loading: StyledTextArea {
-                vertical-stretch: 1;
-                text <=> root.state.text;
-                read-only: root.state.read-only || root.state.busy;
-            }
-
-            if root.state.error != "": Rectangle {
-                border-radius: 10px;
-                background: Theme.error-bg;
-                HorizontalLayout {
-                    padding: 10px;
-                    Text { text: root.state.error; color: Theme.error-fg; font-size: Theme.font-xs; wrap: word-wrap; }
-                }
-            }
+        PillButton {
+            label: root.state.read-only ? "关闭" : "取消";
+            variant: "ghost";
+            enabled: !root.state.busy;
+            clicked => { root.cancel(); }
+        }
+        if !root.state.read-only: PillButton {
+            label: root.state.busy ? "保存中…" : "保存";
+            variant: "primary";
+            enabled: !root.state.busy && !root.state.loading;
+            feedback: root.state.save-feedback;
+            clicked => { root.submit(); }
         }
     }
 }
 
-export component AlertDialogOverlay inherits Rectangle {
+export component AlertDialogOverlay inherits ModalSurface {
     in property <DialogState> state;
 
     callback cancel();
     callback secondary();
     callback primary();
 
-    background: Theme.scrim;
-    TouchArea {}
+    max-dialog-width: Math.round(460 * Theme.scale) * 1px;
+    margin: 48px;
 
-    Rectangle {
-        width: Math.min(Math.round(480 * Theme.scale) * 1px, parent.width - 48px);
-        height: Math.min(alert-body.preferred-height, parent.height - 64px);
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 22px;
-        background: Theme.bg;
-        border-width: 1px;
-        border-color: Theme.divider;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000050;
+    Text {
+        text: root.state.title;
+        color: Theme.fg;
+        font-size: Theme.font-title;
+        font-weight: 700;
+        wrap: word-wrap;
+    }
 
-        alert-body := VerticalLayout {
-            padding: 22px;
-            spacing: 14px;
-            alignment: start;
+    AppScrollView {
+        max-height: 300px;
+        min-height: 0px;
+        preferred-height: Math.min(300px, message.preferred-height);
+        content-width: self.visible-width;
+        content-height: message.preferred-height;
+        message := Text {
+            width: parent.visible-width;
+            text: root.state.body;
+            color: Theme.muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
 
-            Text {
-                text: root.state.title;
-                color: Theme.fg;
-                font-size: Theme.font-title;
-                font-weight: 700;
-                wrap: word-wrap;
-            }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
 
-            AppScrollView {
-                max-height: 300px;
-                min-height: 0px;
-                preferred-height: Math.min(300px, message.preferred-height);
-                content-width: self.visible-width;
-                content-height: message.preferred-height;
-                message := Text {
-                    width: parent.visible-width;
-                    text: root.state.body;
-                    color: Theme.muted;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-
-                if root.state.cancel-label != "": PillButton {
-                    label: root.state.cancel-label;
-                    variant: "ghost";
-                    clicked => { root.cancel(); }
-                }
-                if root.state.secondary-label != "": PillButton {
-                    label: root.state.secondary-label;
-                    variant: root.state.secondary-destructive ? "destructive" : "tonal";
-                    clicked => { root.secondary(); }
-                }
-                if root.state.primary-label != "": PillButton {
-                    label: root.state.primary-label;
-                    variant: root.state.primary-destructive ? "destructive" : "primary";
-                    clicked => { root.primary(); }
-                }
-            }
+        if root.state.cancel-label != "": PillButton {
+            label: root.state.cancel-label;
+            variant: "ghost";
+            clicked => { root.cancel(); }
+        }
+        if root.state.secondary-label != "": PillButton {
+            label: root.state.secondary-label;
+            variant: root.state.secondary-destructive ? "destructive" : "tonal";
+            clicked => { root.secondary(); }
+        }
+        if root.state.primary-label != "": PillButton {
+            label: root.state.primary-label;
+            variant: root.state.primary-destructive ? "destructive" : "primary";
+            clicked => { root.primary(); }
         }
     }
 }

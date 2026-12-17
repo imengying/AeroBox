@@ -80,8 +80,9 @@ export struct ImportSubState {
     auto-update-enabled: bool,
     auto-update: bool,
     interval-minutes: string,
-    error: string,
     busy: bool,
+    /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
+    save-feedback: int,
 }
 
 export struct SubEditorState {
@@ -91,7 +92,6 @@ export struct SubEditorState {
     source: string,
     auto-update: bool,
     interval-minutes: string,
-    error: string,
     busy: bool,
     /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
     save-feedback: int,
@@ -115,7 +115,6 @@ export struct RuleEditorState {
     /// 0=domain, 1=domain_suffix, 2=domain_keyword, 3=ip_cidr, 4=port
     quick-kind-index: int,
     quick-value: string,
-    error: string,
     busy: bool,
     /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
     save-feedback: int,
@@ -129,7 +128,6 @@ export struct CodeEditorState {
     text: string,
     loading: bool,
     read-only: bool,
-    error: string,
     busy: bool,
     /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
     save-feedback: int,
@@ -137,8 +135,6 @@ export struct CodeEditorState {
 
 export struct DialogState {
     open: bool,
-    /// "alert" | "confirm" | "unsaved" | "diagnostics"
-    kind: string,
     title: string,
     body: string,
     cancel-label: string,
