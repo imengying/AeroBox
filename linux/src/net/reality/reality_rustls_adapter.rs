@@ -228,20 +228,41 @@ impl ServerCertVerifier for RealityVerifier {
         &self,
         end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
+        server_name: &ServerName<'_>,
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
         let mut context = self.context.lock();
-        let auth = context.auth.take().ok_or_else(verification_error)?;
-        if !intermediates.is_empty() || context.hellos.is_empty() {
+        let Some(auth) = context.auth.take() else {
+            log::warn!(
+                "REALITY certificate verification failed for {server_name:?}: missing authentication key"
+            );
+            return Err(verification_error());
+        };
+        if !intermediates.is_empty() {
+            log::warn!(
+                "REALITY certificate verification failed for {server_name:?}: received certificate chain with {} intermediate(s) (peer fell back to cover site or is not a REALITY server)",
+                intermediates.len()
+            );
             return Err(verification_error());
         }
-        let public =
-            verify_certificate_hmac(end_entity, &auth).map_err(|_| verification_error())?;
+        if context.hellos.is_empty() {
+            log::warn!(
+                "REALITY certificate verification failed for {server_name:?}: missing ServerHello transcript"
+            );
+            return Err(verification_error());
+        }
+        let public = verify_certificate_hmac(end_entity, &auth).map_err(|error| {
+            log::warn!("REALITY certificate verification failed for {server_name:?}: {error}");
+            verification_error()
+        })?;
         if let Some(key) = &self.mldsa {
-            verify_certificate_mldsa(end_entity, &auth, &context.hellos, key)
-                .map_err(|_| verification_error())?;
+            verify_certificate_mldsa(end_entity, &auth, &context.hellos, key).map_err(|error| {
+                log::warn!(
+                    "REALITY ML-DSA-65 certificate verification failed for {server_name:?}: {error}"
+                );
+                verification_error()
+            })?;
         }
         context.public_key = Some(public);
         context.hellos.clear();
@@ -268,11 +289,18 @@ impl ServerCertVerifier for RealityVerifier {
         if signature.scheme != SignatureScheme::ED25519
             || extract_ed25519_public_key(cert).map_err(|_| verification_error())? != public
         {
+            log::warn!(
+                "REALITY CertificateVerify failed: unexpected signature scheme {:?} or key mismatch",
+                signature.scheme
+            );
             return Err(verification_error());
         }
         signature::UnparsedPublicKey::new(&signature::ED25519, public)
             .verify(message, signature.signature())
-            .map_err(|_| verification_error())?;
+            .map_err(|_| {
+                log::warn!("REALITY CertificateVerify failed: Ed25519 signature invalid");
+                verification_error()
+            })?;
         Ok(HandshakeSignatureValid::assertion())
     }
 

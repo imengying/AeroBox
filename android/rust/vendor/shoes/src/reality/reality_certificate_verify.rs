@@ -112,7 +112,7 @@ pub fn verify_certificate_hmac(cert_der: &[u8], auth_key: &[u8; 32]) -> io::Resu
         // 3. Misconfigured server (wrong keys)
         // 4. Connection to wrong server
         // Note: Unlike Xray-core, we don't fall back to X.509 validation and spider crawling.
-        log::warn!(
+        log::debug!(
             "REALITY CLIENT: Certificate HMAC mismatch - not a REALITY server (possible MITM or misconfiguration)"
         );
         return Err(io::Error::new(
