@@ -7,10 +7,7 @@ compile_error!("AeroBox Server supports Linux x86_64/aarch64 with glibc or musl"
 
 mod config;
 
-use aerobox_tsubasa::{
-    AsyncStream, OutboundDialer, TsubasaServer,
-    server::{DialTcpFuture, DialUdpFuture},
-};
+use aerobox_tsubasa::{AsyncStream, DialTcpFuture, DialUdpFuture, OutboundDialer, TsubasaServer};
 use anyhow::{Context, Result, bail};
 use base64::{
     Engine,
@@ -35,17 +32,17 @@ use tokio::task::JoinSet;
 const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption [options]|ss2022-128|ss2022-256|tsubasa-password\naerobox-server --version";
 const SS_SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn is_blocked_ssrf_ip(ip: IpAddr) -> bool {
+fn is_blocked_ssrf_ip(ip: IpAddr, allow_loopback: bool) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v4) => {
-            v4.is_loopback()
+            (!allow_loopback && v4.is_loopback())
                 || v4.is_unspecified()
                 || v4.is_link_local()
                 || v4.is_multicast()
                 || v4.is_broadcast()
         }
         IpAddr::V6(v6) => {
-            v6.is_loopback()
+            (!allow_loopback && v6.is_loopback())
                 || v6.is_unspecified()
                 || v6.is_unicast_link_local()
                 || v6.is_multicast()
@@ -58,7 +55,7 @@ struct ServerOutboundDialer {
 }
 
 impl ServerOutboundDialer {
-    async fn resolve_target(&self, target: &str) -> io::Result<SocketAddr> {
+    async fn resolve_targets(&self, target: &str) -> io::Result<Vec<SocketAddr>> {
         let addrs: Vec<SocketAddr> = tokio::net::lookup_host(target).await?.collect();
         if addrs.is_empty() {
             return Err(io::Error::new(
@@ -66,42 +63,60 @@ impl ServerOutboundDialer {
                 "target resolved to no addresses",
             ));
         }
-        if !self.allow_loopback {
-            for addr in &addrs {
-                if is_blocked_ssrf_ip(addr.ip()) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        format!("refused restricted destination {}", addr.ip()),
-                    ));
-                }
+        for addr in &addrs {
+            if is_blocked_ssrf_ip(addr.ip(), self.allow_loopback) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("refused restricted destination {}", addr.ip()),
+                ));
             }
         }
-        Ok(addrs[0])
+        Ok(addrs)
     }
 }
 
 impl OutboundDialer for ServerOutboundDialer {
     fn dial_tcp<'a>(&'a self, target: &'a str) -> DialTcpFuture<'a> {
         Box::pin(async move {
-            let addr = self.resolve_target(target).await?;
-            let stream = TcpStream::connect(addr).await?;
-            let _ = stream.set_nodelay(true);
-            let boxed: Box<dyn AsyncStream> = Box::new(stream);
-            Ok(boxed)
+            let addrs = self.resolve_targets(target).await?;
+            let mut last_err = None;
+            for addr in addrs {
+                match TcpStream::connect(addr).await {
+                    Ok(stream) => {
+                        let _ = stream.set_nodelay(true);
+                        let boxed: Box<dyn AsyncStream> = Box::new(stream);
+                        return Ok(boxed);
+                    }
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "target resolved to no addresses")
+            }))
         })
     }
 
     fn dial_udp<'a>(&'a self, target: &'a str) -> DialUdpFuture<'a> {
         Box::pin(async move {
-            let addr = self.resolve_target(target).await?;
-            let bind_addr: SocketAddr = if addr.is_ipv6() {
-                "[::]:0".parse().unwrap()
-            } else {
-                "0.0.0.0:0".parse().unwrap()
-            };
-            let sock = UdpSocket::bind(bind_addr).await?;
-            sock.connect(addr).await?;
-            Ok(Arc::new(sock))
+            let addrs = self.resolve_targets(target).await?;
+            let mut last_err = None;
+            for addr in addrs {
+                let bind_addr: SocketAddr = if addr.is_ipv6() {
+                    "[::]:0".parse().unwrap()
+                } else {
+                    "0.0.0.0:0".parse().unwrap()
+                };
+                match UdpSocket::bind(bind_addr).await {
+                    Ok(sock) => match sock.connect(addr).await {
+                        Ok(()) => return Ok(Arc::new(sock)),
+                        Err(err) => last_err = Some(err),
+                    },
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "target resolved to no addresses")
+            }))
         })
     }
 }

@@ -41,7 +41,6 @@ fn resolved_client_protocol_serialization_matches_source_bytes() {
         json!({"type":"vless","user_id":"test","vision":true,"udp_enabled":false,"h2mux":{}}),
         json!({"type":"trojan","password":"secret"}),
         json!({"type":"reality","public_key":"test","protocol":{"type":"socks"}}),
-        json!({"type":"shadowtls","password":"secret","protocol":{"type":"socks"}}),
         json!({"type":"tls","protocol":{"type":"socks"}}),
         json!({"type":"vmess","cipher":"aes-128-gcm","user_id":"test"}),
         json!({"type":"ws","protocol":{"type":"socks"}}),

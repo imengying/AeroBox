@@ -1,8 +1,7 @@
 use super::*;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
-
-const TLS_EXT_ALPN: u16 = 0x0010;
 
 fn extension(kind: u16, data: &[u8]) -> Vec<u8> {
     let mut bytes = kind.to_be_bytes().to_vec();
@@ -88,33 +87,6 @@ async fn rustls_hello_exposes_sni_tls13_and_the_session_id_digest() {
         Some("camouflage.example")
     );
     assert!(parsed.supports_tls13);
-    let digest = parsed
-        .parsed_digest
-        .expect("rustls sends a 32-byte session id");
-    assert_eq!(
-        digest.client_hello_digest_end_index - digest.client_hello_digest_start_index,
-        4
-    );
-    assert_eq!(
-        &hello[digest.client_hello_digest_start_index..digest.client_hello_digest_end_index],
-        digest.client_hello_digest.as_slice()
-    );
-}
-
-#[tokio::test]
-async fn only_32_byte_session_ids_carry_a_digest() {
-    for len in [0, 1, 16, 31] {
-        let parsed = parse(&client_hello(&vec![7; len], &[])).await.unwrap();
-        assert!(parsed.parsed_digest.is_none(), "session id length {len}");
-    }
-    let session_id: Vec<u8> = (0..32).collect();
-    let hello = client_hello(&session_id, &[]);
-    let digest = parse(&hello).await.unwrap().parsed_digest.unwrap();
-    assert_eq!(digest.client_hello_digest, [28, 29, 30, 31]);
-    assert_eq!(
-        &hello[digest.client_hello_digest_start_index..digest.client_hello_digest_end_index],
-        &[28, 29, 30, 31]
-    );
 }
 
 #[tokio::test]
@@ -265,32 +237,6 @@ async fn hellos_split_across_records_are_reassembled() {
             Some("sniff.example")
         );
         assert!(parsed.supports_tls13);
-        // ShadowTLS authenticates its digest within a single record.
-        assert!(parsed.parsed_digest.is_none(), "chunk={chunk}");
-    }
-}
-
-#[tokio::test]
-async fn alpn_selection_survives_fragmented_client_hellos() {
-    for protocols in [
-        b"\x00\x09\x08http/1.1".as_slice(),
-        b"\x00\x03\x02h2".as_slice(),
-    ] {
-        let mut extensions = server_name(0, b"proxy.example");
-        extensions.extend(extension(TLS_EXT_ALPN, protocols));
-        extensions.extend(supported_versions(&[[3, 4]]));
-        let hello = client_hello(&[7; 32], &extensions);
-        for chunk in [1, 3, 137] {
-            let split = crate::net::sniff::tests::records(&hello, chunk);
-            let parsed = parse(&split).await.unwrap();
-            assert_eq!(
-                parsed.requested_server_name.as_deref(),
-                Some("proxy.example")
-            );
-            assert!(parsed.supports_tls13);
-            assert_eq!(parsed.client_hello_frame, split);
-            assert_eq!(parsed.client_hello_record, hello);
-        }
     }
 }
 

@@ -644,7 +644,6 @@ pub(crate) fn contains_resolved_server(
         crate::net::config::ResolvedServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -654,9 +653,6 @@ pub(crate) fn contains_resolved_server(
                 || default_tls_target
                     .as_ref()
                     .is_some_and(|t| contains_resolved_server(&t.protocol))
-                || shadowtls_targets
-                    .values()
-                    .any(|t| contains_resolved_server(&t.protocol))
                 || reality_targets
                     .values()
                     .any(|t| contains_resolved_server(&t.protocol))
@@ -674,7 +670,6 @@ pub(crate) fn contains_server(protocol: &ServerProxyConfig) -> bool {
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -682,9 +677,6 @@ pub(crate) fn contains_server(protocol: &ServerProxyConfig) -> bool {
                 || default_tls_target
                     .as_ref()
                     .is_some_and(|t| contains_server(&t.protocol))
-                || shadowtls_targets
-                    .values()
-                    .any(|t| contains_server(&t.protocol))
                 || reality_targets
                     .values()
                     .any(|t| contains_server(&t.protocol))
@@ -714,7 +706,6 @@ pub(crate) fn validate_server_transport(
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -724,12 +715,6 @@ pub(crate) fn validate_server_transport(
             for target in tls_targets.values().chain(default_tls_target.as_deref()) {
                 if let ServerProxyConfig::Xhttp(config) = &target.protocol {
                     config.tls_alpn(&target.alpn_protocols)?;
-                }
-                validate_server_transport(&target.protocol, transport)?;
-            }
-            for target in shadowtls_targets.values() {
-                if contains_server(&target.protocol) {
-                    return Err(invalid("ShadowTLS cannot wrap XHTTP"));
                 }
                 validate_server_transport(&target.protocol, transport)?;
             }
@@ -879,7 +864,6 @@ mod tests {
         let xhttp = serde_json::json!({"type": "xhttp", "http_version": "h1", "protocol": {"type": "socks"}});
         for protocol in [
             serde_json::json!({"type": "tls", "default_target": {"cert": "unused", "key": "unused", "alpn_protocols": ["h2"], "protocol": xhttp}}),
-            serde_json::json!({"type": "tls", "shadowtls_targets": {"front.test": {"password": "unused", "handshake": {"address": "example.com:443"}, "protocol": xhttp}}}),
             serde_json::json!({"type": "tls", "reality_targets": {"front.test": {"private_key": "unused", "dest": "example.com:443", "protocol": xhttp}}}),
         ] {
             let config = serde_json::from_value(protocol).unwrap();

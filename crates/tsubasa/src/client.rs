@@ -36,7 +36,6 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const KEEPALIVE_PROBE_RETRY: Duration = Duration::from_secs(1);
 const IDLE_PROBE_DEAD: Duration = Duration::from_secs(15);
 const ACK_INTERVAL: Duration = Duration::from_millis(50);
-const FEC_FLUSH_INTERVAL: Duration = Duration::from_millis(25);
 const DEFAULT_QUIC_SNI: &str = "www.cloudflare.com";
 
 /// Host-provided UDP socket factory (bound/protected/marked for the given server address).
@@ -254,7 +253,7 @@ impl TsubasaClient {
         let token = u32::from_be_bytes(token_bytes);
 
         let init_rtt = link.handshake_rtt();
-        let mut stream_cfg = StreamConfig::client(init_rtt, true);
+        let mut stream_cfg = StreamConfig::client(init_rtt, cfg.fec);
         stream_cfg.max_rate = cfg.max_rate;
 
         let shared = Arc::new(ClientShared {
@@ -359,16 +358,17 @@ fn jittered_duration(base: Duration, pct: u32) -> Duration {
     Duration::from_secs_f64((base.as_secs_f64() * scale).max(0.5))
 }
 
+type RekeyOutcome = Option<(Arc<Link>, Arc<UdpSocket>, usize)>;
+
 async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
     let (rx_tx, mut rx_rx) = mpsc::channel::<(usize, Vec<u8>)>(2048);
     let mut readers = JoinSet::new();
+    let mut rekey_jobs: JoinSet<RekeyOutcome> = JoinSet::new();
 
     spawn_socket_readers(&shared, &rx_tx, &mut readers);
 
     let mut ack_tick = tokio::time::interval(ACK_INTERVAL);
     ack_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut fec_tick = tokio::time::interval(FEC_FLUSH_INTERVAL);
-    fec_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let mut next_ka = Instant::now() + jittered_duration(KEEPALIVE_INTERVAL, 30);
     let mut probe_started: Option<Instant> = None;
@@ -387,9 +387,10 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
         {
             wake_at = hop_at;
         }
+        let acks_enabled = shared.current_link().acks_enabled();
         tokio::select! {
             maybe = rx_rx.recv() => {
-                let Some((sock_idx, raw)) = maybe else { break };
+                let Some((_sock_idx, raw)) = maybe else { break };
                 let Ok(wire) = shared.wire.unwrap(&raw) else {
                     continue;
                 };
@@ -399,7 +400,6 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                 };
                 last_rx = Instant::now();
                 probe_started = None;
-                let _ = sock_idx;
 
                 for ev in events {
                     match ev {
@@ -425,14 +425,6 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                         LinkEvent::ShapeCfg { win, max_wire } => {
                             let _ = link.set_window(win, max_wire);
                         }
-                        LinkEvent::FecCfg { redundancy, .. } => {
-                            link.set_redundancy(redundancy);
-                        }
-                        LinkEvent::Nack(entries) => {
-                            for (p, w) in link.answer_nack(&entries) {
-                                let _ = shared.send_raw_on(p, w).await;
-                            }
-                        }
                         LinkEvent::Ports(ports) => {
                             if !ports.is_empty() {
                                 known_ports = ports;
@@ -443,11 +435,40 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                                 open_extra_paths(&shared, &known_ports, want, &rx_tx, &mut readers).await;
                             }
                         }
-                        LinkEvent::Keepalive { .. }
-                        | LinkEvent::Probe { .. }
-                        | LinkEvent::Data { .. }
-                        | LinkEvent::PortsAsk { .. } => {}
+                        LinkEvent::Keepalive { .. } | LinkEvent::PortsAsk { .. } => {}
                     }
+                }
+            }
+            Some(joined) = rekey_jobs.join_next(), if !rekey_jobs.is_empty() => {
+                if let Ok(Some((new_link, new_sock, next_cursor))) = joined {
+                    port_cursor = next_cursor;
+                    let old_link = shared.current_link();
+                    let in_place = new_link.keepalive_in_place_of(&old_link);
+                    {
+                        let mut act = shared.active.write();
+                        act.link = Arc::clone(&new_link);
+                        act.sockets = vec![new_sock];
+                    }
+                    readers.abort_all();
+                    spawn_socket_readers(&shared, &rx_tx, &mut readers);
+                    let _ = shared.send_raw_on(0, in_place).await;
+                    if shared.cfg.effective_paths() > 1 || shared.cfg.hop_secs > 0 {
+                        ports_opened = false;
+                        if shared.cfg.effective_paths() > 1 {
+                            new_link.enable_acks();
+                        }
+                        let ask = new_link.encode_ports_ask(shared.cfg.effective_paths() as u8);
+                        let _ = shared.send_raw_on(0, ask).await;
+                    }
+                    streams.ping();
+                    last_rx = Instant::now();
+                    probe_started = None;
+                }
+                if shared.cfg.hop_secs > 0 {
+                    next_hop = Some(
+                        Instant::now()
+                            + jittered_duration(Duration::from_secs(shared.cfg.hop_secs), 33),
+                    );
                 }
             }
             _ = tokio::time::sleep_until(wake_at.into()) => {
@@ -484,79 +505,51 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                     }
                 }
 
-                if need_rekey {
-                    // Try discovered server ports in rotation so a blocked port costs at most one attempt.
-                    let attempts = known_ports.len().max(1);
-                    let mut dialed = None;
-                    for _ in 0..attempts {
-                        port_cursor = (port_cursor + 1) % known_ports.len().max(1);
-                        let port = known_ports
-                            .get(port_cursor)
-                            .copied()
-                            .unwrap_or_else(|| shared.cfg.server_addr.port());
-                        let target = SocketAddr::new(shared.cfg.server_addr.ip(), port);
-                        if let Ok(pair) = dial_session(
-                            &shared.cfg,
-                            target,
-                            &shared.psk,
-                            &shared.wire,
-                            shared.factory.as_ref(),
-                        )
-                        .await
-                        {
-                            dialed = Some(pair);
-                            break;
-                        }
+                if need_rekey && rekey_jobs.is_empty() {
+                    // Defer the next hop deadline while this background rekey is in flight so
+                    // we don't busy-wake on an expired `next_hop` timer.
+                    if should_hop {
+                        next_hop = None;
                     }
-                    if let Some((new_link, new_sock)) = dialed {
-                        let old_link = shared.current_link();
-                        let in_place = new_link.keepalive_in_place_of(&old_link);
-                        {
-                            let mut act = shared.active.write();
-                            act.link = Arc::clone(&new_link);
-                            act.sockets = vec![new_sock];
-                        }
-                        readers.abort_all();
-                        spawn_socket_readers(&shared, &rx_tx, &mut readers);
-                        let _ = shared.send_raw_on(0, in_place).await;
-                        if shared.cfg.effective_paths() > 1 || shared.cfg.hop_secs > 0 {
-                            ports_opened = false;
-                            if shared.cfg.effective_paths() > 1 {
-                                new_link.enable_acks();
+                    let shared_bg = Arc::clone(&shared);
+                    let ports_bg = known_ports.clone();
+                    let start_cursor = port_cursor;
+                    rekey_jobs.spawn(async move {
+                        let attempts = ports_bg.len().max(1);
+                        let mut cursor = start_cursor;
+                        for _ in 0..attempts {
+                            cursor = (cursor + 1) % ports_bg.len().max(1);
+                            let port = ports_bg
+                                .get(cursor)
+                                .copied()
+                                .unwrap_or_else(|| shared_bg.cfg.server_addr.port());
+                            let target = SocketAddr::new(shared_bg.cfg.server_addr.ip(), port);
+                            if let Ok((link, sock)) = dial_session(
+                                &shared_bg.cfg,
+                                target,
+                                &shared_bg.psk,
+                                &shared_bg.wire,
+                                shared_bg.factory.as_ref(),
+                            )
+                            .await
+                            {
+                                return Some((link, sock, cursor));
                             }
-                            let ask = new_link.encode_ports_ask(shared.cfg.effective_paths() as u8);
-                            let _ = shared.send_raw_on(0, ask).await;
                         }
-                        streams.ping();
-                        last_rx = Instant::now();
-                        probe_started = None;
-                    }
-                    if shared.cfg.hop_secs > 0 {
-                        next_hop = Some(
-                            Instant::now()
-                                + jittered_duration(Duration::from_secs(shared.cfg.hop_secs), 33),
-                        );
-                    }
+                        None
+                    });
                 }
             }
-            _ = ack_tick.tick() => {
+            _ = ack_tick.tick(), if acks_enabled => {
                 let link = shared.current_link();
                 for (path, ack) in link.encode_acks() {
                     let _ = shared.send_raw_on(path, ack).await;
                 }
             }
-            _ = fec_tick.tick() => {
-                let link = shared.current_link();
-                for (path, w) in link.flush_fec() {
-                    let _ = shared.send_raw_on(path, w).await;
-                }
-                for (path, w) in link.nack_scan() {
-                    let _ = shared.send_raw_on(path, w).await;
-                }
-            }
         }
     }
 
+    rekey_jobs.abort_all();
     readers.abort_all();
 }
 
@@ -707,9 +700,6 @@ async fn dial_session(
             wire.overhead(),
         )?);
         link.set_handshake_rtt(hs_rtt);
-        if cfg.fec {
-            link.enable_fec(8, 1, true);
-        }
         return Ok((link, sock));
     }
 
@@ -731,9 +721,7 @@ async fn dial_session(
                 };
                 match init.finish(&inner) {
                     Ok(sess) => break (sess, started.elapsed()),
-                    Err(Error::VersionMismatch { .. }) => {
-                        return Err(init.finish(&inner).err().unwrap());
-                    }
+                    Err(err @ Error::VersionMismatch { .. }) => return Err(err),
                     Err(_) => continue,
                 }
             }
@@ -753,9 +741,6 @@ async fn dial_session(
         wire.overhead(),
     )?);
     link.set_handshake_rtt(hs_rtt);
-    if cfg.fec {
-        link.enable_fec(8, 1, true);
-    }
 
     // Complete in-session ML-KEM-768 upgrade before returning the live link.
     if link.pq_pending() {

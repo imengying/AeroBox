@@ -233,14 +233,4 @@ mod tests {
             assert_eq!(server.key_exchange_groups.requires_hybrid(), strict);
         }
     }
-
-    #[test]
-    fn shadowtls_cannot_silently_ignore_allowlists() {
-        {
-            let yaml = "type: shadowtls\npassword: password\nkey_exchange_groups: [X25519MLKEM768]\nprotocol: {type: socks}";
-            assert!(serde_yaml::from_str::<ClientProxyConfig>(yaml).is_err());
-        }
-        let yaml = "password: password\nkey_exchange_groups: [X25519MLKEM768]\nhandshake: {cert: cert, key: key}\nprotocol: {type: socks}";
-        assert!(serde_yaml::from_str::<crate::net::config::ShadowTlsServerConfig>(yaml).is_err());
-    }
 }

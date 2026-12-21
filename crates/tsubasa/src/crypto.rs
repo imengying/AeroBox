@@ -26,8 +26,6 @@ pub const CRYPTO_OVERHEAD: usize = 28;
 pub const HS_PAD_TO: usize = 128;
 /// Maximum handshake datagram length.
 pub const HS_MAX: usize = 280;
-/// Pre-shared key length in bytes.
-pub const PSK_SIZE: usize = 32;
 
 const PUB_SIZE: usize = 32;
 const NONCE_SIZE: usize = 12;
@@ -46,8 +44,8 @@ pub const MIN_VERSION: u8 = 1;
 pub const CAP_PQ: u64 = 1 << 0;
 pub const CAP_STREAM: u64 = 1 << 3;
 pub const CAP_DATAGRAM: u64 = 1 << 4;
-pub const CAP_CARRY: u64 = 1 << 5;
 /// Default capabilities announced by AeroBox client & server (`0x19`).
+#[cfg(test)]
 pub const CAPABILITIES_DEFAULT: u64 = CAP_PQ | CAP_STREAM | CAP_DATAGRAM;
 
 const FIELD_END: u8 = 0;
@@ -336,9 +334,7 @@ struct SessionState {
 pub struct Session {
     id: u32,
     initiator: bool,
-    version: u8,
     caps: u64,
-    peer_caps: u64,
     state: Mutex<SessionState>,
 }
 
@@ -384,9 +380,7 @@ impl Session {
         Ok(Self {
             id: sid,
             initiator,
-            version,
             caps,
-            peer_caps: peer,
             state: Mutex::new(SessionState {
                 phase: [Some(phase0), None],
                 send_num: [[0; MAX_PATHS]; 2],
@@ -401,16 +395,8 @@ impl Session {
         self.id
     }
 
-    pub fn version(&self) -> u8 {
-        self.version
-    }
-
     pub fn has(&self, cap: u64) -> bool {
         (self.caps & cap) == cap
-    }
-
-    pub fn peer_announced(&self, cap: u64) -> bool {
-        (self.peer_caps & cap) != 0
     }
 
     pub fn upgraded(&self) -> bool {
@@ -728,30 +714,13 @@ impl Responder {
         Ok((resp, sess, key_idx))
     }
 
-    /// Returns the number of configured PSKs.
-    pub fn psk_count(&self) -> usize {
-        self.psks.len()
-    }
-
     /// Returns the PSK at `idx`.
     pub fn psk_at(&self, idx: usize) -> Option<&[u8; 32]> {
         self.psks.get(idx).map(|p| &**p)
     }
 
     /// Validates a 1-RTT hybrid handshake (QUIC look, Section 8.1), sharing the `ephC`
-    /// replay cache with plain handshakes.
-    pub fn accept_hybrid(
-        &self,
-        init: &HybridInit,
-        only_key: Option<usize>,
-        reply_len: usize,
-    ) -> Result<(HybridReply, Session, usize)> {
-        let (reply, sess, key_idx, _) = self.accept_hybrid_path(init, only_key, reply_len)?;
-        Ok((reply, sess, key_idx))
-    }
-
-    /// Like [`Self::accept_hybrid`], also returning any [`PathJoin`] field announced by
-    /// the client for opening an additional multipath flow under a look.
+    /// replay cache with plain handshakes and returning any [`PathJoin`] field.
     pub fn accept_hybrid_path(
         &self,
         init: &HybridInit,

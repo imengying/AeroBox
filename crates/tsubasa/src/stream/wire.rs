@@ -244,11 +244,6 @@ pub fn is_report_type(typ: u8) -> bool {
     matches!(typ, F_TALLY | F_SEEN | F_GONE)
 }
 
-pub fn append_stream(b: &mut Vec<u8>, id: u64, off: u64, data: &[u8], fin: bool) {
-    append_stream_header(b, id, off, data.len() as u64, fin);
-    b.extend_from_slice(data);
-}
-
 pub fn append_stream_header(b: &mut Vec<u8>, id: u64, off: u64, len: u64, fin: bool) {
     b.push(F_STREAM);
     b.push(if fin { FLAG_FIN } else { 0 });

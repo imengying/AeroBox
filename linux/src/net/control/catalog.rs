@@ -590,8 +590,7 @@ impl Catalog {
 pub fn protocol_type(protocol: &ResolvedClientProxyConfig) -> &str {
     match protocol {
         ResolvedClientProxyConfig::Tls(config) => protocol_type(&config.protocol),
-        ResolvedClientProxyConfig::Reality { protocol, .. }
-        | ResolvedClientProxyConfig::ShadowTls { protocol, .. } => protocol_type(protocol),
+        ResolvedClientProxyConfig::Reality { protocol, .. } => protocol_type(protocol),
         ResolvedClientProxyConfig::Websocket(config) => protocol_type(&config.protocol),
         ResolvedClientProxyConfig::Multiplex(config) => protocol_type(&config.protocol),
         ResolvedClientProxyConfig::Uot(config) => protocol_type(&config.protocol),
@@ -711,15 +710,11 @@ mod tests {
         };
         let mut protocol = json!({"type": "tls", "default_tls_target": target("default")});
         let mut ordered = Vec::new();
-        for category in ["tls", "shadowtls", "reality"] {
+        for category in ["tls", "reality"] {
             for letter in 'a'..='h' {
                 let name = format!("{category}-{letter}");
                 let mut config = target(&name);
-                if category == "shadowtls" {
-                    config["password"] = json!("test");
-                    config["handshake"] =
-                        json!({"address": "front.invalid:443", "client_chain": "direct"});
-                } else if category == "reality" {
+                if category == "reality" {
                     config["private_key"] = json!("test");
                     config["dest"] = json!("front.invalid:443");
                 }

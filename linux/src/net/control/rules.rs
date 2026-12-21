@@ -97,7 +97,6 @@ impl Builder {
             ResolvedServerProxyConfig::Tls {
                 tls_targets,
                 default_tls_target,
-                shadowtls_targets,
                 reality_targets,
                 ..
             } => {
@@ -113,16 +112,6 @@ impl Builder {
                 }
                 if let Some(target) = default_tls_target {
                     let scope = format!("{scope}/tls/default");
-                    self.project_target(
-                        &mut target.override_rules,
-                        &mut target.protocol,
-                        inherited,
-                        inbound,
-                        &scope,
-                    );
-                }
-                for (key, target) in sorted_targets(shadowtls_targets) {
-                    let scope = format!("{scope}/shadowtls/{key}");
                     self.project_target(
                         &mut target.override_rules,
                         &mut target.protocol,

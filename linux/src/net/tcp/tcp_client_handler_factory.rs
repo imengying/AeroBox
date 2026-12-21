@@ -17,10 +17,7 @@ use crate::net::naiveproxy::NaiveProxyTcpClientHandler;
 use crate::net::port_forward_handler::PortForwardClientHandler;
 use crate::net::reality::RealityClientHandler;
 use crate::net::resolver::Resolver;
-use crate::net::rustls_config_util::{
-    try_create_client_config, try_create_client_config_with_options,
-};
-use crate::net::shadow_tls::ShadowTlsClientHandler;
+use crate::net::rustls_config_util::try_create_client_config_with_options;
 use crate::net::shadowsocks::ShadowsocksTcpHandler;
 use crate::net::socks_handler::SocksTcpClientHandler;
 use crate::net::tcp::chain_builder::try_build_client_chain_group;
@@ -386,45 +383,6 @@ pub(crate) fn create_with_hop_context(
                     .with_handshake_timeout(handshake_timeout_ms),
                 )
             }
-        }
-        ResolvedClientProxyConfig::ShadowTls {
-            password,
-            sni_hostname,
-            protocol,
-        } => {
-            let sni_hostname = sni_hostname.or(default_sni_hostname);
-            let enable_sni = sni_hostname.is_some();
-
-            let server_name = match sni_hostname {
-                Some(s) => {
-                    rustls::pki_types::ServerName::try_from(s).map_err(std::io::Error::other)?
-                }
-                None => "example.com".try_into().unwrap(), // Fallback
-            };
-
-            // Create TLS config for ShadowTLS - must be TLS 1.3 only.
-            // ShadowTLS v3 requires TLS 1.3: we modify the ClientHello session_id to embed
-            // an HMAC tag, and rustls doesn't validate session_id echo for TLS 1.3 ServerHello.
-            // TLS 1.2 would fail anyway (no supported_versions extension), but restricting
-            // here provides defense in depth and fails fast at the TLS level.
-            let client_config = Arc::new(try_create_client_config(
-                false,      // No WebPKI verification needed for ShadowTLS
-                Vec::new(), // No fingerprints
-                Vec::new(), // No ALPN
-                enable_sni, // Enable SNI if hostname provided
-                None,       // No client cert
-                true,       // tls13_only - required for ShadowTLS v3
-                &Default::default(),
-            )?);
-
-            let handler = create_with_hop_context(*protocol, hop_location, None, resolver.clone())?;
-
-            Box::new(ShadowTlsClientHandler::new(
-                password,
-                client_config,
-                server_name,
-                handler,
-            ))
         }
         ResolvedClientProxyConfig::Vmess {
             cipher,

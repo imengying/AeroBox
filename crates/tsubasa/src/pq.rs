@@ -18,7 +18,7 @@ use crate::crypto::{CRYPTO_OVERHEAD, HS_MAX, HS_PAD_TO, Session};
 use crate::frame::{
     self, KEM_CIPHER_REPAIR, KEM_CIPHER_SOURCE, KEM_HAVE, KEM_HDR, KEM_KEY_REPAIR, KEM_KEY_SOURCE,
 };
-use crate::gf256::{FecDecoder, FecEncoder, RepairMeta};
+use crate::gf256::{KemFecDecoder, encode_kem_repairs};
 use crate::{Error, Result};
 
 const PQ_FRAME: usize = HS_PAD_TO - CRYPTO_OVERHEAD; // 100
@@ -54,20 +54,19 @@ impl PqSender {
         let mut padded = vec![0u8; n * PQ_SYMBOL];
         padded[..blob.len()].copy_from_slice(blob);
 
-        let mut enc = FecEncoder::new();
+        let mut sources = Vec::with_capacity(n);
         let mut frames = Vec::with_capacity(2 * n + PQ_EXTRA);
         for i in 0..n {
             let src = &padded[i * PQ_SYMBOL..(i + 1) * PQ_SYMBOL];
-            enc.add_source(src);
+            sources.push(src.to_vec());
             frames.push(
                 frame::build_kem(source_kind, n as u8, i as u8, 0, src, pq_pad())
                     .expect("pq source frame"),
             );
         }
-        let (metas, coded) = enc.seal(n + PQ_EXTRA);
-        for (m, c) in metas.into_iter().zip(coded) {
+        for rep in encode_kem_repairs(&sources, n + PQ_EXTRA) {
             frames.push(
-                frame::build_kem(repair_kind, n as u8, 0, m.seed, &c, pq_pad())
+                frame::build_kem(repair_kind, n as u8, 0, rep.seed, &rep.coded, pq_pad())
                     .expect("pq repair frame"),
             );
         }
@@ -93,7 +92,7 @@ struct PqReceiver {
     size: usize,
     source_kind: u8,
     repair_kind: u8,
-    dec: FecDecoder,
+    dec: KemFecDecoder,
     got: HashMap<usize, Vec<u8>>,
     seen_repairs: HashSet<u32>,
 }
@@ -105,7 +104,7 @@ impl PqReceiver {
             size,
             source_kind,
             repair_kind,
-            dec: FecDecoder::new(1),
+            dec: KemFecDecoder::default(),
             got: HashMap::new(),
             seen_repairs: HashSet::new(),
         }
@@ -122,29 +121,20 @@ impl PqReceiver {
             if self.got.contains_key(&(idx as usize)) {
                 return false;
             }
-            self.dec.add_source(0, idx as usize, data)
+            self.dec.add_source(idx as usize, data)
         } else if kind == self.repair_kind {
             if data.len() != PQ_SYMBOL + 2 {
                 return false;
             }
             self.seen_repairs.insert(seed);
-            self.dec.add_repair(
-                RepairMeta {
-                    gen_id: 0,
-                    k: self.n as u16,
-                    e: data.len() as u16,
-                    seed,
-                    mixed: false,
-                },
-                data,
-            )
+            self.dec.add_repair(self.n, data.len(), seed, data)
         } else {
             return false;
         };
 
-        for rec in recovered {
-            if rec.idx < self.n && rec.payload.len() == PQ_SYMBOL {
-                self.got.insert(rec.idx, rec.payload);
+        for (rec_idx, payload) in recovered {
+            if rec_idx < self.n && payload.len() == PQ_SYMBOL {
+                self.got.insert(rec_idx, payload);
             }
         }
         self.got.len() == self.n

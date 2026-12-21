@@ -7,7 +7,6 @@ use super::resolved::{
     ResolvedClientHop as ClientChainHop, ResolvedConfig as Config,
     ResolvedRuleActionConfig as RuleActionConfig, ResolvedRuleConfig as RuleConfig,
     ResolvedServerProxyConfig as ServerProxyConfig,
-    ResolvedShadowTlsServerHandshakeConfig as ShadowTlsServerHandshakeConfig,
 };
 use crate::net::option_util::NoneOrSome;
 
@@ -31,7 +30,6 @@ fn protocol_rules(protocol: &ServerProxyConfig) -> Box<dyn Iterator<Item = &Rule
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -39,9 +37,6 @@ fn protocol_rules(protocol: &ServerProxyConfig) -> Box<dyn Iterator<Item = &Rule
                 .values()
                 .chain(default_tls_target.iter().map(Box::as_ref))
             {
-                targets.push((&target.override_rules, &target.protocol));
-            }
-            for target in shadowtls_targets.values() {
                 targets.push((&target.override_rules, &target.protocol));
             }
             for target in reality_targets.values() {
@@ -100,7 +95,6 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -111,15 +105,6 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
             if let Some(target) = default_tls_target {
                 visit_rules(&mut target.override_rules, visitor)?;
                 visit_protocol(&mut target.protocol, visitor)?;
-            }
-            for (_, target) in sorted_targets(shadowtls_targets) {
-                visit_rules(&mut target.override_rules, visitor)?;
-                visit_protocol(&mut target.protocol, visitor)?;
-                if let ShadowTlsServerHandshakeConfig::Remote(remote) = &mut target.handshake {
-                    for hop in remote.client_chain.iter_mut() {
-                        visit_hop(hop, visitor)?;
-                    }
-                }
             }
             for (_, target) in sorted_targets(reality_targets) {
                 visit_rules(&mut target.override_rules, visitor)?;

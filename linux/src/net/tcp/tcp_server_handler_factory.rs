@@ -10,8 +10,7 @@ use crate::net::client_proxy_selector::ClientProxySelector;
 use crate::net::config::{ResolvedClientConfig, ResolvedClientHop};
 use crate::net::config::{
     ResolvedRealityServerConfig, ResolvedRuleConfig, ResolvedServerProxyConfig,
-    ResolvedShadowTlsServerConfig, ResolvedShadowTlsServerHandshakeConfig, ResolvedTlsServerConfig,
-    ResolvedWebsocketServerConfig, ShadowsocksConfig,
+    ResolvedTlsServerConfig, ResolvedWebsocketServerConfig, ShadowsocksConfig,
 };
 use crate::net::http_handler::HttpTcpServerHandler;
 use crate::net::mixed_handler::MixedTcpServerHandler;
@@ -20,8 +19,6 @@ use crate::net::option_util::{NoneOrSome, OneOrSome};
 use crate::net::port_forward_handler::PortForwardServerHandler;
 use crate::net::reality::RealityServerTarget;
 use crate::net::resolver::Resolver;
-use crate::net::rustls_config_util::try_create_server_config;
-use crate::net::shadow_tls::{ShadowTlsServerTarget, ShadowTlsServerTargetHandshake};
 use crate::net::shadowsocks::ShadowsocksTcpHandler;
 use crate::net::socks_handler::SocksTcpServerHandler;
 use crate::net::tcp::chain_builder::try_build_client_proxy_chain;
@@ -143,7 +140,7 @@ fn create_handler(
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(crate::net::xhttp::XhttpServer::new(
-                        config,
+                        *config,
                         client_proxy_selector,
                         resolver,
                         None,
@@ -263,7 +260,6 @@ fn create_handler(
         ResolvedServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             tls_buffer_size,
         } => {
@@ -293,22 +289,6 @@ fn create_handler(
                     )
                 })
                 .transpose()?;
-            let shadowtls_targets = shadowtls_targets
-                .into_iter()
-                .map(|(sni, config)| {
-                    Ok((
-                        sni.clone(),
-                        create_shadow_tls_server_target(
-                            config,
-                            client_proxy_selector,
-                            resolver,
-                            bind_ip,
-                            &mut scope.child(format!("shadowtls:{sni}")),
-                        )?,
-                    ))
-                })
-                .collect::<std::io::Result<FxHashMap<String, TlsServerTarget>>>()?;
-            all_targets.extend(shadowtls_targets);
             let reality_server_targets = reality_targets
                 .into_iter()
                 .map(|(sni, config)| {
@@ -544,67 +524,6 @@ fn create_tls_server_target(
         effective_selector,
         inner_protocol,
     })
-}
-
-fn create_shadow_tls_server_target(
-    shadow_tls_server_config: ResolvedShadowTlsServerConfig,
-    client_proxy_selector: &Arc<ClientProxySelector>,
-    resolver: &Arc<dyn Resolver>,
-    bind_ip: Option<IpAddr>,
-    scope: &mut ServiceScope<'_>,
-) -> std::io::Result<TlsServerTarget> {
-    let ResolvedShadowTlsServerConfig {
-        password,
-        handshake,
-        protocol,
-        override_rules,
-    } = shadow_tls_server_config;
-
-    let target_handshake = match handshake {
-        ResolvedShadowTlsServerHandshakeConfig::Local(handshake) => {
-            // Certificates are already embedded as PEM data during config validation
-            let cert_bytes = handshake.cert.as_bytes().to_vec();
-            let key_bytes = handshake.key.as_bytes().to_vec();
-
-            let client_ca_certs = handshake
-                .client_ca_certs
-                .into_iter()
-                .map(|cert| cert.as_bytes().to_vec())
-                .collect();
-
-            let server_config = Arc::new(try_create_server_config(
-                &cert_bytes,
-                &key_bytes,
-                client_ca_certs,
-                &handshake.alpn_protocols.into_vec(),
-                &handshake.client_fingerprints.into_vec(),
-                &Default::default(),
-            )?);
-
-            ShadowTlsServerTargetHandshake::new_local(server_config)
-        }
-        ResolvedShadowTlsServerHandshakeConfig::Remote(handshake) => {
-            // Build ClientProxyChain from client_chain
-            // client_chain is guaranteed to be non-empty (defaults to direct hop)
-            let client_chain =
-                try_build_client_proxy_chain(handshake.client_chain, resolver.clone())?;
-            ShadowTlsServerTargetHandshake::new_remote(handshake.address, client_chain)
-        }
-    };
-
-    let effective_selector = if !override_rules.is_empty() {
-        create_override_selector(override_rules, client_proxy_selector, resolver)?
-    } else {
-        client_proxy_selector.clone()
-    };
-
-    let handler = create_handler(protocol, &effective_selector, resolver, bind_ip, scope)?;
-
-    Ok(TlsServerTarget::ShadowTls(ShadowTlsServerTarget::new(
-        password,
-        target_handshake,
-        handler,
-    )))
 }
 
 fn create_reality_server_target(

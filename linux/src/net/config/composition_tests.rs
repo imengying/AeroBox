@@ -115,7 +115,6 @@ fn naive_acceptance_covers_prefixes_wrappers_and_dns() {
         naive.clone(),
         json!({"type":"tls", "verify":false, "protocol":naive.clone()}),
         json!({"type":"ws", "protocol":naive.clone()}),
-        json!({"type":"shadowtls", "password":"secret", "protocol":naive.clone()}),
         json!({"type":"reality", "public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "sni_hostname":"example.com", "protocol":naive.clone()}),
         json!({"type":"xhttp", "mode":"stream-one", "protocol":naive}),
     ] {

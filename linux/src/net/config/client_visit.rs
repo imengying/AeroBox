@@ -3,7 +3,7 @@ use std::io;
 
 use super::{
     ClientChain, ClientChainHop, ClientConfig, Config, ConfigSelection, RuleActionConfig,
-    RuleConfig, ServerProxyConfig, ShadowTlsServerHandshakeConfig,
+    RuleConfig, ServerProxyConfig,
 };
 use crate::net::option_util::NoneOrSome;
 
@@ -145,7 +145,6 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -156,15 +155,6 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
             if let Some(target) = default_tls_target {
                 visit_rules(&mut target.override_rules, visitor)?;
                 visit_protocol(&mut target.protocol, visitor)?;
-            }
-            for (_, target) in sorted_targets(shadowtls_targets) {
-                visit_rules(&mut target.override_rules, visitor)?;
-                visit_protocol(&mut target.protocol, visitor)?;
-                if let ShadowTlsServerHandshakeConfig::Remote(remote) = &mut target.handshake {
-                    for hop in remote.client_chain.iter_mut() {
-                        visit_source_hop(hop, visitor)?;
-                    }
-                }
             }
             for (_, target) in sorted_targets(reality_targets) {
                 visit_rules(&mut target.override_rules, visitor)?;

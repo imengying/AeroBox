@@ -90,6 +90,7 @@ const HRR_RANDOM: [u8; 32] = [
 
 const ACCEPTOR_TTL: Duration = Duration::from_secs(15);
 const ACCEPTOR_MAX_ENTRIES: usize = 1024;
+const ACCEPTOR_MAX_REJECTED: usize = 512;
 
 fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     let mut b = [0u8; N];
@@ -1407,12 +1408,12 @@ struct PendingFlight {
     bytes_in: usize,
     bytes_out: usize,
     cached_reply: Option<Vec<Vec<u8>>>,
-    rejected: bool,
 }
 
 /// Server-side reassembler & responder for QUIC-look hybrid handshakes.
 pub struct QuicAcceptor {
     flights: HashMap<(SocketAddr, Vec<u8>), PendingFlight>,
+    rejected: HashMap<(SocketAddr, Vec<u8>), Instant>,
     issued: HashMap<[u8; CONN_ID_LEN], Instant>,
     datagram_size: usize,
 }
@@ -1427,6 +1428,7 @@ impl QuicAcceptor {
     pub fn new() -> Self {
         Self {
             flights: HashMap::new(),
+            rejected: HashMap::new(),
             issued: HashMap::new(),
             datagram_size: DEFAULT_HANDSHAKE_DATAGRAM,
         }
@@ -1436,8 +1438,34 @@ impl QuicAcceptor {
         let now = Instant::now();
         self.flights
             .retain(|_, f| now.saturating_duration_since(f.created) <= ACCEPTOR_TTL);
+        self.rejected
+            .retain(|_, at| now.saturating_duration_since(*at) <= ACCEPTOR_TTL);
         self.issued
             .retain(|_, at| now.saturating_duration_since(*at) <= ACCEPTOR_TTL);
+    }
+
+    fn reject_flight(&mut self, key: (SocketAddr, Vec<u8>)) -> AcceptOutcome {
+        let buffered = self
+            .flights
+            .remove(&key)
+            .map(|f| f.raw_buffered)
+            .unwrap_or_default();
+        let now = Instant::now();
+        if self.rejected.len() >= ACCEPTOR_MAX_REJECTED && !self.rejected.contains_key(&key) {
+            self.rejected
+                .retain(|_, at| now.saturating_duration_since(*at) <= ACCEPTOR_TTL);
+            if self.rejected.len() >= ACCEPTOR_MAX_REJECTED
+                && let Some(oldest) = self
+                    .rejected
+                    .iter()
+                    .min_by_key(|(_, at)| **at)
+                    .map(|(k, _)| k.clone())
+            {
+                self.rejected.remove(&oldest);
+            }
+        }
+        self.rejected.insert(key, now);
+        AcceptOutcome::NotOurs(buffered)
     }
 
     pub fn feed(
@@ -1464,14 +1492,33 @@ impl QuicAcceptor {
         }
 
         let key = (peer, hdr.dcid.to_vec());
+        if let Some(&at) = self.rejected.get(&key) {
+            if at.elapsed() <= ACCEPTOR_TTL {
+                return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+            }
+            self.rejected.remove(&key);
+        }
+
         if self.flights.len() >= ACCEPTOR_MAX_ENTRIES && !self.flights.contains_key(&key) {
             self.prune();
             if self.flights.len() >= ACCEPTOR_MAX_ENTRIES {
-                return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+                // Evict the oldest unaccepted pending flight so incomplete-Initial floods
+                // cannot lock out genuine clients for ACCEPTOR_TTL.
+                let victim = self
+                    .flights
+                    .iter()
+                    .filter(|(_, f)| f.cached_reply.is_none())
+                    .min_by_key(|(_, f)| f.created)
+                    .map(|(k, _)| k.clone());
+                if let Some(victim) = victim {
+                    self.flights.remove(&victim);
+                } else {
+                    return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+                }
             }
         }
 
-        let entry = self.flights.entry(key).or_insert_with(|| {
+        let entry = self.flights.entry(key.clone()).or_insert_with(|| {
             let (client_keys, server_keys) = InitialKeys::derive_pair(hdr.dcid);
             PendingFlight {
                 created: Instant::now(),
@@ -1483,14 +1530,10 @@ impl QuicAcceptor {
                 bytes_in: 0,
                 bytes_out: 0,
                 cached_reply: None,
-                rejected: false,
             }
         });
 
         entry.bytes_in = entry.bytes_in.saturating_add(datagram.len());
-        if entry.rejected {
-            return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
-        }
         if let Some(cached) = &entry.cached_reply {
             let need: usize = cached.iter().map(Vec::len).sum();
             if entry.bytes_out + need <= 3 * entry.bytes_in {
@@ -1504,30 +1547,24 @@ impl QuicAcceptor {
         }
 
         let Ok(opened) = entry.client_keys.open_initial(datagram) else {
-            entry.rejected = true;
-            return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+            return self.reject_flight(key);
         };
         let client_scid = opened.scid.to_vec();
         if !entry.recv_pns.contains(&opened.pn) && entry.recv_pns.len() < 32 {
             entry.recv_pns.push(opened.pn);
         }
         let Ok(chunks) = extract_crypto_frames(&opened.plaintext) else {
-            entry.rejected = true;
-            return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+            return self.reject_flight(key);
         };
         for (off, data) in chunks {
             if !entry.assembler.push(off, data) {
-                entry.rejected = true;
-                return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                return self.reject_flight(key);
             }
         }
 
         match parse_client_hello(entry.assembler.data()) {
             ClientHelloParse::Incomplete => AcceptOutcome::Incomplete,
-            ClientHelloParse::NotOurs => {
-                entry.rejected = true;
-                AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered))
-            }
+            ClientHelloParse::NotOurs => self.reject_flight(key),
             ClientHelloParse::Ok(ch) => {
                 let server_scid_len = CONN_ID_LEN;
                 let hs_hdr = handshake_header_len(&client_scid, &[0u8; CONN_ID_LEN]);
@@ -1539,13 +1576,11 @@ impl QuicAcceptor {
                 let Ok((reply, sess, key_idx, path_join)) =
                     responder.accept_hybrid_path(&ch.init, None, reply_sealed_len)
                 else {
-                    entry.rejected = true;
-                    return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                    return self.reject_flight(key);
                 };
 
                 let Some(psk) = responder.psk_at(key_idx) else {
-                    entry.rejected = true;
-                    return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                    return self.reject_flight(key);
                 };
                 let server_scid = if let Some(pj) = path_join {
                     conn_id(psk, pj.sid, pj.path)
@@ -1560,12 +1595,10 @@ impl QuicAcceptor {
                     &reply.kem_cipher,
                     &reply.x25519,
                 ) else {
-                    entry.rejected = true;
-                    return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                    return self.reject_flight(key);
                 };
                 if sh_msg.len() < HELLO_TAIL {
-                    entry.rejected = true;
-                    return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                    return self.reject_flight(key);
                 }
 
                 // Datagram 1: QUIC v1 Initial carrying ACK + ServerHello.
@@ -1583,8 +1616,7 @@ impl QuicAcceptor {
                         .server_keys
                         .seal_initial(&client_scid, &server_scid, 0, &init_plain)
                 else {
-                    entry.rejected = true;
-                    return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                    return self.reject_flight(key);
                 };
 
                 // Datagram 2: QUIC v1 Handshake carrying nonce || sealed || masked(ServerHello tail).
@@ -1606,8 +1638,7 @@ impl QuicAcceptor {
                     &hs_payload,
                     self.datagram_size,
                 ) else {
-                    entry.rejected = true;
-                    return AcceptOutcome::NotOurs(std::mem::take(&mut entry.raw_buffered));
+                    return self.reject_flight(key);
                 };
 
                 let replies = vec![dg1, dg2];
@@ -1752,5 +1783,57 @@ mod tests {
             cli_sess.open_packet(&s_unwrapped).unwrap().0,
             b"pong-from-server"
         );
+    }
+
+    #[test]
+    fn quic_acceptor_reject_flood_does_not_starve_genuine_clients() {
+        let psk = [0x44u8; 32];
+        let resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
+        let mut acceptor = QuicAcceptor::new();
+
+        // 1. Flood > ACCEPTOR_MAX_ENTRIES bogus QUIC Initials carrying non-ClientHello CRYPTO
+        //    frames (rejected immediately as NotOurs).
+        let attacker: SocketAddr = "198.51.100.9:50000".parse().unwrap();
+        let mut bogus_crypto = Vec::new();
+        append_crypto_frame(&mut bogus_crypto, 0, &[0x99, 0x00, 0x00, 0x04, 1, 2, 3, 4]);
+        for i in 0..(ACCEPTOR_MAX_ENTRIES + 200) {
+            let dcid = (i as u64).to_be_bytes();
+            let (client_keys, _) = InitialKeys::derive_pair(&dcid);
+            let bogus = client_keys
+                .seal_initial(&dcid, &[], 0, &bogus_crypto)
+                .unwrap();
+            assert!(matches!(
+                acceptor.feed(attacker, &bogus, &resp),
+                AcceptOutcome::NotOurs(_)
+            ));
+        }
+
+        // 2. Flood > ACCEPTOR_MAX_ENTRIES incomplete QUIC Initials (valid PADDING only).
+        for i in 0..(ACCEPTOR_MAX_ENTRIES + 200) {
+            let dcid = (0x8000_0000_0000_0000u64 | i as u64).to_be_bytes();
+            let (client_keys, _) = InitialKeys::derive_pair(&dcid);
+            let incomplete = client_keys
+                .seal_initial(&dcid, &[], 0, &[0x00; 32])
+                .unwrap();
+            assert!(matches!(
+                acceptor.feed(attacker, &incomplete, &resp),
+                AcceptOutcome::Incomplete
+            ));
+        }
+
+        // Genuine client must still complete handshake immediately.
+        let mut cli =
+            QuicClientHandshake::new(psk, CAPABILITIES_DEFAULT, "www.cloudflare.com", None)
+                .unwrap();
+        let flight = cli.next_flight().unwrap();
+        let peer: SocketAddr = "127.0.0.1:45555".parse().unwrap();
+        assert!(matches!(
+            acceptor.feed(peer, &flight[0], &resp),
+            AcceptOutcome::Incomplete
+        ));
+        assert!(matches!(
+            acceptor.feed(peer, &flight[1], &resp),
+            AcceptOutcome::Accepted { .. }
+        ));
     }
 }

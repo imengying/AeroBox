@@ -342,7 +342,6 @@ fn visit_proxy(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -> i
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -362,9 +361,6 @@ fn visit_proxy(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -> i
                     &target.key,
                     sni,
                 )?;
-                visit_proxy(&mut target.protocol, visitor)?;
-            }
-            for target in shadowtls_targets.values_mut() {
                 visit_proxy(&mut target.protocol, visitor)?;
             }
             for target in reality_targets.values_mut() {
@@ -408,7 +404,6 @@ fn visit_resolved_proxy(
         crate::net::config::ResolvedServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -428,9 +423,6 @@ fn visit_resolved_proxy(
                     &target.key,
                     sni,
                 )?;
-                visit_resolved_proxy(&mut target.protocol, visitor)?;
-            }
-            for target in shadowtls_targets.values_mut() {
                 visit_resolved_proxy(&mut target.protocol, visitor)?;
             }
             for target in reality_targets.values_mut() {

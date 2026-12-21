@@ -1001,14 +1001,6 @@ async fn test_recursive_certificate_embedding() {
                 type: vmess
                 cipher: any
                 user_id: "123e4567-e89b-42d3-a456-426614174000"
-    shadowtls_targets:
-      "shadow.com":
-        password: "shadowpass"
-        handshake:
-          cert: "{}/shadow.crt"
-          key: "{}/shadow.key"
-        protocol:
-          type: socks
   rules:
     - masks: "0.0.0.0/0"
       action: allow
@@ -1033,15 +1025,13 @@ async fn test_recursive_certificate_embedding() {
         cert_dir.display(),
         cert_dir.display(),
         cert_dir.display(),
-        cert_dir.display(),
-        cert_dir.display(),
         cert_dir.display()
     );
 
     let configs: Vec<Config> = serde_yaml::from_str(&config_yaml).unwrap();
     let (converted_configs, load_count) = convert_cert_paths(configs).await.unwrap();
 
-    assert_eq!(load_count, 11);
+    assert_eq!(load_count, 9);
 
     let validated = create_server_configs(converted_configs).unwrap();
     let ResolvedConfig::Server(server_config) = &validated.configs[0] else {
@@ -1052,21 +1042,10 @@ async fn test_recursive_certificate_embedding() {
     assert!(quic_settings.cert.contains("BEGIN CERTIFICATE"));
     assert!(quic_settings.key.contains("BEGIN PRIVATE KEY"));
 
-    if let ResolvedServerProxyConfig::Tls {
-        tls_targets,
-        shadowtls_targets,
-        ..
-    } = &server_config.protocol
-    {
+    if let ResolvedServerProxyConfig::Tls { tls_targets, .. } = &server_config.protocol {
         let tls_config = tls_targets.get("example.com").unwrap();
         assert!(tls_config.cert.contains("BEGIN CERTIFICATE"));
         assert!(tls_config.key.contains("BEGIN PRIVATE KEY"));
-
-        let shadow_config = shadowtls_targets.get("shadow.com").unwrap();
-        if let ResolvedShadowTlsServerHandshakeConfig::Local(handshake) = &shadow_config.handshake {
-            assert!(handshake.cert.contains("BEGIN CERTIFICATE"));
-            assert!(handshake.key.contains("BEGIN PRIVATE KEY"));
-        }
     }
 }
 

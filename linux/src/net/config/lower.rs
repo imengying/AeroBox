@@ -108,15 +108,6 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
             vision,
             protocol: Box::new(client_protocol(*protocol)),
         },
-        ClientProxyConfig::ShadowTls {
-            password,
-            sni_hostname,
-            protocol,
-        } => ResolvedClientProxyConfig::ShadowTls {
-            password,
-            sni_hostname,
-            protocol: Box::new(client_protocol(*protocol)),
-        },
         ClientProxyConfig::Tls(config) => ResolvedClientProxyConfig::Tls(ResolvedTlsClientConfig {
             options: config.options,
             key_exchange_groups: config.key_exchange_groups,

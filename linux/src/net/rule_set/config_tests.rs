@@ -408,10 +408,6 @@ fn check_rule_locations(field: &str) {
         {"address": "127.0.0.1:1080", "rules": [rule("server")], "protocol": {
             "type": "tls", "tls_targets": {"front.test": tls("tls")},
             "default_tls_target": tls("default"),
-            "shadowtls_targets": {"front.test": {
-                "password": "unused", "handshake": {"address": "example.com:443"},
-                "protocol": websocket, "override_rules": [rule("shadow")]
-            }},
             "reality_targets": {"front.test": {
                 "private_key": "unused", "dest": "example.com:443", "override_rules": [rule("reality")],
                 "protocol": {"type": "xhttp", "http_version": "h1", "protocol": websocket}
@@ -425,7 +421,6 @@ fn check_rule_locations(field: &str) {
         "policy",
         "reality",
         "server",
-        "shadow",
         "tls",
         "tun",
         "websocket",
@@ -461,7 +456,7 @@ fn check_rule_locations(field: &str) {
         &mut |_| Ok(()),
     )
     .unwrap();
-    assert_eq!(count, 11);
+    assert_eq!(count, 9);
 }
 
 #[test]

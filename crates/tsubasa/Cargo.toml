@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
+license = "MIT"
 
 [dependencies]
 aes = { version = "0.8", features = ["zeroize"] }
@@ -19,7 +20,7 @@ parking_lot = "0.12.5"
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 zeroize = "1"
 

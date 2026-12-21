@@ -5,8 +5,6 @@
 //!
 //! Receiver is always mode-agnostic (ignores `prefix[0..5]`).
 
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use aes::Aes256;
 use ctr::cipher::{KeyIvInit, StreamCipher};
 use sha2::{Digest, Sha256};
@@ -51,7 +49,7 @@ impl ObfsMode {
 /// PSK-keyed AES-256-CTR datagram obfuscator.
 pub struct Obfuscator {
     key: [u8; 32],
-    mode: AtomicU8,
+    mode: ObfsMode,
 }
 
 impl Drop for Obfuscator {
@@ -68,27 +66,13 @@ impl Obfuscator {
         h.update(b"tsubasa-obfs-v1\x00");
         h.update(psk);
         let key: [u8; 32] = h.finalize().into();
-        Self {
-            key,
-            mode: AtomicU8::new(mode as u8),
-        }
-    }
-
-    pub fn mode(&self) -> ObfsMode {
-        match self.mode.load(Ordering::Relaxed) {
-            0 => ObfsMode::Plain,
-            _ => ObfsMode::Tls,
-        }
-    }
-
-    pub fn set_mode(&self, mode: ObfsMode) {
-        self.mode.store(mode as u8, Ordering::Relaxed);
+        Self { key, mode }
     }
 
     /// Wraps an inner wire datagram into an obfuscated datagram (`17 + pkt.len()` bytes).
     pub fn wrap(&self, pkt: &[u8]) -> Result<Vec<u8>> {
         let mut out = vec![0u8; OBFS_OVERHEAD + pkt.len()];
-        match self.mode() {
+        match self.mode {
             ObfsMode::Tls => {
                 let rlen = (NONCE_LEN + pkt.len()) as u16;
                 out[0] = 0x17;

@@ -57,21 +57,6 @@
           type: vless
           user_id: "b85798ef-e9dc-46a4-9a87-8da4499d36d0"
 
-# ShadowTLS with named certificates
-- address: "0.0.0.0:9443"
-  protocol:
-    type: tls
-    shadowtls_targets:
-      "shadow.example.com":
-        password: "shadow-example-password"
-        handshake:
-          cert: "main-server-cert"
-          key: "main-server-key"
-        protocol:
-          type: shadowsocks
-          cipher: 2022-blake3-chacha20-ietf-poly1305
-          password: "N5tp51JibWA9kIPEUoDHzyyjfgkDYToOERh+u9L47fk="
-
 # Reality server (note: Reality uses X25519 keys, not certificates)
 # Reality doesn't use named PEMs for its keys since they're not certificates
 - address: "0.0.0.0:10443"

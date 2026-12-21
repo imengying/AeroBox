@@ -1,26 +1,28 @@
 //! Pure-Rust native implementation of the Tsubasa UDP tunnel and multiplexed stream protocol.
 
-pub mod argon2id;
-pub mod client;
-pub mod crypto;
-pub mod frame;
-pub mod gf256;
-pub mod link;
-pub mod mimic;
-pub mod obfs;
-pub mod pq;
-pub mod server;
-pub mod sizing;
-pub mod stream;
+mod argon2id;
+mod client;
+mod crypto;
+mod frame;
+mod gf256;
+mod link;
+mod mimic;
+mod obfs;
+mod pq;
+mod server;
+mod sizing;
+mod stream;
 
 pub use argon2id::derive_psk;
 pub use client::{
     ClientConfig, DefaultUdpSocketFactory, TsubasaClient, TsubasaClientDriver, UdpSocketFactory,
 };
+pub use frame::MAX_PORTS;
 pub use mimic::LookMode;
 pub use obfs::ObfsMode;
 pub use server::{
-    AsyncStream, DefaultOutboundDialer, OutboundDialer, ServerConfig, ServerUser, TsubasaServer,
+    AsyncStream, DefaultOutboundDialer, DialTcpFuture, DialUdpFuture, OutboundDialer, ServerConfig,
+    ServerUser, TsubasaServer,
 };
 pub use stream::TsubasaStream;
 
@@ -69,8 +71,6 @@ pub enum Error {
     PqFailed(String),
     #[error("tsubasa: frame field out of bounds")]
     FrameBounds,
-    #[error("tsubasa: unknown inner frame type 0x{0:02x}")]
-    UnknownFrameType(u8),
     #[error("tsubasa: invalid stream frame")]
     StreamFrame,
     #[error("tsubasa: server does not support streams")]

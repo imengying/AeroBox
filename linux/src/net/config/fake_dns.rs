@@ -5,7 +5,7 @@ use ipnetwork::IpNetwork;
 
 use super::{
     ResolvedConfig, ResolvedRuleActionConfig, ResolvedRuleConfig, ResolvedServerProxyConfig,
-    ResolvedShadowTlsServerHandshakeConfig, ValidatedConfigs,
+    ValidatedConfigs,
 };
 use crate::net::address::NetLocation;
 use crate::net::option_util::NoneOrSome;
@@ -114,7 +114,6 @@ fn protocol(ranges: &[IpNetwork], config: &ResolvedServerProxyConfig) -> io::Res
         ResolvedServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -124,18 +123,6 @@ fn protocol(ranges: &[IpNetwork], config: &ResolvedServerProxyConfig) -> io::Res
             {
                 rules(ranges, &target.override_rules)?;
                 protocol(ranges, &target.protocol)?;
-            }
-            for server in shadowtls_targets.values() {
-                if let ResolvedShadowTlsServerHandshakeConfig::Remote(handshake) = &server.handshake
-                {
-                    target(
-                        ranges,
-                        &handshake.address,
-                        "ShadowTLS handshake destination",
-                    )?;
-                }
-                rules(ranges, &server.override_rules)?;
-                protocol(ranges, &server.protocol)?;
             }
             for server in reality_targets.values() {
                 target(ranges, &server.dest, "Reality fallback destination")?;
@@ -675,9 +662,6 @@ mod tests {
                 json!({"type":"anytls", "users":[{"password":"test"}], "fallback":address}),
                 json!({"type":"tls", "reality_targets":{"cover.example":{
                     "private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "dest":address, "protocol":{"type":"socks"}
-                }}}),
-                json!({"type":"tls", "shadowtls_targets":{"cover.example":{
-                    "password":"test", "handshake":{"address":address}, "protocol":{"type":"socks"}
                 }}}),
             ];
             for protocol in protocols {

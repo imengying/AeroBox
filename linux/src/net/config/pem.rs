@@ -7,8 +7,7 @@ use log::debug;
 
 use super::types::{
     ClientChainHop, ClientConfig, ClientConfigGroup, ClientProxyConfig, Config, NamedPem,
-    PemSource, RuleActionConfig, ServerConfig, ServerProxyConfig, ShadowTlsServerHandshakeConfig,
-    TlsServerConfig,
+    PemSource, RuleActionConfig, ServerConfig, ServerProxyConfig, TlsServerConfig,
 };
 use crate::net::config::ConfigSelection;
 
@@ -327,7 +326,6 @@ fn gather_pem_file_paths_from_server_proxy(
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -340,31 +338,6 @@ fn gather_pem_file_paths_from_server_proxy(
             }
             if let Some(tls_config) = default_tls_target {
                 gather_pem_file_paths_from_tls_target(tls_config, "default TLS target", visitor)?;
-            }
-
-            // Process ShadowTLS targets
-            for shadowtls_config in shadowtls_targets.values_mut() {
-                if let ShadowTlsServerHandshakeConfig::Local(ref mut handshake) =
-                    shadowtls_config.handshake
-                {
-                    visitor(&mut handshake.cert, PemUsage::Reload);
-                    visitor(&mut handshake.key, PemUsage::Reload);
-                    for cert in handshake.client_ca_certs.iter_mut() {
-                        visitor(cert, PemUsage::Reload);
-                    }
-                } else if let ShadowTlsServerHandshakeConfig::Remote(handshake) =
-                    &mut shadowtls_config.handshake
-                {
-                    for hop in handshake.client_chain.iter_mut() {
-                        gather_pem_file_paths_from_chain_hop(hop, visitor);
-                    }
-                }
-                // Recurse into inner protocol
-                gather_pem_file_paths_from_server_proxy(&mut shadowtls_config.protocol, visitor)?;
-                // Check override rules
-                for rule in shadowtls_config.override_rules.iter_mut() {
-                    gather_pem_file_paths_from_rule(rule, visitor);
-                }
             }
 
             // Process Reality targets
@@ -503,9 +476,6 @@ fn gather_pem_file_paths_from_client_proxy(
         }
         ClientProxyConfig::Reality { protocol, .. } => {
             // Reality doesn't have cert/key PEM files, but recurse into inner protocol
-            gather_pem_file_paths_from_client_proxy(protocol, visitor);
-        }
-        ClientProxyConfig::ShadowTls { protocol, .. } => {
             gather_pem_file_paths_from_client_proxy(protocol, visitor);
         }
         ClientProxyConfig::Multiplex(config) => {
@@ -828,12 +798,9 @@ mod tests {
                 "quic_settings": {"cert": "live.crt", "key": "live.key", "client_ca_certs": "quic-ca.crt"},
                 "protocol": {"type": "tls", "default_tls_target": {
                     "cert": "live.crt", "key": "live.key", "client_ca_certs": ["named-ca", "inline.pem"],
-                    "protocol": {"type": "socks"}
-                }, "shadowtls_targets": {"proxy.test": {
-                    "password": "test", "handshake": {"cert": "shadow.crt", "key": "shadow.key", "client_ca_certs": "shadow-ca.crt"},
                     "protocol": {"type": "socks"},
                     "override_rules": [{"masks": "0.0.0.0/0", "action": "allow", "client_chain": [client("override")]}]
-                }}},
+                }},
                 "rules": [{"masks": "0.0.0.0/0", "action": "allow", "client_chain": [client("rule")]}]},
             {"client_group": "outbound", "client_chains": {
                 "address": "127.0.0.1:443", "transport": "quic",
@@ -851,9 +818,6 @@ mod tests {
         let mut expected: Vec<_> = [
             "ca.crt",
             "quic-ca.crt",
-            "shadow.crt",
-            "shadow.key",
-            "shadow-ca.crt",
             "override.crt",
             "override.key",
             "rule.crt",
@@ -875,24 +839,5 @@ mod tests {
         expected.sort();
         assert_eq!(paths, expected);
         assert_eq!(serde_yaml::to_string(&configs).unwrap(), before);
-    }
-
-    #[tokio::test]
-    async fn local_shadowtls_ca_paths_are_loaded_before_validation() {
-        let dir = tempfile::tempdir().unwrap();
-        let cert = rcgen::generate_simple_self_signed(vec!["proxy.test".into()]).unwrap();
-        let ca = dir.path().join("ca.crt");
-        std::fs::write(&ca, cert.cert.pem()).unwrap();
-        let value = json!([{"address": "127.0.0.1:8443", "protocol": {
-            "type": "tls", "shadowtls_targets": {"proxy.test": {
-                "password": "test", "handshake": {"cert": cert.cert.pem(),
-                    "key": cert.signing_key.serialize_pem(), "client_ca_certs": ca},
-                "protocol": {"type": "socks"}
-            }}
-        }}]);
-        let configs = serde_yaml::from_value(serde_yaml::to_value(value).unwrap()).unwrap();
-        let (configs, loaded) = convert_cert_paths(configs).await.unwrap();
-        assert_eq!(loaded, 1);
-        super::super::create_server_configs(configs).unwrap();
     }
 }

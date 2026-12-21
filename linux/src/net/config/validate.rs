@@ -20,8 +20,8 @@ use super::types::{
     BindLocation, ClientChain, ClientChainHop, ClientConfig, ClientProxyConfig, Config,
     ConfigSelection, DEFAULT_REALITY_SHORT_ID, DnsConfig, DnsConfigGroup, DnsServerSpec,
     ExpandedDnsGroup, ExpandedDnsSpec, GlobalLimits, PemSource, RuleActionConfig, RuleConfig,
-    ServerConfig, ServerProxyConfig, ServerQuicConfig, ShadowTlsServerHandshakeConfig,
-    ShadowsocksConfig, TlsServerConfig, Transport, TunConfig, direct_allow_rule,
+    ServerConfig, ServerProxyConfig, ServerQuicConfig, ShadowsocksConfig, TlsServerConfig,
+    Transport, TunConfig, direct_allow_rule,
 };
 
 const MIN_TLS_BUFFER_SIZE: usize = 16 * 1024;
@@ -1307,8 +1307,7 @@ pub(super) fn source_contains_xhttp(protocol: &ClientProxyConfig) -> bool {
     match protocol {
         ClientProxyConfig::Xhttp(_) => true,
         ClientProxyConfig::Tls(config) => source_contains_xhttp(&config.protocol),
-        ClientProxyConfig::Reality { protocol, .. }
-        | ClientProxyConfig::ShadowTls { protocol, .. } => source_contains_xhttp(protocol),
+        ClientProxyConfig::Reality { protocol, .. } => source_contains_xhttp(protocol),
         ClientProxyConfig::Websocket(config) => source_contains_xhttp(&config.protocol),
         ClientProxyConfig::Multiplex(config) => source_contains_xhttp(&config.protocol),
         ClientProxyConfig::Uot(config) => source_contains_xhttp(&config.protocol),
@@ -1514,7 +1513,6 @@ fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Resul
             validate_client_vision_protocol(*vision, protocol, "Reality")?;
             Some(protocol.as_ref())
         }
-        ClientProxyConfig::ShadowTls { protocol, .. } => Some(protocol.as_ref()),
         ClientProxyConfig::Websocket(ws_config) => Some(ws_config.protocol.as_ref()),
         ClientProxyConfig::Multiplex(config) => {
             config.validate()?;
@@ -1941,17 +1939,6 @@ fn validate_client_proxy_config(
             validate_client_proxy_config(&mut tls_config.protocol, pems, None)?;
         }
 
-        ClientProxyConfig::ShadowTls {
-            protocol,
-            sni_hostname,
-            ..
-        } => {
-            if let Some(sni) = sni_hostname.as_deref().or(default_sni) {
-                validate_sni(sni)?;
-            }
-            validate_client_proxy_config(protocol, pems, None)?;
-        }
-
         ClientProxyConfig::Multiplex(config) => {
             config.validate()?;
             validate_client_proxy_config(&mut config.protocol, pems, None)?;
@@ -2272,7 +2259,7 @@ fn resolve_server_proxy_config(
                 limits,
                 ServerProtocolContext::Stream,
             )?);
-            ResolvedServerProxyConfig::Xhttp(ResolvedXhttpServerConfig {
+            ResolvedServerProxyConfig::Xhttp(Box::new(ResolvedXhttpServerConfig {
                 path: config.path,
                 host: config.host,
                 matching_headers: config.matching_headers,
@@ -2286,7 +2273,7 @@ fn resolve_server_proxy_config(
                 no_sse_header: config.no_sse_header,
                 limits: config.limits,
                 protocol,
-            })
+            }))
         }
         ServerProxyConfig::Websocket { targets } => {
             let targets = plan_ops::map_one(*targets, &mut |config| {
@@ -2324,14 +2311,10 @@ fn resolve_server_proxy_config(
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             tls_buffer_size,
         } => {
-            if tls_targets.is_empty()
-                && default_tls_target.is_none()
-                && shadowtls_targets.is_empty()
-                && reality_targets.is_empty()
+            if tls_targets.is_empty() && default_tls_target.is_none() && reality_targets.is_empty()
             {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
@@ -2352,64 +2335,6 @@ fn resolve_server_proxy_config(
                     resolve_tls_server(*config, groups, rules, pems, limits).map(Box::new)
                 })
                 .transpose()?;
-            let mut shadow_targets = HashMap::with_capacity(shadowtls_targets.len());
-            for (name, config) in shadowtls_targets {
-                validate_nonempty_secret(&config.password, "ShadowTLS")?;
-                if tls_targets.contains_key(&name) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!(
-                            "duplicated SNI hostname between TLS and ShadowTLS targets: {name}"
-                        ),
-                    ));
-                }
-                let handshake = match config.handshake {
-                    ShadowTlsServerHandshakeConfig::Local(mut local) => {
-                        embed_pem_from_map(&mut local.cert, pems);
-                        embed_pem_from_map(&mut local.key, pems);
-                        for cert in local.client_ca_certs.iter_mut() {
-                            embed_pem_from_map(cert, pems);
-                        }
-                        validate_server_certificates(
-                            &local.cert,
-                            &local.key,
-                            &local.client_ca_certs,
-                            None,
-                        )?;
-                        normalize_fingerprints(&mut local.client_fingerprints, "Client")?;
-                        ResolvedShadowTlsServerHandshakeConfig::Local(local)
-                    }
-                    ShadowTlsServerHandshakeConfig::Remote(remote) => {
-                        let chain =
-                            compiler::compile_chain(remote.client_chain, groups, pems, limits)?;
-                        ResolvedShadowTlsServerHandshakeConfig::Remote(
-                            ResolvedShadowTlsRemoteHandshake {
-                                address: remote.address,
-                                client_chain: chain.hops,
-                            },
-                        )
-                    }
-                };
-                let protocol = resolve_server_proxy_config(
-                    config.protocol,
-                    groups,
-                    rules,
-                    pems,
-                    limits,
-                    ServerProtocolContext::Stream,
-                )?;
-                let override_rules =
-                    resolve_rules(config.override_rules, groups, rules, pems, limits)?;
-                shadow_targets.insert(
-                    name,
-                    ResolvedShadowTlsServerConfig {
-                        password: config.password,
-                        handshake,
-                        protocol,
-                        override_rules,
-                    },
-                );
-            }
             let mut reality = HashMap::with_capacity(reality_targets.len());
             for (name, config) in reality_targets {
                 validate_server_vision(config.vision, &config.protocol)?;
@@ -2417,14 +2342,6 @@ fn resolve_server_proxy_config(
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
                         format!("duplicated SNI hostname between TLS and REALITY targets: {name}"),
-                    ));
-                }
-                if shadow_targets.contains_key(&name) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!(
-                            "duplicated SNI hostname between ShadowTLS and REALITY targets: {name}"
-                        ),
                     ));
                 }
                 validate_reality_private_key(&config.private_key, &name)?;
@@ -2485,7 +2402,6 @@ fn resolve_server_proxy_config(
             ResolvedServerProxyConfig::Tls {
                 tls_targets,
                 default_tls_target,
-                shadowtls_targets: shadow_targets,
                 reality_targets: reality,
                 tls_buffer_size,
             }

@@ -77,21 +77,6 @@ pub type ResolvedWebsocketServerConfig =
     server::WebsocketServerRecord<ResolvedServerProxyConfig, ResolvedRuleConfig>;
 pub type ResolvedRealityServerConfig =
     server::RealityServerRecord<ResolvedServerProxyConfig, ResolvedRuleConfig, ResolvedClientHop>;
-pub type ResolvedShadowTlsServerConfig = server::ShadowTlsServerRecord<
-    ResolvedServerProxyConfig,
-    ResolvedRuleConfig,
-    ResolvedShadowTlsServerHandshakeConfig,
->;
-pub type ResolvedShadowTlsRemoteHandshake =
-    server::ShadowTlsRemoteHandshakeRecord<ResolvedClientHop>;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(untagged)]
-#[allow(clippy::large_enum_variant)]
-pub enum ResolvedShadowTlsServerHandshakeConfig {
-    Local(server::ShadowTlsLocalHandshake),
-    Remote(ResolvedShadowTlsRemoteHandshake),
-}
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]

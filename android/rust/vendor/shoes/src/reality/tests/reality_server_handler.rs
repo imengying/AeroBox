@@ -314,14 +314,14 @@ async fn incompatible_hellos_and_small_targets_forward_unchanged() {
         );
         let selector = Arc::new(ClientProxySelector::new(Vec::new()));
         let target = RealityServerTarget {
-            mldsa65_key: sc.mldsa65_key,
+            mldsa65_key: sc.mldsa65_key.clone(),
             private_key: sc.private_key,
-            short_ids: sc.short_ids,
+            short_ids: sc.short_ids.clone(),
             dest: dest.clone(),
             max_time_diff: None,
             min_client_version: None,
             max_client_version: None,
-            cipher_suites: sc.cipher_suites,
+            cipher_suites: sc.cipher_suites.clone(),
             effective_selector: selector.clone(),
             inner_protocol: InnerProtocol::Normal(Box::new(PortForwardServerHandler::new(
                 vec![dest],
@@ -540,12 +540,12 @@ async fn authenticated_vless_handoff_flushes_buffered_response() {
     let target = RealityServerTarget {
         mldsa65_key: None,
         private_key: sc.private_key,
-        short_ids: sc.short_ids,
+        short_ids: sc.short_ids.clone(),
         dest,
         max_time_diff: None,
         min_client_version: None,
         max_client_version: None,
-        cipher_suites: sc.cipher_suites,
+        cipher_suites: sc.cipher_suites.clone(),
         effective_selector: selector.clone(),
         inner_protocol: InnerProtocol::Normal(Box::new(
             VlessTcpServerHandler::new(

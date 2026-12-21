@@ -6,8 +6,6 @@ mod portforward;
 mod reality;
 #[path = "cases/external_network/resolver_test.rs"]
 mod resolver;
-#[path = "cases/external_network/shadowtls_integration.rs"]
-mod shadowtls;
 #[path = "cases/external_network/vless_doh_test.rs"]
 mod vless_doh;
 #[path = "cases/external_network/vless_dot_test.rs"]

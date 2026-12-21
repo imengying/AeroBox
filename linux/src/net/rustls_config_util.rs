@@ -347,6 +347,7 @@ pub fn create_dns_client_config() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
+#[cfg(test)]
 pub fn try_create_server_config(
     cert_bytes: &[u8],
     key_bytes: &[u8],

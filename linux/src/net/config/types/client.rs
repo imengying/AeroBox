@@ -173,24 +173,6 @@ where
     state.end()
 }
 
-fn deserialize_shadowtls_variant<'de, D>(
-    deserializer: D,
-) -> Result<(String, Option<String>, Box<ClientProxyConfig>), D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct ShadowTlsFields {
-        password: String,
-        #[serde(default)]
-        sni_hostname: Option<String>,
-        protocol: Box<ClientProxyConfig>,
-    }
-    let fields = ShadowTlsFields::deserialize(deserializer)?;
-    Ok((fields.password, fields.sni_hostname, fields.protocol))
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct ClientRecord<P> {
     #[serde(skip)]
@@ -565,21 +547,6 @@ pub enum ClientProxyConfig {
 
         protocol: Box<ClientProxyConfig>,
     },
-    #[serde(
-        alias = "shadowtls",
-        deserialize_with = "deserialize_shadowtls_variant"
-    )]
-    ShadowTls {
-        /// ShadowTLS password for authentication
-        password: String,
-
-        /// Optional SNI hostname override
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sni_hostname: Option<String>,
-
-        /// Inner protocol (typically VLESS, Trojan, etc.)
-        protocol: Box<ClientProxyConfig>,
-    },
     Tls(TlsClientConfig),
     Vmess {
         cipher: String,
@@ -680,7 +647,6 @@ impl ClientProxyConfig {
             ClientProxyConfig::Trojan { .. } => "Trojan",
             ClientProxyConfig::Reality { .. } => "Reality",
             ClientProxyConfig::Tls(..) => "TLS",
-            ClientProxyConfig::ShadowTls { .. } => "ShadowTLS",
             ClientProxyConfig::Vmess { .. } => "VMess",
             ClientProxyConfig::Websocket(..) => "WebSocket",
             ClientProxyConfig::Uot(..) => "UDP over TCP",
@@ -835,14 +801,6 @@ pub enum ResolvedClientProxyConfig {
 
         protocol: Box<ResolvedClientProxyConfig>,
     },
-    ShadowTls {
-        password: String,
-
-        #[serde(skip_serializing_if = "Option::is_none")]
-        sni_hostname: Option<String>,
-
-        protocol: Box<ResolvedClientProxyConfig>,
-    },
     Tls(crate::net::config::resolved::ResolvedTlsClientConfig),
     Vmess {
         cipher: String,
@@ -911,9 +869,7 @@ impl ResolvedClientProxyConfig {
             Self::Uot(config) => config.protocol.udp_enabled(),
             Self::Multiplex(config) => config.protocol.udp_enabled(),
             Self::Xhttp(config) => config.protocol.udp_enabled(),
-            Self::Reality { protocol, .. } | Self::ShadowTls { protocol, .. } => {
-                protocol.udp_enabled()
-            }
+            Self::Reality { protocol, .. } => protocol.udp_enabled(),
             Self::Direct
             | Self::Hysteria2(_)
             | Self::Tuic(_)
@@ -950,7 +906,6 @@ impl ResolvedClientProxyConfig {
             ResolvedClientProxyConfig::Trojan { .. } => "Trojan",
             ResolvedClientProxyConfig::Reality { .. } => "Reality",
             ResolvedClientProxyConfig::Tls(..) => "TLS",
-            ResolvedClientProxyConfig::ShadowTls { .. } => "ShadowTLS",
             ResolvedClientProxyConfig::Vmess { .. } => "VMess",
             ResolvedClientProxyConfig::Websocket(..) => "WebSocket",
             ResolvedClientProxyConfig::Uot(..) => "UDP over TCP",

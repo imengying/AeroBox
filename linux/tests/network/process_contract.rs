@@ -444,7 +444,6 @@ fn invalid_protocol_configs(address: SocketAddr) -> Vec<String> {
         nested_direct,
         padding.clone(),
         json!({"type": "tls", "protocol": {"type": "direct"}}),
-        json!({"type": "shadowtls", "password": "test", "protocol": {"type": "direct"}}),
         json!({"type": "websocket", "protocol": {"type": "direct"}}),
     ];
     let mut configs: Vec<_> = protocols
@@ -515,18 +514,7 @@ fn invalid_server_auth_configs(address: SocketAddr) -> Vec<String> {
         json!({"type": "tls", "reality_targets": {"localhost": {
             "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "dest": "localhost:443", "protocol": empty
         }}}),
-        json!({"type": "tls", "shadowtls_targets": {"localhost": {
-            "password": "do-not-log-this-secret", "handshake": {"address": "localhost:443"}, "protocol": empty
-        }}}),
     ];
-    for handshake in [
-        json!({"address": "localhost:443"}),
-        json!({"cert": cert.cert.pem(), "key": cert.signing_key.serialize_pem()}),
-    ] {
-        protocols.push(json!({"type": "tls", "shadowtls_targets": {"localhost": {
-            "password": "", "handshake": handshake, "protocol": {"type": "socks"}
-        }}}));
-    }
     let mut naive = tls_target;
     naive["protocol"] = json!({"type": "naive", "users": [
         {"username": "valid", "password": "do-not-log-this-secret"},
@@ -582,9 +570,6 @@ fn invalid_server_protocol_configs(address: SocketAddr) -> Vec<String> {
         protocols.push(inner.clone());
         protocols.push(json!({"type": "xhttp", "protocol": inner}));
         protocols.push(json!({"type": "websocket", "targets": {"protocol": inner}}));
-        protocols.push(json!({"type": "tls", "shadowtls_targets": {"localhost": {
-            "password": "do-not-log-this-secret", "handshake": {"address": "localhost:443"}, "protocol": inner
-        }}}));
         if inner["type"] != "naive" {
             let tls_target = json!({"cert": cert.cert.pem(), "key": cert.signing_key.serialize_pem(), "protocol": inner});
             protocols.push(json!({"type": "tls", "default_target": tls_target}));
@@ -616,20 +601,13 @@ fn invalid_server_protocol_configs(address: SocketAddr) -> Vec<String> {
         .collect()
 }
 
-fn handshake_protocols(chain: serde_json::Value) -> [serde_json::Value; 2] {
+fn handshake_protocols(chain: serde_json::Value) -> [serde_json::Value; 1] {
     use serde_json::json;
-    [
-        json!({"type": "tls", "reality_targets": {"example.com": {
-            "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-            "dest": "example.com:443", "dest_client_chain": chain,
-            "protocol": {"type": "socks"}
-        }}}),
-        json!({"type": "tls", "shadowtls_targets": {"example.com": {
-            "password": "test", "handshake": {
-                "address": "example.com:443", "client_chain": chain
-            }, "protocol": {"type": "socks"}
-        }}}),
-    ]
+    [json!({"type": "tls", "reality_targets": {"example.com": {
+        "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "dest": "example.com:443", "dest_client_chain": chain,
+        "protocol": {"type": "socks"}
+    }}})]
 }
 
 #[tokio::test]

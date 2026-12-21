@@ -885,21 +885,15 @@ mod tests {
                 "CONNECT rejected"
             );
         }
-        let wrappers: Vec<Box<dyn TcpClientHandler>> = vec![
-            Box::new(crate::net::websocket::WebsocketTcpClientHandler::new(
+        let wrappers: Vec<Box<dyn TcpClientHandler>> = vec![Box::new(
+            crate::net::websocket::WebsocketTcpClientHandler::new(
                 "localhost:443".into(),
                 None,
                 None,
                 Default::default(),
                 Box::new(RejectReuse),
-            )),
-            Box::new(crate::net::shadow_tls::ShadowTlsClientHandler::new(
-                "password".into(),
-                config.clone(),
-                "localhost".try_into().unwrap(),
-                Box::new(RejectReuse),
-            )),
-        ];
+            ),
+        )];
         for handler in defaults.into_iter().chain(wrappers) {
             assert_eq!(
                 handler

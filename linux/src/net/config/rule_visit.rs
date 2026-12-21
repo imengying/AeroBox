@@ -27,7 +27,6 @@ fn protocol(
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
-            shadowtls_targets,
             reality_targets,
             ..
         } => {
@@ -36,10 +35,6 @@ fn protocol(
                 self::protocol(&mut target.protocol, visitor, group)?;
             }
             if let Some(target) = default_tls_target {
-                rules(&mut target.override_rules, visitor, group)?;
-                self::protocol(&mut target.protocol, visitor, group)?;
-            }
-            for (_, target) in super::client_visit::sorted_targets(shadowtls_targets) {
                 rules(&mut target.override_rules, visitor, group)?;
                 self::protocol(&mut target.protocol, visitor, group)?;
             }

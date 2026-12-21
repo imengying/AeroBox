@@ -4,10 +4,7 @@
 //! `t = 3`, `m = 65536` KiB (64 MiB), `p = 4` lanes, and salt
 //! `b"tsubasa-psk-v1\x00\x00"`.
 
-use blake2::{
-    Blake2b, Blake2b512, Digest,
-    digest::consts::{U4, U8, U16, U20, U24, U28, U32, U48},
-};
+use blake2::{Blake2b, Blake2b512, Digest, digest::consts::U32};
 use zeroize::Zeroize;
 
 const ARGON2_VERSION: u32 = 0x13;
@@ -16,17 +13,19 @@ const SYNC_POINTS: usize = 4;
 const BLOCK_QWORDS: usize = 128; // 1024 bytes = 128 * u64
 
 /// Tsubasa PSK derivation parameters (RFC 9106 Section 4 second option).
-pub const PSK_TIME: u32 = 3;
-pub const PSK_MEMORY_KIB: u32 = 64 * 1024;
-pub const PSK_LANES: u32 = 4;
-pub const PSK_SALT: &[u8; 16] = b"tsubasa-psk-v1\x00\x00";
-pub const PSK_LEN: usize = 32;
+const PSK_TIME: u32 = 3;
+const PSK_MEMORY_KIB: u32 = 64 * 1024;
+const PSK_LANES: u32 = 4;
+const PSK_SALT: &[u8; 16] = b"tsubasa-psk-v1\x00\x00";
+const PSK_LEN: usize = 32;
 
 /// Derives Tsubasa's 32-byte pre-shared key from a password.
 pub fn derive_psk(password: &[u8]) -> [u8; PSK_LEN] {
-    let out = argon2id(
+    let out = argon2id_full(
         password,
         PSK_SALT,
+        &[],
+        &[],
         PSK_TIME,
         PSK_MEMORY_KIB,
         PSK_LANES,
@@ -37,30 +36,9 @@ pub fn derive_psk(password: &[u8]) -> [u8; PSK_LEN] {
     key
 }
 
-/// Computes RFC 9106 Argon2id with optional secret and associated data omitted.
-pub fn argon2id(
-    password: &[u8],
-    salt: &[u8],
-    time_cost: u32,
-    memory_kib: u32,
-    lanes: u32,
-    tag_len: usize,
-) -> Vec<u8> {
-    argon2id_full(
-        password,
-        salt,
-        &[],
-        &[],
-        time_cost,
-        memory_kib,
-        lanes,
-        tag_len,
-    )
-}
-
-/// Computes RFC 9106 Argon2id with all inputs (used for RFC test vectors).
+/// Computes RFC 9106 Argon2id with all inputs (32-byte or 64-byte tag).
 #[allow(clippy::too_many_arguments)]
-pub fn argon2id_full(
+fn argon2id_full(
     password: &[u8],
     salt: &[u8],
     secret: &[u8],
@@ -295,9 +273,8 @@ fn blake2b_long(input: &[u8], out: &mut [u8]) {
     blake2b_var(&[&v], &mut out[pos..pos + remaining]);
 }
 
-/// Computes BLAKE2b with arbitrary digest length `1..=64` using standard
-/// parameter block (`out.len()`), handling common lengths directly and arbitrary
-/// lengths cleanly.
+/// Computes BLAKE2b with 32-byte or 64-byte digest length (the only sizes used
+/// by Tsubasa's 32-byte PSK derivation and 1024-byte Argon2id blocks).
 fn blake2b_var(chunks: &[&[u8]], out: &mut [u8]) {
     match out.len() {
         64 => {
@@ -314,56 +291,7 @@ fn blake2b_var(chunks: &[&[u8]], out: &mut [u8]) {
             }
             out.copy_from_slice(&h.finalize());
         }
-        16 => {
-            let mut h = Blake2b::<U16>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        8 => {
-            let mut h = Blake2b::<U8>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        4 => {
-            let mut h = Blake2b::<U4>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        48 => {
-            let mut h = Blake2b::<U48>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        28 => {
-            let mut h = Blake2b::<U28>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        24 => {
-            let mut h = Blake2b::<U24>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        20 => {
-            let mut h = Blake2b::<U20>::new();
-            for c in chunks {
-                h.update(c);
-            }
-            out.copy_from_slice(&h.finalize());
-        }
-        n => panic!("unsupported blake2b output length {n}"),
+        n => unreachable!("argon2id only requests 32- or 64-byte BLAKE2b digests, got {n}"),
     }
 }
 

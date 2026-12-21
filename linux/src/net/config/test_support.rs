@@ -113,12 +113,11 @@ impl Inline for ResolvedServerProxyConfig {
     fn inline(source: Self::Source) -> Self {
         match source {
             ServerProxyConfig::Xhttp(config) => {
-                Self::Xhttp(ResolvedXhttpServerConfig::inline(config))
+                Self::Xhttp(Box::new(ResolvedXhttpServerConfig::inline(*config)))
             }
             ServerProxyConfig::Tls {
                 tls_targets,
                 default_tls_target,
-                shadowtls_targets,
                 reality_targets,
                 tls_buffer_size,
             } => Self::Tls {
@@ -128,10 +127,6 @@ impl Inline for ResolvedServerProxyConfig {
                     .collect(),
                 default_tls_target: default_tls_target
                     .map(|config| Box::new(ResolvedTlsServerConfig::inline(*config))),
-                shadowtls_targets: shadowtls_targets
-                    .into_iter()
-                    .map(|(name, config)| (name, ResolvedShadowTlsServerConfig::inline(config)))
-                    .collect(),
                 reality_targets: reality_targets
                     .into_iter()
                     .map(|(name, config)| (name, ResolvedRealityServerConfig::inline(config)))
@@ -321,30 +316,6 @@ impl Inline for ResolvedWebsocketServerConfig {
             early_data_header_name: source.early_data_header_name,
             protocol: ResolvedServerProxyConfig::inline(source.protocol),
             ping_type: source.ping_type,
-            override_rules: rules(source.override_rules),
-        }
-    }
-}
-
-impl Inline for ResolvedShadowTlsServerConfig {
-    type Source = super::ShadowTlsServerConfig;
-    fn inline(source: Self::Source) -> Self {
-        Self {
-            password: source.password,
-            handshake: match source.handshake {
-                super::ShadowTlsServerHandshakeConfig::Local(local) => {
-                    ResolvedShadowTlsServerHandshakeConfig::Local(local)
-                }
-                super::ShadowTlsServerHandshakeConfig::Remote(remote) => {
-                    ResolvedShadowTlsServerHandshakeConfig::Remote(
-                        ResolvedShadowTlsRemoteHandshake {
-                            address: remote.address,
-                            client_chain: one(remote.client_chain, ResolvedClientHop::inline),
-                        },
-                    )
-                }
-            },
-            protocol: ResolvedServerProxyConfig::inline(source.protocol),
             override_rules: rules(source.override_rules),
         }
     }

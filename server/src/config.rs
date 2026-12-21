@@ -219,9 +219,9 @@ impl Listeners {
                         }
                     }
                     ensure!(
-                        all_ports.len() <= aerobox_tsubasa::frame::MAX_PORTS,
+                        all_ports.len() <= aerobox_tsubasa::MAX_PORTS,
                         "Tsubasa 监听端口数量不能超过 {}",
-                        aerobox_tsubasa::frame::MAX_PORTS
+                        aerobox_tsubasa::MAX_PORTS
                     );
                     (tag, listen, all_ports, false, true)
                 }
@@ -673,7 +673,8 @@ fn parse_tsubasa_rate(raw: &str) -> Result<u64> {
     ensure!(num > 0, "Tsubasa max_rate 必须大于 0");
     let unit = s[split..].trim();
     let bytes_per_sec = match unit {
-        "" | "B" | "B/s" | "b/s" => Some(num),
+        "" | "B" | "B/s" => Some(num),
+        "b" | "bps" | "b/s" => Some(num / 8),
         "KB" | "kB" | "KB/s" => num.checked_mul(1_000),
         "MB" | "MB/s" => num.checked_mul(1_000_000),
         "GB" | "GB/s" => num.checked_mul(1_000_000_000),
@@ -827,5 +828,17 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn parse_tsubasa_rate_distinguishes_bits_and_bytes() {
+        assert_eq!(parse_tsubasa_rate("1000").unwrap(), 1_000);
+        assert_eq!(parse_tsubasa_rate("1000B/s").unwrap(), 1_000);
+        assert_eq!(parse_tsubasa_rate("800b/s").unwrap(), 100);
+        assert_eq!(parse_tsubasa_rate("800bps").unwrap(), 100);
+        assert_eq!(parse_tsubasa_rate("100M").unwrap(), 12_500_000);
+        assert_eq!(parse_tsubasa_rate("10MB").unwrap(), 10_000_000);
+        assert!(parse_tsubasa_rate("4b/s").is_err());
+        assert!(parse_tsubasa_rate("0").is_err());
     }
 }

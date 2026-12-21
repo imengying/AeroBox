@@ -443,15 +443,6 @@ mod tests {
                 )),
             ),
             (
-                "shadowtls",
-                Box::new(crate::net::shadow_tls::ShadowTlsClientHandler::new(
-                    "test".into(),
-                    tls,
-                    "localhost".try_into().unwrap(),
-                    inner(),
-                )),
-            ),
-            (
                 "websocket",
                 Box::new(crate::net::websocket::WebsocketTcpClientHandler::new(
                     "localhost:443".into(),
@@ -718,7 +709,6 @@ mod tests {
             serde_json::json!({"type": "reality", "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "sni_hostname": "::1", "protocol": {"type": "socks"}}),
             serde_json::json!({"type": "reality", "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "sni_hostname": "example.com", "protocol": {"type": "direct"}}),
             serde_json::json!({"type": "tls", "protocol": {"type": "direct"}}),
-            serde_json::json!({"type": "shadowtls", "password": "test", "protocol": {"type": "direct"}}),
             serde_json::json!({"type": "websocket", "protocol": {"type": "direct"}}),
         ] {
             let config = crate::net::config::test_support::from_json(serde_json::json!({

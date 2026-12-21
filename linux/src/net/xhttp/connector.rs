@@ -61,8 +61,7 @@ pub fn contains(config: &ResolvedClientProxyConfig) -> bool {
     match config {
         ResolvedClientProxyConfig::Xhttp(_) => true,
         ResolvedClientProxyConfig::Tls(tls) => contains(&tls.protocol),
-        ResolvedClientProxyConfig::Reality { protocol, .. }
-        | ResolvedClientProxyConfig::ShadowTls { protocol, .. } => contains(protocol),
+        ResolvedClientProxyConfig::Reality { protocol, .. } => contains(protocol),
         ResolvedClientProxyConfig::Websocket(ws) => contains(&ws.protocol),
         ResolvedClientProxyConfig::Multiplex(config) => contains(&config.protocol),
         ResolvedClientProxyConfig::Uot(config) => contains(&config.protocol),

@@ -539,35 +539,6 @@ pub enum ProxyType {
         upstream_port: u16,
     },
 
-    // ShadowTLS (wraps inner protocol - VLESS by default)
-    ShoesShadowTlsLocalServer {
-        password: String,
-    },
-    ShoesShadowTlsRemoteServer {
-        password: String,
-        server_name: String,
-        handshake_address: String,
-    },
-    ShoesShadowTlsClient {
-        upstream_ip: String,
-        upstream_port: u16,
-        password: String,
-        sni: String,
-    },
-    SingboxShadowTlsServer {
-        password: String,
-        inner_port: u16, // sing-box needs separate port for inner protocol
-        handshake_server: String,
-        handshake_port: u16,
-    },
-    SingboxShadowTlsClient {
-        upstream_ip: String,
-        upstream_port: u16,
-        password: String,
-        server_name: String,
-        certificate_path: String,
-    },
-
     // Shadowsocks
     ShoesShadowsocksServer {
         cipher: ShadowsocksCipher,
@@ -2241,147 +2212,6 @@ impl ProxyTestFixture {
         self
     }
 
-    /// Add a shoes ShadowTLS server with local TLS handshake
-    pub fn with_shoes_shadowtls_local_server(mut self, password: &str) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::ShoesShadowTlsLocalServer {
-                password: password.to_string(),
-            },
-            port,
-            role,
-        });
-        self
-    }
-
-    /// Add a shoes ShadowTLS server with remote TLS handshake
-    pub fn with_shoes_shadowtls_remote_server(
-        self,
-        password: &str,
-        handshake_server: &str,
-    ) -> Self {
-        self.with_shoes_shadowtls_remote_server_at(
-            password,
-            handshake_server,
-            &format!("{handshake_server}:443"),
-        )
-    }
-
-    /// Add a shoes ShadowTLS server for `server_name` that relays its handshake to
-    /// `handshake_address`
-    pub fn with_shoes_shadowtls_remote_server_at(
-        mut self,
-        password: &str,
-        server_name: &str,
-        handshake_address: &str,
-    ) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::ShoesShadowTlsRemoteServer {
-                password: password.to_string(),
-                server_name: server_name.to_string(),
-                handshake_address: handshake_address.to_string(),
-            },
-            port,
-            role,
-        });
-        self
-    }
-
-    /// Add a shoes ShadowTLS client
-    pub fn with_shoes_shadowtls_client(mut self, password: &str, sni: &str) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::ShoesShadowTlsClient {
-                upstream_ip: String::new(),
-                upstream_port: 0,
-                password: password.to_string(),
-                sni: sni.to_string(),
-            },
-            port,
-            role,
-        });
-        self
-    }
-
-    /// Add a sing-box ShadowTLS server (with VLESS inner protocol) that relays its handshake
-    /// to `handshake_server:handshake_port`
-    pub fn with_singbox_shadowtls_server(
-        mut self,
-        password: &str,
-        handshake_server: &str,
-        handshake_port: u16,
-    ) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        // Use get_port() for inner port since it's sing-box internal (listens on 127.0.0.1)
-        // and we don't need to wait for it - sing-box handles the internal routing
-        let (_, inner_port) = self.ports.get_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::SingboxShadowTlsServer {
-                password: password.to_string(),
-                inner_port,
-                handshake_server: handshake_server.to_string(),
-                handshake_port,
-            },
-            port,
-            role,
-        });
-        self
-    }
-
-    /// Add a sing-box ShadowTLS client that verifies the handshake against
-    /// `certificate_path`
-    pub fn with_singbox_shadowtls_client(
-        mut self,
-        password: &str,
-        server_name: &str,
-        certificate_path: &Path,
-    ) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::SingboxShadowTlsClient {
-                upstream_ip: String::new(),
-                upstream_port: 0,
-                password: password.to_string(),
-                server_name: server_name.to_string(),
-                certificate_path: certificate_path.display().to_string(),
-            },
-            port,
-            role,
-        });
-        self
-    }
-
     // ==================== Hysteria2 (QUIC-based) ====================
 
     /// Add a shoes Hysteria2 server with default password
@@ -2685,8 +2515,6 @@ impl ProxyTestFixture {
                 ProxyType::SingboxVmessTlsClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::SingboxSocksClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::SingboxHttpProxy { upstream_port, .. } => *upstream_port == 0,
-                ProxyType::ShoesShadowTlsClient { upstream_port, .. } => *upstream_port == 0,
-                ProxyType::SingboxShadowTlsClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::ShoesShadowsocksClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::SingboxShadowsocksClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::SingboxShadowsocksUotClient { upstream_port, .. } => *upstream_port == 0,
@@ -2878,22 +2706,6 @@ impl ProxyTestFixture {
                         ProxyType::SingboxHttpProxy {
                             upstream_ip,
                             upstream_port,
-                        } => {
-                            *upstream_ip = next_ip.clone();
-                            *upstream_port = next_port
-                        }
-                        ProxyType::ShoesShadowTlsClient {
-                            upstream_ip,
-                            upstream_port,
-                            ..
-                        } => {
-                            *upstream_ip = next_ip.clone();
-                            *upstream_port = next_port
-                        }
-                        ProxyType::SingboxShadowTlsClient {
-                            upstream_ip,
-                            upstream_port,
-                            ..
                         } => {
                             *upstream_ip = next_ip.clone();
                             *upstream_port = next_port
@@ -3639,77 +3451,6 @@ impl ProxyTestFixture {
                         proxy.port
                     ))
                 }
-                ProxyType::ShoesShadowTlsLocalServer { password } => {
-                    let (cert, key) = generate_test_cert()?;
-                    let cfg = format!(
-                        r#"- address: "{}:{}"
-  protocol:
-    type: tls
-    shadowtls_targets:
-      "test.local":
-        password: "{}"
-        handshake:
-          cert: {}
-          key: {}
-        protocol:
-          type: vless
-          user_id: "{}"
-          udp_enabled: false"#,
-                        proxy.ip,
-                        proxy.port,
-                        password,
-                        AsRef::<Path>::as_ref(&cert).to_str().unwrap(),
-                        AsRef::<Path>::as_ref(&key).to_str().unwrap(),
-                        TEST_UUID
-                    );
-                    self.certs.push((cert, key));
-                    Some(cfg)
-                }
-                ProxyType::ShoesShadowTlsRemoteServer {
-                    password,
-                    server_name,
-                    handshake_address,
-                } => Some(format!(
-                    r#"- address: "{}:{}"
-  protocol:
-    type: tls
-    shadowtls_targets:
-      "{}":
-        password: "{}"
-        handshake:
-          address: "{}"
-        protocol:
-          type: vless
-          user_id: "{}"
-          udp_enabled: false"#,
-                    proxy.ip, proxy.port, server_name, password, handshake_address, TEST_UUID
-                )),
-                ProxyType::ShoesShadowTlsClient {
-                    upstream_ip,
-                    upstream_port,
-                    password,
-                    sni,
-                } => Some(format!(
-                    r#"- client_group: default
-  client_chains:
-    - address: "{}:{}"
-      protocol:
-        type: shadowtls
-        password: "{}"
-        sni_hostname: "{}"
-        protocol:
-          type: vless
-          user_id: "{}"
-
-- address: "{}:{}"
-  protocol:
-    type: http
-  rule:
-    mask: "0.0.0.0/0"
-    action: allow
-    client_chain: default"#,
-                    upstream_ip, upstream_port, password, sni, TEST_UUID, proxy.ip, proxy.port
-                )),
                 ProxyType::ShoesShadowsocksServer { cipher, password } => Some(format!(
                     r#"- address: "{}:{}"
   protocol:
@@ -4782,122 +4523,6 @@ impl ProxyTestFixture {
                 config.dest.split(':').next().unwrap_or(&config.dest),
                 config.private_key,
                 config.short_id
-            )),
-            ProxyType::SingboxShadowTlsServer {
-                password,
-                inner_port,
-                handshake_server,
-                handshake_port,
-            } => Some(format!(
-                r#"{{
-  "log": {{
-    "level": "debug"
-  }},
-  "inbounds": [
-    {{
-      "type": "shadowtls",
-      "tag": "shadowtls-in",
-      "listen": "{}",
-      "listen_port": {},
-      "version": 3,
-      "users": [
-        {{
-          "password": "{}"
-        }}
-      ],
-      "handshake": {{
-        "server": "{}",
-        "server_port": {}
-      }},
-      "detour": "vless-in"
-    }},
-    {{
-      "type": "vless",
-      "tag": "vless-in",
-      "listen": "127.0.0.1",
-      "listen_port": {},
-      "users": [
-        {{
-          "uuid": "{}"
-        }}
-      ]
-    }}
-  ],
-  "outbounds": [
-    {{
-      "type": "direct",
-      "tag": "direct"
-    }}
-  ],
-  "route": {{
-    "final": "direct"
-  }}
-}}"#,
-                proxy.ip,
-                proxy.port,
-                password,
-                handshake_server,
-                handshake_port,
-                inner_port,
-                TEST_UUID
-            )),
-            ProxyType::SingboxShadowTlsClient {
-                upstream_ip,
-                upstream_port,
-                password,
-                server_name,
-                certificate_path,
-            } => Some(format!(
-                r#"{{
-  "log": {{
-    "level": "debug"
-  }},
-  "inbounds": [
-    {{
-      "type": "http",
-      "tag": "http-in",
-      "listen": "{}",
-      "listen_port": {}
-    }}
-  ],
-  "outbounds": [
-    {{
-      "type": "vless",
-      "tag": "vless-out",
-      "server": "127.0.0.1",
-      "server_port": 0,
-      "uuid": "{}",
-      "multiplex": {{
-        "enabled": false
-      }},
-      "detour": "shadowtls-out"
-    }},
-    {{
-      "type": "shadowtls",
-      "tag": "shadowtls-out",
-      "server": "{}",
-      "server_port": {},
-      "version": 3,
-      "password": "{}",
-      "tls": {{
-        "enabled": true,
-        "server_name": "{}",
-        "certificate_path": {}
-      }}
-    }}
-  ],
-  "route": {{
-    "final": "vless-out"
-  }}
-}}"#,
-                proxy.ip,
-                proxy.port,
-                TEST_UUID,
-                upstream_ip,
-                upstream_port,
-                password,
-                server_name,
-                serde_json::to_string(certificate_path).unwrap()
             )),
             ProxyType::SingboxShadowsocksServer { cipher, password } => Some(format!(
                 r#"{{

@@ -8,6 +8,6 @@ pub mod tally;
 pub mod wire;
 
 pub use conn::{
-    DEFAULT_CONN_WINDOW, DEFAULT_STREAM_WINDOW, RESET_DIAL_FAILED, RESET_STOPPED, RESET_TARGET,
-    StreamConfig, StreamConn, StreamConnDriver, StreamTransport, TsubasaStream, UDP_PREFIX,
+    RESET_DIAL_FAILED, RESET_TARGET, StreamConfig, StreamConn, StreamConnDriver, StreamTransport,
+    TsubasaStream, UDP_PREFIX,
 };

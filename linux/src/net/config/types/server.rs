@@ -68,9 +68,6 @@ impl serde::Serialize for NaiveFallbackConfig {
     }
 }
 
-// Forward declarations for client types (used in ShadowTlsRemoteHandshake)
-use super::client::ClientConfig;
-
 /// Custom deserializer for ServerProxyConfig::Shadowsocks
 fn deserialize_shadowsocks_server<'de, D>(
     deserializer: D,
@@ -397,191 +394,6 @@ pub struct TlsServerRecord<P, R> {
 pub type TlsServerConfig = TlsServerRecord<ServerProxyConfig, ConfigSelection<RuleConfig>>;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>, H: Deserialize<'de>"))]
-pub struct ShadowTlsServerRecord<P, R, H> {
-    pub password: String,
-    pub handshake: H,
-    pub protocol: P,
-    #[serde(alias = "override_rule", default)]
-    pub override_rules: NoneOrSome<R>,
-}
-
-pub type ShadowTlsServerConfig = ShadowTlsServerRecord<
-    ServerProxyConfig,
-    ConfigSelection<RuleConfig>,
-    ShadowTlsServerHandshakeConfig,
->;
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ShadowTlsLocalHandshake {
-    pub cert: String,
-    pub key: String,
-    #[serde(
-        alias = "alpn_protocol",
-        default,
-        skip_serializing_if = "NoneOrSome::is_unspecified"
-    )]
-    pub alpn_protocols: NoneOrSome<String>,
-    #[serde(
-        alias = "client_ca_cert",
-        default,
-        skip_serializing_if = "NoneOrSome::is_unspecified"
-    )]
-    pub client_ca_certs: NoneOrSome<String>,
-    #[serde(
-        alias = "client_fingerprint",
-        default,
-        skip_serializing_if = "NoneOrSome::is_unspecified"
-    )]
-    pub client_fingerprints: NoneOrSome<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ShadowTlsRemoteHandshakeRecord<H> {
-    pub address: NetLocation,
-    /// Ordered chain of proxy hops for reaching the remote handshake server.
-    /// Guaranteed to be non-empty - if not specified, defaults to a single direct hop.
-    pub client_chain: OneOrSome<H>,
-}
-
-pub type ShadowTlsRemoteHandshake = ShadowTlsRemoteHandshakeRecord<ClientChainHop>;
-
-impl<'de> Deserialize<'de> for ShadowTlsRemoteHandshake {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct ShadowTlsRemoteHandshakeTemp {
-            address: NetLocation,
-            #[serde(default)]
-            client_chain: NoneOrSome<ClientChainHop>,
-        }
-
-        let temp = ShadowTlsRemoteHandshakeTemp::deserialize(deserializer)?;
-
-        let client_chain = if !temp.client_chain.is_empty() {
-            // client_chain specified - convert NoneOrSome to OneOrSome
-            let hops = temp.client_chain.into_vec();
-            if hops.len() == 1 {
-                OneOrSome::One(hops.into_iter().next().unwrap())
-            } else {
-                OneOrSome::Some(hops)
-            }
-        } else {
-            // Default: single direct hop
-            OneOrSome::One(ClientChainHop::Single(ConfigSelection::Config(
-                ClientConfig::default(),
-            )))
-        };
-
-        Ok(ShadowTlsRemoteHandshake {
-            address: temp.address,
-            client_chain,
-        })
-    }
-}
-
-impl<H: Serialize> Serialize for ShadowTlsRemoteHandshakeRecord<H> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeMap;
-
-        let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry("address", &self.address)?;
-        map.serialize_entry("client_chain", &self.client_chain)?;
-        map.end()
-    }
-}
-
-#[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
-pub enum ShadowTlsServerHandshakeConfig {
-    // Do the handshake locally with the provided TLS config.
-    // This does not require a remote server, but for most clients,
-    // the provided certificate must be signed by a trusted CA.
-    Local(ShadowTlsLocalHandshake),
-    Remote(ShadowTlsRemoteHandshake),
-}
-
-impl<'de> serde::de::Deserialize<'de> for ShadowTlsServerHandshakeConfig {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::de::Deserializer<'de>,
-    {
-        use serde::de::Error;
-        use serde_yaml::Value;
-
-        // First deserialize to a generic Value to inspect the structure
-        let value = Value::deserialize(deserializer)?;
-
-        // Check if it's a mapping (as it should be)
-        let map = value.as_mapping().ok_or_else(|| {
-            Error::custom("Expected a YAML mapping for ShadowTLS handshake config")
-        })?;
-
-        // Look for discriminating fields
-        let has_cert = map.contains_key(Value::String("cert".to_string()));
-        let has_key = map.contains_key(Value::String("key".to_string()));
-        let has_address = map.contains_key(Value::String("address".to_string()));
-
-        if has_cert || has_key {
-            // This is a Local handshake config
-            let handshake: ShadowTlsLocalHandshake =
-                serde_yaml::from_value(value).map_err(|e| {
-                    Error::custom(format!(
-                        "Failed to parse local ShadowTLS handshake config: {e}. \
-                    Local handshake requires 'cert' and 'key' fields, with optional \
-                    'alpn_protocols', 'client_ca_certs', and 'client_fingerprints'"
-                    ))
-                })?;
-
-            Ok(ShadowTlsServerHandshakeConfig::Local(handshake))
-        } else if has_address {
-            // This is a Remote handshake config
-            let handshake: ShadowTlsRemoteHandshake =
-                serde_yaml::from_value(value).map_err(|e| {
-                    Error::custom(format!(
-                        "Failed to parse remote ShadowTLS handshake config: {e}. \
-                    Remote handshake requires 'address' field, with optional 'client_chain'"
-                    ))
-                })?;
-
-            Ok(ShadowTlsServerHandshakeConfig::Remote(handshake))
-        } else {
-            // Provide a helpful error message
-            let found_fields: Vec<String> = map
-                .keys()
-                .filter_map(|k| k.as_str().map(|s| s.to_string()))
-                .collect();
-
-            Err(Error::custom(format!(
-                "Unable to determine ShadowTLS handshake type. Found fields: {found_fields:?}. Expected one of:\n\
-                - Local handshake: must have 'cert' and 'key' fields\n\
-                - Remote handshake: must have 'address' field"
-            )))
-        }
-    }
-}
-
-impl serde::ser::Serialize for ShadowTlsServerHandshakeConfig {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::ser::Serializer,
-    {
-        match self {
-            ShadowTlsServerHandshakeConfig::Local(handshake) => handshake.serialize(serializer),
-            ShadowTlsServerHandshakeConfig::Remote(handshake) => handshake.serialize(serializer),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>"))]
 pub struct WebsocketServerRecord<P, R> {
     #[serde(default)]
@@ -629,7 +441,7 @@ impl WebsocketPingType {
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ServerProxyConfig {
     #[serde(alias = "splithttp")]
-    Xhttp(super::xhttp::XhttpServerConfig),
+    Xhttp(Box<super::xhttp::XhttpServerConfig>),
     Http {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         username: Option<String>,
@@ -691,8 +503,6 @@ pub enum ServerProxyConfig {
             skip_serializing_if = "Option::is_none"
         )]
         default_tls_target: Option<Box<TlsServerConfig>>,
-        #[serde(default)]
-        shadowtls_targets: HashMap<String, ShadowTlsServerConfig>,
         #[serde(default)]
         reality_targets: HashMap<String, RealityServerConfig>,
 
@@ -787,7 +597,6 @@ impl std::fmt::Display for ServerProxyConfig {
             Self::Tls {
                 tls_targets,
                 default_tls_target,
-                shadowtls_targets,
                 reality_targets,
                 ..
             } => {
@@ -799,9 +608,6 @@ impl std::fmt::Display for ServerProxyConfig {
 
                 if !reality_targets.is_empty() {
                     parts.push("REALITY");
-                }
-                if !shadowtls_targets.is_empty() {
-                    parts.push("ShadowTLSv3");
                 }
                 if tls_targets.values().any(|cfg| cfg.vision)
                     || default_tls_target.as_ref().is_some_and(|cfg| cfg.vision)
@@ -828,7 +634,7 @@ impl std::fmt::Display for ServerProxyConfig {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ResolvedServerProxyConfig {
-    Xhttp(crate::net::config::resolved::ResolvedXhttpServerConfig),
+    Xhttp(Box<crate::net::config::resolved::ResolvedXhttpServerConfig>),
     Http {
         #[serde(skip_serializing_if = "Option::is_none")]
         username: Option<String>,
@@ -868,8 +674,6 @@ pub enum ResolvedServerProxyConfig {
         tls_targets: HashMap<String, crate::net::config::resolved::ResolvedTlsServerConfig>,
         #[serde(skip_serializing_if = "Option::is_none")]
         default_tls_target: Option<Box<crate::net::config::resolved::ResolvedTlsServerConfig>>,
-        shadowtls_targets:
-            HashMap<String, crate::net::config::resolved::ResolvedShadowTlsServerConfig>,
         reality_targets: HashMap<String, crate::net::config::resolved::ResolvedRealityServerConfig>,
 
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -929,7 +733,6 @@ impl std::fmt::Display for ResolvedServerProxyConfig {
             Self::Tls {
                 tls_targets,
                 default_tls_target,
-                shadowtls_targets,
                 reality_targets,
                 ..
             } => {
@@ -941,9 +744,6 @@ impl std::fmt::Display for ResolvedServerProxyConfig {
 
                 if !reality_targets.is_empty() {
                     parts.push("REALITY");
-                }
-                if !shadowtls_targets.is_empty() {
-                    parts.push("ShadowTLSv3");
                 }
                 if tls_targets.values().any(|cfg| cfg.vision)
                     || default_tls_target.as_ref().is_some_and(|cfg| cfg.vision)

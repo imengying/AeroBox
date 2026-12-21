@@ -40,8 +40,6 @@ mod shadowsocks_cross_protocol_udp;
 mod shadowsocks_uot;
 #[path = "cases/integration/shadowsocks_uot_edge_cases.rs"]
 mod shadowsocks_uot_edge_cases;
-#[path = "cases/integration/shadowtls_integration.rs"]
-mod shadowtls;
 #[path = "cases/integration/socks_integration.rs"]
 mod socks;
 #[path = "cases/integration/socks5_udp_associate_test.rs"]

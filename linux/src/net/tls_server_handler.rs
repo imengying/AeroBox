@@ -11,10 +11,8 @@ use crate::net::naiveproxy::UserLookup;
 use crate::net::reality::{RealityServerTarget, setup_reality_server_stream};
 use crate::net::resolver::Resolver;
 use crate::net::rustls_connection_util::feed_rustls_server_connection;
-use crate::net::shadow_tls::{
-    ParsedClientHello, ShadowTlsServerTarget, read_client_hello, setup_shadowtls_server_stream,
-};
 use crate::net::tcp::tcp_handler::{TcpServerHandler, TcpServerSetupResult};
+use crate::net::tls_hello::{ParsedClientHello, read_client_hello};
 
 use crate::net::address::NetLocation;
 
@@ -65,7 +63,6 @@ pub enum TlsServerTarget {
         /// What to do after TLS termination - normal handler, Vision VLESS, or Naive
         inner_protocol: InnerProtocol,
     },
-    ShadowTls(ShadowTlsServerTarget),
     Reality(RealityServerTarget),
 }
 
@@ -73,7 +70,7 @@ pub enum TlsServerTarget {
 pub struct TlsServerHandler {
     sni_targets: FxHashMap<String, TlsServerTarget>,
     default_target: Option<TlsServerTarget>,
-    // used to resolve ShadowTLS handshake server hostnames and reality fallback destinations
+    // used to resolve reality fallback destinations
     fallback_resolver: Arc<dyn Resolver>,
     tls_buffer_size: Option<usize>,
 }
@@ -197,15 +194,6 @@ impl TcpServerHandler for TlsServerHandler {
                 }
 
                 target_setup_result
-            }
-            TlsServerTarget::ShadowTls(target) => {
-                setup_shadowtls_server_stream(
-                    server_stream,
-                    target,
-                    parsed_client_hello,
-                    &self.fallback_resolver,
-                )
-                .await
             }
             TlsServerTarget::Reality(target) => {
                 setup_reality_server_stream(

@@ -285,24 +285,18 @@ async fn reload_only_pems_debounce_recover_and_stop_watching_removed_dependencie
         let cert_path = directory.path().join("client.crt");
         let key_path = directory.path().join("client.key");
         let ca_path = directory.path().join("ca.crt");
-        let shadow_cert = directory.path().join("shadow.crt");
-        let shadow_key = directory.path().join("shadow.key");
         let first = rcgen::generate_simple_self_signed(vec!["proxy.test".into()]).unwrap();
         let second = rcgen::generate_simple_self_signed(vec!["proxy.test".into()]).unwrap();
-        for cert in [&cert_path, &ca_path, &shadow_cert] {
+        for cert in [&cert_path, &ca_path] {
             std::fs::write(cert, first.cert.pem()).unwrap();
         }
-        for key in [&key_path, &shadow_key] {
-            std::fs::write(key, first.signing_key.serialize_pem()).unwrap();
-        }
+        std::fs::write(&key_path, first.signing_key.serialize_pem()).unwrap();
         let mut config = json!([
             {"pem": "outbound-cert", "path": cert_path},
             {"pem": "roots", "path": ca_path},
             {"address": available_address().to_string(), "protocol": {"type": "tls",
                 "default_tls_target": {"cert": first.cert.pem(), "key": first.signing_key.serialize_pem(),
-                    "client_ca_certs": "roots", "protocol": {"type": "socks"}},
-                "shadowtls_targets": {"shadow.test": {"password": "test",
-                    "handshake": {"cert": shadow_cert, "key": shadow_key}, "protocol": {"type": "socks"}}}},
+                    "client_ca_certs": "roots", "protocol": {"type": "socks"}}},
                 "rules": [{"masks": "0.0.0.0/0", "action": "allow", "client_chain": [{
                     "address": "127.0.0.1:9", "protocol": {"type": "tls", "cert": "outbound-cert", "key": key_path,
                         "protocol": {"type": "socks"}}
@@ -328,10 +322,6 @@ async fn reload_only_pems_debounce_recover_and_stop_watching_removed_dependencie
         let replacement = directory.path().join("next.crt");
         std::fs::write(&replacement, second.cert.pem()).unwrap();
         std::fs::rename(&replacement, &ca_path).unwrap();
-        child.wait_for("Servers ready").await;
-
-        std::fs::write(&shadow_cert, second.cert.pem()).unwrap();
-        std::fs::write(&shadow_key, second.signing_key.serialize_pem()).unwrap();
         child.wait_for("Servers ready").await;
 
         std::fs::remove_file(&key_path).unwrap();

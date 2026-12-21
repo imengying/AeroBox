@@ -337,7 +337,7 @@ pub(crate) fn contains(protocol: &crate::net::config::ResolvedClientProxyConfig)
     use crate::net::config::ResolvedClientProxyConfig as P;
     match protocol {
         P::Tls(tls) => tls.options.ech.is_some() || contains(&tls.protocol),
-        P::Reality { protocol, .. } | P::ShadowTls { protocol, .. } => contains(protocol),
+        P::Reality { protocol, .. } => contains(protocol),
         P::Websocket(c) => contains(&c.protocol),
         P::StreamTransport(c) => contains(&c.protocol),
         P::Multiplex(c) => contains(&c.protocol),

@@ -43,7 +43,7 @@ async fn test_shoes_socks_to_socks() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// SOCKS client chains with credentials or inside ShadowTLS, where each negotiation
+// SOCKS client chains with credentials, where each negotiation
 // reply must reach the client before it sends the next request.
 
 const SOCKS_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -158,52 +158,4 @@ async fn test_shoes_socks_to_socks_with_auth() -> Result<(), Box<dyn std::error:
         echo_through_socks_inbound(inbound_port, echo_port),
     )
     .await?
-}
-
-/// The configuration that regressed when the client first waited for each reply: the
-/// shoes SOCKS server did not flush its replies inside ShadowTLS.
-#[tokio::test]
-async fn test_shoes_socks_over_shadowtls() -> Result<(), Box<dyn std::error::Error>> {
-    let (cert_path, key_path) = common::certs::generate_test_cert_files()?;
-    for credentials in ["", ", username: user, password: pass"] {
-        let mut ports = common::port_helper::PortHelper::new();
-        let (_, server_port) = ports.get_localhost_listener_port();
-        let (_, inbound_port) = ports.get_localhost_listener_port();
-        let (_, echo_port) = ports.get_localhost_listener_port();
-        let _echo =
-            common::test_servers::start_tcp_stream_echo_server("127.0.0.1", echo_port).await?;
-        let socks = format!("{{ type: socks{credentials} }}");
-        let config = format!(
-            r#"
-- address: "127.0.0.1:{server_port}"
-  protocol:
-    type: tls
-    shadowtls_targets:
-      "test.local":
-        password: "shadowtls-pass"
-        handshake:
-          cert: "{}"
-          key: "{}"
-        protocol: {socks}
-{}"#,
-            cert_path.display(),
-            key_path.display(),
-            socks_chain_listener(
-                inbound_port,
-                server_port,
-                &format!(
-                    "{{ type: shadowtls, password: shadowtls-pass, sni_hostname: test.local, protocol: {socks} }}"
-                ),
-            )
-        );
-        let (_shoes, _shoes_config) = common::test_fixture::start_shoes_server(&config)?;
-        ports.wait_for_all_ports().await?;
-
-        tokio::time::timeout(
-            SOCKS_TEST_TIMEOUT,
-            echo_through_socks_inbound(inbound_port, echo_port),
-        )
-        .await??;
-    }
-    Ok(())
 }

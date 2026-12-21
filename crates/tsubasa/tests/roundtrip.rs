@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aerobox_tsubasa::{
-    ClientConfig, DefaultOutboundDialer, DefaultUdpSocketFactory, LookMode, ObfsMode, ServerConfig,
-    ServerUser, TsubasaClient, TsubasaServer,
+    ClientConfig, DefaultOutboundDialer, DefaultUdpSocketFactory, DialTcpFuture, DialUdpFuture,
+    LookMode, ObfsMode, OutboundDialer, ServerConfig, ServerUser, TsubasaClient, TsubasaServer,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -156,4 +156,121 @@ async fn e2e_obfs_plain_no_pq() {
 #[tokio::test]
 async fn e2e_quic_look_multipath_tcp_and_udp() {
     run_e2e_case(false, ObfsMode::Tls, LookMode::Quic, false, true, 2).await;
+}
+
+struct SlowProbeDialer {
+    slow_site: String,
+}
+
+impl OutboundDialer for SlowProbeDialer {
+    fn dial_tcp<'a>(&'a self, target: &'a str) -> DialTcpFuture<'a> {
+        DefaultOutboundDialer.dial_tcp(target)
+    }
+
+    fn dial_udp<'a>(&'a self, target: &'a str) -> DialUdpFuture<'a> {
+        let is_slow = target == self.slow_site;
+        Box::pin(async move {
+            if is_slow {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "simulated slow probe site",
+                ));
+            }
+            DefaultOutboundDialer.dial_udp(target).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn slow_probe_site_dial_does_not_stall_active_sessions() {
+    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_addr = tcp_listener.local_addr().unwrap();
+    let tcp_task = tokio::spawn(async move {
+        if let Ok((mut s, _)) = tcp_listener.accept().await {
+            let mut buf = [0u8; 256];
+            if let Ok(n) = s.read(&mut buf).await {
+                let _ = s.write_all(&buf[..n]).await;
+            }
+        }
+    });
+
+    let psk = [0x6Bu8; 32];
+    let srv = TsubasaServer::bind(
+        ServerConfig {
+            listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+            users: vec![ServerUser {
+                name: "u".into(),
+                password: String::new(),
+                psk: Some(psk),
+            }],
+            obfs: false,
+            obfs_mode: ObfsMode::Tls,
+            look: LookMode::Quic,
+            look_site: Some("slow-probe.invalid:443".into()),
+            fec: false,
+            pq: true,
+            max_rate: 0,
+            max_wire: 0,
+        },
+        Arc::new(SlowProbeDialer {
+            slow_site: "slow-probe.invalid:443".into(),
+        }),
+    )
+    .await
+    .unwrap();
+    let srv_addr = srv.local_addrs()[0];
+    let srv_task = tokio::spawn(async move {
+        let _ = srv.run().await;
+    });
+
+    // Fire stranger probe packets from multiple distinct UDP source ports to trigger
+    // several 2-second slow look_site dials.
+    for _ in 0..4 {
+        let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        stranger
+            .send_to(b"stranger-probe-payload-1234567890", srv_addr)
+            .await
+            .unwrap();
+    }
+
+    // Genuine client handshake + TCP echo must finish well below the 2s probe stall.
+    tokio::time::timeout(Duration::from_millis(1200), async {
+        let (client, driver) = TsubasaClient::connect(
+            ClientConfig {
+                server_addr: srv_addr,
+                password: String::new(),
+                psk: Some(psk),
+                obfs: false,
+                obfs_mode: ObfsMode::Tls,
+                look: LookMode::Quic,
+                sni: "www.cloudflare.com".into(),
+                fec: false,
+                paths: 1,
+                pq: true,
+                hop_secs: 0,
+                max_rate: 0,
+                max_wire: 0,
+            },
+            Arc::new(DefaultUdpSocketFactory),
+        )
+        .await
+        .unwrap();
+        let cli_task = tokio::spawn(driver.run());
+
+        let mut stream = client.open_tcp(&tcp_addr.to_string()).unwrap();
+        stream.write_all(b"no-stall").await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut echoed = Vec::new();
+        stream.read_to_end(&mut echoed).await.unwrap();
+        assert_eq!(echoed, b"no-stall");
+
+        client.close();
+        cli_task.abort();
+    })
+    .await
+    .expect("active session was stalled by slow look_site probe dial");
+
+    srv_task.abort();
+    tcp_task.abort();
 }

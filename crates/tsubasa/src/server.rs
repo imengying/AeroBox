@@ -1,11 +1,11 @@
 //! Multi-user, multi-port Tsubasa UDP server engine (`TsubasaServer`).
 //!
 //! Accepts Tsubasa sessions on 1..=64 UDP ports (preserving port flow affinity via `PortSet`),
-//! supports both Section 7 AES-256-CTR obfuscation and Section 8 QUIC look (with optional
+//! supports both Section 7 AES-256-CTR obfuscation and Section 8 QUIC look (with non-blocking
 //! HTTP/3 active-probe fallback and RFC 9000 §8.1 3x anti-amplification), in-session or 1-RTT
-//! hybrid ML-KEM-768 PQ upgrade, `PORTS` discovery, `ACK` reports, `PROBEREQ`, `FEC`/`HARQ`,
-//! `KeepInPlace` migration, optional `max_rate` stream pacing, and delegates outbound TCP/UDP
-//! connections through a host-supplied [`OutboundDialer`].
+//! hybrid ML-KEM-768 PQ upgrade, `PORTS` discovery, `ACK` reports, `PROBEREQ`, stream stripe
+//! FEC, `KeepInPlace` migration, optional `max_rate` stream pacing, and delegates outbound
+//! TCP/UDP connections through a host-supplied [`OutboundDialer`].
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -13,7 +13,6 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
@@ -42,6 +41,10 @@ const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 const UDP_FLOW_IDLE: Duration = Duration::from_secs(120);
 const PROBE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_MAX_PEERS: usize = 256;
+const PROBE_QUEUE_DEPTH: usize = 32;
+const MAX_PORT_VIA: usize = 8192;
+const MAX_SESSIONS: usize = 4096;
+const MAX_STREAM_CONNS: usize = 4096;
 const ACK_INTERVAL: Duration = Duration::from_millis(50);
 const PRUNE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -64,10 +67,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
 pub struct DefaultOutboundDialer;
 
 impl OutboundDialer for DefaultOutboundDialer {
-    fn dial_tcp<'a>(
-        &'a self,
-        target: &'a str,
-    ) -> Pin<Box<dyn Future<Output = io::Result<Box<dyn AsyncStream>>> + Send + 'a>> {
+    fn dial_tcp<'a>(&'a self, target: &'a str) -> DialTcpFuture<'a> {
         Box::pin(async move {
             let stream = TcpStream::connect(target).await?;
             let _ = stream.set_nodelay(true);
@@ -76,10 +76,7 @@ impl OutboundDialer for DefaultOutboundDialer {
         })
     }
 
-    fn dial_udp<'a>(
-        &'a self,
-        target: &'a str,
-    ) -> Pin<Box<dyn Future<Output = io::Result<Arc<UdpSocket>>> + Send + 'a>> {
+    fn dial_udp<'a>(&'a self, target: &'a str) -> DialUdpFuture<'a> {
         Box::pin(async move {
             let mut addrs = tokio::net::lookup_host(target).await?;
             let dst = addrs
@@ -184,7 +181,7 @@ struct PortVia {
     at: Instant,
 }
 
-/// Multi-port UDP listener with authenticated flow-to-socket affinity.
+/// Bounded multi-port UDP listener with authenticated flow-to-socket affinity.
 struct PortSet {
     socks: Vec<Arc<UdpSocket>>,
     ports: Vec<u16>,
@@ -213,6 +210,9 @@ impl PortSet {
     }
 
     fn note(&self, addr: SocketAddr, sock_idx: usize, sure: bool) {
+        if self.socks.len() <= 1 {
+            return;
+        }
         let now = Instant::now();
         {
             let v = self.via.read();
@@ -229,6 +229,25 @@ impl PortSet {
             }
         }
         let mut v = self.via.write();
+        if v.len() >= MAX_PORT_VIA && !v.contains_key(&addr) {
+            let cut = now.checked_sub(Duration::from_secs(600)).unwrap_or(now);
+            v.retain(|_, pv| pv.at >= cut);
+            if v.len() >= MAX_PORT_VIA {
+                if !sure {
+                    return;
+                }
+                // Authenticated peer: evict oldest unverified entry (or oldest entry overall).
+                let victim = v
+                    .iter()
+                    .filter(|(_, pv)| !pv.sure)
+                    .min_by_key(|(_, pv)| pv.at)
+                    .or_else(|| v.iter().min_by_key(|(_, pv)| pv.at))
+                    .map(|(k, _)| *k);
+                if let Some(victim) = victim {
+                    v.remove(&victim);
+                }
+            }
+        }
         let keep_sure = v
             .get(&addr)
             .is_some_and(|cur| cur.sure && cur.sock_idx == sock_idx);
@@ -243,17 +262,23 @@ impl PortSet {
     }
 
     async fn send_to(&self, data: &[u8], addr: SocketAddr) -> io::Result<()> {
-        let idx = self
-            .via
-            .read()
-            .get(&addr)
-            .map_or(0, |v| v.sock_idx)
-            .min(self.socks.len() - 1);
+        let idx = if self.socks.len() <= 1 {
+            0
+        } else {
+            self.via
+                .read()
+                .get(&addr)
+                .map_or(0, |v| v.sock_idx)
+                .min(self.socks.len() - 1)
+        };
         self.socks[idx].send_to(data, addr).await?;
         Ok(())
     }
 
     fn prune(&self) {
+        if self.socks.len() <= 1 {
+            return;
+        }
         let cut = Instant::now()
             .checked_sub(Duration::from_secs(600))
             .unwrap_or_else(Instant::now);
@@ -335,15 +360,11 @@ impl StreamTransport for ServerStreamTransport {
     }
 }
 
-// ---- Active-Probe HTTP/3 Fallback Relay (`PROTOCOL.md` §8.5) ----
+// ---- Non-blocking Active-Probe HTTP/3 Fallback Relay (`PROTOCOL.md` §8.5) ----
 
 struct ProbeEntry {
-    sock: Arc<UdpSocket>,
-    bytes_in: Arc<AtomicUsize>,
-    validated: Arc<AtomicBool>,
-    site_scids: Arc<Mutex<Vec<Vec<u8>>>>,
-    client_cids: Arc<Mutex<Vec<Vec<u8>>>>,
-    last_active: Arc<Mutex<Instant>>,
+    tx: mpsc::Sender<Vec<u8>>,
+    last_active: Instant,
 }
 
 struct ProbeRelay {
@@ -363,119 +384,159 @@ impl ProbeRelay {
         }
     }
 
-    async fn forward(
-        &mut self,
-        peer: SocketAddr,
-        datagrams: Vec<Vec<u8>>,
-        tasks: &mut JoinSet<()>,
-    ) {
-        if !self.peers.contains_key(&peer) {
-            if self.peers.len() >= PROBE_MAX_PEERS {
-                self.prune();
-                if self.peers.len() >= PROBE_MAX_PEERS {
-                    return;
-                }
+    /// Non-blocking handoff of probe datagrams to a per-peer background relay task so
+    /// slow `look_site` DNS/dial never stalls the main server UDP loop.
+    fn forward(&mut self, peer: SocketAddr, datagrams: Vec<Vec<u8>>, tasks: &mut JoinSet<()>) {
+        if datagrams.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(entry) = self.peers.get_mut(&peer)
+            && !entry.tx.is_closed()
+        {
+            entry.last_active = now;
+            for dg in datagrams {
+                let _ = entry.tx.try_send(dg);
             }
+            return;
+        }
+        self.peers.remove(&peer);
+
+        if self.peers.len() >= PROBE_MAX_PEERS {
+            self.prune();
+            if self.peers.len() >= PROBE_MAX_PEERS {
+                return;
+            }
+        }
+
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(PROBE_QUEUE_DEPTH);
+        for dg in datagrams {
+            let _ = tx.try_send(dg);
+        }
+        self.peers.insert(
+            peer,
+            ProbeEntry {
+                tx,
+                last_active: now,
+            },
+        );
+
+        let site = self.site.clone();
+        let ports = Arc::clone(&self.ports);
+        let dialer = Arc::clone(&self.dialer);
+        tasks.spawn(async move {
             let Ok(Ok(sock)) =
-                tokio::time::timeout(Duration::from_secs(3), self.dialer.dial_udp(&self.site))
-                    .await
+                tokio::time::timeout(Duration::from_secs(3), dialer.dial_udp(&site)).await
             else {
                 return;
             };
-            let bytes_in = Arc::new(AtomicUsize::new(0));
-            let bytes_out = Arc::new(AtomicUsize::new(0));
-            let validated = Arc::new(AtomicBool::new(false));
-            let site_scids = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-            let client_cids = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-            let last_active = Arc::new(Mutex::new(Instant::now()));
 
-            let entry = ProbeEntry {
-                sock: Arc::clone(&sock),
-                bytes_in: Arc::clone(&bytes_in),
-                validated: Arc::clone(&validated),
-                site_scids: Arc::clone(&site_scids),
-                client_cids: Arc::clone(&client_cids),
-                last_active: Arc::clone(&last_active),
-            };
-            self.peers.insert(peer, entry);
+            let mut bytes_in: usize = 0;
+            let mut bytes_out: usize = 0;
+            let mut validated = false;
+            let mut site_scids: Vec<Vec<u8>> = Vec::new();
+            let mut client_cids: Vec<Vec<u8>> = Vec::new();
+            let mut buf = vec![0u8; 4096];
 
-            let ports = Arc::clone(&self.ports);
-            tasks.spawn(async move {
-                let mut buf = vec![0u8; 4096];
-                loop {
-                    match tokio::time::timeout(PROBE_IDLE_TIMEOUT, sock.recv(&mut buf)).await {
-                        Ok(Ok(n)) if n > 0 => {
-                            *last_active.lock() = Instant::now();
-                            let pkt = &buf[..n];
-                            if !validated.load(Ordering::Acquire) {
-                                // Record any >=8-byte SCID chosen by the site that the peer never sent.
-                                if let Some((_, scid)) = parse_long_header_cids(pkt)
-                                    && scid.len() >= 8
-                                {
-                                    let known_by_client =
-                                        client_cids.lock().iter().any(|c| c.as_slice() == scid);
-                                    if !known_by_client {
-                                        let mut s = site_scids.lock();
-                                        if s.len() < 8 && !s.iter().any(|c| c.as_slice() == scid) {
-                                            s.push(scid.to_vec());
-                                        }
-                                    }
-                                }
-                                let budget = bytes_in.load(Ordering::Acquire).saturating_mul(3);
-                                let prev = bytes_out.load(Ordering::Acquire);
-                                if prev.saturating_add(n) > budget {
-                                    continue;
-                                }
-                                bytes_out.fetch_add(n, Ordering::AcqRel);
-                            }
-                            let _ = ports.send_to(pkt, peer).await;
+            // Drain any datagrams queued while dial_udp was in flight.
+            while let Ok(dg) = rx.try_recv() {
+                probe_forward_client(
+                    &sock,
+                    &dg,
+                    &mut bytes_in,
+                    &mut validated,
+                    &site_scids,
+                    &mut client_cids,
+                )
+                .await;
+            }
+
+            let idle_sleep = tokio::time::sleep(PROBE_IDLE_TIMEOUT);
+            tokio::pin!(idle_sleep);
+
+            loop {
+                tokio::select! {
+                    maybe = rx.recv() => {
+                        let Some(dg) = maybe else { break };
+                        idle_sleep.as_mut().reset(tokio::time::Instant::now() + PROBE_IDLE_TIMEOUT);
+                        probe_forward_client(
+                            &sock,
+                            &dg,
+                            &mut bytes_in,
+                            &mut validated,
+                            &site_scids,
+                            &mut client_cids,
+                        )
+                        .await;
+                    }
+                    res = sock.recv(&mut buf) => {
+                        let Ok(n) = res else { break };
+                        if n == 0 {
+                            continue;
                         }
-                        _ => break,
+                        idle_sleep.as_mut().reset(tokio::time::Instant::now() + PROBE_IDLE_TIMEOUT);
+                        let pkt = &buf[..n];
+                        if !validated {
+                            if let Some((_, scid)) = parse_long_header_cids(pkt)
+                                && scid.len() >= 8
+                                && !client_cids.iter().any(|c| c.as_slice() == scid)
+                                && site_scids.len() < 8
+                                && !site_scids.iter().any(|c| c.as_slice() == scid)
+                            {
+                                site_scids.push(scid.to_vec());
+                            }
+                            let budget = bytes_in.saturating_mul(3);
+                            if bytes_out.saturating_add(n) > budget {
+                                continue;
+                            }
+                            bytes_out = bytes_out.saturating_add(n);
+                        }
+                        let _ = ports.send_to(pkt, peer).await;
                     }
-                }
-            });
-        }
-
-        let Some(entry) = self.peers.get(&peer) else {
-            return;
-        };
-        *entry.last_active.lock() = Instant::now();
-        for dg in datagrams {
-            entry.bytes_in.fetch_add(dg.len(), Ordering::AcqRel);
-            if !entry.validated.load(Ordering::Acquire) {
-                // Validate peer once it sends a packet addressed to a site-chosen SCID.
-                let matched_site_cid = {
-                    let s = entry.site_scids.lock();
-                    if let Some((dcid, _)) = parse_long_header_cids(&dg) {
-                        s.iter().any(|c| c.as_slice() == dcid)
-                    } else if (dg.first().copied().unwrap_or(0) & 0xc0) == 0x40 {
-                        s.iter()
-                            .any(|c| dg.len() > 1 + c.len() && &dg[1..1 + c.len()] == c.as_slice())
-                    } else {
-                        false
-                    }
-                };
-                if matched_site_cid {
-                    entry.validated.store(true, Ordering::Release);
-                } else if let Some((dcid, _)) = parse_long_header_cids(&dg)
-                    && dcid.len() >= 8
-                {
-                    let mut c = entry.client_cids.lock();
-                    if c.len() < 8 && !c.iter().any(|x| x.as_slice() == dcid) {
-                        c.push(dcid.to_vec());
-                    }
+                    _ = &mut idle_sleep => break,
                 }
             }
-            let _ = entry.sock.send(&dg).await;
-        }
+        });
     }
 
     fn prune(&mut self) {
         let now = Instant::now();
         self.peers.retain(|_, e| {
-            now.saturating_duration_since(*e.last_active.lock()) < PROBE_IDLE_TIMEOUT
+            !e.tx.is_closed() && now.saturating_duration_since(e.last_active) < PROBE_IDLE_TIMEOUT
         });
     }
+}
+
+async fn probe_forward_client(
+    sock: &UdpSocket,
+    dg: &[u8],
+    bytes_in: &mut usize,
+    validated: &mut bool,
+    site_scids: &[Vec<u8>],
+    client_cids: &mut Vec<Vec<u8>>,
+) {
+    *bytes_in = bytes_in.saturating_add(dg.len());
+    if !*validated {
+        let matched_site_cid = if let Some((dcid, _)) = parse_long_header_cids(dg) {
+            site_scids.iter().any(|c| c.as_slice() == dcid)
+        } else if (dg.first().copied().unwrap_or(0) & 0xc0) == 0x40 {
+            site_scids
+                .iter()
+                .any(|c| dg.len() > 1 + c.len() && &dg[1..1 + c.len()] == c.as_slice())
+        } else {
+            false
+        };
+        if matched_site_cid {
+            *validated = true;
+        } else if let Some((dcid, _)) = parse_long_header_cids(dg)
+            && dcid.len() >= 8
+            && client_cids.len() < 8
+            && !client_cids.iter().any(|x| x.as_slice() == dcid)
+        {
+            client_cids.push(dcid.to_vec());
+        }
+    }
+    let _ = sock.send(dg).await;
 }
 
 /// Multi-user, multi-port Tsubasa UDP server.
@@ -523,6 +584,24 @@ impl TsubasaServer {
             .iter()
             .filter_map(|s| s.local_addr().ok())
             .collect()
+    }
+
+    fn admit_session(
+        sessions: &mut HashMap<u32, Arc<ServerSession>>,
+        sid: u32,
+        ss: Arc<ServerSession>,
+    ) -> bool {
+        if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&sid) {
+            let now = Instant::now();
+            sessions.retain(|_, existing| {
+                now.saturating_duration_since(*existing.last_rx.lock()) < SESSION_IDLE_TIMEOUT
+            });
+            if sessions.len() >= MAX_SESSIONS {
+                return false;
+            }
+        }
+        sessions.insert(sid, ss);
+        true
     }
 
     /// Runs the server until the future is dropped/cancelled.
@@ -577,6 +656,7 @@ impl TsubasaServer {
         let max_wire = self.cfg.effective_max_wire();
 
         loop {
+            let any_acks = sessions.values().any(|ss| ss.link.acks_enabled());
             tokio::select! {
                 maybe = rx_rx.recv() => {
                     let Some((sock_idx, peer, raw)) = maybe else { break };
@@ -611,34 +691,37 @@ impl TsubasaServer {
                                 path_join,
                             } => {
                                 self.ports.note(peer, sock_idx, true);
-                                if path_join.is_none() {
+                                let admitted = if path_join.is_none() {
                                     let sid = session.id();
-                                    if let Ok(link) = Link::new(
+                                    match Link::new(
                                         *session,
                                         Window::default(),
                                         max_wire,
                                         wire_overhead,
                                     ) {
-                                        if self.cfg.fec {
-                                            link.enable_fec(8, 1, true);
-                                        }
-                                        sessions.insert(
+                                        Ok(link) => Self::admit_session(
+                                            &mut sessions,
                                             sid,
                                             Arc::new(ServerSession::new(
                                                 key_idx,
                                                 Arc::new(link),
                                                 peer,
                                             )),
-                                        );
+                                        ),
+                                        Err(_) => false,
                                     }
-                                }
-                                for r in replies {
-                                    let _ = self.ports.send_to(&r, peer).await;
+                                } else {
+                                    true
+                                };
+                                if admitted {
+                                    for r in replies {
+                                        let _ = self.ports.send_to(&r, peer).await;
+                                    }
                                 }
                             }
                             AcceptOutcome::NotOurs(buffered) => {
                                 if let Some(relay) = probe_relay.as_mut() {
-                                    relay.forward(peer, buffered, &mut tasks).await;
+                                    relay.forward(peer, buffered, &mut tasks);
                                 }
                             }
                         }
@@ -664,15 +747,14 @@ impl TsubasaServer {
                             else {
                                 continue;
                             };
-                            if self.cfg.fec {
-                                link.enable_fec(8, 1, true);
-                            }
                             let ss = Arc::new(ServerSession::new(
                                 key_idx,
                                 Arc::new(link),
                                 peer,
                             ));
-                            sessions.insert(sid, ss);
+                            if !Self::admit_session(&mut sessions, sid, ss) {
+                                continue;
+                            }
                             self.ports.note(peer, sock_idx, true);
                             if let Ok(out) = self.wire_per_user[key_idx].wrap(&resp_wire) {
                                 let _ = self.ports.send_to(&out, peer).await;
@@ -691,8 +773,11 @@ impl TsubasaServer {
                     )
                     .await;
                 }
-                _ = ack_tick.tick() => {
+                _ = ack_tick.tick(), if any_acks => {
                     for ss in sessions.values() {
+                        if !ss.link.acks_enabled() {
+                            continue;
+                        }
                         let w = &self.wire_per_user[ss.key_idx];
                         for (path, ack) in ss.link.encode_acks() {
                             let dst = ss.peer_for(path);
@@ -796,17 +881,6 @@ impl TsubasaServer {
                 LinkEvent::ShapeCfg { win, max_wire } => {
                     let _ = ss.link.set_window(win, max_wire);
                 }
-                LinkEvent::FecCfg { redundancy, .. } => {
-                    ss.link.set_redundancy(redundancy);
-                }
-                LinkEvent::Nack(entries) => {
-                    for (p, w) in ss.link.answer_nack(&entries) {
-                        let dst = ss.peer_for(p);
-                        if let Ok(out) = user_wire.wrap(&w) {
-                            let _ = self.ports.send_to(&out, dst).await;
-                        }
-                    }
-                }
                 LinkEvent::Stream { token, data } => {
                     let key = (ss.key_idx, token);
                     let entry = {
@@ -814,55 +888,66 @@ impl TsubasaServer {
                         if let Some(existing) = map.get(&key)
                             && !existing.conn.is_closed()
                         {
-                            Arc::clone(existing)
+                            Some(Arc::clone(existing))
                         } else {
-                            let cur_sess = Arc::new(RwLock::new(Arc::clone(&ss)));
-                            let transport = Arc::new(ServerStreamTransport {
-                                cur_sess: Arc::clone(&cur_sess),
-                                token,
-                                ports: Arc::clone(&self.ports),
-                                wire: user_wire.clone(),
-                            });
-                            let mut scfg = StreamConfig::server(ss.link.min_rtt(), true);
-                            scfg.max_rate = self.cfg.max_rate;
-                            let (conn, driver, mut accept_rx) = StreamConn::new(scfg, transport);
-                            let entry = Arc::new(ServerStreamEntry {
-                                conn: conn.clone(),
-                                cur_sess,
-                            });
-                            map.insert(key, Arc::clone(&entry));
+                            if map.len() >= MAX_STREAM_CONNS {
+                                map.retain(|_, e| !e.conn.is_closed());
+                            }
+                            if map.len() >= MAX_STREAM_CONNS {
+                                None
+                            } else {
+                                let cur_sess = Arc::new(RwLock::new(Arc::clone(&ss)));
+                                let transport = Arc::new(ServerStreamTransport {
+                                    cur_sess: Arc::clone(&cur_sess),
+                                    token,
+                                    ports: Arc::clone(&self.ports),
+                                    wire: user_wire.clone(),
+                                });
+                                let mut scfg =
+                                    StreamConfig::server(ss.link.min_rtt(), self.cfg.fec);
+                                scfg.max_rate = self.cfg.max_rate;
+                                let (conn, driver, mut accept_rx) =
+                                    StreamConn::new(scfg, transport);
+                                let entry = Arc::new(ServerStreamEntry {
+                                    conn: conn.clone(),
+                                    cur_sess,
+                                });
+                                map.insert(key, Arc::clone(&entry));
 
-                            let sc_map = Arc::clone(stream_conns);
-                            let dialer = Arc::clone(&self.dialer);
-                            tasks.spawn(async move {
-                                let mut stream_tasks = JoinSet::new();
-                                let accept_loop = async {
-                                    while let Some(s) = accept_rx.recv().await {
-                                        let d = Arc::clone(&dialer);
-                                        stream_tasks.spawn(async move {
-                                            serve_stream(s, d).await;
-                                        });
-                                        while stream_tasks.try_join_next().is_some() {}
+                                let sc_map = Arc::clone(stream_conns);
+                                let dialer = Arc::clone(&self.dialer);
+                                tasks.spawn(async move {
+                                    let mut stream_tasks = JoinSet::new();
+                                    let accept_loop = async {
+                                        while let Some(s) = accept_rx.recv().await {
+                                            let d = Arc::clone(&dialer);
+                                            stream_tasks.spawn(async move {
+                                                serve_stream(s, d).await;
+                                            });
+                                            while stream_tasks.try_join_next().is_some() {}
+                                        }
+                                    };
+                                    tokio::select! {
+                                        _ = driver.run() => {}
+                                        _ = accept_loop => {}
                                     }
-                                };
-                                tokio::select! {
-                                    _ = driver.run() => {}
-                                    _ = accept_loop => {}
-                                }
-                                conn.close();
-                                let mut map = sc_map.lock();
-                                if map.get(&key).is_some_and(|e| e.conn.is_closed()) {
-                                    map.remove(&key);
-                                }
-                            });
+                                    conn.close();
+                                    let mut map = sc_map.lock();
+                                    if map.get(&key).is_some_and(|e| e.conn.is_closed()) {
+                                        map.remove(&key);
+                                    }
+                                });
 
-                            entry
+                                Some(entry)
+                            }
                         }
                     };
-                    *entry.cur_sess.write() = Arc::clone(&ss);
-                    entry.conn.receive(data);
+                    if let Some(entry) = entry {
+                        *entry.cur_sess.write() = Arc::clone(&ss);
+                        entry.conn.receive(data);
+                    }
                 }
-                LinkEvent::Probe { .. } | LinkEvent::Data { .. } | LinkEvent::Ports(_) => {}
+                LinkEvent::Ports(_) => {}
             }
         }
     }

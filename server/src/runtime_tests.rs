@@ -531,3 +531,41 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
     .await
     .unwrap();
 }
+
+#[test]
+fn ssrf_filter_still_blocks_non_loopback_restricted_ips_when_allow_loopback_is_set() {
+    let loopback_v4: IpAddr = "127.0.0.1".parse().unwrap();
+    let loopback_v6: IpAddr = "::1".parse().unwrap();
+    let mapped_loopback: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+    assert!(is_blocked_ssrf_ip(loopback_v4, false));
+    assert!(is_blocked_ssrf_ip(loopback_v6, false));
+    assert!(is_blocked_ssrf_ip(mapped_loopback, false));
+    assert!(!is_blocked_ssrf_ip(loopback_v4, true));
+    assert!(!is_blocked_ssrf_ip(loopback_v6, true));
+    assert!(!is_blocked_ssrf_ip(mapped_loopback, true));
+
+    for restricted in [
+        "0.0.0.0",
+        "::",
+        "169.254.169.254",
+        "::ffff:169.254.169.254",
+        "fe80::1",
+        "224.0.0.1",
+        "255.255.255.255",
+        "ff02::1",
+    ] {
+        let ip: IpAddr = restricted.parse().unwrap();
+        assert!(
+            is_blocked_ssrf_ip(ip, false),
+            "{ip} should be blocked by default"
+        );
+        assert!(
+            is_blocked_ssrf_ip(ip, true),
+            "{ip} must stay blocked even with --allow-loopback"
+        );
+    }
+
+    let public_ip: IpAddr = "1.1.1.1".parse().unwrap();
+    assert!(!is_blocked_ssrf_ip(public_ip, false));
+    assert!(!is_blocked_ssrf_ip(public_ip, true));
+}

@@ -13,8 +13,8 @@ use crate::net::crypto::tls_deframer::TlsDeframer;
 use crate::net::crypto::{CryptoTlsStream, TlsReadMode};
 use crate::net::prepend_stream::PrependStream;
 use crate::net::resolver::Resolver;
-use crate::net::shadow_tls::{ParsedClientHello, parse_server_hello};
 use crate::net::tcp::tcp_handler::{TcpClientSetupResult, TcpServerSetupResult};
+use crate::net::tls_hello::{ParsedClientHello, parse_server_hello};
 use crate::net::tls_server_handler::InnerProtocol;
 use crate::net::util::{allocate_vec, write_all};
 
