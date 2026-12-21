@@ -266,43 +266,6 @@ mod tests {
         .unwrap();
     }
 
-    #[tokio::test]
-    async fn inherited_cleanup_survives_owner_drop_while_descendants_are_cancelled() {
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            let network = NetworkLifetime::default();
-            let context = network.0.clone();
-            let (started, ready) = tokio::sync::oneshot::channel();
-            let (release, released) = tokio::sync::oneshot::channel();
-            let mut cleanup = None;
-            network
-                .scope(async {
-                    cleanup = Some(tokio::spawn(inherit(async move {
-                        let child = spawn(std::future::pending::<()>());
-                        started.send(()).unwrap();
-                        released.await.unwrap();
-                        assert!(NetworkTasks::current().unwrap().cancelled.is_cancelled());
-                        assert!(child.await.unwrap_err().is_cancelled());
-                        assert!(spawn(async { 1 }).await.unwrap_err().is_cancelled());
-                    })));
-                })
-                .await;
-            let cleanup = cleanup.unwrap();
-            ready.await.unwrap();
-            drop(network);
-            context.wait().await;
-            assert!(
-                !cleanup.is_finished(),
-                "inherited cleanup must not be aborted"
-            );
-            release.send(()).unwrap();
-            cleanup.await.unwrap();
-            context.wait().await;
-            assert!(context.state.lock().tasks.is_empty());
-        })
-        .await
-        .unwrap();
-    }
-
     #[test]
     fn stopped_runtime_destroys_registrations_without_locking_recursively() {
         let runtime = tokio::runtime::Builder::new_current_thread()

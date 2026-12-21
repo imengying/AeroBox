@@ -81,5 +81,3 @@ pub use builder::{
     build_dns_registry_with_limits,
 };
 pub use parsed::{IpStrategy, ParsedDnsUrl};
-#[cfg(all(test, unix))]
-pub(crate) use proxy_runtime::ProxyRuntimeProvider;

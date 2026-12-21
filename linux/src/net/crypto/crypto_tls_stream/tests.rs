@@ -293,8 +293,7 @@ fn tls_receive_errors_wake_writers_without_outbound_progress() {
             Poll::Ready(Err(_))
         ));
         assert!(matches!(
-            Pin::new(&mut stream)
-                .poll_write_vectored(&mut write_cx, &[io::IoSlice::new(b"next")]),
+            Pin::new(&mut stream).poll_write_vectored(&mut write_cx, &[io::IoSlice::new(b"next")]),
             Poll::Ready(Err(_))
         ));
         assert_eq!(state.lock().unwrap().allowance, 0);

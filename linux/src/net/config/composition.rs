@@ -22,6 +22,11 @@ pub(crate) fn pool_choice(members: Vec<ClientChain>) -> ClientChainHop {
     super::plan_ops::pool_choice(members)
 }
 
+#[cfg(test)]
+pub(crate) fn measure(hop: &ClientChainHop, depth: usize) -> io::Result<(usize, usize)> {
+    super::plan_ops::measure(hop, depth, client_nodes)
+}
+
 pub(crate) fn client_nodes(_client: &ClientConfig, _depth: usize) -> io::Result<usize> {
     Ok(1)
 }

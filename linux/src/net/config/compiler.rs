@@ -11,9 +11,7 @@ use crate::net::option_util::OneOrSome;
 
 #[derive(Debug, Clone)]
 pub(super) enum DraftClient {
-    Pending {
-        source: ClientConfig,
-    },
+    Pending { source: ClientConfig },
     Ready(ResolvedClientConfig),
 }
 
@@ -239,11 +237,9 @@ pub(super) fn lower_client(
 ) -> io::Result<ResolvedClientConfig> {
     match client {
         DraftClient::Ready(client) => Ok(client),
-        DraftClient::Pending { source } => super::validate::resolve_client_config(
-            source,
-            pems,
-            limits,
-        ),
+        DraftClient::Pending { source } => {
+            super::validate::resolve_client_config(source, pems, limits)
+        }
     }
 }
 

@@ -968,7 +968,7 @@ async fn variable_length_udp_choices_pin_associations_and_fail_closed() {
 
 #[tokio::test]
 async fn auth_errors_rules_providers_and_outbound_probes() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
     let mut process = fixture.start().await;
     for path in [
         "/",

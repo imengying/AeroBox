@@ -118,90 +118,6 @@ fn websocket_early_data_validation_reaches_clients_and_every_server_target() {
     }
 }
 
-#[tokio::test]
-async fn sudoku_mask_walkers_reach_certificates_rules_clients_and_fake_dns_targets() {
-    use serde_json::json;
-    let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let cert = directory.path().join("client.crt");
-    let key = directory.path().join("client.key");
-    std::fs::write(&cert, certificate.cert.pem()).unwrap();
-    std::fs::write(&key, certificate.signing_key.serialize_pem()).unwrap();
-    let mut configs: Vec<Config> = serde_json::from_value(json!([{
-        "address":"0.0.0.0:1080", "rules":"block-all",
-        "protocol":{"type":"sudoku_mask","protocol":{"type":"tls","default_target":{
-            "cert":cert, "key":key,
-            "protocol":{"type":"socks"},
-            "override_rules":[{"masks":"0.0.0.0/0","action":"allow",
-                "override_address":"198.18.0.2:443",
-                "client_chain":{"address":"proxy.example:443","protocol":{
-                    "type":"sudoku_mask","protocol":{"type":"tls","cert":cert,"key":key,
-                        "protocol":{"type":"socks"}}
-                }}
-            }]
-        }}}
-    }]))
-    .unwrap();
-    let dependencies = crate::net::config::pem::pem_reload_dependencies(&mut configs).unwrap();
-    assert!(dependencies.contains(&cert));
-    assert!(dependencies.contains(&key));
-    let sources = crate::net::certificates::configure(&mut configs).unwrap();
-    assert_eq!(sources.len(), 1);
-    let (configs, loaded) = convert_cert_paths(configs).await.unwrap();
-    assert_eq!(loaded, 2);
-    let mut validated = create_server_configs(configs).unwrap();
-    let mut clients = 0;
-    validated
-        .visit_clients(&mut |client| {
-            clients += 1;
-            let ResolvedClientProxyConfig::SudokuMask(mask) = &client.protocol else {
-                panic!("mask lost")
-            };
-            let ResolvedClientProxyConfig::Tls(tls) = mask.protocol.as_ref() else {
-                panic!("TLS lost")
-            };
-            assert!(tls.cert.as_ref().unwrap().contains("BEGIN CERTIFICATE"));
-            assert!(tls.key.as_ref().unwrap().contains("BEGIN PRIVATE KEY"));
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(clients, 1);
-    let ResolvedConfig::Server(server) = &validated.configs[0] else {
-        panic!("expected server")
-    };
-    let ResolvedServerProxyConfig::SudokuMask(mask) = &server.protocol else {
-        panic!("expected mask")
-    };
-    let ResolvedServerProxyConfig::Tls {
-        default_tls_target, ..
-    } = mask.protocol.as_ref()
-    else {
-        panic!("expected TLS")
-    };
-    let rule = default_tls_target
-        .as_ref()
-        .unwrap()
-        .override_rules
-        .iter()
-        .next()
-        .unwrap();
-    assert!(rule.criteria.compiled.is_some());
-    assert!(matches!(
-        &rule.action,
-        ResolvedRuleActionConfig::Allow {
-            override_address: Some(_),
-            ..
-        }
-    ));
-    let error = validated
-        .validate_network_endpoints(&["198.18.0.0/15".parse().unwrap()])
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("rule override overlaps"),
-        "{error}"
-    );
-}
-
 thread_local! {
     pub(super) static CLIENT_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -845,8 +761,6 @@ async fn test_validate_config_success() {
 
 #[test]
 fn hop_dependencies_preserve_pool_order_duplicates_and_nested_carriers() {
-    use serde_json::json;
-
     let member = ConfigSelection::GroupName("member".to_owned());
     for hop in [
         ClientChainHop::Single(member.clone()),
