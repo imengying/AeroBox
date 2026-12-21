@@ -23,17 +23,17 @@ uuid = { version = "1", features = ["serde", "v4"] }
 
 [patch.crates-io]
 shadowsocks-service = { path = "vendor/shadowsocks-service" }
-h2 = { path = "../android/rust/vendor/h2" }
-rustls = { path = "../android/rust/vendor/rustls/rustls" }
-blake3 = { path = "../android/rust/vendor/blake3" }
-h3 = { path = "../android/rust/vendor/h3/h3" }
-h3-quinn = { path = "../android/rust/vendor/h3/h3-quinn" }
-hickory-net = { path = "../android/rust/vendor/hickory-dns/crates/net" }
-hickory-proto = { path = "../android/rust/vendor/hickory-dns/crates/proto" }
-hickory-resolver = { path = "../android/rust/vendor/hickory-dns/crates/resolver" }
-quinn = { path = "../android/rust/vendor/quinn" }
-quinn-proto = { path = "../android/rust/vendor/quinn-proto" }
-rcgen = { path = "../android/rust/vendor/rcgen" }
+h2 = { path = "../vendor/h2" }
+rustls = { path = "../vendor/rustls/rustls" }
+blake3 = { path = "../vendor/blake3" }
+h3 = { path = "../vendor/h3/h3" }
+h3-quinn = { path = "../vendor/h3/h3-quinn" }
+hickory-net = { path = "../vendor/hickory-dns/crates/net" }
+hickory-proto = { path = "../vendor/hickory-dns/crates/proto" }
+hickory-resolver = { path = "../vendor/hickory-dns/crates/resolver" }
+quinn = { path = "../vendor/quinn" }
+quinn-proto = { path = "../vendor/quinn-proto" }
+rcgen = { path = "../vendor/rcgen" }
 
 [profile.dev]
 debug = 0

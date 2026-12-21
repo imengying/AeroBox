@@ -6,11 +6,13 @@ on:
     paths:
       - "linux/**"
       - "crates/**"
+      - "vendor/**"
       - ".github/workflows/linux-ci.yml"
   pull_request:
     paths:
       - "linux/**"
       - "crates/**"
+      - "vendor/**"
       - ".github/workflows/linux-ci.yml"
   workflow_dispatch:
 

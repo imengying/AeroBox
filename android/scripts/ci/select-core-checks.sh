@@ -7,9 +7,8 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 run_tls=1
 if [[ -n "${BASE_COMMIT:-}" ]] && git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev/null &&
   git diff --quiet "$BASE_COMMIT" HEAD -- \
-    ':(top)crates' \
-    rust/crates/aerobox-crypto rust/crates/aerobox-primitives \
-    rust/vendor/rustls rust/vendor/shoes/src/rustls_config_util \
+    ':(top)crates' ':(top)vendor/rustls' ':(top)vendor/rcgen' \
+    rust/vendor/shoes/src/rustls_config_util \
     rust/vendor/shoes/src/rustls_config_util.rs rust/tests/tls-options \
     rust/vendor/shoes/src/tls_client_handler.rs rust/vendor/shoes/src/reality \
     rust/vendor/shoes/src/tls_fragment.rs rust/vendor/shoes/src/tls_fragment \
@@ -29,13 +28,13 @@ if [[ -n "${BASE_COMMIT:-}" ]] && git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev
     rust/vendor/shoes/src/http_handler.rs rust/vendor/shoes/src/http_handler \
     rust/vendor/shoes/src/naiveproxy rust/vendor/shoes/src/anytls \
     rust/vendor/shoes/src/quic_client rust/vendor/shoes/src/network_tasks.rs \
-    rust/vendor/shoes/tests/fixtures/gecko-vectors.json rust/vendor/quinn \
-    rust/vendor/shoes/src/config/types/quic_client.rs rust/vendor/quinn-proto \
+    rust/vendor/shoes/tests/fixtures/gecko-vectors.json ':(top)vendor/quinn' \
+    rust/vendor/shoes/src/config/types/quic_client.rs ':(top)vendor/quinn-proto' \
     rust/vendor/shoes/src/async_stream.rs rust/vendor/shoes/src/dial_options.rs \
     rust/vendor/shoes/src/config/lower.rs rust/vendor/shoes/src/config/validate.rs \
     rust/vendor/shoes/src/config/types/client.rs rust/vendor/shoes/src/stream_reader.rs \
-    rust/vendor/shoes/src/crypto/crypto_tls_stream.rs rust/crates/aerobox-primitives/src/digest.rs \
-    rust/vendor/shoes/src/websocket rust/vendor/h2 \
+    rust/vendor/shoes/src/crypto/crypto_tls_stream.rs ':(top)crates/aerobox-primitives/src/digest.rs' \
+    rust/vendor/shoes/src/websocket ':(top)vendor/h2' \
     rust/vendor/shoes/src/tls_client_handler.rs rust/vendor/shoes/src/reality \
     rust/tests/http2-transport rust/Cargo.toml rust/Cargo.lock rust/.cargo \
     rust/rust-toolchain.toml scripts/ci; then

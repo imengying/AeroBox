@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/crypto", "tests/network/support", "tools/xtask"]
+members = ["tests/network/support", "tools/xtask"]
 default-members = ["."]
-exclude = ["vendor", "tools/xtask/fuzz"]
+exclude = ["tools/xtask/fuzz"]
 resolver = "3"
 
 [workspace.package]
@@ -70,7 +70,7 @@ thiserror = "2.0.21"
 aho-corasick = "1"
 async-trait = "*"
 aes = "0.8.4"
-aerobox-crypto = { path = "crates/crypto" }
+aerobox-crypto = { path = "../crates/aerobox-crypto" }
 blake2 = "0.11"
 blake3 = { version = "*", features = ["pure"] }
 bytes = "*"
@@ -133,6 +133,7 @@ slint-build = "1.19.1"
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["socks"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
 nftables = "0.6.3"
 hickory-net = { version = "*", default-features = false, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }
 tokio = { version = "1.54.1", features = ["test-util"] }
@@ -170,19 +171,20 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
-softbuffer = { path = "vendor/softbuffer" }
-rustls = { path = "vendor/rustls/rustls" }
-blake3 = { path = "vendor/blake3" }
-h3 = { path = "vendor/h3/h3" }
-h3-quinn = { path = "vendor/h3/h3-quinn" }
-hickory-net = { path = "vendor/hickory-dns/crates/net" }
-hickory-proto = { path = "vendor/hickory-dns/crates/proto" }
-hickory-resolver = { path = "vendor/hickory-dns/crates/resolver" }
-nix = { path = "vendor/nix" }
-smoltcp = { path = "vendor/smoltcp" }
-quinn = { path = "vendor/quinn" }
-quinn-proto = { path = "vendor/quinn-proto" }
-rcgen = { path = "vendor/rcgen" }
+softbuffer = { path = "../vendor/softbuffer" }
+h2 = { path = "../vendor/h2" }
+rustls = { path = "../vendor/rustls/rustls" }
+blake3 = { path = "../vendor/blake3" }
+h3 = { path = "../vendor/h3/h3" }
+h3-quinn = { path = "../vendor/h3/h3-quinn" }
+hickory-net = { path = "../vendor/hickory-dns/crates/net" }
+hickory-proto = { path = "../vendor/hickory-dns/crates/proto" }
+hickory-resolver = { path = "../vendor/hickory-dns/crates/resolver" }
+nix = { path = "../vendor/nix" }
+smoltcp = { path = "../vendor/smoltcp" }
+quinn = { path = "../vendor/quinn" }
+quinn-proto = { path = "../vendor/quinn-proto" }
+rcgen = { path = "../vendor/rcgen" }
 
 [[bin]]
 name = "aerobox-network-fixture"

@@ -5,18 +5,16 @@ on:
     branches: [main]
     paths:
       - "server/**"
-      - "android/rust/vendor/**"
-      - "android/rust/crates/aerobox-crypto/**"
-      - "android/rust/crates/aerobox-primitives/**"
+      - "android/rust/vendor/shoes/**"
       - "crates/**"
+      - "vendor/**"
       - ".github/workflows/server-ci.yml"
   pull_request:
     paths:
       - "server/**"
-      - "android/rust/vendor/**"
-      - "android/rust/crates/aerobox-crypto/**"
-      - "android/rust/crates/aerobox-primitives/**"
+      - "android/rust/vendor/shoes/**"
       - "crates/**"
+      - "vendor/**"
       - ".github/workflows/server-ci.yml"
   workflow_dispatch:
   workflow_call:

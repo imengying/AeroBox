@@ -32,6 +32,7 @@ dependencies = [
 name = "aerobox-crypto"
 version = "0.1.0"
 dependencies = [
+ "aerobox-primitives",
  "aes 0.8.4",
  "aes-gcm 0.10.3",
  "chacha20 0.9.1",

@@ -2,6 +2,7 @@
 # Reference peers are isolated test tools. The product contains only Rust.
 set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+repo_root="$(cd -- "$project_dir/../.." && pwd)"
 peer_dir="$project_dir/target/interop"
 mkdir -p "$peer_dir"
 for protocol in naive mux vmess obfs ech tuic; do
@@ -15,9 +16,9 @@ for protocol in naive mux vmess obfs ech tuic; do
   )
 done
 CGO_ENABLED=0 go build -trimpath -o "$peer_dir/tls-fragment-peer" "$project_dir/vendor/shoes/tests/fixtures/tls-fragment-peer/main.go"
-CGO_ENABLED=0 go build -trimpath -o "$peer_dir/cbc-peer" "$project_dir/crates/aerobox-crypto/tests/fixtures/cbc-peer/main.go"
+CGO_ENABLED=0 go build -trimpath -o "$peer_dir/cbc-peer" "$repo_root/crates/aerobox-crypto/tests/fixtures/cbc-peer/main.go"
 export AEROBOX_CBC_PEER="$peer_dir/cbc-peer"
-cargo test --locked --manifest-path "$project_dir/crates/aerobox-crypto/Cargo.toml" --test cbc_interop -- --ignored --test-threads=1
+cargo test --locked --manifest-path "$repo_root/crates/aerobox-crypto/Cargo.toml" --test cbc_interop -- --ignored --test-threads=1
 export AEROBOX_NAIVE_PEER="$peer_dir/naive-peer"
 export AEROBOX_MUX_PEER="$peer_dir/mux-peer"
 export AEROBOX_VMESS_PEER="$peer_dir/vmess-peer"

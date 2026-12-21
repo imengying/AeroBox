@@ -34,19 +34,19 @@ jni = "0.22"
 tokio = { version = "1", features = ["io-util", "net"] }
 
 [patch.crates-io]
-h2 = { path = "../../vendor/h2" }
-rustls = { path = "../../vendor/rustls/rustls" }
-blake3 = { path = "../../vendor/blake3" }
-h3 = { path = "../../vendor/h3/h3" }
-h3-quinn = { path = "../../vendor/h3/h3-quinn" }
-hickory-net = { path = "../../vendor/hickory-dns/crates/net" }
-hickory-proto = { path = "../../vendor/hickory-dns/crates/proto" }
-hickory-resolver = { path = "../../vendor/hickory-dns/crates/resolver" }
-nix = { path = "../../vendor/nix" }
-smoltcp = { path = "../../vendor/smoltcp" }
-quinn = { path = "../../vendor/quinn" }
-quinn-proto = { path = "../../vendor/quinn-proto" }
-rcgen = { path = "../../vendor/rcgen" }
+h2 = { path = "../../../../vendor/h2" }
+rustls = { path = "../../../../vendor/rustls/rustls" }
+blake3 = { path = "../../../../vendor/blake3" }
+h3 = { path = "../../../../vendor/h3/h3" }
+h3-quinn = { path = "../../../../vendor/h3/h3-quinn" }
+hickory-net = { path = "../../../../vendor/hickory-dns/crates/net" }
+hickory-proto = { path = "../../../../vendor/hickory-dns/crates/proto" }
+hickory-resolver = { path = "../../../../vendor/hickory-dns/crates/resolver" }
+nix = { path = "../../../../vendor/nix" }
+smoltcp = { path = "../../../../vendor/smoltcp" }
+quinn = { path = "../../../../vendor/quinn" }
+quinn-proto = { path = "../../../../vendor/quinn-proto" }
+rcgen = { path = "../../../../vendor/rcgen" }
 
 [profile.dev]
 # Keep local Android rebuilds small; use release for distributable optimized cores.

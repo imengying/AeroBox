@@ -56,13 +56,13 @@ export AEROBOX_TLS_PROFILE_PEER="$test_output/tls-profile-peer"
 export AEROBOX_NAIVE_PEER="$test_output/naive-peer"
 cargo xtask tls12-peer
 export AEROBOX_TLS12_RENEGOTIATION_PEER="$test_output/tls12-renegotiation-peer"
-(cd crates/crypto/tests/fixtures/cbc-peer &&
+(cd ../crates/aerobox-crypto/tests/fixtures/cbc-peer &&
     CGO_ENABLED=0 GOMAXPROCS=1 go build -p 1 -o "$test_output/cbc-peer" main.go)
 export AEROBOX_CBC_PEER="$test_output/cbc-peer"
 (cd tests/network/fixtures/tls-fragment-peer &&
     CGO_ENABLED=0 GOMAXPROCS=1 go build -trimpath -p 1 -o "$test_output/tls-fragment-peer" main.go)
 export AEROBOX_TLS_FRAGMENT_PEER="$test_output/tls-fragment-peer"
-cargo test --locked -p aerobox-crypto -- --ignored --test-threads=1
+cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml -- --ignored --test-threads=1
 cargo test --locked --lib -- \
     vmess::interop_tests ss_plugin:: quic_client::tuic_uot_tests \
     quic_client::early_tests ech:: tls_fragment:: tcp::socket_connector_impl::early_tests rustls_config_util::browser:: \

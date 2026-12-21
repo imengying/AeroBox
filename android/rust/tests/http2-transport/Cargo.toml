@@ -29,8 +29,8 @@ md-5 = "=0.11.0"
 memchr = "=2.8.3"
 sha1 = "=0.10.7"
 sha2 = "=0.10.9"
-quinn = { path = "../../vendor/quinn", default-features = false, features = ["runtime-tokio"] }
-quinn-proto = { path = "../../vendor/quinn-proto", default-features = false }
+quinn = { path = "../../../../vendor/quinn", default-features = false, features = ["runtime-tokio"] }
+quinn-proto = { path = "../../../../vendor/quinn-proto", default-features = false }
 uuid = { version = "1", default-features = false, features = ["std"] }
 tokio-util = { version = "=0.7.20", features = ["io", "rt"] }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time", "test-util"] }
@@ -40,4 +40,4 @@ debug = 0
 incremental = false
 
 [patch.crates-io]
-h2 = { path = "../../vendor/h2" }
+h2 = { path = "../../../../vendor/h2" }

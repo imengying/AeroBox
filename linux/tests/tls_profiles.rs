@@ -226,7 +226,7 @@ fn feed_server(server: &mut ServerConnection, wire: &[u8]) {
 #[test]
 fn chrome_alps_tracks_the_actual_alpn_offer_and_handshake() {
     let captures: serde_json::Value = serde_json::from_str(include_str!(
-        "../crates/crypto/tests/fixtures/utls-reference/captures.json"
+        "../../crates/aerobox-crypto/tests/fixtures/utls-reference/captures.json"
     ))
     .unwrap();
     for (case, alpn) in [

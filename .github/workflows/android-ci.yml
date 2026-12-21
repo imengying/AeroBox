@@ -6,6 +6,7 @@ on:
     paths:
       - 'android/**'
       - 'crates/**'
+      - 'vendor/**'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/android-native.yml'
   push:
@@ -14,6 +15,7 @@ on:
     paths:
       - 'android/**'
       - 'crates/**'
+      - 'vendor/**'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/android-native.yml'
 

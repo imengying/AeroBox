@@ -18,19 +18,19 @@ members = ["tests/support"]
 resolver = "3"
 
 [patch.crates-io]
-h2 = { path = "../h2" }
-rustls = { path = "../rustls/rustls" }
-blake3 = { path = "../blake3" }
-h3 = { path = "../h3/h3" }
-h3-quinn = { path = "../h3/h3-quinn" }
-hickory-net = { path = "../hickory-dns/crates/net" }
-hickory-proto = { path = "../hickory-dns/crates/proto" }
-hickory-resolver = { path = "../hickory-dns/crates/resolver" }
-nix = { path = "../nix" }
-smoltcp = { path = "../smoltcp" }
-quinn = { path = "../quinn" }
-quinn-proto = { path = "../quinn-proto" }
-rcgen = { path = "../rcgen" }
+h2 = { path = "../../../../vendor/h2" }
+rustls = { path = "../../../../vendor/rustls/rustls" }
+blake3 = { path = "../../../../vendor/blake3" }
+h3 = { path = "../../../../vendor/h3/h3" }
+h3-quinn = { path = "../../../../vendor/h3/h3-quinn" }
+hickory-net = { path = "../../../../vendor/hickory-dns/crates/net" }
+hickory-proto = { path = "../../../../vendor/hickory-dns/crates/proto" }
+hickory-resolver = { path = "../../../../vendor/hickory-dns/crates/resolver" }
+nix = { path = "../../../../vendor/nix" }
+smoltcp = { path = "../../../../vendor/smoltcp" }
+quinn = { path = "../../../../vendor/quinn" }
+quinn-proto = { path = "../../../../vendor/quinn-proto" }
+rcgen = { path = "../../../../vendor/rcgen" }
 
 [lib]
 name = "shoes"
@@ -100,8 +100,8 @@ aerobox-tsubasa = { path = "../../../../crates/tsubasa" }
 aho-corasick = "1"
 anyhow = "1"
 async-trait = "*"
-aerobox-primitives = { path = "../../crates/aerobox-primitives" }
-aerobox-crypto = { path = "../../crates/aerobox-crypto" }
+aerobox-primitives = { path = "../../../../crates/aerobox-primitives" }
+aerobox-crypto = { path = "../../../../crates/aerobox-crypto" }
 base64 = "*"
 blake2 = "0.11"
 blake3 = { version = "*", features = ["pure"] }

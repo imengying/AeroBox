@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 libc = "*"
-aerobox-crypto = { path = "../../../crates/crypto" }
+aerobox-crypto = { path = "../../../../crates/aerobox-crypto" }
 base64 = "*"
 bytes = "*"
 futures = "*"

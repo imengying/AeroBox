@@ -13,8 +13,8 @@ doctest = false
 [dependencies]
 aerobox-net-common = { path = "../../../../crates/net-common" }
 aerobox-tls-cert-policy = { path = "../../../../crates/tls-cert-policy" }
-aerobox-crypto = { path = "../../crates/aerobox-crypto" }
-aerobox-primitives = { path = "../../crates/aerobox-primitives" }
+aerobox-crypto = { path = "../../../../crates/aerobox-crypto" }
+aerobox-primitives = { path = "../../../../crates/aerobox-primitives" }
 base64 = "=0.23.1"
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli", "zlib-custom"] }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -37,8 +37,8 @@ rcgen = { version = "=0.14.10", default-features = false, features = ["rustcrypt
 sha2 = "=0.10.9"
 
 [patch.crates-io]
-rcgen = { path = "../../vendor/rcgen" }
-rustls = { path = "../../vendor/rustls/rustls" }
+rcgen = { path = "../../../../vendor/rcgen" }
+rustls = { path = "../../../../vendor/rustls/rustls" }
 
 [profile.dev]
 debug = 0
