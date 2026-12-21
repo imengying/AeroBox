@@ -180,3 +180,90 @@ fn android_tsubasa_outbound_validates_fields_and_rejects_tcp_or_tls() {
         assert!(!runtime.is_running());
     }
 }
+
+#[test]
+fn android_xhttp_outbound_validates_tcp_tls_reality_and_h3_quic() {
+    let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let wrap = |outbound| {
+        json!({
+            "inbounds":[{"type":"tun","address":["172.19.0.1/28"],"stack":"mixed","mtu":9000}],
+            "outbounds":[outbound],
+            "route":{"final":"proxy"}
+        })
+    };
+
+    // Plain TCP XHTTP (h1 / auto)
+    let plain = json!({
+        "type":"vless","tag":"proxy","server":"127.0.0.1","server_port":80,
+        "uuid":"00000000-0000-4000-8000-000000000001",
+        "transport":{"type":"xhttp","path":"/xhttp","mode":"packet-up"}
+    });
+    runtime.check(&wrap(plain).to_string()).unwrap();
+
+    // TLS XHTTP (h1, h2, auto) + extra request/padding options
+    for version in ["auto", "h1", "h2"] {
+        let tls = json!({
+            "type":"vless","tag":"proxy","server":"127.0.0.1","server_port":443,
+            "uuid":"00000000-0000-4000-8000-000000000001",
+            "tls":{"enabled":true,"server_name":"proxy.test"},
+            "transport":{
+                "type":"xhttp","path":"/xhttp","host":"cdn.test","mode":"stream-up",
+                "http_version":version,"x_padding_bytes":"100-500",
+                "headers":{"X-Token":"secret"},"no_grpc_header":true,
+                "session_id_placement":"header","session_id_key":"X-Session",
+                "seq_placement":"query","seq_key":"seq","uplink_http_method":"PUT"
+            }
+        });
+        runtime
+            .check(&wrap(tls).to_string())
+            .unwrap_or_else(|e| panic!("tls {version}: {e}"));
+    }
+
+    // REALITY XHTTP (auto / h2 -> stream-one)
+    let reality = json!({
+        "type":"vless","tag":"proxy","server":"127.0.0.1","server_port":443,
+        "uuid":"00000000-0000-4000-8000-000000000001",
+        "tls":{
+            "enabled":true,"server_name":"proxy.test",
+            "reality":{"enabled":true,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short_id":"0101010101010101"}
+        },
+        "transport":{"type":"xhttp","path":"/xhttp","mode":"auto"}
+    });
+    runtime.check(&wrap(reality.clone()).to_string()).unwrap();
+
+    // QUIC H3 XHTTP (explicit h3 and auto + alpn=["h3"])
+    for h3 in [
+        json!({
+            "type":"vless","tag":"proxy","server":"127.0.0.1","server_port":443,
+            "uuid":"00000000-0000-4000-8000-000000000001",
+            "tls":{"enabled":true,"server_name":"proxy.test"},
+            "transport":{"type":"xhttp","path":"/h3","http_version":"h3","mode":"stream-one"}
+        }),
+        json!({
+            "type":"trojan","tag":"proxy","server":"127.0.0.1","server_port":443,
+            "password":"secret",
+            "tls":{"enabled":true,"server_name":"proxy.test","alpn":["h3"]},
+            "transport":{"type":"xhttp","path":"/h3"}
+        }),
+    ] {
+        runtime.check(&wrap(h3).to_string()).unwrap();
+    }
+
+    // Invalid combinations rejected
+    let mut reality_h1 = reality.clone();
+    reality_h1["transport"]["http_version"] = json!("h1");
+    assert!(runtime.check(&wrap(reality_h1).to_string()).is_err());
+
+    let mut reality_h3 = reality;
+    reality_h3["transport"]["http_version"] = json!("h3");
+    assert!(runtime.check(&wrap(reality_h3).to_string()).is_err());
+
+    let bad_header = json!({
+        "type":"vless","tag":"proxy","server":"127.0.0.1","server_port":443,
+        "uuid":"00000000-0000-4000-8000-000000000001",
+        "tls":{"enabled":true,"server_name":"proxy.test"},
+        "transport":{"type":"xhttp","headers":{"Host":"forbidden.test"}}
+    });
+    assert!(runtime.check(&wrap(bad_header).to_string()).is_err());
+    assert!(!runtime.is_running());
+}

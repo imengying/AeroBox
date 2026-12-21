@@ -8,7 +8,10 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/aerobox-crypto/tests/fixtures");
+const FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../crates/aerobox-crypto/tests/fixtures"
+);
 struct Peer(Child);
 impl Drop for Peer {
     fn drop(&mut self) {

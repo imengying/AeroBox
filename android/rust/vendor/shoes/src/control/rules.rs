@@ -143,6 +143,13 @@ impl Builder {
                     );
                 }
             }
+            ResolvedServerProxyConfig::Xhttp(config) => self.project_target(
+                &mut NoneOrSome::None,
+                &mut config.protocol,
+                inherited,
+                inbound,
+                &format!("{scope}/xhttp"),
+            ),
 
             _ => {}
         }
@@ -162,6 +169,7 @@ pub fn inbound_type(protocol: &ResolvedServerProxyConfig) -> &'static str {
 
         ResolvedServerProxyConfig::Tls { .. } => "TLS",
         ResolvedServerProxyConfig::Websocket { .. } => "WebSocket",
+        ResolvedServerProxyConfig::Xhttp(_) => "XHTTP",
 
         _ => "Shoes",
     }

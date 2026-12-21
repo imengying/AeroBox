@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-var fixtureDir = flag.String("fixtures", "../../../crates/aerobox-crypto/tests/fixtures", "public certificate fixtures")
+var fixtureDir = flag.String("fixtures", "../../../../../crates/aerobox-crypto/tests/fixtures", "public certificate fixtures")
 var modeFlag = flag.String("mode", "valid", "fixture behavior")
 var suiteFlag = flag.Uint("suite", 0xc02f, "TLS 1.2 cipher suite")
 var mutualFlag = flag.Bool("mutual", false, "request a client certificate during renegotiation")

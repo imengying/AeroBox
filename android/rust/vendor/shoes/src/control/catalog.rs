@@ -606,6 +606,7 @@ pub fn protocol_type(protocol: &ResolvedClientProxyConfig) -> &str {
         ResolvedClientProxyConfig::Multiplex(config) => protocol_type(&config.protocol),
         ResolvedClientProxyConfig::Uot(config) => protocol_type(&config.protocol),
         ResolvedClientProxyConfig::StreamTransport(config) => protocol_type(&config.protocol),
+        ResolvedClientProxyConfig::Xhttp(config) => protocol_type(&config.protocol),
 
         ResolvedClientProxyConfig::Socks { .. } => "Socks5",
         ResolvedClientProxyConfig::Vless { .. } => "VLESS",

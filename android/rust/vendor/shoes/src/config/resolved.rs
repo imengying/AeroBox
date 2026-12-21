@@ -54,7 +54,7 @@
 use serde::Serialize;
 
 use super::GroupType;
-use super::types::{client, rules, server, tun};
+use super::types::{client, rules, server, tun, xhttp};
 use crate::option_util::OneOrSome;
 
 pub use client::ResolvedClientProxyConfig;
@@ -63,6 +63,8 @@ pub use server::ResolvedServerProxyConfig;
 pub type ResolvedClientConfig = client::ClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedTlsClientConfig = client::TlsClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedWebsocketClientConfig = client::WebsocketClientRecord<ResolvedClientProxyConfig>;
+pub type ResolvedXhttpClientConfig = xhttp::XhttpClientRecord<ResolvedClientProxyConfig>;
+pub type ResolvedXhttpServerConfig = xhttp::XhttpServerRecord<ResolvedServerProxyConfig>;
 
 pub type ResolvedRuleConfig = rules::RuleRecord<ResolvedClientChain>;
 pub type ResolvedRuleActionConfig = rules::RuleActionRecord<ResolvedClientChain>;

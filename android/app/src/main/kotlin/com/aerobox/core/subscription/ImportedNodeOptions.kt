@@ -1,5 +1,6 @@
 package com.aerobox.core.subscription
 
+import com.aerobox.core.config.XhttpOptions
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import org.json.JSONArray
@@ -10,6 +11,10 @@ internal data class ImportedNodeOptions(
     val transportType: String? = null,
     val network: String? = null,
     val wsMaxEarlyData: Int? = null,
+    val xhttpMode: String? = null,
+    val xhttpHttpVersion: String? = null,
+    val xhttpExtra: String? = null,
+    val xhttpExtraHeaders: String? = null,
     val naiveInsecureConcurrency: Int? = null,
     val udpOverTcpEnabled: Boolean? = null,
     val udpOverTcpVersion: Int? = null,
@@ -48,6 +53,10 @@ internal data class ImportedNodeOptions(
         transportType = transportType ?: node.transportType,
         network = network ?: node.network,
         wsMaxEarlyData = wsMaxEarlyData ?: node.wsMaxEarlyData,
+        transportHeaders = node.transportHeaders ?: xhttpExtraHeaders,
+        xhttpMode = xhttpMode ?: node.xhttpMode,
+        xhttpHttpVersion = xhttpHttpVersion ?: node.xhttpHttpVersion,
+        xhttpExtra = xhttpExtra ?: node.xhttpExtra,
         naiveInsecureConcurrency = naiveInsecureConcurrency ?: node.naiveInsecureConcurrency,
         udpOverTcpEnabled = udpOverTcpEnabled ?: node.udpOverTcpEnabled,
         udpOverTcpVersion = udpOverTcpVersion ?: node.udpOverTcpVersion,
@@ -84,10 +93,12 @@ internal data class ImportedNodeOptions(
         fun read(type: ProxyType, source: Any?, format: Format): ImportedNodeOptions {
             val reader = Reader(source, format)
             if (!reader.text("detour").isNullOrBlank()) throw InvalidField("detour")
+            if (type == ProxyType.SOCKS) reader.validateSocksVersion()
             val network = if (format == Format.URI) reader.text("network") else reader.text("network", "net")
             val policy = UriNodeParser.normalizeEnabledNetwork(network)
             if (policy == "udp" && (type == ProxyType.HTTP || format == Format.CLASH)) throw InvalidField("network")
             val transport = reader.transport(type, network, policy)
+            val xhttp = if (transport == "xhttp") reader.xhttp() else XhttpRead()
             val hopping = if (type == ProxyType.HYSTERIA2) reader.hopping() else null to null
             val udpOverTcp = when (type) {
                 ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022, ProxyType.SOCKS, ProxyType.NAIVE -> reader.udpOverTcp()
@@ -101,6 +112,10 @@ internal data class ImportedNodeOptions(
                     Format.CLASH -> reader.integer("ws_opts.max_early_data")
                     Format.URI -> reader.integer("ed", "max_early_data", "ws_max_early_data")
                 } else null,
+                xhttpMode = xhttp.mode,
+                xhttpHttpVersion = xhttp.httpVersion,
+                xhttpExtra = xhttp.extra,
+                xhttpExtraHeaders = xhttp.headers,
                 naiveInsecureConcurrency = if (type == ProxyType.NAIVE) reader.integer("insecure_concurrency") else null,
                 udpOverTcpEnabled = udpOverTcp.first,
                 udpOverTcpVersion = udpOverTcp.second,
@@ -135,7 +150,83 @@ internal data class ImportedNodeOptions(
         }
     }
 
+    private data class XhttpRead(
+        val mode: String? = null,
+        val httpVersion: String? = null,
+        val extra: String? = null,
+        val headers: String? = null
+    )
+
     private class Reader(val source: Any?, val format: Format) {
+        fun validateSocksVersion() {
+            val value = first("version") ?: return
+            val valid = when (value) {
+                is String -> value.trim().let { it.isEmpty() || it == "5" }
+                is Int, is Long, is Short, is Byte -> value.toString() == "5"
+                else -> false
+            }
+            if (!valid) throw InvalidField("version")
+        }
+
+        fun xhttp(): XhttpRead = when (format) {
+            Format.JSON -> {
+                val transportObj = lookup("transport")
+                if (transportObj != null) {
+                    if (transportObj !is JSONObject) throw InvalidField("transport")
+                    val mode = text("transport.mode")
+                    val httpVersion = text("transport.http_version")
+                    val extracted = try {
+                        XhttpOptions.extract(transportObj, extractHeaders = false)
+                    } catch (_: Exception) {
+                        throw InvalidField("transport")
+                    }
+                    XhttpRead(mode = mode, httpVersion = httpVersion, extra = extracted.extra)
+                } else {
+                    // VMess JSON links carry mode/extra at top level.
+                    val mode = text("mode")
+                    val httpVersion = text("http_version")
+                    val extracted = try {
+                        XhttpOptions.extract(lookup("extra"), extractHeaders = true)
+                    } catch (_: Exception) {
+                        throw InvalidField("extra")
+                    }
+                    XhttpRead(
+                        mode = mode,
+                        httpVersion = httpVersion,
+                        extra = extracted.extra,
+                        headers = extracted.headers
+                    )
+                }
+            }
+            Format.CLASH -> {
+                val opts = lookup("xhttp_opts")
+                if (opts != null && opts !is Map<*, *>) throw InvalidField("xhttp-opts")
+                val mode = text("xhttp_opts.mode")
+                val httpVersion = text("xhttp_opts.http_version")
+                val extracted = try {
+                    XhttpOptions.extract(opts, extractHeaders = false)
+                } catch (_: Exception) {
+                    throw InvalidField("xhttp-opts")
+                }
+                XhttpRead(mode = mode, httpVersion = httpVersion, extra = extracted.extra)
+            }
+            Format.URI -> {
+                val mode = text("mode")
+                val httpVersion = text("http_version")
+                val extracted = try {
+                    XhttpOptions.extract(text("extra"), extractHeaders = true)
+                } catch (_: Exception) {
+                    throw InvalidField("extra")
+                }
+                XhttpRead(
+                    mode = mode,
+                    httpVersion = httpVersion,
+                    extra = extracted.extra,
+                    headers = extracted.headers
+                )
+            }
+        }
+
         fun text(vararg keys: String): String? = first(*keys)?.let { value ->
             value as? String ?: throw InvalidField(keys.first())
         }
@@ -186,6 +277,7 @@ internal data class ImportedNodeOptions(
             lookup("h2_opts.path") != null || lookup("h2_opts.host") != null -> "h2"
             lookup("http_opts.path") != null || lookup("http_opts.host") != null || lookup("http_opts.headers.host") != null -> "http"
             lookup("http_upgrade_path") != null || lookup("http_upgrade_host") != null -> "httpupgrade"
+            lookup("xhttp_opts") != null -> "xhttp"
             else -> null
         }
 

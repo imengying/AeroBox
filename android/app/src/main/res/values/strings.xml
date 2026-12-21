@@ -311,7 +311,6 @@
     <string name="node_edit_packet_encoding">数据包编码</string>
     <string name="node_edit_plugin">插件</string>
     <string name="node_edit_plugin_options">插件选项</string>
-    <string name="node_edit_socks_version">SOCKS 版本</string>
     <string name="node_edit_transport_type">传输类型</string>
     <string name="node_edit_transport_none">无（TCP）</string>
     <string name="node_edit_host">主机</string>

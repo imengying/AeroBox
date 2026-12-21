@@ -604,6 +604,8 @@ pub enum ClientProxyConfig {
     #[serde(rename = "udp_over_tcp")]
     Uot(crate::uot::client::Config<ClientProxyConfig>),
     Multiplex(MultiplexConfig<ClientProxyConfig>),
+    #[serde(alias = "splithttp")]
+    Xhttp(super::xhttp::XhttpClientConfig),
 
     #[serde(alias = "noop")]
     PortForward,
@@ -686,6 +688,7 @@ impl ClientProxyConfig {
             ClientProxyConfig::Uot(..) => "UDP over TCP",
             ClientProxyConfig::Multiplex(..) => "Multiplex",
             ClientProxyConfig::StreamTransport(..) => "HTTP stream transport",
+            ClientProxyConfig::Xhttp(..) => "XHTTP",
 
             ClientProxyConfig::PortForward => "PortForward",
             ClientProxyConfig::Anytls { .. } => "AnyTLS",
@@ -869,6 +872,7 @@ pub enum ResolvedClientProxyConfig {
     #[serde(rename = "udp_over_tcp")]
     Uot(crate::uot::client::Config<ResolvedClientProxyConfig>),
     Multiplex(MultiplexConfig<ResolvedClientProxyConfig>),
+    Xhttp(crate::config::resolved::ResolvedXhttpClientConfig),
 
     PortForward,
     Anytls {
@@ -931,6 +935,7 @@ impl ResolvedClientProxyConfig {
             ResolvedClientProxyConfig::Uot(..) => "UDP over TCP",
             ResolvedClientProxyConfig::Multiplex(..) => "Multiplex",
             ResolvedClientProxyConfig::StreamTransport(..) => "HTTP stream transport",
+            ResolvedClientProxyConfig::Xhttp(..) => "XHTTP",
 
             ResolvedClientProxyConfig::PortForward => "PortForward",
             ResolvedClientProxyConfig::Anytls { .. } => "AnyTLS",

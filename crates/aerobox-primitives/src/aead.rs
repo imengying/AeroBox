@@ -59,7 +59,10 @@ impl AsRef<[u8]> for Tag {
         &self.0
     }
 }
-#[allow(clippy::large_enum_variant, reason = "Fixed-size key schedules avoid a per-session heap allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Fixed-size key schedules avoid a per-session heap allocation"
+)]
 enum Cipher {
     Aes128(aes_gcm::Aes128Gcm),
     Aes256(aes_gcm::Aes256Gcm),
@@ -79,7 +82,9 @@ impl UnboundKey {
             Algorithm::Aes256 => {
                 Cipher::Aes256(aes_gcm::Aes256Gcm::new_from_slice(bytes).map_err(|_| Unspecified)?)
             }
-            Algorithm::Aes256Siv => Cipher::Aes256Siv(aes_gcm_siv::Aes256GcmSiv::new_from_slice(bytes).map_err(|_| Unspecified)?),
+            Algorithm::Aes256Siv => Cipher::Aes256Siv(
+                aes_gcm_siv::Aes256GcmSiv::new_from_slice(bytes).map_err(|_| Unspecified)?,
+            ),
             Algorithm::ChaCha20 => Cipher::ChaCha(
                 chacha20poly1305::ChaCha20Poly1305::new_from_slice(bytes)
                     .map_err(|_| Unspecified)?,
@@ -138,7 +143,9 @@ impl LessSafeKey {
             Cipher::Aes256(c) => {
                 c.decrypt_in_place_detached(nonce, aad.0.as_ref(), payload, (&*tag).into())
             }
-            Cipher::Aes256Siv(c) => c.decrypt_in_place_detached(nonce, aad.0.as_ref(), payload, (&*tag).into()),
+            Cipher::Aes256Siv(c) => {
+                c.decrypt_in_place_detached(nonce, aad.0.as_ref(), payload, (&*tag).into())
+            }
             Cipher::ChaCha(c) => {
                 c.decrypt_in_place_detached(nonce, aad.0.as_ref(), payload, (&*tag).into())
             }

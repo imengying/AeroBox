@@ -77,7 +77,7 @@ internal object UriNodeParser {
                 ProxyType.TUIC -> parseTuicUri(uri, params)
                 ProxyType.TSUBASA -> parseTsubasaUri(uri)
                 ProxyType.NAIVE -> parseNaiveUri(uri, params)
-                ProxyType.SOCKS -> parseSocksUri(uri, params)
+                ProxyType.SOCKS -> parseSocksUri(uri)
                 ProxyType.HTTP -> parseHttpProxyUri(uri, params)
             } ?: return UriParseResult.Ignored("invalid_or_unsupported_${type.name.lowercase(Locale.ROOT)}_uri")
             UriParseResult.Success(options?.applyTo(node.withUriSharedOptions(params)) ?: node)
@@ -192,7 +192,6 @@ internal object UriNodeParser {
             port = port,
             uuid = userInfo,
             flow = params["flow"],
-            security = params["security"],
             transportType = transportType,
             tls = params["security"].equals("tls", true) || params["security"].equals("reality", true),
             sni = params["sni"],
@@ -261,8 +260,7 @@ internal object UriNodeParser {
             ),
             hopInterval = firstNonBlank(params["hop_interval"], params["hop-interval"]),
             upMbps = parseIntField(params["up_mbps"], params["upmbps"]),
-            downMbps = parseIntField(params["down_mbps"], params["downmbps"]),
-            brutalDebug = parseBooleanOrNull(params["brutal_debug"], params["brutal-debug"])
+            downMbps = parseIntField(params["down_mbps"], params["downmbps"])
         )
             .withUriTlsOptions(params)
     }
@@ -435,7 +433,7 @@ internal object UriNodeParser {
             .withUriTlsOptions(params)
     }
 
-    private fun parseSocksUri(uri: String, params: Map<String, String>): ProxyNode? {
+    private fun parseSocksUri(uri: String): ProxyNode? {
         val parsed = uri.toUri()
         val server = parsed.host ?: return null
         val port = parsed.port.takeIf { it in 1..65535 } ?: return null
@@ -449,8 +447,7 @@ internal object UriNodeParser {
             server = server,
             port = port,
             username = username,
-            password = password,
-            socksVersion = params["version"] ?: "5"
+            password = password
         )
     }
 

@@ -37,6 +37,7 @@ use super::tcp_client_handler_factory::create_tcp_client_proxy_selector;
 
 #[derive(Default)]
 pub(crate) struct HandlerServices {
+    xhttp: std::collections::HashMap<Vec<String>, crate::xhttp::XhttpServer>,
     vless: std::collections::HashMap<Vec<String>, Arc<crate::vless::encryption::ServerEncryption>>,
 }
 
@@ -131,6 +132,15 @@ fn create_handler(
     scope: &mut ServiceScope<'_>,
 ) -> std::io::Result<Box<dyn TcpServerHandler>> {
     Ok(match server_proxy_config {
+        ResolvedServerProxyConfig::Xhttp(config) => {
+            let service = match scope.services.xhttp.entry(scope.path.clone()) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
+                    crate::xhttp::XhttpServer::new(*config, client_proxy_selector, resolver, None)?,
+                ),
+            };
+            Box::new(service.clone())
+        }
         ResolvedServerProxyConfig::Http { username, password } => {
             Box::new(HttpTcpServerHandler::new(
                 create_auth_credentials(username, password),
@@ -451,6 +461,8 @@ fn create_tls_server_target(
             );
         }
         naive_alpn
+    } else if let ResolvedServerProxyConfig::Xhttp(config) = &protocol {
+        config.tls_alpn(&alpn_protocols)?
     } else {
         alpn_protocols.into_vec()
     };

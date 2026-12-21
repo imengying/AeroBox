@@ -118,27 +118,9 @@ fn websocket_early_data_validation_reaches_clients_and_every_server_target() {
     }
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 thread_local! {
     pub(super) static CLIENT_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-
-
 
 #[test]
 fn native_vless_configuration_rejects_ambiguous_vision_and_secrets() {
@@ -438,7 +420,7 @@ fn nested_structure_errors_precede_protocol_field_errors() {
     }))
     .unwrap();
     let error =
-        resolve_client_config(config, &HashMap::new()).unwrap_err();
+        resolve_client_config(config, &HashMap::new(), GlobalLimits::default()).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert_eq!(
         error.to_string(),
@@ -494,7 +476,7 @@ fn reality_sni_defaults_only_at_the_outer_client_layer() {
         }))
         .unwrap();
         assert_eq!(
-            resolve_client_config(config, &HashMap::new()).is_ok(),
+            resolve_client_config(config, &HashMap::new(), GlobalLimits::default()).is_ok(),
             valid
         );
     }
@@ -521,7 +503,7 @@ fn reality_mldsa_client_key_validation() {
         }
         let config: ClientConfig = serde_json::from_value(value).unwrap();
         assert_eq!(
-            resolve_client_config(config, &HashMap::new()).is_ok(),
+            resolve_client_config(config, &HashMap::new(), GlobalLimits::default()).is_ok(),
             expected
         );
     }
@@ -556,8 +538,6 @@ async fn validate_configs_test(configs: Vec<Config>) -> std::io::Result<Vec<Reso
     let validated = create_server_configs(converted_configs)?;
     Ok(validated.configs)
 }
-
-
 
 #[test]
 fn hybrid_only_rejects_vision_and_tuic_early_handshakes() {
@@ -628,7 +608,7 @@ fn quic_allowlists_cannot_be_ignored_by_direct_or_later_hops() {
         let direct =
             json!({"protocol": {"type": "direct"}, "transport": "quic", "quic_settings": settings});
         let config: ClientConfig = serde_json::from_value(direct).unwrap();
-        let result = resolve_client_config(config, &HashMap::new());
+        let result = resolve_client_config(config, &HashMap::new(), GlobalLimits::default());
         assert_eq!(result.is_err(), groups.is_some());
 
         let proxy = json!({"address": "127.0.0.1:443", "protocol": {"type": "socks"}, "transport": "quic", "quic_settings": settings});
@@ -719,8 +699,8 @@ fn hop_dependencies_preserve_pool_order_and_duplicates() {
         assert_eq!(dependencies, ["member"]);
     }
 
-
-    let hop = serde_json::from_value(json!({"pool":["head", "inner", "inner", "tail", "head"]})).unwrap();
+    let hop =
+        serde_json::from_value(json!({"pool":["head", "inner", "inner", "tail", "head"]})).unwrap();
     let mut dependencies = Vec::new();
     collect_hop_dependencies(&hop, &mut dependencies);
     assert_eq!(dependencies, ["head", "inner", "inner", "tail", "head"]);
@@ -898,8 +878,6 @@ async fn test_named_pem_duplicate_names() {
             .contains("named pem already exists: duplicate-name")
     );
 }
-
-
 
 #[test]
 fn test_direct_connector_at_hop_0_allowed() {

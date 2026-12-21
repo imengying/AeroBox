@@ -171,8 +171,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                     }
                 }
             }
-            f.default_only("disable_chrome_parrot", &[json!(true)])?;
-            f.default_only("brutal_debug", &[json!(false)])?;
             p
         }
         "tuic" => {
@@ -348,7 +346,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                     }
                 }
                 p["udp_enabled"] = udp.into();
-                f.default_only("version", &[json!(""), json!("5"), json!(5)])?;
             } else {
                 let mut settings = json!({});
                 for key in ["path", "headers"] {

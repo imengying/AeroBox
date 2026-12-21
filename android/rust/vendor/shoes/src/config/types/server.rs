@@ -447,6 +447,8 @@ impl WebsocketPingType {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ServerProxyConfig {
+    #[serde(alias = "splithttp")]
+    Xhttp(Box<super::xhttp::XhttpServerConfig>),
     Http {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         username: Option<String>,
@@ -637,6 +639,7 @@ impl std::fmt::Display for ServerProxyConfig {
             }
             Self::Vmess { .. } => write!(f, "Vmess"),
             Self::Websocket { .. } => write!(f, "Websocket"),
+            Self::Xhttp(..) => write!(f, "XHTTP"),
 
             Self::PortForward { .. } => write!(f, "Portforward"),
             Self::Hysteria2 { .. } => write!(f, "Hysteria2"),
@@ -651,6 +654,7 @@ impl std::fmt::Display for ServerProxyConfig {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ResolvedServerProxyConfig {
+    Xhttp(Box<crate::config::resolved::ResolvedXhttpServerConfig>),
     Http {
         #[serde(skip_serializing_if = "Option::is_none")]
         username: Option<String>,
@@ -779,6 +783,7 @@ impl std::fmt::Display for ResolvedServerProxyConfig {
             }
             Self::Vmess { .. } => write!(f, "Vmess"),
             Self::Websocket { .. } => write!(f, "Websocket"),
+            Self::Xhttp(..) => write!(f, "XHTTP"),
 
             Self::PortForward { .. } => write!(f, "Portforward"),
             Self::Hysteria2 { .. } => write!(f, "Hysteria2"),

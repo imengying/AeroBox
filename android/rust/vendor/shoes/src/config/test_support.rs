@@ -112,9 +112,9 @@ impl Inline for ResolvedServerProxyConfig {
     type Source = ServerProxyConfig;
     fn inline(source: Self::Source) -> Self {
         match source {
-
-
-
+            ServerProxyConfig::Xhttp(config) => {
+                Self::Xhttp(Box::new(ResolvedXhttpServerConfig::inline(*config)))
+            }
             ServerProxyConfig::Tls {
                 tls_targets,
                 default_tls_target,
@@ -326,8 +326,6 @@ impl Inline for ResolvedWebsocketServerConfig {
     }
 }
 
-
-
 impl Inline for ResolvedRealityServerConfig {
     type Source = super::RealityServerConfig;
     fn inline(source: Self::Source) -> Self {
@@ -348,9 +346,49 @@ impl Inline for ResolvedRealityServerConfig {
     }
 }
 
+impl Inline for ResolvedXhttpClientConfig {
+    type Source = super::xhttp::XhttpClientConfig;
+    fn inline(source: Self::Source) -> Self {
+        Self {
+            path: source.path,
+            host: source.host,
+            mode: source.mode,
+            http_version: source.http_version,
+            x_padding_bytes: source.x_padding_bytes,
+            sc_max_each_post_bytes: source.sc_max_each_post_bytes,
+            sc_min_posts_interval_ms: source.sc_min_posts_interval_ms,
+            request_options: source.request_options,
+            no_grpc_header: source.no_grpc_header,
+            download_idle_timeout_secs: source.download_idle_timeout_secs,
+            packet_pipeline_depth: source.packet_pipeline_depth,
+            headers: source.headers,
+            limits: source.limits,
+            pool: source.pool,
+            protocol: Box::new(ResolvedClientProxyConfig::inline(*source.protocol)),
+        }
+    }
+}
 
-
-
+impl Inline for ResolvedXhttpServerConfig {
+    type Source = super::xhttp::XhttpServerConfig;
+    fn inline(source: Self::Source) -> Self {
+        Self {
+            path: source.path,
+            host: source.host,
+            matching_headers: source.matching_headers,
+            mode: source.mode,
+            http_version: source.http_version,
+            x_padding_bytes: source.x_padding_bytes,
+            sc_max_each_post_bytes: source.sc_max_each_post_bytes,
+            sc_max_buffered_posts: source.sc_max_buffered_posts,
+            sc_stream_up_server_secs: source.sc_stream_up_server_secs,
+            server_max_header_bytes: source.server_max_header_bytes,
+            no_sse_header: source.no_sse_header,
+            limits: source.limits,
+            protocol: Box::new(ResolvedServerProxyConfig::inline(*source.protocol)),
+        }
+    }
+}
 
 impl Inline for ResolvedConfig {
     type Source = super::Config;

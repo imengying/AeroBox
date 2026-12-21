@@ -199,7 +199,7 @@ internal object JsonNodeParser {
                 password = obj.optString("password", "").ifBlank { null },
                 method = obj.optString("method", "").ifBlank { null },
                 flow = obj.optString("flow", "").ifBlank { null },
-                security = if (type == ProxyType.NAIVE) null else obj.optString("security", "").ifBlank { null },
+                security = if (type == ProxyType.VMESS) obj.optString("security", "").ifBlank { null } else null,
                 transportType = transportType,
                 tls = type == ProxyType.NAIVE
                         || type == ProxyType.ANYTLS
@@ -316,13 +316,6 @@ internal object JsonNodeParser {
                     null
                 },
                 username = obj.optString("username", "").ifBlank { null },
-                socksVersion = if (type == ProxyType.SOCKS) UriNodeParser.firstNonBlank(
-                    obj.optString("version", "").ifBlank { null },
-                    when (typeRaw) {
-                        "socks5" -> "5"
-                        else -> null
-                    }
-                ) else null,
                 allowInsecure = UriNodeParser.jsonInsecureEnabled(obj, tlsObject),
                 plugin = obj.optString("plugin", "").ifBlank { null },
                 pluginOpts = UriNodeParser.firstNonBlank(
@@ -347,7 +340,6 @@ internal object JsonNodeParser {
                 ),
                 upMbps = upMbps,
                 downMbps = downMbps,
-                brutalDebug = UriNodeParser.optBooleanField(obj, "brutal_debug", "brutal-debug"),
                 muxEnabled = UriNodeParser.optBooleanField(multiplex, "enabled"),
                 muxProtocol = multiplex?.optString("protocol", "")?.ifBlank { null },
                 muxMaxConnections = muxNumbers["max_connections"],

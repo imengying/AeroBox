@@ -101,14 +101,10 @@ fn repeated_transport_headers_retain_values_for_http_and_upgrade() {
 }
 
 #[test]
-fn hysteria_debug_flag_is_rejected_when_the_runtime_cannot_apply_it() {
+fn hysteria_rejects_removed_brutal_debug_field() {
     let node = json!({"type":"hysteria2", "tag":"proxy", "server":"127.0.0.1", "server_port":443,
         "password":"test-only", "up_mbps":100, "down_mbps":200, "tls":{"enabled":true}});
-    let plain = convert_outbound(node.clone(), "$.node").unwrap();
-    let mut disabled = node.clone();
-    disabled["brutal_debug"] = false.into();
-    assert_eq!(convert_outbound(disabled, "$.node").unwrap(), plain);
-    for value in [json!(true), json!("yes")] {
+    for value in [json!(false), json!(true), json!("yes")] {
         let mut invalid = node.clone();
         invalid["brutal_debug"] = value;
         assert_eq!(
@@ -116,6 +112,99 @@ fn hysteria_debug_flag_is_rejected_when_the_runtime_cannot_apply_it() {
             "$.node.brutal_debug"
         );
     }
+}
+
+#[test]
+fn xhttp_transport_supports_modes_versions_and_h3_quic() {
+    let base = json!({
+        "type": "vless",
+        "tag": "proxy",
+        "server": "proxy.example",
+        "server_port": 443,
+        "uuid": "00000000-0000-4000-8000-000000000001",
+        "tls": {"enabled": true, "server_name": "proxy.example"},
+        "transport": {
+            "type": "xhttp",
+            "path": "/xhttp",
+            "host": "cdn.example",
+            "mode": "packet-up",
+            "headers": {"X-Token": "secret"},
+            "x_padding_bytes": "100-500",
+            "sc_max_each_post_bytes": 500000,
+            "sc_min_posts_interval_ms": 20,
+            "no_grpc_header": true,
+            "session_id_placement": "header",
+            "session_id_key": "X-Session",
+            "seq_placement": "query",
+            "seq_key": "seq",
+            "uplink_http_method": "PUT"
+        }
+    });
+    let converted = convert_outbound(base.clone(), "$.node").unwrap();
+    let client = &converted["client_chains"][0]["chain"][0];
+    assert!(client.get("transport").is_none());
+    assert_eq!(client["protocol"]["type"], "tls");
+    assert_eq!(client["protocol"]["alpn_protocols"], json!(["h2"]));
+    let xhttp = &client["protocol"]["protocol"];
+    assert_eq!(xhttp["type"], "xhttp");
+    assert_eq!(xhttp["http_version"], "auto");
+    assert_eq!(xhttp["path"], "/xhttp");
+    assert_eq!(xhttp["host"], "cdn.example");
+    assert_eq!(xhttp["mode"], "packet-up");
+    assert_eq!(xhttp["headers"], json!({"X-Token": "secret"}));
+    assert_eq!(xhttp["x_padding_bytes"], "100-500");
+    assert_eq!(xhttp["sc_max_each_post_bytes"], 500000);
+    assert_eq!(xhttp["sc_min_posts_interval_ms"], 20);
+    assert_eq!(xhttp["no_grpc_header"], true);
+    assert_eq!(
+        xhttp["request_options"],
+        json!({
+            "session_id_placement": "header",
+            "session_id_key": "X-Session",
+            "seq_placement": "query",
+            "seq_key": "seq",
+            "uplink_http_method": "PUT"
+        })
+    );
+
+    // Explicit H3 and auto+alpn=["h3"] both promote to QUIC transport.
+    for (http_version, alpn) in [(Some("h3"), None), (None, Some(json!(["h3"])))] {
+        let mut h3 = json!({
+            "type": "vless",
+            "tag": "proxy",
+            "server": "proxy.example",
+            "server_port": 443,
+            "uuid": "00000000-0000-4000-8000-000000000001",
+            "tls": {"enabled": true, "server_name": "proxy.example"},
+            "transport": {"type": "xhttp", "path": "/h3"}
+        });
+        if let Some(version) = http_version {
+            h3["transport"]["http_version"] = version.into();
+        }
+        if let Some(alpn) = alpn {
+            h3["tls"]["alpn"] = alpn;
+        }
+        let converted = convert_outbound(h3, "$.node").unwrap();
+        let client = &converted["client_chains"][0]["chain"][0];
+        assert_eq!(client["transport"], "quic");
+        assert_eq!(client["protocol"]["type"], "xhttp");
+        assert_eq!(client["protocol"]["http_version"], "h3");
+        assert_eq!(client["quic_settings"]["alpn_protocols"], json!(["h3"]));
+    }
+
+    // H3 without TLS is rejected.
+    let no_tls_h3 = json!({
+        "type": "vless",
+        "tag": "proxy",
+        "server": "proxy.example",
+        "server_port": 80,
+        "uuid": "00000000-0000-4000-8000-000000000001",
+        "transport": {"type": "xhttp", "http_version": "h3"}
+    });
+    assert_eq!(
+        convert_outbound(no_tls_h3, "$.node").unwrap_err().path,
+        "$.node.transport"
+    );
 }
 
 #[test]

@@ -2,5 +2,5 @@
 //! default C-backed test crypto dependencies.
 use std::time::{Duration, Instant};
 
-#[path = "../../quinn-proto/src/connection/pacing.rs"]
+#[path = "../../../../../vendor/quinn-proto/src/connection/pacing.rs"]
 mod pacing;

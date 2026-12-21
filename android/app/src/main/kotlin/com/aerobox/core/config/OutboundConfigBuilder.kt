@@ -121,7 +121,6 @@ internal object OutboundConfigBuilder {
                     ?.let { outbound.put("hop_interval_max", it) }
                 node.upMbps?.takeIf { it > 0 }?.let { outbound.put("up_mbps", it) }
                 node.downMbps?.takeIf { it > 0 }?.let { outbound.put("down_mbps", it) }
-                node.brutalDebug?.let { outbound.put("brutal_debug", it) }
             }
 
             ProxyType.TUIC -> {
@@ -179,7 +178,6 @@ internal object OutboundConfigBuilder {
                 outbound.put("type", "socks")
                 node.username?.let { outbound.put("username", it) }
                 node.password?.let { outbound.put("password", it) }
-                node.socksVersion?.takeIf(String::isNotBlank)?.let { outbound.put("version", it) }
                 buildUdpOverTcp(node.udpOverTcpEnabled, node.udpOverTcpVersion)?.let {
                     outbound.put("udp_over_tcp", it)
                 }
@@ -494,6 +492,26 @@ internal object OutboundConfigBuilder {
                 normalizedTransportPath(node.transportPath)?.let { transport.put("path", it) }
                 firstTransportHost(node)?.let { transport.put("host", it) }
                 buildHeaderObject(node.transportHeaders)?.let { transport.put("headers", it) }
+            }
+            "xhttp" -> {
+                transport.put("type", "xhttp")
+                normalizedTransportPath(node.transportPath)?.let { transport.put("path", it) }
+                node.transportHost?.trim()?.takeIf { it.isNotEmpty() }?.let { transport.put("host", it) }
+                node.xhttpMode?.trim()?.takeIf { it.isNotEmpty() }?.let { transport.put("mode", it) }
+                node.xhttpHttpVersion?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    transport.put("http_version", it)
+                }
+                buildHeaderObject(node.transportHeaders)?.let { transport.put("headers", it) }
+                val extra = try {
+                    XhttpOptions.parseExtra(node.xhttpExtra)
+                } catch (error: Exception) {
+                    throw LocalizedException(R.string.node_edit_invalid_xhttp_extra, cause = error)
+                }
+                extra?.keys()?.forEach { key ->
+                    if (!transport.has(key)) {
+                        transport.put(key, extra.get(key))
+                    }
+                }
             }
             "quic" -> {
                 transport.put("type", "quic")

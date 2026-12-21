@@ -13,11 +13,11 @@ use std::{
 };
 
 const RSA_CERT: &[u8] =
-    include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/rsa-cert.der");
-const RSA_KEY: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/rsa-key.der");
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-cert.der");
+const RSA_KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-key.der");
 const EC_CERT: &[u8] =
-    include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const EC_KEY: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const EC_KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 const PAYLOAD: usize = 16385;
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -244,7 +244,7 @@ fn peer(
         "--fixtures",
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../crates/aerobox-crypto/tests/fixtures"
+            "/../../../../crates/aerobox-crypto/tests/fixtures"
         ),
     ])
     .stdout(Stdio::piped())

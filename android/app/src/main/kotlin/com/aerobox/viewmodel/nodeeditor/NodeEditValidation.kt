@@ -2,9 +2,11 @@ package com.aerobox.viewmodel.nodeeditor
 
 import com.aerobox.R
 import com.aerobox.core.config.ConfigGenerator
+import com.aerobox.core.config.XhttpOptions
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.effectiveTransportType
+import com.aerobox.data.model.usesXhttpQuic
 import java.math.BigInteger
 import java.util.Base64
 
@@ -55,6 +57,7 @@ internal object NodeEditValidation {
             "networkType", "fallbackNetworkType" -> if (!validList(value) {
                 it in setOf("wifi", "cellular", "ethernet", "other")
             }) R.string.node_edit_invalid_network_types else null
+            "xhttpExtra" -> if (runCatching { XhttpOptions.parseExtra(value) }.isFailure) R.string.node_edit_invalid_xhttp_extra else null
             else -> null
         }
     }
@@ -82,8 +85,15 @@ internal object NodeEditValidation {
         val vision = NodeEditFields.usesVision(n)
         val tlsVision = NodeEditFields.usesTlsVision(n)
         val tls = NodeEditFields.hasTls(n)
-        if (n.effectiveTransportType() == "quic" && n.type in setOf(ProxyType.VMESS, ProxyType.VLESS) && !tls) {
+        if ((n.effectiveTransportType() == "quic" || n.usesXhttpQuic()) &&
+            n.type in setOf(ProxyType.VMESS, ProxyType.VLESS) && !tls
+        ) {
             error("tls", R.string.node_edit_quic_requires_tls)
+        }
+        if (n.effectiveTransportType() == "xhttp" && reality &&
+            n.xhttpHttpVersion?.trim()?.equals("h1", ignoreCase = true) == true
+        ) {
+            error("xhttpHttpVersion", R.string.node_edit_xhttp_reality_h2_only)
         }
         if (n.type in setOf(ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN) &&
             n.effectiveTransportType() in setOf("http", "h2") && !tls) {

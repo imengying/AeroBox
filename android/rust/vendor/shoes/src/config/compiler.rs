@@ -208,7 +208,12 @@ fn validate_position(client: &DraftClient, offset: usize) -> io::Result<()> {
             source.validate_quic_key_exchange(offset == 0)?;
             crate::quic_client::validate(source, offset == 0)?;
             crate::tsubasa::validate(source, offset == 0)?;
-            super::composition::validate_position_flags(source.protocol.is_direct(), offset)
+            super::composition::validate_position_flags(
+                source.protocol.is_direct(),
+                source.transport == super::Transport::Quic
+                    && super::validate::source_contains_xhttp(&source.protocol),
+                offset,
+            )
         }
     }
 }
@@ -224,11 +229,13 @@ pub(super) fn lower_chain(
 pub(super) fn lower_client(
     client: DraftClient,
     pems: &HashMap<String, String>,
-    _limits: GlobalLimits,
+    limits: GlobalLimits,
 ) -> io::Result<ResolvedClientConfig> {
     match client {
         DraftClient::Ready(client) => Ok(client),
-        DraftClient::Pending { source } => super::validate::resolve_client_config(source, pems),
+        DraftClient::Pending { source } => {
+            super::validate::resolve_client_config(source, pems, limits)
+        }
     }
 }
 

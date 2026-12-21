@@ -10,6 +10,11 @@
     <string name="node_edit_transport_method">HTTP 方法</string>
     <string name="node_edit_ws_max_early_data">WebSocket 提前数据大小</string>
     <string name="node_edit_ws_early_data_header_name">WebSocket 提前数据头</string>
+    <string name="node_edit_xhttp_mode">XHTTP 模式</string>
+    <string name="node_edit_xhttp_http_version">XHTTP HTTP 版本</string>
+    <string name="node_edit_xhttp_extra">XHTTP 扩展参数（JSON）</string>
+    <string name="node_edit_invalid_xhttp_extra">请输入仅包含支持的 XHTTP 扩展字段的 JSON 对象。</string>
+    <string name="node_edit_xhttp_reality_h2_only">REALITY 下的 XHTTP 仅支持 auto 或 h2。</string>
     <string name="node_edit_transport_idle_timeout">传输空闲超时</string>
     <string name="node_edit_transport_ping_timeout">传输 Ping 超时</string>
     <string name="node_edit_up_mbps">上传带宽（Mbps）</string>
@@ -121,7 +126,6 @@
     <string name="node_edit_unsupported_tls_option">当前协议不支持此 TLS 设置，请将其清除。</string>
     <string name="node_edit_grpc_permit_without_stream">无活动流时发送 gRPC 保活</string>
     <string name="node_edit_brutal_bandwidth_required">TCP Brutal 的上传和下载速率都必须大于 0 Mbps。</string>
-    <string name="node_edit_brutal_debug">TCP Brutal 调试（不支持）</string>
     <string name="diag_invalid_node_number">节点参数 %1$s 必须是支持范围内的整数。</string>
     <string name="node_edit_anytls_client_metadata">客户端元数据</string>
     <string name="node_edit_anytls_disable_reuse">禁用会话复用</string>

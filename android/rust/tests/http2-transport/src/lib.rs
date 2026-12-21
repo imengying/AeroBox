@@ -24,7 +24,7 @@ pub mod anytls_padding;
 pub mod anytls_stream;
 #[path = "../../../vendor/shoes/src/anytls/anytls_types.rs"]
 pub mod anytls_types;
-#[path = "../../../crates/aerobox-primitives/src/digest.rs"]
+#[path = "../../../../../crates/aerobox-primitives/src/digest.rs"]
 pub mod digest;
 #[path = "../../../vendor/shoes/src/http_handler/client.rs"]
 pub mod http_proxy;

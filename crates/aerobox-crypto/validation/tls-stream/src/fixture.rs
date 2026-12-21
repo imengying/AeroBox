@@ -5,7 +5,7 @@ use rustls::{
     time_provider::TimeProvider,
 };
 use std::{sync::Arc, time::Duration};
-#[path = "../../../../../vendor/shoes/src/crypto/rustcrypto_kx.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/crypto/rustcrypto_kx.rs"]
 mod production_hybrid;
 #[derive(Debug)]
 struct FixedTime;

@@ -1,15 +1,15 @@
-#[path = "../../../../../vendor/shoes/src/reality/reality_cipher_suite.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/reality/reality_cipher_suite.rs"]
 mod reality_cipher_suite;
 pub use reality_cipher_suite::{CipherSuite, DEFAULT_CIPHER_SUITES};
-#[path = "../../../../../vendor/shoes/src/reality/reality_auth.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/reality/reality_auth.rs"]
 mod reality_auth;
-#[path = "../../../../../vendor/shoes/src/reality/reality_certificate_verify.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/reality/reality_certificate_verify.rs"]
 mod reality_certificate_verify;
-#[path = "../../../../../vendor/shoes/src/reality/reality_hello.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/reality/reality_hello.rs"]
 mod reality_hello;
-#[path = "../../../../../vendor/shoes/src/reality/reality_mldsa.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/reality/reality_mldsa.rs"]
 mod reality_mldsa;
-#[path = "../../../../../vendor/shoes/src/reality/reality_rustls_adapter.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/reality/reality_rustls_adapter.rs"]
 mod reality_rustls_adapter;
 pub struct RealityClientConfig {
     pub public_key: [u8; 32],

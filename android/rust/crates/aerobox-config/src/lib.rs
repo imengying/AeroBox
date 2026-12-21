@@ -10,6 +10,7 @@ mod naive_windows;
 mod outbound;
 mod singbox;
 mod ss_plugin;
+mod xhttp;
 pub use document::{normalize_json, normalize_value};
 pub use outbound::convert_outbound;
 use serde_json::{Map, Value};

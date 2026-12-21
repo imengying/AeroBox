@@ -77,16 +77,32 @@ class NativeConfigurationContractTest {
         }
 
         val vmess = nodes.first { it.type == ProxyType.VMESS }
-        for (transport in listOf("ws", "httpupgrade", "http", "grpc")) {
+        for (transport in listOf("ws", "httpupgrade", "http", "grpc", "xhttp")) {
             val browser = vmess.copy(
                 fingerprint = "chrome", transportType = transport,
-                transportHeaders = if (transport == "grpc") null else "X-Test: first\nx-test: second\nX-Empty:",
+                transportHeaders = when (transport) {
+                    "grpc" -> null
+                    "xhttp" -> "X-Token: secret"
+                    else -> "X-Test: first\nx-test: second\nX-Empty:"
+                },
                 grpcPermitWithoutStream = if (transport == "grpc") true else null,
                 transportIdleTimeout = if (transport in setOf("grpc", "http")) "5s" else null,
-                transportPingTimeout = if (transport in setOf("grpc", "http")) "2s" else null
+                transportPingTimeout = if (transport in setOf("grpc", "http")) "2s" else null,
+                xhttpMode = if (transport == "xhttp") "packet-up" else null,
+                xhttpHttpVersion = if (transport == "xhttp") "h2" else null,
+                xhttpExtra = if (transport == "xhttp") """{"x_padding_bytes":"100-500","no_grpc_header":true}""" else null
             )
             check("browser/$transport", ConfigGenerator.generateUrlTestConfig(browser), tun = false)
         }
+        check("XHTTP H3 QUIC", ConfigGenerator.generateUrlTestConfig(vmess.copy(
+            transportType = "xhttp", transportPath = "/h3", xhttpMode = "stream-one",
+            xhttpHttpVersion = "h3", fingerprint = null
+        )), tun = false)
+        check("XHTTP REALITY", ConfigGenerator.generateUrlTestConfig(
+            nodes.first { it.type == ProxyType.VLESS }.copy(
+                flow = null, transportType = "xhttp", transportPath = "/xhttp", xhttpMode = "auto"
+            )
+        ), tun = false)
         check("TLS named curves", ConfigGenerator.generateUrlTestConfig(vmess.copy(
             tlsCurvePreferences = "P256,P384,P521"
         )), tun = false)
@@ -174,8 +190,6 @@ class NativeConfigurationContractTest {
 
         for ((invalid, field) in listOf(
             nodes.first { it.type == ProxyType.SHADOWSOCKS }.copy(plugin = "shadow-tls") to ".plugin",
-            nodes.first { it.type == ProxyType.SOCKS }.copy(socksVersion = "4") to ".version",
-            nodes.first { it.type == ProxyType.SOCKS }.copy(socksVersion = "4a") to ".version",
             nodes.first { it.type == ProxyType.NAIVE }.copy(naiveInsecureConcurrency = 0) to "Naive concurrency must be positive",
             nodes.first { it.type == ProxyType.NAIVE }.copy(naiveInsecureConcurrency = -1) to "invalid client config group",
             vmess.copy(wsMaxEarlyData = -1) to "invalid client config group",
@@ -188,7 +202,8 @@ class NativeConfigurationContractTest {
             vmess.copy(tlsHandshakeTimeout = "1us") to "handshake_timeout",
             vmess.copy(tlsCertificateChainSha256 = "YWJj") to "certificate_chain_sha256",
             http.copy(tls = true, httpVersion = 2, httpDisableVersionFallback = true, alpn = "http/1.1") to "tls.alpn",
-            nodes.first { it.type == ProxyType.HYSTERIA2 }.copy(brutalDebug = true) to "brutal_debug"
+            vmess.copy(tls = false, transportType = "xhttp", xhttpHttpVersion = "h3") to "transport",
+            nodes.first { it.type == ProxyType.VLESS }.copy(flow = null, transportType = "xhttp", xhttpHttpVersion = "h1") to "REALITY XHTTP requires H2"
         )) {
             check("unsupported/$field", ConfigGenerator.generateUrlTestConfig(invalid),
                 tun = false, rejectedField = field)

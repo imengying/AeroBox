@@ -10,8 +10,8 @@ use rustls::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-const CERT: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const KEY: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const CERT: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 
 fn options(fingerprint: Option<TlsClientFingerprint>) -> TlsClientOptions {
     TlsClientOptions {

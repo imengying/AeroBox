@@ -39,7 +39,7 @@ object NodeEditFields {
     private val userTypes = setOf(ProxyType.SOCKS, ProxyType.HTTP, ProxyType.NAIVE)
     private val transportTypes = uuidOnlyTypes + ProxyType.TROJAN
     private val muxTypes = ssTypes + transportTypes
-    private val headerTransports = setOf("ws", "http", "h2", "httpupgrade")
+    private val headerTransports = setOf("ws", "http", "h2", "httpupgrade", "xhttp")
     private fun naiveQuic(n: ProxyNode) = n.naiveProtocol.equals("quic", true) || n.transportType.equals("quic", true)
     private fun canMultiplex(n: ProxyNode) = n.type in muxTypes
     private fun hasH2Transport(n: ProxyNode) = n.type in transportTypes &&
@@ -113,11 +113,6 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.VLESS },
             read = { n -> n.vlessEncryption.orEmpty() },
             write = { n, v -> n.copy(vlessEncryption = v.trim().ifEmpty { null }) }),
-        NodeEditField("socksVersion", R.string.node_edit_socks_version, EditorSection.AUTH, EditorInput.TEXT,
-            choices = { listOf("", "5") },
-            visible = { n -> n.type == ProxyType.SOCKS },
-            read = { n -> n.socksVersion.orEmpty() },
-            write = { n, v -> n.copy(socksVersion = v.trim().ifEmpty { null }) }),
         NodeEditField("httpVersion", R.string.node_edit_http_version, EditorSection.PROTOCOL, EditorInput.NUMBER,
             choices = { listOf("", "0", "1", "2") },
             visible = { n -> n.type == ProxyType.HTTP },
@@ -155,7 +150,7 @@ object NodeEditFields {
             read = { n -> n.authenticatedLength?.toString().orEmpty() },
             write = { n, v -> n.copy(authenticatedLength = v.toBooleanStrictOrNull()) }),
         NodeEditField("transportType", R.string.node_edit_transport_type, EditorSection.TRANSPORT, EditorInput.TEXT,
-            choices = { listOf("", "ws", "grpc", "http", "h2", "httpupgrade", "quic") },
+            choices = { listOf("", "ws", "grpc", "http", "h2", "httpupgrade", "xhttp", "quic") },
             visible = { n -> n.type in transportTypes },
             read = { n -> n.transportType.orEmpty() },
             write = { n, v -> n.copy(transportType = v.trim().ifEmpty { null }) }),
@@ -195,6 +190,21 @@ object NodeEditFields {
             visible = { n -> n.type in transportTypes && n.effectiveTransportType() == "ws" },
             read = { n -> n.wsEarlyDataHeaderName.orEmpty() },
             write = { n, v -> n.copy(wsEarlyDataHeaderName = v.trim().ifEmpty { null }) }),
+        NodeEditField("xhttpMode", R.string.node_edit_xhttp_mode, EditorSection.TRANSPORT, EditorInput.TEXT,
+            choices = { listOf("", "auto", "packet-up", "stream-up", "stream-one") },
+            visible = { n -> n.type in transportTypes && n.effectiveTransportType() == "xhttp" },
+            read = { n -> n.xhttpMode.orEmpty() },
+            write = { n, v -> n.copy(xhttpMode = v.trim().ifEmpty { null }) }),
+        NodeEditField("xhttpHttpVersion", R.string.node_edit_xhttp_http_version, EditorSection.TRANSPORT, EditorInput.TEXT,
+            choices = { listOf("", "auto", "h1", "h2", "h3") },
+            visible = { n -> n.type in transportTypes && n.effectiveTransportType() == "xhttp" },
+            read = { n -> n.xhttpHttpVersion.orEmpty() },
+            write = { n, v -> n.copy(xhttpHttpVersion = v.trim().ifEmpty { null }) }),
+        NodeEditField("xhttpExtra", R.string.node_edit_xhttp_extra, EditorSection.TRANSPORT, EditorInput.MULTILINE,
+            advanced = true,
+            visible = { n -> n.type in transportTypes && n.effectiveTransportType() == "xhttp" },
+            read = { n -> n.xhttpExtra.orEmpty() },
+            write = { n, v -> n.copy(xhttpExtra = v.trim().ifEmpty { null }) }),
         NodeEditField("transportIdleTimeout", R.string.node_edit_transport_idle_timeout, EditorSection.TRANSPORT, EditorInput.TEXT,
             advanced = true,
             visible = { n -> hasH2Transport(n) },
@@ -272,12 +282,6 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.HYSTERIA2 },
             read = { n -> n.downMbps?.toString().orEmpty() },
             write = { n, v -> n.copy(downMbps = v.trim().toIntOrNull()) }),
-        NodeEditField("brutalDebug", R.string.node_edit_brutal_debug, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
-            advanced = true,
-            choices = { listOf("", "false") },
-            visible = { n -> n.type == ProxyType.HYSTERIA2 && n.brutalDebug == true },
-            read = { n -> n.brutalDebug?.toString().orEmpty() },
-            write = { n, v -> n.copy(brutalDebug = v.toBooleanStrictOrNull()) }),
         NodeEditField("congestionControl", R.string.node_edit_congestion_control, EditorSection.PROTOCOL, EditorInput.TEXT,
             choices = { n -> if (n.type == ProxyType.HYSTERIA2) listOf("", "bbr", "reno")
                 else if (n.type == ProxyType.NAIVE) listOf("", "cubic", "reno", "bbr", "bbr2")

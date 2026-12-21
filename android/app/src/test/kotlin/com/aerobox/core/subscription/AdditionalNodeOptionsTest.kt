@@ -124,7 +124,6 @@ class AdditionalNodeOptionsTest {
             )
             for (node in nodes) {
                 assertEquals(version, node.httpVersion)
-                assertNull(node.socksVersion)
                 assertEquals(false, node.httpDisableVersionFallback)
                 assertEquals(duration, node.httpIdleTimeout)
                 assertEquals("0s", node.httpPingTimeout)
@@ -136,7 +135,6 @@ class AdditionalNodeOptionsTest {
                 assertEquals(duration, config.getString("idle_timeout"))
                 assertEquals("0s", config.getString("ping_timeout"))
                 val restored = restore(draft.node())
-                assertNull(restored.socksVersion)
                 assertEquals(draft.node().httpVersion, restored.httpVersion)
                 assertEquals(draft.node().httpDisableVersionFallback, restored.httpDisableVersionFallback)
                 assertEquals(draft.node().httpIdleTimeout, restored.httpIdleTimeout)
@@ -260,6 +258,89 @@ class AdditionalNodeOptionsTest {
             assertEquals(mapOf("invalid_node_option:obfs.min_packet_size" to 1),
                 UriNodeParser.parseUriList("hy2://fixture@proxy.example:443?obfs=gecko&$query").diagnostics.reasonCounts)
         }
+    }
+
+    @Test fun xhttpOptionsSurviveUriClashJsonImportEditingAndConfigGeneration() {
+        val extraQuery = """{"headers":{"X-Token":"secret"},"xPaddingBytes":"100-500","scMaxEachPostBytes":500000,"noGRPCHeader":true,"sessionIDPlacement":"header","sessionIDKey":"X-Session","seqPlacement":"query","seqKey":"seq","uplinkHTTPMethod":"PUT"}"""
+        val uriNode = ImportedNodeOptions.read(
+            ProxyType.VLESS,
+            UriNodeParser.parseUriParams("type=xhttp&mode=packet-up&http_version=h2&extra=$extraQuery"),
+            ImportedNodeOptions.Format.URI
+        ).applyTo(
+            ProxyNode(
+                name = "xhttp-uri",
+                type = ProxyType.VLESS,
+                server = "proxy.example",
+                port = 443,
+                uuid = "00000000-0000-4000-8000-000000000001",
+                tls = true,
+                transportPath = "/xhttp",
+                transportHost = "cdn.example"
+            )
+        )
+        val clashNode = clash(
+            "vless",
+            """
+            uuid: 00000000-0000-4000-8000-000000000001
+            tls: true
+            network: xhttp
+            xhttp-opts:
+              path: /xhttp
+              host: cdn.example
+              mode: packet-up
+              http-version: h2
+              headers:
+                X-Token: secret
+              x-padding-bytes: 100-500
+              sc-max-each-post-bytes: 500000
+              no-grpc-header: true
+              session-id-placement: header
+              session-id-key: X-Session
+              seq-placement: query
+              seq-key: seq
+              uplink-http-method: PUT
+            """.trimIndent()
+        ).nodes.single()
+        val jsonNode = json(
+            "vless",
+            """"uuid":"00000000-0000-4000-8000-000000000001","tls":{"enabled":true},"transport":{"type":"xhttp","path":"/xhttp","host":"cdn.example","mode":"packet-up","http_version":"h2","headers":{"X-Token":"secret"},"x_padding_bytes":"100-500","sc_max_each_post_bytes":500000,"no_grpc_header":true,"session_id_placement":"header","session_id_key":"X-Session","seq_placement":"query","seq_key":"seq","uplink_http_method":"PUT"}"""
+        ).nodes.single()
+
+        for (node in listOf(uriNode, clashNode, jsonNode)) {
+            assertEquals("xhttp", node.transportType)
+            assertEquals("/xhttp", node.transportPath)
+            assertEquals("cdn.example", node.transportHost)
+            assertEquals("packet-up", node.xhttpMode)
+            assertEquals("h2", node.xhttpHttpVersion)
+            assertTrue(NodeEditDraft(node).errors().toString(), NodeEditDraft(node).errors().isEmpty())
+            val transport = nodeOutbound(node).getJSONObject("transport")
+            assertEquals("xhttp", transport.getString("type"))
+            assertEquals("/xhttp", transport.getString("path"))
+            assertEquals("cdn.example", transport.getString("host"))
+            assertEquals("packet-up", transport.getString("mode"))
+            assertEquals("h2", transport.getString("http_version"))
+            assertEquals("secret", transport.getJSONObject("headers").getString("X-Token"))
+            assertEquals("100-500", transport.getString("x_padding_bytes"))
+            assertEquals(500000, transport.getInt("sc_max_each_post_bytes"))
+            assertTrue(transport.getBoolean("no_grpc_header"))
+            assertEquals("header", transport.getString("session_id_placement"))
+            assertEquals("X-Session", transport.getString("session_id_key"))
+            assertEquals("query", transport.getString("seq_placement"))
+            assertEquals("seq", transport.getString("seq_key"))
+            assertEquals("PUT", transport.getString("uplink_http_method"))
+            val restored = restore(node)
+            assertEquals(node.xhttpMode, restored.xhttpMode)
+            assertEquals(node.xhttpHttpVersion, restored.xhttpHttpVersion)
+            assertEquals(node.xhttpExtra, restored.xhttpExtra)
+            assertEquals(node.transportHeaders, restored.transportHeaders)
+        }
+
+        // Invalid URI extra JSON is rejected cleanly.
+        val badUri = UriNodeParser.parseUriList(
+            "vless://00000000-0000-4000-8000-000000000001@proxy.example:443?type=xhttp&extra=not-json"
+        )
+        assertTrue(badUri.nodes.isEmpty())
+        assertEquals(mapOf("invalid_node_option:extra" to 1), badUri.diagnostics.reasonCounts)
     }
 
     private fun clash(type: String, fields: String) = requireNotNull(ClashParser.parseClashYaml(

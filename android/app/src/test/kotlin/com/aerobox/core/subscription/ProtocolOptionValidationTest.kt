@@ -186,12 +186,28 @@ class ProtocolOptionValidationTest {
         }
     }
 
-    @Test fun socksVersionsAndPluginNamesReachNativeValidation() {
-        for (version in listOf("4", "4a", "5")) {
-            for (node in listOf(json("socks", "\"version\":\"$version\"").nodes.single(),
-                clash("socks", "version: '$version'").nodes.single())) {
-                assertEquals(version, nodeOutbound(node).getString("version"))
-            }
+    @Test fun unsupportedSocksVersionsAreRejectedAtImportAndPluginNamesReachNativeValidation() {
+        for (version in listOf("4", "4a")) {
+            val jsonBatch = json("socks", "\"version\":\"$version\"")
+            val clashBatch = clash("socks", "version: '$version'")
+            val uriBatch = UriNodeParser.parseUriList("socks5://proxy.test:1080?version=$version")
+            assertTrue(version, jsonBatch.nodes.isEmpty())
+            assertTrue(version, clashBatch.nodes.isEmpty())
+            assertTrue(version, uriBatch.nodes.isEmpty())
+            assertEquals(mapOf("invalid_node_option:version" to 1), jsonBatch.diagnostics.reasonCounts)
+            assertEquals(mapOf("invalid_node_option:version" to 1), clashBatch.diagnostics.reasonCounts)
+            assertEquals(mapOf("invalid_node_option:version" to 1), uriBatch.diagnostics.reasonCounts)
+        }
+        for (node in listOf(
+            json("socks", "\"version\":\"5\"").nodes.single(),
+            clash("socks", "version: 5").nodes.single(),
+            ImportedNodeOptions.read(
+                ProxyType.SOCKS,
+                UriNodeParser.parseUriParams("version=5"),
+                ImportedNodeOptions.Format.URI
+            ).applyTo(ProxyNode(name = "uri", type = ProxyType.SOCKS, server = "proxy.test", port = 1080))
+        )) {
+            assertFalse(nodeOutbound(node).has("version"))
         }
         for (node in listOf(
             json("ss", "\"plugin\":\"shadow-tls\"").nodes.single(),

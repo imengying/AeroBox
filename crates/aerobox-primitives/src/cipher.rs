@@ -97,7 +97,10 @@ impl DecryptingKey {
         Ok(data)
     }
 }
-#[allow(clippy::large_enum_variant, reason = "Fixed-size AES-CTR key schedules")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Fixed-size AES-CTR key schedules"
+)]
 pub enum StreamingEncryptingKey {
     Aes128(ctr::Ctr128BE<aes::Aes128>),
     Aes256(ctr::Ctr128BE<aes::Aes256>),

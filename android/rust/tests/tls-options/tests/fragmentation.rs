@@ -16,8 +16,8 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::Instant;
 
-const CERT: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const KEY: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const CERT: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 
 struct Capture {
     bytes: Arc<Mutex<Vec<u8>>>,

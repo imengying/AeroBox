@@ -856,7 +856,7 @@ pub fn uri(input: &str) -> Result<Value> {
                     node["path"] = path.as_str().into();
                 }
             } else if let Some(version) = query.get("version") {
-                node["version"] = version.as_str().into();
+                ensure!(matches!(version.as_str(), "" | "5"), "SOCKS 仅支持 SOCKS5");
             }
         }
         _ => {}
@@ -1038,7 +1038,11 @@ fn clash(v: &Value) -> Result<Value> {
     if typ == "socks"
         && let Some(version) = v.get("version")
     {
-        n["version"] = version.clone();
+        ensure!(
+            matches!(version, Value::Number(n) if n.as_u64() == Some(5))
+                || matches!(version.as_str(), Some("" | "5")),
+            "SOCKS 仅支持 SOCKS5"
+        );
     }
     if typ == "http" {
         for (source, target) in [

@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-#[path = "../../../vendor/shoes/src/crypto/rustcrypto_kx.rs"]
+#[path = "../../../android/rust/vendor/shoes/src/crypto/rustcrypto_kx.rs"]
 mod production_hybrid;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);

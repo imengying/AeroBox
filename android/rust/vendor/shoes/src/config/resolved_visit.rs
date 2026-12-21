@@ -52,6 +52,7 @@ fn protocol_rules(protocol: &ServerProxyConfig) -> Box<dyn Iterator<Item = &Rule
                     .map(|target| (&target.override_rules, &target.protocol)),
             );
         }
+        ServerProxyConfig::Xhttp(config) => return protocol_rules(&config.protocol),
 
         _ => {}
     }
@@ -124,6 +125,7 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
                 visit_protocol(&mut target.protocol, visitor)?;
             }
         }
+        ServerProxyConfig::Xhttp(config) => visit_protocol(&mut config.protocol, visitor)?,
 
         _ => {}
     }

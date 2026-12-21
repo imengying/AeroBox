@@ -86,8 +86,15 @@ fun main(args: Array<String>) {
             transportType = transport, transportHeaders = """{"X-Fixture":["first","second"]}"""
         )))
     }
-    validate("Hysteria2 debug flag", ConfigGenerator.generateVpnConfig(
-        nodes.single { it.type == ProxyType.HYSTERIA2 }.copy(brutalDebug = true)))
+    validate("XHTTP TLS H2", ConfigGenerator.generateVpnConfig(vless.copy(
+        transportType = "xhttp", transportPath = "/xhttp", transportHost = "cdn.example.invalid",
+        transportHeaders = """{"X-Token":"fixture"}""", xhttpMode = "packet-up",
+        xhttpHttpVersion = "h2", xhttpExtra = """{"x_padding_bytes":"100-500","no_grpc_header":true}"""
+    )))
+    validate("XHTTP QUIC H3", ConfigGenerator.generateVpnConfig(vless.copy(
+        transportType = "xhttp", transportPath = "/h3", xhttpMode = "stream-one",
+        xhttpHttpVersion = "h3", fingerprint = null
+    )))
     for (network in listOf("tcp", "udp")) {
         validate("SOCKS $network-only VPN", ConfigGenerator.generateVpnConfig(socks.copy(network = network)))
         validate("SOCKS $network-only probe", ConfigGenerator.generateUrlTestConfig(socks.copy(network = network)))

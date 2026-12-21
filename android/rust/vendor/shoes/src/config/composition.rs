@@ -34,15 +34,27 @@ pub(super) fn validate_position(client: &ClientConfig, offset: usize) -> io::Res
     client.validate_quic_key_exchange(offset == 0)?;
     crate::quic_client::validate_resolved(client, offset == 0)?;
     crate::tsubasa::validate_resolved(client, offset == 0)?;
-    validate_position_flags(client.protocol.is_direct(), offset)
+    validate_position_flags(
+        client.protocol.is_direct(),
+        client.transport == super::Transport::Quic
+            && crate::xhttp::connector::contains(&client.protocol),
+        offset,
+    )
 }
 
-pub(super) fn validate_position_flags(direct: bool, offset: usize) -> io::Result<()> {
+pub(super) fn validate_position_flags(
+    direct: bool,
+    xhttp_h3: bool,
+    offset: usize,
+) -> io::Result<()> {
     if offset != 0 {
         if direct {
             return Err(invalid(format!(
                 "Direct connectors can only be used at hop 0, not hop {offset}"
             )));
+        }
+        if xhttp_h3 {
+            return Err(invalid("XHTTP H3 is only supported at hop 0"));
         }
     }
     Ok(())

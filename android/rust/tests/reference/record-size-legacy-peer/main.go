@@ -21,7 +21,7 @@ import (
 	tls "github.com/metacubex/utls"
 )
 
-var fixtureDir = flag.String("fixtures", "../../../crates/aerobox-crypto/tests/fixtures", "public disposable certificate fixtures")
+var fixtureDir = flag.String("fixtures", "../../../../../crates/aerobox-crypto/tests/fixtures", "public disposable certificate fixtures")
 var recordFirst = flag.Int("record-first", -2, "initial receive limit; -2 disables fixture, -1 omits extension")
 var recordSecond = flag.Int("record-second", -1, "renegotiated receive limit; -1 omits extension")
 var recordAdvertised = flag.Uint("record-advertised", 16385, "required client record_size_limit")

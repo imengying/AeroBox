@@ -13,14 +13,14 @@ async fn exercise(
     truncated: bool,
 ) -> bool {
     let certificate = rustls::pki_types::CertificateDer::from(
-        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/leaf.der")
+        include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/p256-chain/leaf.der")
             .to_vec(),
     );
     let ca = rustls::pki_types::CertificateDer::from(
-        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/ca.der").to_vec(),
+        include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/p256-chain/ca.der").to_vec(),
     );
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(
-        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/key.der").to_vec(),
+        include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/p256-chain/key.der").to_vec(),
     );
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca.clone()).unwrap();

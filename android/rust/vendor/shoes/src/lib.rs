@@ -110,6 +110,7 @@ mod uuid_util;
 mod vless;
 mod vmess;
 mod websocket;
+mod xhttp;
 mod xudp;
 
 /// Command-line entry point of the `shoes` binary.

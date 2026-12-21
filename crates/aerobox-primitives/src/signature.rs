@@ -121,4 +121,8 @@ impl<B: AsRef<[u8]>> UnparsedPublicKey<B> {
     }
 }
 
-impl std::fmt::Debug for PqdsaKeyPair { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("PqdsaKeyPair([REDACTED])") } }
+impl std::fmt::Debug for PqdsaKeyPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PqdsaKeyPair([REDACTED])")
+    }
+}

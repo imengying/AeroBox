@@ -180,7 +180,7 @@ configurations.configureEach {
 
 tasks.withType<Test>().configureEach {
     systemProperty("aerobox.schemaDirectory", layout.projectDirectory.dir("schemas").asFile.absolutePath)
-    systemProperty("aerobox.rustFixtures", rootProject.file("rust/crates/aerobox-crypto/tests/fixtures").absolutePath)
+    systemProperty("aerobox.rustFixtures", rootProject.file("../crates/aerobox-crypto/tests/fixtures").absolutePath)
     systemProperty("aerobox.ruleSetFixtures", rootProject.file("rust/vendor/shoes/tests/fixtures/rule_sets").absolutePath)
     providers.environmentVariable("AEROBOX_CONFIG_CHECKER").orNull?.let { checker ->
         inputs.file(checker)

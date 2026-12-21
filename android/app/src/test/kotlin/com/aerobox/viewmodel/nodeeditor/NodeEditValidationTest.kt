@@ -155,7 +155,6 @@ class NodeEditValidationTest {
             assertFalse("authenticatedLength" in keys(node.copy(type = ProxyType.VMESS, security = security)))
         }
         assertFalse("grpcPermitWithoutStream" in keys(tcp))
-        assertFalse("brutalDebug" in keys(node.copy(type = ProxyType.HYSTERIA2)))
         assertTrue("tlsKernelTx" in keys(tcp))
         assertTrue("tlsKernelRx" in keys(tcp))
     }
@@ -167,11 +166,40 @@ class NodeEditValidationTest {
             assertEquals(R.string.node_edit_unsupported_tls_option, draft.errors()[field])
             assertValid(draft.change(field, ""))
         }
-        val debug = NodeEditDraft(node.copy(type = ProxyType.HYSTERIA2, password = "secret", brutalDebug = true))
-        assertTrue("brutalDebug" in keys(debug.node()))
-        assertEquals(R.string.node_edit_invalid_choice, debug.errors()["brutalDebug"])
-        assertValid(debug.change("brutalDebug", "false"))
-        assertValid(debug.change("brutalDebug", ""))
+    }
+
+    @Test fun xhttpTransportValidatesModesVersionsQuicH3AndExtraJson() {
+        val base = NodeEditDraft(node.copy(tls = true, transportType = "xhttp"))
+        val visible = keys(base.node())
+        for (key in listOf("transportHost", "transportPath", "transportHeaders", "xhttpMode", "xhttpHttpVersion", "xhttpExtra")) {
+            assertTrue(key, key in visible)
+        }
+        assertValid(base.change("xhttpMode", "packet-up").change("xhttpHttpVersion", "h2")
+            .change("xhttpExtra", """{"x_padding_bytes":"100-500","no_grpc_header":true}"""))
+        assertEquals(R.string.node_edit_invalid_choice, base.change("xhttpMode", "invalid").errors()["xhttpMode"])
+        assertEquals(R.string.node_edit_invalid_choice, base.change("xhttpHttpVersion", "h4").errors()["xhttpHttpVersion"])
+        assertEquals(R.string.node_edit_invalid_xhttp_extra, base.change("xhttpExtra", "not-json").errors()["xhttpExtra"])
+        assertEquals(R.string.node_edit_invalid_xhttp_extra, base.change("xhttpExtra", """{"unknown":1}""").errors()["xhttpExtra"])
+
+        // XHTTP H3 (explicit or auto+alpn=h3) uses QUIC: requires TLS and hides TCP/browser TLS options.
+        val h3NoTls = NodeEditDraft(node.copy(tls = false, transportType = "xhttp", xhttpHttpVersion = "h3"))
+        assertEquals(R.string.node_edit_quic_requires_tls, h3NoTls.errors()["tls"])
+        val h3Tls = h3NoTls.change("tls", "true")
+        assertValid(h3Tls)
+        for (key in listOf("tcpFastOpen", "tcpMultiPath", "tcpKeepAlive", "fingerprint", "tlsFragment")) {
+            assertFalse(key, key in keys(h3Tls.node()))
+        }
+        val autoH3 = NodeEditDraft(node.copy(tls = false, transportType = "xhttp", alpn = "h3"))
+        assertEquals(R.string.node_edit_quic_requires_tls, autoH3.errors()["tls"])
+
+        // REALITY XHTTP allows auto/h2, rejects h1 and h3.
+        val reality = NodeEditDraft(node.copy(publicKey = realityKey, transportType = "xhttp"))
+        assertValid(reality.change("xhttpHttpVersion", "auto"))
+        assertValid(reality.change("xhttpHttpVersion", "h2"))
+        assertEquals(R.string.node_edit_xhttp_reality_h2_only,
+            reality.change("xhttpHttpVersion", "h1").errors()["xhttpHttpVersion"])
+        assertEquals(R.string.node_edit_quic_tls_conflict,
+            reality.change("xhttpHttpVersion", "h3").errors()["publicKey"])
     }
 
     @Test fun kernelTlsRequiresAnOrdinaryUnfragmentedTlsCarrier() {

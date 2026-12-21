@@ -14,10 +14,10 @@ use std::{
     time::Duration,
 };
 
-const CERT: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const KEY: &[u8] = include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const CERT: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 const OTHER_CERT: &[u8] =
-    include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/rsa-cert.der");
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-cert.der");
 
 fn options(certificate: &[u8]) -> TlsClientOptions {
     TlsClientOptions {
@@ -230,11 +230,11 @@ fn production_naive_tls12_and_tls13_authenticate_custom_roots_and_reject_wrong_n
 #[test]
 fn certificate_chain_pins_require_a_valid_issuer_chain_and_allow_alternative_pins() {
     const LEAF: &[u8] =
-        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/leaf.der");
+        include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/p256-chain/leaf.der");
     const ROOT: &[u8] =
-        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/ca.der");
+        include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/p256-chain/ca.der");
     const LEAF_KEY: &[u8] =
-        include_bytes!("../../../crates/aerobox-crypto/tests/fixtures/p256-chain/key.der");
+        include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/p256-chain/key.der");
     let hash =
         |der: &[u8]| aerobox_primitives::digest::digest(&aerobox_primitives::digest::SHA256, der);
     let root_pin = STANDARD.encode(hash(ROOT));

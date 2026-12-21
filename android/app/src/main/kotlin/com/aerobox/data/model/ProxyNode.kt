@@ -80,6 +80,9 @@ data class ProxyNode(
     val transportServiceName: String? = null,
     val wsMaxEarlyData: Int? = null,
     val wsEarlyDataHeaderName: String? = null,
+    val xhttpMode: String? = null,
+    val xhttpHttpVersion: String? = null,
+    val xhttpExtra: String? = null,
     val alpn: String? = null,
     val tlsDisableSni: Boolean? = null,
     val tlsHandshakeTimeout: String? = null,
@@ -109,7 +112,6 @@ data class ProxyNode(
     val createdAt: Long = System.currentTimeMillis(),
     // SOCKS/HTTP auth
     val username: String? = null,
-    val socksVersion: String? = null,
     val httpVersion: Int? = null,
     val httpDisableVersionFallback: Boolean? = null,
     val httpIdleTimeout: String? = null,
@@ -137,7 +139,6 @@ data class ProxyNode(
     val hysteria2DisableLossCompensation: Boolean? = null,
     val upMbps: Int? = null,
     val downMbps: Int? = null,
-    val brutalDebug: Boolean? = null,
     // Shared multiplex
     val muxEnabled: Boolean? = null,
     // Multiplex tuning. sing-box accepts smux/yamux/h2mux for `protocol`.
@@ -184,7 +185,7 @@ data class ProxyNode(
 )
 
 internal val supportedProxyNetworks = setOf("tcp", "udp")
-internal val supportedProxyTransports = listOf("ws", "grpc", "http", "h2", "httpupgrade", "quic")
+internal val supportedProxyTransports = listOf("ws", "grpc", "http", "h2", "httpupgrade", "xhttp", "quic")
 
 private fun String?.normalizedProxyField(): String? {
     val normalized = this
@@ -211,10 +212,24 @@ fun ProxyNode.effectiveTransportType(): String? {
         ?.takeIf { it in supportedProxyTransports }
 }
 
+fun ProxyNode.usesXhttpQuic(): Boolean {
+    if (effectiveTransportType() != "xhttp") return false
+    val version = xhttpHttpVersion?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    if (version == "h3") return true
+    if (version.isNotEmpty() && version != "auto") return false
+    val alpns = alpn
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+    return alpns == listOf("h3")
+}
+
 fun ProxyNode.usesQuicTransport(): Boolean = when (type) {
     ProxyType.HYSTERIA2, ProxyType.TUIC -> true
     ProxyType.NAIVE -> naiveProtocol.equals("quic", true) || transportType.equals("quic", true)
-    ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN -> effectiveTransportType() == "quic"
+    ProxyType.VMESS, ProxyType.VLESS, ProxyType.TROJAN ->
+        effectiveTransportType() == "quic" || usesXhttpQuic()
     ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022 ->
         plugin == "v2ray-plugin" && pluginOption(pluginOpts, "mode") == "quic"
     else -> false

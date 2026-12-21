@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 mod crypto;
 mod fixture;
-#[path = "../../../../../vendor/shoes/src/sync_adapter.rs"]
+#[path = "../../../../../android/rust/vendor/shoes/src/sync_adapter.rs"]
 mod sync_adapter;
 pub use crypto::{CryptoTlsStream, TlsConnection, TlsReadMode};
 pub use fixture::config;

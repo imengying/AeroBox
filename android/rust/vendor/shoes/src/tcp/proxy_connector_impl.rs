@@ -190,7 +190,7 @@ pub struct ProxyConnectorImpl {
     location: NetLocation,
     retry_transport: bool,
     client_handler: Box<dyn TcpClientHandler>,
-
+    xhttp: Option<Arc<crate::xhttp::client::Client>>,
     plugin_quic: Option<crate::ss_plugin::quic::Pool>,
     native_udp: Option<crate::native_udp::Client>,
 }
@@ -204,7 +204,12 @@ impl ProxyConnectorImpl {
                 if let Some(pool) = &self.plugin_quic {
                     return pool.open(dialer).await;
                 }
-                dialer.open_stream().await
+                match &self.xhttp {
+                    Some(client) => {
+                        Ok(Box::new(client.open(dialer).await?) as Box<dyn AsyncStream>)
+                    }
+                    None => dialer.open_stream().await,
+                }
             })
         });
         ClientTransport {
@@ -221,19 +226,33 @@ impl ProxyConnectorImpl {
         config: ResolvedClientConfig,
         resolver: Arc<dyn Resolver>,
     ) -> std::io::Result<Option<Self>> {
-        crate::ss_plugin::quic::validate_resolved(&config, true)?;
+        let retry_transport = crate::ech::contains(&config.protocol);
         if config.protocol.is_direct() {
             return Ok(None);
         }
 
+        if let Some((xhttp, client_handler)) =
+            crate::xhttp::connector::build(&config, resolver.clone())?
+        {
+            return Ok(Some(Self {
+                retry_transport,
+                location: config.address,
+                client_handler,
+                xhttp: Some(xhttp),
+                plugin_quic: None,
+                native_udp: None,
+            }));
+        }
+
+        crate::ss_plugin::quic::validate_resolved(&config, true)?;
         let native_udp = crate::native_udp::Client::from_config(&config)?;
         let plugin_quic = crate::ss_plugin::quic::resolved(&config.protocol)
             .map(|_| crate::ss_plugin::quic::Pool::default());
-        let retry_transport = crate::ech::contains(&config.protocol);
         let client_handler = create_tcp_client_handler(config.protocol, &config.address, resolver)?;
 
         Ok(Some(Self {
             retry_transport,
+            xhttp: None,
             plugin_quic,
             native_udp,
             location: config.address,
@@ -256,6 +275,7 @@ impl ProxyConnector for ProxyConnectorImpl {
         self.retry_transport
             || self.native_udp.is_some()
             || self.plugin_quic.is_some()
+            || self.xhttp.is_some()
             || self.client_handler.has_session_pool()
     }
 
@@ -298,6 +318,9 @@ impl ProxyConnector for ProxyConnectorImpl {
         &self,
         target: &ResolvedLocation,
     ) -> std::io::Result<Option<TcpClientSetupResult>> {
+        if self.xhttp.is_some() {
+            return Ok(None);
+        }
         self.client_handler.try_reuse_tcp_stream(target).await
     }
 
@@ -306,6 +329,12 @@ impl ProxyConnector for ProxyConnectorImpl {
         stream: Box<dyn AsyncStream>,
         target: &ResolvedLocation,
     ) -> std::io::Result<TcpClientSetupResult> {
+        if self.xhttp.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "XHTTP requires a carrier dialer",
+            ));
+        }
         debug!(
             "[ProxyConnector] setup_tcp_stream: {} -> {}",
             self.location, target
@@ -320,6 +349,12 @@ impl ProxyConnector for ProxyConnectorImpl {
         stream: Box<dyn AsyncStream>,
         target: ResolvedLocation,
     ) -> std::io::Result<Box<dyn AsyncMessageStream>> {
+        if self.xhttp.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "XHTTP requires a carrier dialer",
+            ));
+        }
         debug!(
             "[ProxyConnector] setup_udp_bidirectional: {} -> {}",
             self.location, target
@@ -486,6 +521,7 @@ mod tests {
         for (_, client_handler) in wrapper_handlers(false) {
             let connector = ProxyConnectorImpl {
                 retry_transport: false,
+                xhttp: None,
                 plugin_quic: None,
                 location: NetLocation::from_str("localhost:443", None).unwrap(),
                 client_handler,
@@ -630,6 +666,7 @@ mod tests {
         let connects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let proxy = ProxyConnectorImpl {
             retry_transport: false,
+            xhttp: None,
             plugin_quic: None,
 
             native_udp: None,

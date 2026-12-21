@@ -522,6 +522,7 @@ fn visit_proxy(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -> i
                 visit_proxy(&mut target.protocol, visitor)?;
             }
         }
+        ServerProxyConfig::Xhttp(target) => visit_proxy(&mut target.protocol, visitor)?,
 
         _ => {}
     }
@@ -585,6 +586,9 @@ fn visit_resolved_proxy(
             for target in targets.iter_mut() {
                 visit_resolved_proxy(&mut target.protocol, visitor)?;
             }
+        }
+        crate::config::ResolvedServerProxyConfig::Xhttp(target) => {
+            visit_resolved_proxy(&mut target.protocol, visitor)?
         }
 
         _ => {}

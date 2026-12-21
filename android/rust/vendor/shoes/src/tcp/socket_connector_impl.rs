@@ -431,6 +431,7 @@ impl SocketConnectorImpl {
                     (key_bytes, cert_bytes)
                 });
 
+                let is_xhttp = crate::xhttp::connector::contains(&config.protocol);
                 let is_native = config.protocol.is_native_quic() || plugin_quic.is_some();
                 let (obfs, hopping) = match &config.protocol {
                     crate::config::ResolvedClientProxyConfig::Hysteria2(settings) => {
@@ -446,7 +447,7 @@ impl SocketConnectorImpl {
                     config.protocol,
                     crate::config::ResolvedClientProxyConfig::Naiveproxy { .. }
                 );
-                let alpn_protocols = if is_native && alpn_protocols.is_unspecified() {
+                let alpn_protocols = if (is_xhttp || is_native) && alpn_protocols.is_unspecified() {
                     vec!["h3".to_owned()]
                 } else {
                     alpn_protocols.into_vec()
@@ -525,7 +526,7 @@ impl SocketConnectorImpl {
                     103
                 } else if is_tuic {
                     limits.max_streams_per_connection.unwrap_or(1024).min(1024) as u32
-                } else if is_native {
+                } else if is_xhttp || is_native {
                     16
                 } else {
                     0
@@ -535,7 +536,7 @@ impl SocketConnectorImpl {
                     .max_concurrent_uni_streams(max_uni_streams.into())
                     .keep_alive_interval(Some(std::time::Duration::from_secs(15)))
                     .max_idle_timeout(Some(std::time::Duration::from_secs(30).try_into().unwrap()));
-                if plugin_quic.is_some() {
+                if is_xhttp || plugin_quic.is_some() {
                     transport_config
                         .datagram_receive_buffer_size(None)
                         .datagram_send_buffer_size(0);

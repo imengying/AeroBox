@@ -150,6 +150,7 @@ fn protocol(ranges: &[IpNetwork], config: &ResolvedServerProxyConfig) -> io::Res
                 protocol(ranges, &target.protocol)?;
             }
         }
+        ResolvedServerProxyConfig::Xhttp(config) => protocol(ranges, &config.protocol)?,
 
         _ => {}
     }

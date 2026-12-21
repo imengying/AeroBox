@@ -7,7 +7,7 @@ if ! compgen -G "$gradle_lib/kotlin-compiler-embeddable-*.jar" >/dev/null; then
   exit 2
 fi
 stdlib=("$gradle_lib"/kotlin-stdlib-*.jar)
-mapfile -d '' sources < <(rg --files -0 "$project_dir/android/tests/connection-owner" -g '*.kt')
+mapfile -d '' sources < <(find "$project_dir/android/tests/connection-owner" -name '*.kt' -print0)
 output_dir="$project_dir/target/android-kotlin-connection-owner"
 mkdir -p "$output_dir"
 java -Xmx256m -cp "$gradle_lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \

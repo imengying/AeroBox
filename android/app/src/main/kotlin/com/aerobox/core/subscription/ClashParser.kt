@@ -216,6 +216,7 @@ object ClashParser {
             Base64.getEncoder().encodeToString(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
         } else null
         val transportPath = firstNonBlank(
+            stringValue(map, "xhttp-opts", "path"),
             stringValue(map, "ws-opts", "path"),
             stringValue(map, "ws-path"),
             stringValue(map, "h2-opts", "path"),
@@ -224,6 +225,7 @@ object ClashParser {
             stringValue(map, "path")
         )
         val transportHost = firstNonBlank(
+            joinedValue(map, "xhttp-opts", "host"),
             joinedValue(map, "ws-opts", "headers", "Host"),
             joinedValue(map, "ws-opts", "headers", "host"),
             joinedValue(map, "ws-opts", "host"),
@@ -267,6 +269,7 @@ object ClashParser {
         )
 
         val transportHeaders = firstNonBlank(
+            headersValue(value(map, "xhttp-opts", "headers")),
             headersValue(value(map, "ws-opts", "headers")),
             headersValue(value(map, "h2-opts", "headers")),
             headersValue(value(map, "http-opts", "headers")),
@@ -339,15 +342,15 @@ object ClashParser {
                 firstNonBlank(stringValue(map, "cipher"), stringValue(map, "method"))
             },
             flow = stringValue(map, "flow"),
-            security = when (type) {
-                ProxyType.NAIVE -> null
-                ProxyType.VMESS -> firstNonBlank(
+            security = if (type == ProxyType.VMESS) {
+                firstNonBlank(
                     stringValue(map, "cipher"),
                     rawSecurity?.takeUnless {
                         it.equals("tls", ignoreCase = true) || it.equals("reality", ignoreCase = true)
                     }
                 )
-                else -> tlsSecurity
+            } else {
+                null
             },
             transportType = transportType,
             tls = tls,
@@ -429,7 +432,6 @@ object ClashParser {
                 stringValue(map, "packet_encoding")
             ).takeIf { type == ProxyType.VMESS || type == ProxyType.VLESS },
             username = stringValue(map, "username"),
-            socksVersion = if (type == ProxyType.SOCKS) stringValue(map, "version") else null,
             allowInsecure = insecure,
             plugin = normalizeClashPluginName(stringValue(map, "plugin")),
             pluginOpts = firstNonBlank(
@@ -448,7 +450,6 @@ object ClashParser {
             ),
             upMbps = upMbps,
             downMbps = downMbps,
-            brutalDebug = booleanValue(map, "brutal-debug") ?: booleanValue(map, "brutal_debug"),
             muxEnabled = booleanValue(smux, "enabled"),
             muxProtocol = firstNonBlank(
                 stringValue(smux, "protocol"),

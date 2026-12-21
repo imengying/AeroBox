@@ -133,6 +133,14 @@ pub(crate) fn build_client_proxy_chain_with_limits(
     let origins = hops.iter().map(|client| client.control.clone()).collect();
     let mut subsequent_hops = Vec::new();
     for (hop_index, config) in hops.into_iter().enumerate().skip(1) {
+        if config.transport == crate::config::Transport::Quic
+            && crate::xhttp::connector::contains(&config.protocol)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "XHTTP H3 is only supported at hop 0",
+            ));
+        }
         if config.protocol.is_direct() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,

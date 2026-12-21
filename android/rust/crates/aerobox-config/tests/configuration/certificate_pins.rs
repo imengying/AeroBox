@@ -71,8 +71,10 @@ fn invalid_pins_and_conflicting_trust_settings_are_rejected() {
 
 #[test]
 fn pem_line_arrays_become_complete_runtime_credentials() {
-    let certificate = include_str!("../../../aerobox-crypto/tests/fixtures/rsa8192/leaf.pem");
-    let key = include_str!("../../../aerobox-crypto/tests/fixtures/rsa8192/key.pem");
+    let certificate =
+        include_str!("../../../../../../crates/aerobox-crypto/tests/fixtures/rsa8192/leaf.pem");
+    let key =
+        include_str!("../../../../../../crates/aerobox-crypto/tests/fixtures/rsa8192/key.pem");
     for kind in ["vless", "tuic"] {
         let mut input = node(kind);
         if kind == "vless" {

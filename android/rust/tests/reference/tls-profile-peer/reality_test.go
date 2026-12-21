@@ -83,7 +83,7 @@ func realityClient(socket net.Conn) (*utls.UConn, error) {
 }
 
 func TestReferenceReality(t *testing.T) {
-	cert, key := fixtureFiles("../../../crates/aerobox-crypto/tests/fixtures")
+	cert, key := fixtureFiles("../../../../../crates/aerobox-crypto/tests/fixtures")
 	for _, tc := range []struct {
 		mode  string
 		group uint16

@@ -3,7 +3,9 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 fn certificate() -> CertificateDer<'static> {
-    CertificateDer::from(include_bytes!("../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der").to_vec())
+    CertificateDer::from(
+        include_bytes!("../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der").to_vec(),
+    )
 }
 
 fn key() -> PrivateKeyDer<'static> {

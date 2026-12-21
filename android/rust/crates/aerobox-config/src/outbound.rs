@@ -270,7 +270,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                     "requires server_ports",
                 ));
             }
-            f.default_only("brutal_debug", &[json!(false)])?;
             p
         }
         "tuic" => {
@@ -403,9 +402,7 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             let mut p = json!({"type":kind});
             f.copy("username", &mut p, "username");
             f.copy("password", &mut p, "password");
-            if kind == "socks" {
-                f.default_only("version", &[json!("5")])?;
-            } else {
+            if kind != "socks" {
                 let mut settings = json!({});
                 for key in ["path", "headers"] {
                     f.copy(key, &mut settings, key);
@@ -557,7 +554,7 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 "VLESS Vision requires TCP without an additional stream transport",
             ));
         }
-        let (wrapped, quic) = transport(v, protocol, has_tls, path)?;
+        let (wrapped, quic) = transport(v, protocol, tls.as_ref(), path)?;
         protocol = wrapped;
         quic_transport |= quic;
     }
@@ -634,9 +631,18 @@ fn packet_encoding(f: &mut Fields, xudp: bool) -> Result<String> {
         encoding
     })
 }
-fn transport(value: Value, protocol: Value, tls: bool, path: &str) -> Result<(Value, bool)> {
+fn transport(
+    value: Value,
+    protocol: Value,
+    tls: Option<&Value>,
+    path: &str,
+) -> Result<(Value, bool)> {
     let mut f = Fields::new(value, &format!("{path}.transport"))?;
     let kind = f.text("type")?;
+    if kind == "xhttp" {
+        return crate::xhttp::convert(f, protocol, tls, path);
+    }
+    let tls = tls.is_some_and(|tls| tls["enabled"] == true);
     if kind != "grpc" {
         f.default_only("service_name", &[json!("")])?;
     }
@@ -877,7 +883,21 @@ fn tls_config(
     let http_fallback = kind == "http"
         && out["protocol"]["http_version"] == "h2"
         && out["protocol"]["settings"]["alpn_fallback"] == true;
-    let required_alpn = if kind == "naive"
+    if out["protocol"]["type"] == "xhttp" && default_alpn {
+        out["alpn_protocols"] = json!([match out["protocol"]["http_version"].as_str() {
+            Some("h1") => "http/1.1",
+            Some("h3") => "h3",
+            _ => "h2",
+        }]);
+    }
+    let required_alpn = if out["protocol"]["type"] == "xhttp" {
+        match out["protocol"]["http_version"].as_str() {
+            Some("h1") => Some("http/1.1"),
+            Some("h2") => Some("h2"),
+            Some("h3") => Some("h3"),
+            _ => None,
+        }
+    } else if kind == "naive"
         || matches!(out["protocol"]["kind"].as_str(), Some("grpc" | "http2"))
         || (kind == "http" && out["protocol"]["http_version"] == "h2")
     {

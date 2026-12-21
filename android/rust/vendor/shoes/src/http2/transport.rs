@@ -43,6 +43,10 @@ impl Error for TerminalError {
 }
 
 impl TransportErrors {
+    pub(crate) fn identity(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
     pub(crate) fn wrap<T>(&self, inner: T) -> ObservedIo<T> {
         ObservedIo {
             inner,

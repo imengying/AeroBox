@@ -1213,6 +1213,20 @@ fn resolve_server_config(
         return Err(crate::rules::invalid("server requires an address or path"));
     }
 
+    super::types::xhttp::validate_server_transport(
+        &server_config.protocol,
+        &server_config.transport,
+    )?;
+    if matches!(server_config.protocol, ServerProxyConfig::Xhttp(_))
+        && server_config.transport == Transport::Quic
+        && server_config.quic_settings.as_ref().is_some_and(|quic| {
+            !quic.alpn_protocols.is_unspecified()
+                && quic.alpn_protocols.clone().into_vec() != ["h3"]
+        })
+    {
+        return Err(super::types::xhttp::invalid("QUIC XHTTP ALPN must be h3"));
+    }
+
     if server_config.transport == Transport::Udp {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
@@ -1334,7 +1348,21 @@ fn source_contains_naive(protocol: &ClientProxyConfig) -> bool {
         ClientProxyConfig::Multiplex(config) => source_contains_naive(&config.protocol),
         ClientProxyConfig::Uot(config) => source_contains_naive(&config.protocol),
         ClientProxyConfig::StreamTransport(config) => source_contains_naive(&config.protocol),
+        ClientProxyConfig::Xhttp(config) => source_contains_naive(&config.protocol),
 
+        _ => false,
+    }
+}
+
+pub(super) fn source_contains_xhttp(protocol: &ClientProxyConfig) -> bool {
+    match protocol {
+        ClientProxyConfig::Xhttp(_) => true,
+        ClientProxyConfig::Tls(config) => source_contains_xhttp(&config.protocol),
+        ClientProxyConfig::Reality { protocol, .. } => source_contains_xhttp(protocol),
+        ClientProxyConfig::Websocket(config) => source_contains_xhttp(&config.protocol),
+        ClientProxyConfig::Multiplex(config) => source_contains_xhttp(&config.protocol),
+        ClientProxyConfig::Uot(config) => source_contains_xhttp(&config.protocol),
+        ClientProxyConfig::StreamTransport(config) => source_contains_xhttp(&config.protocol),
         _ => false,
     }
 }
@@ -1563,6 +1591,10 @@ fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Resul
             config.validate()?;
             Some(config.protocol.as_ref())
         }
+        ClientProxyConfig::Xhttp(config) => {
+            config.validate()?;
+            Some(config.protocol.as_ref())
+        }
 
         _ => None,
     };
@@ -1605,6 +1637,7 @@ fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Resul
 pub(super) fn resolve_client_config(
     mut client_config: ClientConfig,
     named_pems: &HashMap<String, String>,
+    global_limits: GlobalLimits,
 ) -> std::io::Result<ResolvedClientConfig> {
     #[cfg(test)]
     tests::CLIENT_VALIDATIONS.with(|count| count.set(count.get() + 1));
@@ -1711,6 +1744,13 @@ pub(super) fn resolve_client_config(
     )?;
 
     let client_config = super::lower::client(client_config);
+    if crate::xhttp::connector::contains(&client_config.protocol) {
+        crate::xhttp::connector::build_with_limits(
+            &client_config,
+            std::sync::Arc::new(crate::resolver::NativeResolver::new()),
+            global_limits,
+        )?;
+    }
 
     Ok(client_config)
 }
@@ -1912,6 +1952,10 @@ fn validate_client_proxy_config(
                 ws_config.early_data_header_name.as_deref(),
             )?;
             validate_client_proxy_config(&mut ws_config.protocol, named_pems, None)?;
+        }
+        ClientProxyConfig::Xhttp(config) => {
+            config.validate()?;
+            validate_client_proxy_config(&mut config.protocol, named_pems, None)?;
         }
 
         ClientProxyConfig::Anytls {
@@ -2180,6 +2224,9 @@ fn validate_server_proxy_scalars(
                 ));
             }
         }
+        ServerProxyConfig::Xhttp(config) => {
+            config.validate()?;
+        }
 
         _ => (),
     }
@@ -2196,6 +2243,31 @@ fn resolve_server_proxy_config(
 ) -> std::io::Result<ResolvedServerProxyConfig> {
     validate_server_proxy_scalars(&mut source, context)?;
     Ok(match source {
+        ServerProxyConfig::Xhttp(config) => {
+            let protocol = Box::new(resolve_server_proxy_config(
+                *config.protocol,
+                groups,
+                rules,
+                pems,
+                limits,
+                ServerProtocolContext::Stream,
+            )?);
+            ResolvedServerProxyConfig::Xhttp(Box::new(ResolvedXhttpServerConfig {
+                path: config.path,
+                host: config.host,
+                matching_headers: config.matching_headers,
+                mode: config.mode,
+                http_version: config.http_version,
+                x_padding_bytes: config.x_padding_bytes,
+                sc_max_each_post_bytes: config.sc_max_each_post_bytes,
+                sc_max_buffered_posts: config.sc_max_buffered_posts,
+                sc_stream_up_server_secs: config.sc_stream_up_server_secs,
+                server_max_header_bytes: config.server_max_header_bytes,
+                no_sse_header: config.no_sse_header,
+                limits: config.limits,
+                protocol,
+            }))
+        }
         ServerProxyConfig::Websocket { targets } => {
             let targets = plan_ops::map_one(*targets, &mut |config| {
                 crate::websocket::validate_early_data(

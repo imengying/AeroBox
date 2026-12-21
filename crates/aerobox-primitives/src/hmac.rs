@@ -87,4 +87,8 @@ pub fn verify(key: &Key, data: &[u8], tag: &[u8]) -> Result<(), Unspecified> {
     crate::constant_time::verify_slices_are_equal(sign(key, data).as_ref(), tag)
 }
 
-impl std::fmt::Debug for Context { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Context([REDACTED])") } }
+impl std::fmt::Debug for Context {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Context([REDACTED])")
+    }
+}

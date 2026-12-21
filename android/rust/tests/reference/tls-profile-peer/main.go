@@ -166,7 +166,7 @@ func selftest(cert, key []byte) error {
 }
 
 func main() {
-	directory := flag.String("fixtures", "../../../crates/aerobox-crypto/tests/fixtures", "public test certificate/key directory")
+	directory := flag.String("fixtures", "../../../../../crates/aerobox-crypto/tests/fixtures", "public test certificate/key directory")
 	self := flag.Bool("selftest", false, "validate against standard Go TLS and pinned uTLS Chrome155")
 	alps := flag.Uint("alps", 17613, "ALPS codepoint: 0, 17513 or 17613")
 	group := flag.Uint("group", 29, "key exchange: 29 X25519, 23 P256, 24 P384, 25 P521, 256 FFDHE2048, 257 FFDHE3072, 4588 X25519MLKEM768")

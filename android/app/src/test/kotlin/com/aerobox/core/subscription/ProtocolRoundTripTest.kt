@@ -16,7 +16,9 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
     @Test fun generatedOutboundReimportsWithoutLosingCredentialsAndConnectionOptions() {
         val first = nodeOutbound(original).toString()
         val outbound = JSONObject(first)
-        val udpOnly = original.type in setOf(ProxyType.HYSTERIA2, ProxyType.TUIC, ProxyType.TSUBASA) || original.naiveProtocol == "quic"
+        val udpOnly = original.type in setOf(ProxyType.HYSTERIA2, ProxyType.TUIC, ProxyType.TSUBASA) ||
+            original.naiveProtocol == "quic" ||
+            original.xhttpHttpVersion == "h3"
         for (key in listOf("tcp_multi_path", "disable_tcp_keep_alive", "tcp_keep_alive", "tcp_keep_alive_interval")) {
             assertEquals("$label $key", !udpOnly, outbound.has(key))
         }
@@ -34,6 +36,9 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
         assertEquals(original.sni, restored.sni)
         assertEquals(original.transportType, restored.transportType)
         assertEquals(original.transportPath, restored.transportPath)
+        assertEquals(original.xhttpMode, restored.xhttpMode)
+        assertEquals(original.xhttpHttpVersion, restored.xhttpHttpVersion)
+        assertEquals(original.xhttpExtra, restored.xhttpExtra)
         assertEquals(original.publicKey, restored.publicKey)
         assertEquals(original.obfsPassword, restored.obfsPassword)
         assertEquals(original.congestionControl, restored.congestionControl)
@@ -69,6 +74,12 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                     tls = true, sni = "example.invalid", transportType = "ws", transportPath = "/ws", transportHost = "example.invalid"),
                 node(ProxyType.VLESS).copy(uuid = id, flow = "xtls-rprx-vision", tls = true, sni = "example.invalid",
                     publicKey = "fixture-public-key", shortId = "0123456789abcdef", fingerprint = "chrome"),
+                node(ProxyType.VLESS).copy(uuid = id, tls = true, sni = "example.invalid",
+                    transportType = "xhttp", transportPath = "/xhttp", transportHost = "cdn.invalid",
+                    transportHeaders = """{"X-Token":"fixture"}""", xhttpMode = "packet-up",
+                    xhttpHttpVersion = "h2", xhttpExtra = """{"no_grpc_header":true,"x_padding_bytes":"100-500"}"""),
+                node(ProxyType.TROJAN).copy(password = "fixture", tls = true, sni = "example.invalid",
+                    transportType = "xhttp", transportPath = "/h3", xhttpMode = "stream-one", xhttpHttpVersion = "h3"),
                 node(ProxyType.TROJAN).copy(password = "fixture", tls = true, sni = "example.invalid",
                     transportType = "grpc", transportServiceName = "test", grpcPermitWithoutStream = true),
                 node(ProxyType.ANYTLS).copy(password = "fixture", tls = true, sni = "example.invalid",
@@ -84,7 +95,7 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                     tsubasaObfsMode = "tls", tsubasaFec = true, tsubasaPaths = 4, tsubasaPq = true, tsubasaHop = "10m"),
                 node(ProxyType.TSUBASA).copy(password = "fixture-psk", tsubasaLook = "quic",
                     sni = "www.bing.com", tsubasaPaths = 2, tsubasaHop = "5m"),
-                node(ProxyType.SOCKS).copy(username = "fixture-user", password = "fixture", socksVersion = "5"),
+                node(ProxyType.SOCKS).copy(username = "fixture-user", password = "fixture"),
                 node(ProxyType.HTTP).copy(username = "fixture-user", password = "fixture", tls = true, sni = "example.invalid",
                     httpVersion = 0, httpDisableVersionFallback = true, httpIdleTimeout = "1.5s", httpPingTimeout = "250ms"),
                 node(ProxyType.NAIVE).copy(username = "fixture-user", password = "fixture", tls = true,
@@ -93,7 +104,7 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                     sni = "example.invalid", naiveProtocol = "quic", transportType = "quic", congestionControl = "bbr")
             )
             return cases.map {
-                val suffix = it.naiveProtocol ?: it.tsubasaLook
+                val suffix = it.naiveProtocol ?: it.tsubasaLook ?: it.xhttpHttpVersion?.let { ver -> "xhttp-$ver" }
                 arrayOf(it.type.name + (suffix?.let { tag -> "-$tag" } ?: ""), it)
             }
         }

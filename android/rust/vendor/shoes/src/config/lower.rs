@@ -153,6 +153,25 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
                 protocol: Box::new(client_protocol(*config.protocol)),
             })
         }
+        ClientProxyConfig::Xhttp(config) => {
+            ResolvedClientProxyConfig::Xhttp(ResolvedXhttpClientConfig {
+                path: config.path,
+                host: config.host,
+                mode: config.mode,
+                http_version: config.http_version,
+                x_padding_bytes: config.x_padding_bytes,
+                sc_max_each_post_bytes: config.sc_max_each_post_bytes,
+                sc_min_posts_interval_ms: config.sc_min_posts_interval_ms,
+                request_options: config.request_options,
+                no_grpc_header: config.no_grpc_header,
+                download_idle_timeout_secs: config.download_idle_timeout_secs,
+                packet_pipeline_depth: config.packet_pipeline_depth,
+                headers: config.headers,
+                limits: config.limits,
+                pool: config.pool,
+                protocol: Box::new(client_protocol(*config.protocol)),
+            })
+        }
 
         ClientProxyConfig::PortForward => ResolvedClientProxyConfig::PortForward,
         ClientProxyConfig::Anytls {

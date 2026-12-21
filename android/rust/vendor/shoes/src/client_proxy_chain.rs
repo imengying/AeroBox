@@ -380,6 +380,7 @@ impl SelectedPath {
         connect: impl Future<Output = std::io::Result<T>>,
     ) -> std::io::Result<T> {
         self.touch_automatic(false);
+        self.initial.socket().record_demand();
         let result = connect.await;
         if let Err(error) = &result
             && crate::control::url_test::remote_failure(error)

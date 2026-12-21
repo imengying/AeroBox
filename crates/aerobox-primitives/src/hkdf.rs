@@ -73,7 +73,10 @@ impl Salt {
 impl Prk {
     /// Import an already-extracted pseudorandom key. Length is checked at expansion.
     pub fn new_less_safe(algorithm: Algorithm, secret: &[u8]) -> Self {
-        Self { algorithm, bytes: Zeroizing::new(secret.to_vec()) }
+        Self {
+            algorithm,
+            bytes: Zeroizing::new(secret.to_vec()),
+        }
     }
     pub fn expand(&self, info: &[&[u8]], key_type: impl KeyType) -> Result<Okm, Unspecified> {
         let length = key_type.len();
