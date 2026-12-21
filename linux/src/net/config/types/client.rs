@@ -173,50 +173,6 @@ where
     state.end()
 }
 
-/// Custom deserializer for ClientProxyConfig::Snell - flattens config fields
-fn deserialize_snell_client<'de, D>(deserializer: D) -> Result<(ShadowsocksConfig, bool), D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::de::Error;
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct SnellClientTemp {
-        cipher: String,
-        password: String,
-        #[serde(default = "default_true")]
-        udp_enabled: bool,
-    }
-
-    let temp = SnellClientTemp::deserialize(deserializer)?;
-    let config =
-        ShadowsocksConfig::from_fields(&temp.cipher, &temp.password).map_err(Error::custom)?;
-
-    Ok((config, temp.udp_enabled))
-}
-
-/// Custom serializer for ClientProxyConfig::Snell - flattens config fields
-fn serialize_snell_client<S>(
-    config: &ShadowsocksConfig,
-    udp_enabled: &bool,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    use serde::ser::SerializeStruct;
-
-    // Only serialize udp_enabled if it's not the default (true)
-    let field_count = if *udp_enabled { 2 } else { 3 };
-    let mut state = serializer.serialize_struct("Snell", field_count)?;
-    config.serialize_fields(&mut state)?;
-    if !*udp_enabled {
-        state.serialize_field("udp_enabled", udp_enabled)?;
-    }
-    state.end()
-}
-
 fn deserialize_shadowtls_variant<'de, D>(
     deserializer: D,
 ) -> Result<(String, Option<String>, Box<ClientProxyConfig>), D::Error>
@@ -303,7 +259,7 @@ impl<'de> Deserialize<'de> for ClientConfig {
         }
         let fields = Fields::deserialize(deserializer)?;
         let transport = fields.transport.unwrap_or_else(|| {
-            if fields.protocol.is_wireguard() {
+            if fields.protocol.is_tsubasa() {
                 Transport::Udp
             } else if fields.protocol.is_native_quic()
                 || crate::net::ss_plugin::quic::source(&fields.protocol).is_some()
@@ -396,6 +352,58 @@ impl<P> ClientRecord<P> {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub enum TsubasaObfsMode {
+    Plain,
+    #[default]
+    Tls,
+}
+
+fn default_tsubasa_paths() -> u8 {
+    1
+}
+
+fn is_one_u8(v: &u8) -> bool {
+    *v == 1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TsubasaClientConfig {
+    pub password: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub obfs: bool,
+    #[serde(default)]
+    pub obfs_mode: TsubasaObfsMode,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fec: bool,
+    #[serde(default = "default_tsubasa_paths", skip_serializing_if = "is_one_u8")]
+    pub paths: u8,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub pq: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub udp_enabled: bool,
+}
+
+impl TsubasaClientConfig {
+    pub fn validate(&self) -> std::io::Result<()> {
+        if self.password.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa password must not be empty",
+            ));
+        }
+        if !(1..=16).contains(&self.paths) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa paths must be in 1..=16",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum HttpVersion {
     #[default]
     H1,
@@ -405,14 +413,12 @@ pub enum HttpVersion {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ClientProxyConfig {
-    #[serde(rename = "sudoku_mask")]
-    SudokuMask(crate::net::sudoku_mask::SudokuMaskConfig<ClientProxyConfig>),
     Direct,
-    Wireguard(Box<super::wireguard::WireguardClientConfig>),
     #[serde(alias = "hy2")]
     Hysteria2(super::quic_client::Hysteria2ClientConfig),
     #[serde(alias = "tuicv5")]
     Tuic(super::quic_client::TuicClientConfig),
+    Tsubasa(TsubasaClientConfig),
     Http {
         #[serde(default)]
         settings: crate::net::http_handler::HttpClientOptions,
@@ -445,14 +451,6 @@ pub enum ClientProxyConfig {
         config: ShadowsocksConfig,
         udp_enabled: bool,
         plugin: Option<crate::net::ss_plugin::Config>,
-    },
-    #[serde(
-        deserialize_with = "deserialize_snell_client",
-        serialize_with = "serialize_snell_client"
-    )]
-    Snell {
-        config: ShadowsocksConfig,
-        udp_enabled: bool,
     },
     Vless {
         user_id: String,
@@ -611,8 +609,8 @@ impl ClientProxyConfig {
             || matches!(self,Self::Naiveproxy{settings,..} if settings.quic)
     }
 
-    pub fn is_wireguard(&self) -> bool {
-        matches!(self, Self::Wireguard(_))
+    pub fn is_tsubasa(&self) -> bool {
+        matches!(self, Self::Tsubasa(_))
     }
 
     pub fn is_direct(&self) -> bool {
@@ -622,15 +620,13 @@ impl ClientProxyConfig {
     /// Returns the protocol name for display/error messages
     pub fn protocol_name(&self) -> &str {
         match self {
-            ClientProxyConfig::SudokuMask(_) => "Sudoku mask",
             ClientProxyConfig::Direct => "Direct",
-            ClientProxyConfig::Wireguard(_) => "WireGuard",
             ClientProxyConfig::Hysteria2(_) => "Hysteria2",
             ClientProxyConfig::Tuic(_) => "TUIC",
+            ClientProxyConfig::Tsubasa(_) => "Tsubasa",
             ClientProxyConfig::Http { .. } => "HTTP",
             ClientProxyConfig::Socks { .. } => "SOCKS5",
             ClientProxyConfig::Shadowsocks { .. } => "Shadowsocks",
-            ClientProxyConfig::Snell { .. } => "Snell",
             ClientProxyConfig::Vless { .. } => "VLESS",
             ClientProxyConfig::Trojan { .. } => "Trojan",
             ClientProxyConfig::Reality { .. } => "Reality",
@@ -716,12 +712,10 @@ pub type WebsocketClientConfig = WebsocketClientRecord<ClientProxyConfig>;
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ResolvedClientProxyConfig {
-    #[serde(rename = "sudoku_mask")]
-    SudokuMask(crate::net::sudoku_mask::SudokuMaskConfig<ResolvedClientProxyConfig>),
     Direct,
-    Wireguard(Box<crate::net::config::resolved::ResolvedWireguardClientConfig>),
     Hysteria2(super::quic_client::Hysteria2ClientConfig),
     Tuic(super::quic_client::TuicClientConfig),
+    Tsubasa(TsubasaClientConfig),
     Http {
         #[serde(default)]
         settings: crate::net::http_handler::HttpClientOptions,
@@ -746,11 +740,6 @@ pub enum ResolvedClientProxyConfig {
         config: ShadowsocksConfig,
         udp_enabled: bool,
         plugin: Option<crate::net::ss_plugin::Config>,
-    },
-    #[serde(serialize_with = "serialize_snell_client")]
-    Snell {
-        config: ShadowsocksConfig,
-        udp_enabled: bool,
     },
     Vless {
         user_id: String,
@@ -862,7 +851,6 @@ impl ResolvedClientProxyConfig {
         match self {
             Self::Socks { udp_enabled, .. }
             | Self::Shadowsocks { udp_enabled, .. }
-            | Self::Snell { udp_enabled, .. }
             | Self::Vless { udp_enabled, .. }
             | Self::Trojan { udp_enabled, .. }
             | Self::Vmess { udp_enabled, .. }
@@ -874,16 +862,15 @@ impl ResolvedClientProxyConfig {
             Self::Uot(config) => config.protocol.udp_enabled(),
             Self::Multiplex(config) => config.protocol.udp_enabled(),
             Self::Xhttp(config) => config.protocol.udp_enabled(),
-            Self::SudokuMask(config) => config.protocol.udp_enabled(),
             Self::Reality { protocol, .. } | Self::ShadowTls { protocol, .. } => {
                 protocol.udp_enabled()
             }
             Self::Direct
-            | Self::Wireguard(_)
             | Self::Hysteria2(_)
             | Self::Tuic(_)
             | Self::Http { .. }
             | Self::PortForward => true,
+            Self::Tsubasa(config) => config.udp_enabled,
         }
     }
 
@@ -892,8 +879,8 @@ impl ResolvedClientProxyConfig {
             || matches!(self,Self::Naiveproxy{settings,..} if settings.quic)
     }
 
-    pub fn is_wireguard(&self) -> bool {
-        matches!(self, Self::Wireguard(_))
+    pub fn is_tsubasa(&self) -> bool {
+        matches!(self, Self::Tsubasa(_))
     }
 
     pub fn is_direct(&self) -> bool {
@@ -903,15 +890,13 @@ impl ResolvedClientProxyConfig {
     /// Returns the protocol name for display/error messages
     pub fn protocol_name(&self) -> &str {
         match self {
-            ResolvedClientProxyConfig::SudokuMask(_) => "Sudoku mask",
             ResolvedClientProxyConfig::Direct => "Direct",
-            ResolvedClientProxyConfig::Wireguard(_) => "WireGuard",
             ResolvedClientProxyConfig::Hysteria2(_) => "Hysteria2",
             ResolvedClientProxyConfig::Tuic(_) => "TUIC",
+            ResolvedClientProxyConfig::Tsubasa(_) => "Tsubasa",
             ResolvedClientProxyConfig::Http { .. } => "HTTP",
             ResolvedClientProxyConfig::Socks { .. } => "SOCKS5",
             ResolvedClientProxyConfig::Shadowsocks { .. } => "Shadowsocks",
-            ResolvedClientProxyConfig::Snell { .. } => "Snell",
             ResolvedClientProxyConfig::Vless { .. } => "VLESS",
             ResolvedClientProxyConfig::Trojan { .. } => "Trojan",
             ResolvedClientProxyConfig::Reality { .. } => "Reality",

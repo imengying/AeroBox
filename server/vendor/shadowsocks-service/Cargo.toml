@@ -1,6 +1,3 @@
-# AeroBox's Linux SS2022 server subset of shadowsocks-service 1.25.0.
-# Upstream provenance and local changes: docs/server/third-party.md.
-
 [package]
 name = "shadowsocks-service"
 version = "1.25.0"

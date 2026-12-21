@@ -38,7 +38,6 @@ pub struct ValidatedConfigs {
     pub configs: Vec<ResolvedConfig>,
     /// Expanded DNS groups in topological order (bootstrap deps first).
     pub dns_groups: Vec<ExpandedDnsGroup>,
-    pub wireguard_endpoints: Vec<super::types::wireguard::WireguardDeviceConfig>,
     pub(crate) remote_rules: Vec<crate::net::rule_set::ResolvedRuleSource>,
     pub(crate) rule_cache_dir: Option<std::path::PathBuf>,
 }
@@ -223,33 +222,19 @@ pub(super) fn create_server_configs_with_memory(
     // This replaces inline specs with group name references.
     let mut inline_dns_counter = 0u32;
     let mut default_dns_groups = HashSet::new();
-    let mut wireguard_server_ids = HashSet::new();
     for config in server_configs.iter_mut() {
-        let identity = match &config.protocol {
-            ServerProxyConfig::Wireguard(protocol) => {
-                let id = protocol.server_id();
-                if !wireguard_server_ids.insert(id.clone()) {
-                    return Err(super::types::wireguard::invalid(
-                        "duplicate WireGuard server identity; set a distinct wireguard_name for each server",
-                    ));
-                }
-                format!("wireguard:{id}")
-            }
-            _ => {
-                let bind = match &config.bind_location {
-                    BindLocation::Path(path) => format!(
-                        "path:{}",
-                        URL_SAFE_NO_PAD.encode(path.as_os_str().as_encoded_bytes())
-                    ),
-                    BindLocation::Address(_) => format!(
-                        "address:{}",
-                        URL_SAFE_NO_PAD.encode(config.bind_location.to_string())
-                    ),
-                    BindLocation::Unspecified {} => "no-listener".into(),
-                };
-                format!("server:{:?}:{bind}", config.transport)
-            }
+        let bind = match &config.bind_location {
+            BindLocation::Path(path) => format!(
+                "path:{}",
+                URL_SAFE_NO_PAD.encode(path.as_os_str().as_encoded_bytes())
+            ),
+            BindLocation::Address(_) => format!(
+                "address:{}",
+                URL_SAFE_NO_PAD.encode(config.bind_location.to_string())
+            ),
+            BindLocation::Unspecified {} => "no-listener".into(),
         };
+        let identity = format!("server:{:?}:{bind}", config.transport);
         extract_inline_dns(
             &mut config.dns,
             &mut dns_groups,
@@ -524,12 +509,9 @@ pub(super) fn create_server_configs_with_memory(
         global_limits,
         configs: result,
         dns_groups: final_dns_groups,
-        wireguard_endpoints: Vec::new(),
         remote_rules,
         rule_cache_dir,
     };
-    validate_wireguard_dns(&validated)?;
-    super::wireguard_devices::collect_devices(&mut validated, &mut client_groups, &mut catalog)?;
     super::fake_dns::validate(
         &mut validated,
         catalog.as_ref().map(|catalog| catalog.selection.as_ref()),
@@ -558,11 +540,6 @@ fn resolve_rule_downloads(
             let source = source
                 .map_chain(|chain| compiler::compile_chain(chain.hops, clients, pems, limits))?;
             let download = source.download.as_ref().expect("remote source checked");
-            if chain_uses_wireguard(&download.client_chain) {
-                return Err(crate::net::rules::invalid(
-                    "rule downloads cannot bootstrap through WireGuard devices",
-                ));
-            }
             if !dns_names.contains(download.bootstrap_url.as_str()) {
                 let parsed = ParsedDnsUrl::parse(&download.bootstrap_url).map_err(|_| {
                     crate::net::rules::invalid("invalid rule download bootstrap_url")
@@ -642,11 +619,11 @@ pub(crate) fn validate_rule_bootstrap(
                         ConfigSelection::GroupName(name) if name == "direct" => {}
                         ConfigSelection::Config(client)
                             if client.transport == Transport::Tcp
-                                && !client.protocol.is_wireguard()
+                                && !client.protocol.is_tsubasa()
                                 && client.control.is_none() => {}
                         _ => {
                             return Err(invalid(
-                                "missing-cache bootstrap supports only direct and inline TCP clients; named client groups, selectors, WireGuard and QUIC are unsupported",
+                                "missing-cache bootstrap supports only direct and inline TCP clients; named client groups, selectors and QUIC are unsupported",
                             ));
                         }
                     }
@@ -691,44 +668,6 @@ pub(super) fn refresh_catalog_clients(
             catalog.update_client(client);
             Ok(())
         })?;
-    }
-    Ok(())
-}
-
-fn validate_wireguard_dns(validated: &ValidatedConfigs) -> std::io::Result<()> {
-    let tunnel_dns: HashSet<_> = validated
-        .dns_groups
-        .iter()
-        .filter(|group| {
-            group
-                .specs
-                .iter()
-                .any(|spec| spec.client_chains.iter().any(chain_uses_wireguard))
-        })
-        .map(|group| group.name.as_str())
-        .collect();
-    if validated
-        .remote_rules
-        .iter()
-        .filter_map(|source| source.download.as_ref())
-        .any(|download| tunnel_dns.contains(download.bootstrap_url.as_str()))
-    {
-        return Err(crate::net::rules::invalid(
-            "rule download bootstrap cannot depend on WireGuard",
-        ));
-    }
-    for group in &validated.dns_groups {
-        for spec in &group.specs {
-            if spec
-                .bootstrap_url
-                .as_deref()
-                .is_some_and(|name| tunnel_dns.contains(name))
-            {
-                return Err(super::types::wireguard::invalid(
-                    "DNS bootstrap cannot depend on a WireGuard-routed group",
-                ));
-            }
-        }
     }
     Ok(())
 }
@@ -830,17 +769,8 @@ fn collect_client_dependencies(
     selection: &ConfigSelection<ClientConfig>,
     dependencies: &mut Vec<String>,
 ) {
-    match selection {
-        ConfigSelection::GroupName(name) => dependencies.push(name.clone()),
-        ConfigSelection::Config(client) => {
-            if let ClientProxyConfig::Wireguard(config) = &client.protocol
-                && let Some(chain) = &config.peer_client_chain
-            {
-                for hop in chain.hops.iter() {
-                    collect_hop_dependencies(hop, dependencies);
-                }
-            }
-        }
+    if let ConfigSelection::GroupName(name) = selection {
+        dependencies.push(name.clone());
     }
 }
 
@@ -1194,13 +1124,6 @@ fn expand_dns_specs(
             }
         }
 
-        let uses_wireguard = expanded_chains.iter().any(chain_uses_wireguard);
-        if uses_wireguard && (parsed_url.has_hostname() || spec.bootstrap_url().is_some()) {
-            return Err(super::types::wireguard::invalid(
-                "WireGuard DNS requires a literal upstream IP and no bootstrap_url",
-            ));
-        }
-
         // Validate bootstrap_url
         if let Some(bootstrap_url) = spec.bootstrap_url() {
             // Must be either a known group name or a valid IP-only URL
@@ -1237,14 +1160,6 @@ fn expand_dns_specs(
     Ok(result)
 }
 
-pub(super) fn chain_uses_wireguard(chain: &ResolvedClientChain) -> bool {
-    chain
-        .hops
-        .iter()
-        .flat_map(super::composition::clients)
-        .any(|client| client.protocol.is_wireguard())
-}
-
 fn resolve_server_config(
     mut server_config: ServerConfig,
     client_groups: &compiler::Groups,
@@ -1252,79 +1167,15 @@ fn resolve_server_config(
     named_pems: &HashMap<String, String>,
     global_limits: GlobalLimits,
 ) -> std::io::Result<ResolvedServerConfig> {
-    crate::net::sudoku_mask::validate_server(&server_config.protocol, &server_config.transport)?;
     if let Some(tcp_settings) = &server_config.tcp_settings {
         tcp_settings.validate()?;
-    }
-    if let ServerProxyConfig::Wireguard(config) = &server_config.protocol {
-        if server_config.transport != Transport::Udp
-            || server_config.tcp_settings.is_some()
-            || server_config.quic_settings.is_some()
-        {
-            return Err(super::types::wireguard::invalid(
-                "WireGuard requires UDP transport without TCP/QUIC socket settings",
-            ));
-        }
-        config.validate_device(&server_config.bind_location, server_config.rules.is_empty())?;
-        let ServerProxyConfig::Wireguard(config) = server_config.protocol else {
-            unreachable!()
-        };
-        let peer_client_chain = config
-            .peer_client_chain
-            .map(|chain| {
-                compiler::compile_chain(chain.hops, client_groups, named_pems, global_limits)
-            })
-            .transpose()?;
-        if let Some(chain) = &peer_client_chain
-            && !crate::net::tcp::chain_builder::supports_udp_offline(chain)?
-        {
-            return Err(super::types::wireguard::invalid(
-                "WireGuard peer_client_chain does not support UDP",
-            ));
-        }
-        ConfigSelection::replace_none_or_some_groups(&mut server_config.rules, rule_groups)?;
-        if server_config.rules.is_empty() {
-            return Err(super::types::wireguard::invalid(
-                "WireGuard server requires nonempty explicit rules",
-            ));
-        }
-        let rules = plan_ops::map_some(server_config.rules, &mut |rule| {
-            resolve_rule_config(
-                rule.unwrap_config(),
-                client_groups,
-                named_pems,
-                global_limits,
-            )
-        })?;
-        let protocol =
-            ResolvedServerProxyConfig::Wireguard(Box::new(ResolvedWireguardServerConfig {
-                wireguard_name: config.wireguard_name,
-                private_key: config.private_key,
-                addresses: config.addresses,
-                peers: config.peers,
-                mtu: config.mtu,
-                resource_limits: config.resource_limits,
-                bind_interface: config.bind_interface,
-                peer_client_chain,
-            }));
-        return Ok(ResolvedServerConfig {
-            name: server_config.name,
-            sniff: server_config.sniff,
-            dns_hijack: server_config.dns_hijack,
-            bind_location: server_config.bind_location,
-            protocol,
-            transport: server_config.transport,
-            tcp_settings: server_config.tcp_settings,
-            quic_settings: server_config.quic_settings,
-            rules,
-            dns: resolve_dns_binding(server_config.dns),
-        });
     }
     if matches!(
         server_config.bind_location,
         super::BindLocation::Unspecified {}
     ) {
-        return Err(super::types::wireguard::invalid(
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
             "server requires an address or path",
         ));
     }
@@ -1462,7 +1313,6 @@ pub(super) fn source_contains_xhttp(protocol: &ClientProxyConfig) -> bool {
         ClientProxyConfig::Multiplex(config) => source_contains_xhttp(&config.protocol),
         ClientProxyConfig::Uot(config) => source_contains_xhttp(&config.protocol),
         ClientProxyConfig::StreamTransport(config) => source_contains_xhttp(&config.protocol),
-        ClientProxyConfig::SudokuMask(config) => source_contains_xhttp(&config.protocol),
         _ => false,
     }
 }
@@ -1643,7 +1493,6 @@ pub(crate) fn validate_resolved_client_vision_protocol(
 /// Recursive validation of client proxy config structure (Vision rules, etc.)
 fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Result<()> {
     let inner = match config {
-        ClientProxyConfig::SudokuMask(config) => Some(config.protocol.as_ref()),
         ClientProxyConfig::Vmess { h2mux, .. }
         | ClientProxyConfig::Vless { h2mux, .. }
         | ClientProxyConfig::Trojan { h2mux, .. } => {
@@ -1709,10 +1558,10 @@ fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Resul
                 "native QUIC cannot be used as an inner proxy protocol",
             ));
         }
-        if inner.is_wireguard() {
+        if inner.is_tsubasa() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "WireGuard cannot be used as an inner proxy protocol",
+                "Tsubasa cannot be used as an inner proxy protocol",
             ));
         }
         validate_client_proxy_structure(inner)?;
@@ -1806,9 +1655,9 @@ fn validate_client_parameters(
     client_config: &mut ClientConfig,
     pems: ClientPems<'_>,
 ) -> std::io::Result<()> {
-    crate::net::sudoku_mask::validate_client(&client_config.protocol, &client_config.transport)?;
     client_config.validate_quic_key_exchange(true)?;
     crate::net::quic_client::validate(client_config, true)?;
+    crate::net::tsubasa::validate(client_config, true)?;
     if let Some(tcp_settings) = &client_config.tcp_settings {
         tcp_settings.validate()?;
     }
@@ -1928,43 +1777,14 @@ fn validate_client_parameters(
 
 pub(super) fn resolve_client_config(
     mut client_config: ClientConfig,
-    carrier: Option<ChainPlan<DraftClient>>,
     named_pems: &HashMap<String, String>,
     global_limits: GlobalLimits,
 ) -> std::io::Result<ResolvedClientConfig> {
     #[cfg(test)]
     tests::CLIENT_VALIDATIONS.with(|count| count.set(count.get() + 1));
-    let mut resolved_carrier = None;
-    if let ClientProxyConfig::Wireguard(config) = &mut client_config.protocol {
-        if client_config.transport != Transport::Udp
-            || client_config.tcp_settings.is_some()
-            || client_config.quic_settings.is_some()
-        {
-            return Err(super::types::wireguard::invalid(
-                "WireGuard requires UDP transport without TCP/QUIC socket settings",
-            ));
-        }
-        config.validate_device(
-            &client_config.address,
-            client_config
-                .bind_interface
-                .clone()
-                .into_option()
-                .as_deref(),
-        )?;
-        if let Some(chain) = carrier {
-            let chain = compiler::lower_chain(chain, named_pems, global_limits)?;
-            if !crate::net::tcp::chain_builder::supports_udp_offline(&chain)? {
-                return Err(super::types::wireguard::invalid(
-                    "WireGuard peer_client_chain does not support UDP",
-                ));
-            }
-            resolved_carrier = Some(chain);
-        }
-    }
     validate_client_parameters(&mut client_config, ClientPems::Prepared(named_pems))?;
 
-    let client_config = super::lower::client(client_config, resolved_carrier);
+    let client_config = super::lower::client(client_config);
     if crate::net::xhttp::connector::contains(&client_config.protocol) {
         crate::net::xhttp::connector::build_with_limits(
             &client_config,
@@ -1982,10 +1802,6 @@ fn validate_client_proxy_config(
     default_sni: Option<&str>,
 ) -> std::io::Result<()> {
     match client_proxy_config {
-        ClientProxyConfig::SudokuMask(config) => {
-            config.prepare()?;
-            validate_client_proxy_config(&mut config.protocol, pems, default_sni)?;
-        }
         ClientProxyConfig::Shadowsocks { config, plugin, .. } => {
             config.validate_keys()?;
             if let Some(plugin) = plugin {
@@ -2032,15 +1848,6 @@ fn validate_client_proxy_config(
                 }
                 crate::net::vless::encryption::ClientEncryption::new(encryption.as_str())?;
             }
-        }
-        ClientProxyConfig::Snell {
-            config: super::types::ShadowsocksConfig::Aead2022 { .. },
-            ..
-        } => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Snell does not support shadowsocks 2022 ciphers",
-            ));
         }
         ClientProxyConfig::Reality {
             public_key,
@@ -2339,8 +2146,7 @@ fn validate_server_auth(protocol: &ServerProxyConfig) -> std::io::Result<()> {
                 validate_nonempty_secret(password, "Trojan Shadowsocks")?;
             }
         }
-        ServerProxyConfig::Snell { password, .. }
-        | ServerProxyConfig::Hysteria2 { password, .. }
+        ServerProxyConfig::Hysteria2 { password, .. }
         | ServerProxyConfig::TuicV5 { password, .. } => {
             validate_nonempty_secret(password, &protocol.to_string())?;
         }
@@ -2371,14 +2177,6 @@ fn validate_server_proxy_scalars(
 ) -> std::io::Result<()> {
     validate_server_auth(server_proxy_config)?;
     match server_proxy_config {
-        ServerProxyConfig::SudokuMask(config) => {
-            config.prepare()?;
-        }
-        ServerProxyConfig::Wireguard(_) => {
-            return Err(super::types::wireguard::invalid(
-                "WireGuard requires a top-level server protocol",
-            ));
-        }
         ServerProxyConfig::Hysteria2 { .. } | ServerProxyConfig::TuicV5 { .. }
             if context != ServerProtocolContext::Quic =>
         {
@@ -2450,15 +2248,6 @@ fn validate_server_proxy_scalars(
                 ));
             }
         }
-        ServerProxyConfig::Snell { cipher, .. } if cipher.starts_with("2022-blake3-") => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Snell does not support shadowsocks 2022 ciphers",
-            ));
-        }
-        ServerProxyConfig::Snell { cipher, .. } => {
-            crate::net::shadowsocks::ShadowsocksCipher::try_from(cipher.as_str())?;
-        }
         _ => (),
     }
     Ok(())
@@ -2474,28 +2263,6 @@ fn resolve_server_proxy_config(
 ) -> std::io::Result<ResolvedServerProxyConfig> {
     validate_server_proxy_scalars(&mut source, context)?;
     Ok(match source {
-        ServerProxyConfig::Wireguard(_) => {
-            unreachable!("nested WireGuard rejected by structure validation")
-        }
-        ServerProxyConfig::SudokuMask(config) => {
-            let protocol = Box::new(resolve_server_proxy_config(
-                *config.protocol,
-                groups,
-                rules,
-                pems,
-                limits,
-                ServerProtocolContext::Stream,
-            )?);
-            ResolvedServerProxyConfig::SudokuMask(crate::net::sudoku_mask::SudokuMaskConfig {
-                password: config.password,
-                ascii: config.ascii,
-                custom_table: config.custom_table,
-                custom_tables: config.custom_tables,
-                padding_min: config.padding_min,
-                padding_max: config.padding_max,
-                protocol,
-            })
-        }
         ServerProxyConfig::Xhttp(config) => {
             let protocol = Box::new(resolve_server_proxy_config(
                 *config.protocol,
@@ -2740,15 +2507,6 @@ fn resolve_server_proxy_config(
             udp_enabled,
         } => ResolvedServerProxyConfig::Shadowsocks {
             config,
-            udp_enabled,
-        },
-        ServerProxyConfig::Snell {
-            cipher,
-            password,
-            udp_enabled,
-        } => ResolvedServerProxyConfig::Snell {
-            cipher,
-            password,
             udp_enabled,
         },
         ServerProxyConfig::Vless {

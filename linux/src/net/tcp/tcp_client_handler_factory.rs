@@ -22,7 +22,6 @@ use crate::net::rustls_config_util::{
 };
 use crate::net::shadow_tls::ShadowTlsClientHandler;
 use crate::net::shadowsocks::ShadowsocksTcpHandler;
-use crate::net::snell::snell_handler::SnellClientHandler;
 use crate::net::socks_handler::SocksTcpClientHandler;
 use crate::net::tcp::chain_builder::try_build_client_chain_group;
 use crate::net::tcp::tcp_handler::TcpClientHandler;
@@ -169,28 +168,16 @@ pub(crate) fn create_with_hop_context(
                 "native QUIC requires an outermost first-hop connector",
             ));
         }
-        ResolvedClientProxyConfig::SudokuMask(config) => {
-            let prepared = config.prepare()?;
-            Box::new(crate::net::sudoku_mask::handler::ClientHandler {
-                config: prepared,
-                inner: create_with_hop_context(
-                    *config.protocol,
-                    hop_location,
-                    default_sni_hostname,
-                    resolver,
-                )?,
-            })
+        ResolvedClientProxyConfig::Tsubasa(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa requires an outermost first-hop connector",
+            ));
         }
         ResolvedClientProxyConfig::Xhttp(_) => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "XHTTP requires a connector-level carrier dialer",
-            ));
-        }
-        ResolvedClientProxyConfig::Wireguard(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "WireGuard is a network connector and is only supported at hop 0",
             ));
         }
         ResolvedClientProxyConfig::Direct => {
@@ -252,18 +239,6 @@ pub(crate) fn create_with_hop_context(
             } else {
                 handler
             }
-        }
-        ResolvedClientProxyConfig::Snell {
-            config: ShadowsocksConfig::Legacy { cipher, password },
-            udp_enabled,
-        } => Box::new(SnellClientHandler::new(cipher, &password, udp_enabled)),
-        ResolvedClientProxyConfig::Snell {
-            config: ShadowsocksConfig::Aead2022 { .. },
-            ..
-        } => {
-            panic!(
-                "Snell does not support shadowsocks 2022 ciphers (checked during config validation)"
-            )
         }
         ResolvedClientProxyConfig::Vless {
             user_id,

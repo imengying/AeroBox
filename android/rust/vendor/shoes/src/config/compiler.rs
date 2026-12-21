@@ -207,6 +207,7 @@ fn validate_position(client: &DraftClient, offset: usize) -> io::Result<()> {
         DraftClient::Pending { source, .. } => {
             source.validate_quic_key_exchange(offset == 0)?;
             crate::quic_client::validate(source, offset == 0)?;
+            crate::tsubasa::validate(source, offset == 0)?;
             super::composition::validate_position_flags(source.protocol.is_direct(), offset)
         }
     }

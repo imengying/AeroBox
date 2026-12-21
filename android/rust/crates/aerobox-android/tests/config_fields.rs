@@ -110,3 +110,48 @@ fn android_outbound_user_ids_reach_vmess_vless_and_both_vision_factories() {
         }
     }
 }
+
+#[test]
+fn android_tsubasa_outbound_validates_fields_and_rejects_tcp_or_tls() {
+    let runtime = aerobox::AndroidRuntime::new().unwrap();
+    let base = json!({
+        "inbounds":[{"type":"tun","address":["172.19.0.1/28"],"stack":"mixed","mtu":9000}],
+        "outbounds":[{
+            "type":"tsubasa",
+            "tag":"proxy",
+            "server":"127.0.0.1",
+            "server_port":8443,
+            "password":"tsubasa-test-password",
+            "obfs":true,
+            "obfs_mode":"tls",
+            "fec":true,
+            "paths":4,
+            "pq":true
+        }],
+        "route":{"final":"proxy"}
+    });
+    runtime.check(&base.to_string()).unwrap();
+    assert!(!runtime.is_running());
+
+    let mut probe = base.clone();
+    probe["inbounds"] = json!([]);
+    runtime.check(&probe.to_string()).unwrap();
+    assert!(!runtime.is_running());
+
+    for (field, value) in [
+        ("password", json!("")),
+        ("obfs_mode", json!("quic")),
+        ("paths", json!(0)),
+        ("paths", json!(17)),
+        ("tcp_fast_open", json!(true)),
+        ("tls", json!({"enabled":true})),
+    ] {
+        let mut invalid = base.clone();
+        invalid["outbounds"][0][field] = value;
+        assert!(
+            runtime.check(&invalid.to_string()).is_err(),
+            "accepted invalid Tsubasa {field}"
+        );
+        assert!(!runtime.is_running());
+    }
+}

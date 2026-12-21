@@ -108,6 +108,7 @@ pub(crate) fn build_client_proxy_chain_with_limits(
     for (index, config) in hops.iter().enumerate() {
         config.validate_quic_key_exchange(index == 0)?;
         crate::quic_client::validate_resolved(config, index == 0)?;
+        crate::tsubasa::validate_resolved(config, index == 0)?;
     }
     let config = &hops[0];
     let initial_hop = {

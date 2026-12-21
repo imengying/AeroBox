@@ -7,17 +7,104 @@ compile_error!("AeroBox Server supports Linux x86_64/aarch64 with glibc or musl"
 
 mod config;
 
+use aerobox_tsubasa::{
+    AsyncStream, OutboundDialer, TsubasaServer,
+    server::{DialTcpFuture, DialUdpFuture},
+};
 use anyhow::{Context, Result, bail};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use shadowsocks_service::server::ServerBuilder;
 use shadowsocks_service::shadowsocks::ServerConfig;
 use shoes::embedding::EmbeddedCore;
-use std::{ffi::OsStr, path::Path, process::ExitCode, time::Duration};
+use std::{
+    ffi::OsStr,
+    io,
+    net::{IpAddr, SocketAddr},
+    path::Path,
+    process::ExitCode,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::net::{TcpStream, UdpSocket};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 
-const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption [options]|ss2022-128|ss2022-256\naerobox-server --version";
+const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption [options]|ss2022-128|ss2022-256|tsubasa-password\naerobox-server --version";
 const SS_SETUP_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn is_blocked_ssrf_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_unspecified()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+        }
+    }
+}
+
+struct ServerOutboundDialer {
+    allow_loopback: bool,
+}
+
+impl ServerOutboundDialer {
+    async fn resolve_target(&self, target: &str) -> io::Result<SocketAddr> {
+        let addrs: Vec<SocketAddr> = tokio::net::lookup_host(target).await?.collect();
+        if addrs.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "target resolved to no addresses",
+            ));
+        }
+        if !self.allow_loopback {
+            for addr in &addrs {
+                if is_blocked_ssrf_ip(addr.ip()) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("refused restricted destination {}", addr.ip()),
+                    ));
+                }
+            }
+        }
+        Ok(addrs[0])
+    }
+}
+
+impl OutboundDialer for ServerOutboundDialer {
+    fn dial_tcp<'a>(&'a self, target: &'a str) -> DialTcpFuture<'a> {
+        Box::pin(async move {
+            let addr = self.resolve_target(target).await?;
+            let stream = TcpStream::connect(addr).await?;
+            let _ = stream.set_nodelay(true);
+            let boxed: Box<dyn AsyncStream> = Box::new(stream);
+            Ok(boxed)
+        })
+    }
+
+    fn dial_udp<'a>(&'a self, target: &'a str) -> DialUdpFuture<'a> {
+        Box::pin(async move {
+            let addr = self.resolve_target(target).await?;
+            let bind_addr: SocketAddr = if addr.is_ipv6() {
+                "[::]:0".parse().unwrap()
+            } else {
+                "0.0.0.0:0".parse().unwrap()
+            };
+            let sock = UdpSocket::bind(bind_addr).await?;
+            sock.connect(addr).await?;
+            Ok(Arc::new(sock))
+        })
+    }
+}
 
 fn shadowsocks_builder(
     mut config: ServerConfig,
@@ -80,6 +167,11 @@ fn execute() -> Result<()> {
                     getrandom::fill(&mut key).context("生成 SS2022 密钥")?;
                     println!("{}", STANDARD.encode(key));
                 }
+                Some("tsubasa-password") if rest.is_empty() => {
+                    let mut raw = [0u8; 32];
+                    getrandom::fill(&mut raw).context("生成 Tsubasa 密码")?;
+                    println!("{}", URL_SAFE_NO_PAD.encode(raw));
+                }
                 _ => bail!("{USAGE}"),
             }
             return Ok(());
@@ -133,6 +225,20 @@ async fn handle_listeners(
                 .with_context(|| format!("监听 SS2022 {address}"))?,
         );
     }
+    let mut tsubasa_servers = Vec::new();
+    let tsubasa_dialer: Arc<dyn OutboundDialer> = Arc::new(ServerOutboundDialer { allow_loopback });
+    for config in listeners.tsubasa {
+        let addr_desc = config
+            .listen_addrs
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        tsubasa_servers.push(
+            TsubasaServer::bind(config, Arc::clone(&tsubasa_dialer))
+                .await
+                .with_context(|| format!("监听 Tsubasa {addr_desc}"))?,
+        );
+    }
     let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(allow_loopback);
     let vless = if listeners.vless.is_empty() {
         None
@@ -143,9 +249,18 @@ async fn handle_listeners(
                 .context("启动 VLESS 入站")?,
         )
     };
-    let mut workers = JoinSet::new();
+    let mut workers: JoinSet<Result<()>> = JoinSet::new();
     for server in servers {
-        workers.spawn(server.run());
+        workers.spawn(async move {
+            server.run().await.context("SS2022 监听失败")?;
+            Err(anyhow::anyhow!("SS2022 监听已结束"))
+        });
+    }
+    for server in tsubasa_servers {
+        workers.spawn(async move {
+            server.run().await.context("Tsubasa 监听失败")?;
+            Err(anyhow::anyhow!("Tsubasa 监听已结束"))
+        });
     }
     let result: Result<()> = tokio::select! {
         _ = async {
@@ -158,9 +273,7 @@ async fn handle_listeners(
         _ = term.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
         Some(result) = workers.join_next(), if !workers.is_empty() => {
-            result.context("SS2022 任务异常")
-                .and_then(|r| r.context("SS2022 监听失败"))
-                .and_then(|()| Err(anyhow::anyhow!("SS2022 监听已结束")))
+            result.context("监听任务异常").and_then(|r| r)
         }
     };
     workers.shutdown().await;

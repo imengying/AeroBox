@@ -5,6 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use aerobox_tsubasa::{
+    ObfsMode, ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use shadowsocks_service::shadowsocks::{
@@ -58,6 +61,34 @@ enum Inbound {
         users: Vec<SsUser>,
         network: Option<Network>,
     },
+    Tsubasa {
+        tag: Option<String>,
+        listen: Option<IpAddr>,
+        listen_port: u16,
+        #[serde(default)]
+        listen_ports: Vec<u16>,
+        password: Option<String>,
+        #[serde(default)]
+        users: Vec<TsubasaUser>,
+        #[serde(default)]
+        obfs: bool,
+        obfs_mode: Option<String>,
+        #[serde(default)]
+        fec: bool,
+        #[serde(default = "default_true")]
+        pq: bool,
+    },
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TsubasaUser {
+    name: String,
+    password: String,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +157,7 @@ pub struct Listeners {
     pub log_level: log::LevelFilter,
     pub vless: Vec<Config>,
     pub shadowsocks: Vec<ServerConfig>,
+    pub tsubasa: Vec<TsubasaServerConfig>,
 }
 
 impl Listeners {
@@ -145,17 +177,18 @@ impl Listeners {
             },
             vless: Vec::new(),
             shadowsocks: Vec::new(),
+            tsubasa: Vec::new(),
         };
         let mut bindings = Vec::new();
         let mut tags = HashSet::new();
         for inbound in doc.inbounds {
-            let (tag, ip, port, tcp, udp) = match &inbound {
+            let (tag, ip, ports, tcp, udp) = match &inbound {
                 Inbound::Vless {
                     tag,
                     listen,
                     listen_port,
                     ..
-                } => (tag, listen, listen_port, true, false),
+                } => (tag, listen, vec![*listen_port], true, false),
                 Inbound::Shadowsocks {
                     tag,
                     listen,
@@ -165,10 +198,30 @@ impl Listeners {
                 } => (
                     tag,
                     listen,
-                    listen_port,
+                    vec![*listen_port],
                     !matches!(network, Some(Network::Udp)),
                     !matches!(network, Some(Network::Tcp)),
                 ),
+                Inbound::Tsubasa {
+                    tag,
+                    listen,
+                    listen_port,
+                    listen_ports,
+                    ..
+                } => {
+                    let mut all_ports = vec![*listen_port];
+                    for &p in listen_ports {
+                        if !all_ports.contains(&p) {
+                            all_ports.push(p);
+                        }
+                    }
+                    ensure!(
+                        all_ports.len() <= aerobox_tsubasa::frame::MAX_PORTS,
+                        "Tsubasa 监听端口数量不能超过 {}",
+                        aerobox_tsubasa::frame::MAX_PORTS
+                    );
+                    (tag, listen, all_ports, false, true)
+                }
             };
             if let Some(tag) = tag {
                 ensure!(
@@ -176,19 +229,25 @@ impl Listeners {
                     "入站 tag 不能为空或重复"
                 );
             }
-            ensure!(*port > 0, "listen_port 不能为 0");
-            let address = SocketAddr::new(ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)), *port);
-            for (enabled, transport) in [(tcp, "tcp"), (udp, "udp")] {
-                if enabled {
-                    ensure!(
-                        !bindings.iter().any(|&(other, kind)| {
-                            transport == kind && overlaps(address, other)
-                        }),
-                        "监听地址冲突 {address}/{transport}"
-                    );
-                    bindings.push((address, transport));
+            let bind_ip = ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            let mut addresses = Vec::with_capacity(ports.len());
+            for port in ports {
+                ensure!(port > 0, "listen_port 不能为 0");
+                let address = SocketAddr::new(bind_ip, port);
+                for (enabled, transport) in [(tcp, "tcp"), (udp, "udp")] {
+                    if enabled {
+                        ensure!(
+                            !bindings.iter().any(|&(other, kind)| {
+                                transport == kind && overlaps(address, other)
+                            }),
+                            "监听地址冲突 {address}/{transport}"
+                        );
+                        bindings.push((address, transport));
+                    }
                 }
+                addresses.push(address);
             }
+            let address = addresses[0];
             match inbound {
                 Inbound::Vless {
                     tag,
@@ -213,6 +272,17 @@ impl Listeners {
                 } => listeners
                     .shadowsocks
                     .push(shadowsocks(address, &method, password, users, network)?),
+                Inbound::Tsubasa {
+                    password,
+                    users,
+                    obfs,
+                    obfs_mode,
+                    fec,
+                    pq,
+                    ..
+                } => listeners.tsubasa.push(tsubasa(
+                    addresses, password, users, obfs, obfs_mode, fec, pq,
+                )?),
             }
         }
         if !listeners.vless.is_empty() {
@@ -488,6 +558,62 @@ fn shadowsocks(
         config.set_user_manager(manager);
     }
     Ok(config)
+}
+
+fn tsubasa(
+    listen_addrs: Vec<SocketAddr>,
+    password: Option<String>,
+    users: Vec<TsubasaUser>,
+    obfs: bool,
+    obfs_mode: Option<String>,
+    fec: bool,
+    pq: bool,
+) -> Result<TsubasaServerConfig> {
+    let obfs_mode = match obfs_mode.as_deref() {
+        None => ObfsMode::Tls,
+        Some(raw) => {
+            ObfsMode::parse(raw).context("无效的 Tsubasa obfs_mode（仅支持 plain 或 tls）")?
+        }
+    };
+    let mut resolved_users = Vec::new();
+    let mut seen_passwords = HashSet::new();
+    if let Some(password) = password {
+        ensure!(!password.trim().is_empty(), "Tsubasa password 不能为空");
+        seen_passwords.insert(password.clone());
+        resolved_users.push(TsubasaServerUser {
+            name: "default".to_string(),
+            password,
+            psk: None,
+        });
+    }
+    for user in users {
+        ensure!(
+            !user.name.trim().is_empty() && !user.password.trim().is_empty(),
+            "Tsubasa 用户的 name 和 password 不能为空"
+        );
+        ensure!(
+            seen_passwords.insert(user.password.clone()),
+            "Tsubasa 用户密码重复"
+        );
+        resolved_users.push(TsubasaServerUser {
+            name: user.name,
+            password: user.password,
+            psk: None,
+        });
+    }
+    ensure!(
+        !resolved_users.is_empty(),
+        "Tsubasa 入站需要设置 password 或至少一个用户"
+    );
+    Ok(TsubasaServerConfig {
+        listen_addrs,
+        users: resolved_users,
+        obfs,
+        obfs_mode,
+        fec,
+        pq,
+        max_wire: 0,
+    })
 }
 
 #[cfg(test)]

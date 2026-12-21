@@ -160,7 +160,6 @@ fn protocol(ranges: &[IpNetwork], config: &ResolvedServerProxyConfig) -> io::Res
                 protocol(ranges, &target.protocol)?;
             }
         }
-        ResolvedServerProxyConfig::SudokuMask(config) => protocol(ranges, &config.protocol)?,
         ResolvedServerProxyConfig::Xhttp(config) => protocol(ranges, &config.protocol)?,
         _ => {}
     }
@@ -301,17 +300,6 @@ impl ValidatedConfigs {
                             reject(ranges, ip, "DNS/bootstrap endpoint")?;
                         }
                     }
-                }
-            }
-        }
-        for endpoint in &self.wireguard_endpoints {
-            if let Some(inbound) = &endpoint.inbound {
-                rules(ranges, &inbound.rules)?;
-            }
-            for peer in &endpoint.peers {
-                if let Some(address) = &peer.endpoint {
-                    let address = NetLocation::from_str(address, None)?;
-                    target(ranges, &address, "WireGuard endpoint")?;
                 }
             }
         }

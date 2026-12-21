@@ -28,7 +28,6 @@ pub(crate) mod test_support;
 mod tests;
 mod types;
 mod validate;
-mod wireguard_devices;
 
 pub(crate) use fake_dns::source_tun_endpoint_ips;
 pub(crate) use fake_dns::{protects_tun_endpoints, tun_endpoint_ips, validate_tun_endpoints};

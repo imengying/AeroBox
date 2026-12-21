@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::io;
 
 use super::{
-    ClientChain, ClientChainHop, ClientConfig, ClientProxyConfig, Config, ConfigSelection,
-    RuleActionConfig, RuleConfig, ServerProxyConfig, ShadowTlsServerHandshakeConfig,
+    ClientChain, ClientChainHop, ClientConfig, Config, ConfigSelection, RuleActionConfig,
+    RuleConfig, ServerProxyConfig, ShadowTlsServerHandshakeConfig,
 };
 use crate::net::option_util::NoneOrSome;
 
@@ -49,11 +49,6 @@ pub(crate) fn visit_source_client(
     client: &mut ClientConfig,
     visitor: &mut Visitor<'_>,
 ) -> io::Result<()> {
-    if let ClientProxyConfig::Wireguard(config) = &mut client.protocol
-        && let Some(chain) = &mut config.peer_client_chain
-    {
-        visit_chain(chain, visitor)?;
-    }
     visitor(client)
 }
 
@@ -147,11 +142,6 @@ pub(crate) fn visit_source_configs(
 
 fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -> io::Result<()> {
     match protocol {
-        ServerProxyConfig::Wireguard(config) => {
-            if let Some(chain) = &mut config.peer_client_chain {
-                visit_chain(chain, visitor)?;
-            }
-        }
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
@@ -189,9 +179,6 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
                 visit_rules(&mut target.override_rules, visitor)?;
                 visit_protocol(&mut target.protocol, visitor)?;
             }
-        }
-        ServerProxyConfig::SudokuMask(config) => {
-            visit_protocol(&mut config.protocol, visitor)?;
         }
         ServerProxyConfig::Xhttp(config) => visit_protocol(&mut config.protocol, visitor)?,
         _ => {}

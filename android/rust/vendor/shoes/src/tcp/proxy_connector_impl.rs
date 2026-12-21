@@ -54,6 +54,9 @@ fn create_proxy_connector_inner(
     if config.protocol.is_native_quic() {
         return Ok(Some(Box::new(crate::quic_client::Client::new(config)?)));
     }
+    if config.protocol.is_tsubasa() {
+        return Ok(Some(Box::new(crate::tsubasa::Client::new(config)?)));
+    }
     Ok(ProxyConnectorImpl::from_config(config, resolver)?
         .map(|connector| Box::new(connector) as Box<dyn ProxyConnector>))
 }

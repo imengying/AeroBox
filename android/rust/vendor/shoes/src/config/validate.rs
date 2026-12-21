@@ -1590,6 +1590,12 @@ fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std::io::Resul
                 "native QUIC cannot be used as an inner proxy protocol",
             ));
         }
+        if inner.is_tsubasa() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa cannot be used as an inner proxy protocol",
+            ));
+        }
 
         validate_client_proxy_structure(inner)?;
     }
@@ -1617,6 +1623,7 @@ pub(super) fn resolve_client_config(
 
     client_config.validate_quic_key_exchange(true)?;
     crate::quic_client::validate(&client_config, true)?;
+    crate::tsubasa::validate(&client_config, true)?;
 
     if client_config.transport != Transport::Tcp && client_config.tcp_settings.is_some() {
         return Err(std::io::Error::new(

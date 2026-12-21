@@ -6,14 +6,13 @@ use std::io;
 use super::composition::{MAX_HOPS, MAX_NODES, invalid};
 use super::plan_ops;
 use super::resolved::{ChainPlan, HopPlan, ResolvedClientChain, ResolvedClientConfig};
-use super::{ClientChainHop, ClientConfig, ClientProxyConfig, ConfigSelection, GlobalLimits};
+use super::{ClientChainHop, ClientConfig, ConfigSelection, GlobalLimits};
 use crate::net::option_util::OneOrSome;
 
 #[derive(Debug, Clone)]
 pub(super) enum DraftClient {
     Pending {
         source: ClientConfig,
-        carrier: Option<Box<ChainPlan<DraftClient>>>,
     },
     Ready(ResolvedClientConfig),
 }
@@ -43,13 +42,6 @@ impl DraftClient {
         }
     }
 
-    pub(super) fn resolved_mut(&mut self) -> &mut ResolvedClientConfig {
-        match self {
-            Self::Ready(client) => client,
-            Self::Pending { .. } => unreachable!("group settings have been validated"),
-        }
-    }
-
     pub(super) fn origin_mut(&mut self) -> &mut Option<crate::net::control::catalog::MemberOrigin> {
         match self {
             Self::Pending { source, .. } => &mut source.control,
@@ -60,19 +52,11 @@ impl DraftClient {
 
 fn draft_client(
     source: ClientConfig,
-    groups: &Groups,
+    _groups: &Groups,
     budget: &mut NodeBudget,
 ) -> io::Result<DraftClient> {
     budget.charge(1)?;
-    let carrier = match &source.protocol {
-        ClientProxyConfig::Wireguard(config) => config
-            .peer_client_chain
-            .as_ref()
-            .map(|chain| expand(chain.hops.clone(), groups, budget).map(Box::new))
-            .transpose()?,
-        _ => None,
-    };
-    Ok(DraftClient::Pending { source, carrier })
+    Ok(DraftClient::Pending { source })
 }
 
 pub(super) fn expand(
@@ -219,30 +203,19 @@ pub(super) fn measure(hop: &HopPlan<DraftClient>, depth: usize) -> io::Result<(u
 fn client_nodes(client: &DraftClient, depth: usize) -> io::Result<usize> {
     match client {
         DraftClient::Ready(client) => super::composition::client_nodes(client, depth),
-        DraftClient::Pending { carrier, .. } => {
-            let mut nodes = 1usize;
-            if let Some(chain) = carrier {
-                for hop in chain.hops.iter() {
-                    nodes = nodes.saturating_add(measure(hop, depth + 1)?.0);
-                }
-            }
-            if nodes > MAX_NODES {
-                return Err(invalid("client composition exceeds 16384 nodes"));
-            }
-            Ok(nodes)
-        }
+        DraftClient::Pending { .. } => Ok(1),
     }
 }
 
 fn validate_position(client: &DraftClient, offset: usize) -> io::Result<()> {
     match client {
         DraftClient::Ready(client) => super::composition::validate_position(client, offset),
-        DraftClient::Pending { source, .. } => {
+        DraftClient::Pending { source } => {
             source.validate_quic_key_exchange(offset == 0)?;
             crate::net::quic_client::validate(source, offset == 0)?;
+            crate::net::tsubasa::validate(source, offset == 0)?;
             super::composition::validate_position_flags(
                 source.protocol.is_direct(),
-                source.protocol.is_wireguard(),
                 source.transport == super::Transport::Quic
                     && super::validate::source_contains_xhttp(&source.protocol),
                 offset,
@@ -266,9 +239,8 @@ pub(super) fn lower_client(
 ) -> io::Result<ResolvedClientConfig> {
     match client {
         DraftClient::Ready(client) => Ok(client),
-        DraftClient::Pending { source, carrier } => super::validate::resolve_client_config(
+        DraftClient::Pending { source } => super::validate::resolve_client_config(
             source,
-            carrier.map(|chain| *chain),
             pems,
             limits,
         ),
@@ -277,48 +249,7 @@ pub(super) fn lower_client(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     thread_local! {
         pub(super) static CLONED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    }
-
-    #[test]
-    fn inline_carriers_share_the_containing_materialization_budget() {
-        let leaf = DraftClient::Pending {
-            source: ClientConfig::default(),
-            carrier: None,
-        };
-        let group = plan_ops::pool_choice(vec![
-            ChainPlan {
-                hops: OneOrSome::One(HopPlan::Single(leaf))
-            };
-            MAX_NODES / 2 - 2
-        ]);
-        assert_eq!(measure(&group, 0).unwrap().0, 8191);
-        let groups = Groups::from([("large".into(), group)]);
-        let client = serde_json::from_value(serde_json::json!({
-            "address":"192.0.2.1:51820","protocol":{
-                "type":"wireguard","private_key":"KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=",
-                "public_key":"CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-                "addresses":["10.77.0.2/32"],"peer_client_chain":"large"
-            }
-        }))
-        .unwrap();
-        CLONED_NODES.set(0);
-        let error = expand(
-            OneOrSome::One(ClientChainHop::Pool(OneOrSome::Some(vec![
-                ConfigSelection::Config(client); 3
-            ]))),
-            &groups,
-            &mut NodeBudget::default(),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("16384 nodes"), "{error}");
-        assert_eq!(
-            CLONED_NODES.get(),
-            8191,
-            "only the first carrier subtree may be cloned"
-        );
     }
 }

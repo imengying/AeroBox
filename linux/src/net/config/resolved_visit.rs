@@ -4,9 +4,9 @@ use super::ValidatedConfigs;
 use super::client_visit::sorted_targets;
 use super::resolved::{
     ResolvedClientChain as ClientChain, ResolvedClientConfig as ClientConfig,
-    ResolvedClientHop as ClientChainHop, ResolvedClientProxyConfig as ClientProxyConfig,
-    ResolvedConfig as Config, ResolvedRuleActionConfig as RuleActionConfig,
-    ResolvedRuleConfig as RuleConfig, ResolvedServerProxyConfig as ServerProxyConfig,
+    ResolvedClientHop as ClientChainHop, ResolvedConfig as Config,
+    ResolvedRuleActionConfig as RuleActionConfig, ResolvedRuleConfig as RuleConfig,
+    ResolvedServerProxyConfig as ServerProxyConfig,
     ResolvedShadowTlsServerHandshakeConfig as ShadowTlsServerHandshakeConfig,
 };
 use crate::net::option_util::NoneOrSome;
@@ -55,7 +55,6 @@ fn protocol_rules(protocol: &ServerProxyConfig) -> Box<dyn Iterator<Item = &Rule
                     .map(|target| (&target.override_rules, &target.protocol)),
             );
         }
-        ServerProxyConfig::SudokuMask(config) => return protocol_rules(&config.protocol),
         ServerProxyConfig::Xhttp(config) => return protocol_rules(&config.protocol),
         _ => {}
     }
@@ -78,26 +77,11 @@ pub(crate) fn visit_hop(hop: &mut ClientChainHop, visitor: &mut Visitor<'_>) -> 
 }
 
 pub(crate) fn visit_client(client: &mut ClientConfig, visitor: &mut Visitor<'_>) -> io::Result<()> {
-    if let ClientProxyConfig::Wireguard(config) = &mut client.protocol
-        && let Some(chain) = &mut config.peer_client_chain
-    {
-        visit_chain(chain, visitor)?;
-    }
     visitor(client)
 }
 
 pub(crate) fn client_tree(client: &ClientConfig) -> Box<dyn Iterator<Item = &ClientConfig> + '_> {
-    let carrier: Box<dyn Iterator<Item = &ClientConfig>> = match &client.protocol {
-        ClientProxyConfig::Wireguard(config) => Box::new(
-            config
-                .peer_client_chain
-                .iter()
-                .flat_map(|chain| chain.hops.iter().flat_map(super::composition::clients))
-                .flat_map(client_tree),
-        ),
-        _ => Box::new(std::iter::empty()),
-    };
-    Box::new(carrier.chain(std::iter::once(client)))
+    Box::new(std::iter::once(client))
 }
 
 fn visit_rules(rules: &mut NoneOrSome<RuleConfig>, visitor: &mut Visitor<'_>) -> io::Result<()> {
@@ -113,11 +97,6 @@ fn visit_rules(rules: &mut NoneOrSome<RuleConfig>, visitor: &mut Visitor<'_>) ->
 
 fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -> io::Result<()> {
     match protocol {
-        ServerProxyConfig::Wireguard(config) => {
-            if let Some(chain) = &mut config.peer_client_chain {
-                visit_chain(chain, visitor)?;
-            }
-        }
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
@@ -156,9 +135,6 @@ fn visit_protocol(protocol: &mut ServerProxyConfig, visitor: &mut Visitor<'_>) -
                 visit_protocol(&mut target.protocol, visitor)?;
             }
         }
-        ServerProxyConfig::SudokuMask(config) => {
-            visit_protocol(&mut config.protocol, visitor)?;
-        }
         ServerProxyConfig::Xhttp(config) => visit_protocol(&mut config.protocol, visitor)?,
         _ => {}
     }
@@ -190,14 +166,6 @@ impl ValidatedConfigs {
                     visit_protocol(&mut server.protocol, visitor)?;
                 }
                 Config::TunServer(tun) => visit_rules(&mut tun.rules, visitor)?,
-            }
-        }
-        for endpoint in &mut self.wireguard_endpoints {
-            if let Some(chain) = &mut endpoint.peer_client_chain {
-                visit_chain(chain, visitor)?;
-            }
-            if let Some(inbound) = &mut endpoint.inbound {
-                visit_rules(&mut inbound.rules, visitor)?;
             }
         }
         for group in &mut self.dns_groups {

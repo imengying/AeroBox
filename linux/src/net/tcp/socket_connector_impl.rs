@@ -809,6 +809,26 @@ impl SocketConnector for SocketConnectorImpl {
         })
         .await
     }
+
+    async fn connect_raw_udp(
+        &self,
+        resolver: &Arc<dyn Resolver>,
+        mut target: ResolvedLocation,
+    ) -> std::io::Result<(Arc<UdpSocket>, SocketAddr)> {
+        self.with_timeout(async {
+            let address = resolve_location(&mut target, resolver).await?;
+            let socket = crate::net::socket_util::new_udp_socket_async(
+                address.is_ipv6(),
+                self.bind_interface.clone(),
+            )
+            .await?;
+            self.dial_options
+                .apply_udp(socket2::SockRef::from(&socket), address.is_ipv6())?;
+            socket.connect(address).await?;
+            Ok((Arc::new(socket), address))
+        })
+        .await
+    }
 }
 
 /// A UDP socket wrapper that tracks the destination and uses send_to/recv_from.

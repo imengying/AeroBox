@@ -340,7 +340,6 @@ pub(crate) fn contains(protocol: &crate::net::config::ResolvedClientProxyConfig)
         P::Reality { protocol, .. } | P::ShadowTls { protocol, .. } => contains(protocol),
         P::Websocket(c) => contains(&c.protocol),
         P::StreamTransport(c) => contains(&c.protocol),
-        P::SudokuMask(c) => contains(&c.protocol),
         P::Multiplex(c) => contains(&c.protocol),
         P::Uot(c) => contains(&c.protocol),
         _ => false,

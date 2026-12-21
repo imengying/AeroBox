@@ -9,6 +9,7 @@ import com.aerobox.data.model.effectiveTransportType
 import com.aerobox.data.model.effectiveTlsFingerprint
 import com.aerobox.data.model.hasTlsOptions
 import com.aerobox.data.model.usesQuicTransport
+import com.aerobox.data.model.usesUdpOnlyTransport
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -52,7 +53,6 @@ internal object OutboundConfigBuilder {
                 outbound.put("type", "vmess")
                 node.uuid?.takeIf { it.isNotBlank() }?.let { outbound.put("uuid", it) }
                 outbound.put("security", node.security ?: "auto")
-                outbound.put("alter_id", node.alterId)
                 node.globalPadding?.let { outbound.put("global_padding", it) }
                 node.authenticatedLength?.let { outbound.put("authenticated_length", it) }
                 node.packetEncoding?.takeIf { it.isNotBlank() }?.let { outbound.put("packet_encoding", it) }
@@ -134,6 +134,16 @@ internal object OutboundConfigBuilder {
                 node.zeroRttHandshake?.let { outbound.put("zero_rtt_handshake", it) }
                 node.heartbeat?.takeIf { it.isNotBlank() }?.let { outbound.put("heartbeat", it) }
                 outbound.put("tls", buildTlsObject(node))
+            }
+
+            ProxyType.TSUBASA -> {
+                outbound.put("type", "tsubasa")
+                node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
+                node.tsubasaObfs?.let { outbound.put("obfs", it) }
+                node.tsubasaObfsMode?.takeIf { it.isNotBlank() }?.let { outbound.put("obfs_mode", it) }
+                node.tsubasaFec?.let { outbound.put("fec", it) }
+                node.tsubasaPaths?.let { outbound.put("paths", it) }
+                node.tsubasaPq?.let { outbound.put("pq", it) }
             }
 
             ProxyType.NAIVE -> {
@@ -240,9 +250,9 @@ internal object OutboundConfigBuilder {
         putStringOrArray(outbound, "network_type", node.networkType)
         putStringOrArray(outbound, "fallback_network_type", node.fallbackNetworkType)
         node.fallbackDelay?.takeIf { it.isNotBlank() }?.let { outbound.put("fallback_delay", it) }
-        // QUIC opens only UDP sockets. Retained TCP settings are used again
+        // QUIC and Tsubasa open only UDP sockets. Retained TCP settings are used again
         // when the user switches this node back to a stream transport.
-        if (node.usesQuicTransport()) return
+        if (node.usesUdpOnlyTransport()) return
         // AnyTLS needs an established connection before its handshake.
         if (node.type != ProxyType.ANYTLS) {
             node.tcpFastOpen?.let { outbound.put("tcp_fast_open", it) }
@@ -304,6 +314,7 @@ internal object OutboundConfigBuilder {
             ProxyType.ANYTLS,
             ProxyType.HYSTERIA2,
             ProxyType.TUIC,
+            ProxyType.TSUBASA,
             ProxyType.NAIVE,
             ProxyType.SOCKS,
             ProxyType.HTTP -> false

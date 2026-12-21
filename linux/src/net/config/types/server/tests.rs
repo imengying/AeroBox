@@ -32,9 +32,6 @@ fn sniff_config_defaults_and_round_trips() {
     }
     check::<ServerConfig>("address: '127.0.0.1:1080'\nprotocol: {type: socks}");
     check::<super::super::tun::TunConfig>("mtu: 1500");
-    check::<ServerConfig>(
-        "address: '127.0.0.1:51820'\nprotocol: {type: wireguard, private_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', addresses: [], peers: []}\nrules: []",
-    );
     crate::net::config::create_server_configs(
         serde_yaml::from_str(include_str!(
             "../../../../../tests/network/configs/sni_sniffing.yaml"

@@ -1,0 +1,362 @@
+//! BBR congestion control & pacing for Tsubasa's reliable stream layer.
+
+use std::time::{Duration, Instant};
+
+const BBR_HIGH_GAIN: f64 = 2.885;
+const BW_ROUNDS: usize = 10;
+const MIN_RTT_WINDOW: Duration = Duration::from_secs(10);
+const PROBE_RTT_TIME: Duration = Duration::from_millis(200);
+const MIN_CWND_PACKETS: usize = 4;
+pub const INIT_CWND_PACKETS: usize = 32;
+const PROBE_BW_GAINS: [f64; 8] = [1.25, 0.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BbrMode {
+    Startup,
+    Drain,
+    ProbeBw,
+    ProbeRtt,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct RateSample {
+    pub rate: f64,
+    pub prior_delivered: u64,
+    pub app_limited: bool,
+    pub rtt: Option<Duration>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct PhaseFate {
+    delivered: f64,
+    lost: f64,
+}
+
+#[derive(Default, Clone, Copy)]
+struct MaxSlot {
+    round: u64,
+    v: f64,
+    set: bool,
+}
+
+#[derive(Default)]
+struct MaxFilter {
+    slots: [MaxSlot; BW_ROUNDS],
+    max: f64,
+}
+
+impl MaxFilter {
+    fn update(&mut self, round: u64, v: f64) {
+        let s = &mut self.slots[(round as usize) % BW_ROUNDS];
+        if !s.set || s.round != round {
+            s.round = round;
+            s.v = v;
+            s.set = true;
+        } else if v > s.v {
+            s.v = v;
+        }
+        self.max = 0.0;
+        for slot in &self.slots {
+            if slot.set && round.saturating_sub(slot.round) < BW_ROUNDS as u64 && slot.v > self.max
+            {
+                self.max = slot.v;
+            }
+        }
+    }
+
+    fn get(&self) -> f64 {
+        self.max
+    }
+}
+
+pub struct Bbr {
+    pub mss: usize,
+    init_cwnd: usize,
+    pub mode: BbrMode,
+    pacing_gain: f64,
+    cwnd_gain: f64,
+    bw: MaxFilter,
+    pub min_rtt: Option<Duration>,
+    min_at: Option<Instant>,
+    pub round: u64,
+    next_round_at: u64,
+    full_bw: f64,
+    full_bw_rounds: usize,
+    pub filled: bool,
+    path_sampled: bool,
+    cycle_idx: usize,
+    cycle_at: Option<Instant>,
+    probe_rtt_until: Option<Instant>,
+    probe_rtt_from: u64,
+    probe_rtt_min: Option<Duration>,
+    fate: [PhaseFate; 3],
+    pub loss_down: f64,
+    pub loss_up: f64,
+    pub fate_runs: usize,
+    cruise_runs: usize,
+    pub congested: bool,
+}
+
+impl Bbr {
+    pub fn new(mss: usize) -> Self {
+        let mss = mss.max(1200);
+        Self {
+            mss,
+            init_cwnd: INIT_CWND_PACKETS * mss,
+            mode: BbrMode::Startup,
+            pacing_gain: BBR_HIGH_GAIN,
+            cwnd_gain: BBR_HIGH_GAIN,
+            bw: MaxFilter::default(),
+            min_rtt: None,
+            min_at: None,
+            round: 0,
+            next_round_at: 0,
+            full_bw: 0.0,
+            full_bw_rounds: 0,
+            filled: false,
+            path_sampled: false,
+            cycle_idx: 0,
+            cycle_at: None,
+            probe_rtt_until: None,
+            probe_rtt_from: 0,
+            probe_rtt_min: None,
+            fate: [PhaseFate::default(); 3],
+            loss_down: 0.0,
+            loss_up: 0.0,
+            fate_runs: 0,
+            cruise_runs: 0,
+            congested: false,
+        }
+    }
+
+    pub fn bw(&self) -> f64 {
+        self.bw.get()
+    }
+
+    pub fn phase(&self, app_limited: bool) -> u8 {
+        if app_limited || self.mode == BbrMode::Drain {
+            return 0;
+        }
+        if self.mode != BbrMode::ProbeBw {
+            return 3;
+        }
+        if self.pacing_gain < 1.0 {
+            0
+        } else if self.pacing_gain > 1.0 {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn fate_of(&mut self, phase: u8, delivered: f64, lost: f64) {
+        if phase > 2 {
+            return;
+        }
+        self.fate[phase as usize].delivered += delivered;
+        self.fate[phase as usize].lost += lost;
+
+        const MIN_BYTES: f64 = (64 << 10) as f64;
+        let d = self.fate[0];
+        if d.delivered + d.lost >= MIN_BYTES {
+            let ld = d.lost / (d.delivered + d.lost);
+            if self.fate_runs == 0 {
+                self.loss_down = ld;
+            } else {
+                self.loss_down += (ld - self.loss_down) / 4.0;
+            }
+            self.fate_runs += 1;
+            self.fate[0] = PhaseFate::default();
+        }
+        let u = self.fate[1];
+        if u.delivered + u.lost >= MIN_BYTES {
+            let lu = u.lost / (u.delivered + u.lost);
+            if self.cruise_runs == 0 {
+                self.loss_up = lu;
+            } else {
+                self.loss_up += (lu - self.loss_up) / 4.0;
+            }
+            self.cruise_runs += 1;
+            self.fate[1] = PhaseFate::default();
+        }
+        self.fate[2] = PhaseFate::default();
+        self.congested = self.cruise_runs > 0
+            && self.fate_runs > 0
+            && self.loss_up > self.loss_down + (self.loss_down / 2.0).max(0.02);
+    }
+
+    /// Compensates sending rate for random path loss when not congested.
+    pub fn loss_factor(&self) -> f64 {
+        if self.fate_runs == 0 || self.congested {
+            return 1.0;
+        }
+        let p = self.loss_down.clamp(0.0, 0.75);
+        1.0 / (1.0 - p)
+    }
+
+    pub fn on_ack(&mut self, now: Instant, delivered: u64, rs: RateSample, inflight: usize) {
+        if rs.prior_delivered >= self.next_round_at {
+            self.round += 1;
+            self.next_round_at = delivered;
+            if !self.filled && !rs.app_limited {
+                let bw = self.bw.get();
+                if bw >= self.full_bw * 1.25 {
+                    self.full_bw = bw;
+                    self.full_bw_rounds = 0;
+                } else {
+                    self.full_bw_rounds += 1;
+                    if self.full_bw_rounds >= 3 {
+                        self.filled = true;
+                    }
+                }
+            }
+        }
+        if rs.rate > 0.0 && (!rs.app_limited || rs.rate > self.bw.get()) {
+            self.bw.update(self.round, rs.rate);
+            self.path_sampled |= !rs.app_limited;
+        }
+        let stale = self
+            .min_at
+            .is_some_and(|t| now.saturating_duration_since(t) > MIN_RTT_WINDOW);
+        if let Some(rtt) = rs.rtt {
+            if self.min_rtt.is_none_or(|m| rtt <= m)
+                || (stale && rs.app_limited && self.mode != BbrMode::ProbeRtt)
+            {
+                self.min_rtt = Some(rtt);
+                self.min_at = Some(now);
+            }
+            if self.mode == BbrMode::ProbeRtt
+                && self.probe_rtt_until.is_some()
+                && self.probe_rtt_min.is_none_or(|m| rtt < m)
+            {
+                self.probe_rtt_min = Some(rtt);
+            }
+        }
+
+        match self.mode {
+            BbrMode::Startup => {
+                if self.filled {
+                    self.mode = BbrMode::Drain;
+                    self.pacing_gain = 1.0 / BBR_HIGH_GAIN;
+                    self.cwnd_gain = BBR_HIGH_GAIN;
+                }
+            }
+            BbrMode::Drain => {
+                if (inflight as f64) <= (self.bdp() as f64) * self.loss_factor() {
+                    self.enter_probe_bw(now);
+                }
+            }
+            BbrMode::ProbeBw => {
+                self.advance_cycle(now, inflight);
+            }
+            BbrMode::ProbeRtt => {
+                if self.probe_rtt_until.is_none() && inflight <= self.cwnd() {
+                    self.probe_rtt_until = Some(now + PROBE_RTT_TIME);
+                    self.probe_rtt_from = self.round;
+                } else if let Some(until) = self.probe_rtt_until
+                    && self.round > self.probe_rtt_from
+                    && now >= until
+                {
+                    if let Some(m) = self.probe_rtt_min {
+                        self.min_rtt = Some(m);
+                    }
+                    self.min_at = Some(now);
+                    if self.filled {
+                        self.enter_probe_bw(now);
+                    } else {
+                        self.mode = BbrMode::Startup;
+                        self.pacing_gain = BBR_HIGH_GAIN;
+                        self.cwnd_gain = BBR_HIGH_GAIN;
+                    }
+                }
+            }
+        }
+
+        if self.mode != BbrMode::ProbeRtt
+            && self
+                .min_at
+                .is_some_and(|t| now.saturating_duration_since(t) > MIN_RTT_WINDOW)
+        {
+            self.mode = BbrMode::ProbeRtt;
+            self.pacing_gain = 1.0;
+            self.cwnd_gain = 1.0;
+            self.probe_rtt_until = None;
+            self.probe_rtt_min = None;
+        }
+    }
+
+    fn enter_probe_bw(&mut self, now: Instant) {
+        self.mode = BbrMode::ProbeBw;
+        self.cwnd_gain = 2.0;
+        self.cycle_idx = 2;
+        self.pacing_gain = PROBE_BW_GAINS[self.cycle_idx];
+        self.cycle_at = Some(now);
+    }
+
+    fn advance_cycle(&mut self, now: Instant, inflight: usize) {
+        let Some(min_rtt) = self.min_rtt else { return };
+        let elapsed = self
+            .cycle_at
+            .is_some_and(|t| now.saturating_duration_since(t) > min_rtt);
+        if self.pacing_gain > 1.0 {
+            if !elapsed || inflight < self.bdp_gain(1.25) {
+                return;
+            }
+        } else if self.pacing_gain < 1.0 {
+            if !elapsed && inflight > self.bdp() {
+                return;
+            }
+        } else if !elapsed {
+            return;
+        }
+        self.cycle_idx = (self.cycle_idx + 1) % PROBE_BW_GAINS.len();
+        self.pacing_gain = PROBE_BW_GAINS[self.cycle_idx];
+        self.cycle_at = Some(now);
+    }
+
+    pub fn bdp(&self) -> usize {
+        self.bdp_gain(1.0)
+    }
+
+    pub fn bdp_gain(&self, g: f64) -> usize {
+        let bw = self.bw.get();
+        let Some(rtt) = self.min_rtt else {
+            return self.init_cwnd;
+        };
+        if bw <= 0.0 || rtt.is_zero() {
+            return self.init_cwnd;
+        }
+        (g * bw * rtt.as_secs_f64()) as usize
+    }
+
+    pub fn cwnd(&self) -> usize {
+        let min_w = MIN_CWND_PACKETS * self.mss;
+        if self.mode == BbrMode::ProbeRtt {
+            return min_w.max(self.bdp_gain(0.5));
+        }
+        let mut w =
+            ((self.bdp_gain(self.cwnd_gain) as f64) * self.loss_factor()) as usize + 3 * self.mss;
+        if self.bw.get() <= 0.0 || (!self.path_sampled && w < self.init_cwnd) {
+            w = self.init_cwnd;
+        }
+        w.max(min_w)
+    }
+
+    pub fn pacing_rate(&self, srtt: Option<Duration>) -> f64 {
+        let rtt = srtt
+            .filter(|d| !d.is_zero())
+            .unwrap_or(Duration::from_millis(100))
+            .as_secs_f64();
+        let mut floor = (MIN_CWND_PACKETS * self.mss) as f64 / rtt;
+        let initial = self.pacing_gain * (self.init_cwnd as f64) / rtt;
+        let bw = self.bw.get();
+        if bw > 0.0 {
+            if !self.filled {
+                floor = floor.max(initial);
+            }
+            (self.pacing_gain * bw * self.loss_factor()).max(floor)
+        } else {
+            initial.max(floor)
+        }
+    }
+}

@@ -74,6 +74,12 @@ pub(crate) fn create_with_hop_context(
                 "native QUIC requires an outermost first-hop connector",
             ));
         }
+        ResolvedClientProxyConfig::Tsubasa(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa requires an outermost first-hop connector",
+            ));
+        }
 
         ResolvedClientProxyConfig::Direct => {
             return Err(std::io::Error::new(
@@ -231,7 +237,10 @@ pub(crate) fn create_with_hop_context(
                     ResolvedClientProxyConfig::Naiveproxy { .. }
                 ) {
                     crate::rustls_config_util::naive::create_config(
-                        &options, false, verify, &server_fingerprints.into_vec(),
+                        &options,
+                        false,
+                        verify,
+                        &server_fingerprints.into_vec(),
                     )?
                 } else {
                     try_create_client_config_with_options(
@@ -376,7 +385,6 @@ pub(crate) fn create_with_hop_context(
             global_padding,
             authenticated_length,
             packet_encoding,
-            alter_id,
         } => {
             let handler: Box<dyn TcpClientHandler> = Box::new(
                 VmessTcpClientHandler::with_options(
@@ -386,7 +394,6 @@ pub(crate) fn create_with_hop_context(
                     global_padding,
                     authenticated_length,
                 )?
-                .with_alter_id(alter_id)
                 .with_packet_encoding(packet_encoding, Some(resolver.clone())),
             );
             if let Some(h2mux_config) = h2mux {

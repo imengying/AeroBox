@@ -28,7 +28,7 @@ impl Leaf {
         }
         let datagram = self.proxy.as_ref().map_or_else(
             || match self.initial.as_deref() {
-                Some(InitialHopEntry::Direct(_) | InitialHopEntry::Wireguard(_)) => true,
+                Some(InitialHopEntry::Direct(_)) => true,
                 Some(InitialHopEntry::Proxy { proxy, .. }) => proxy.requires_datagram_carrier(),
                 None => false,
             },
@@ -180,12 +180,6 @@ impl Composition {
     }
     pub(super) fn may_connect_directly(&self) -> bool {
         self.root.may_connect_directly()
-    }
-    pub(super) fn record_demand(&self) {
-        if crate::net::control::url_test::is_background() {
-            return;
-        }
-        self.root.record_demand(self.selection.as_deref());
     }
 }
 
@@ -472,28 +466,6 @@ impl Node {
                         inputs
                     }
                 }),
-        }
-    }
-    fn record_demand(&self, selection: Option<&SelectionView>) {
-        match self {
-            Self::Client(leaf) => {
-                if let Some(entry) = &leaf.initial {
-                    entry.socket().record_demand();
-                }
-            }
-            Self::Sequence(nodes) => {
-                for node in nodes {
-                    node.record_demand(selection);
-                }
-            }
-            Self::Choice { name, members, .. } => {
-                if let Some(selection) = selection {
-                    selection.automatic.touch(name, false);
-                }
-                for member in members {
-                    member.record_demand(selection);
-                }
-            }
         }
     }
     fn select<'a>(
@@ -1195,7 +1167,7 @@ mod tests {
         use tokio::time::Instant;
 
         tokio::time::timeout(Duration::from_secs(5), async {
-            for activity in ["tcp", "udp", "carrier"] {
+            for activity in ["tcp", "udp"] {
                 let (chain, catalog) = build(json!([
                     {"client_group":"inner", "type":"url-test", "url":"http://probe.invalid/", "interval":10,
                      "client_chain":{"name":"local", "protocol":{"type":"direct"}}},
@@ -1214,9 +1186,7 @@ mod tests {
                     "127.0.0.1".parse().unwrap(), listener.local_addr().unwrap().port(),
                 ).into();
                 let resolver: Arc<dyn Resolver> = Arc::new(crate::net::resolver::NativeResolver::new());
-                if activity == "carrier" {
-                    chain.record_carrier_demand();
-                } else if activity == "udp" {
+                if activity == "udp" {
                     let peer = tokio::net::UdpSocket::bind("0.0.0.0:0").await.unwrap();
                     let udp_target = crate::net::address::NetLocation::from_ip_addr(
                         "127.0.0.1".parse().unwrap(), peer.local_addr().unwrap().port(),

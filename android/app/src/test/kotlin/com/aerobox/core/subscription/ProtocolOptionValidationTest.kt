@@ -81,27 +81,24 @@ class ProtocolOptionValidationTest {
 
     @Test fun protocolIntegersKeepExplicitValuesAndRejectFractionalOrOverflowingInput() {
         for (number in listOf(-1, 0, 8)) {
-            val vmess = listOf(json("vmess", "\"alter_id\":$number").nodes.single(),
-                clash("vmess", "alterId: $number").nodes.single())
             val naive = listOf(json("naive", "\"insecure_concurrency\":$number").nodes.single(),
                 clash("naive", "insecure-concurrency: $number").nodes.single())
             val ws = listOf(json("vless", "\"transport\":{\"type\":\"ws\",\"max_early_data\":$number}").nodes.single(),
                 clash("vless", "network: ws\nws-opts: {max-early-data: $number}").nodes.single())
-            vmess.forEach { assertEquals(number, nodeOutbound(it).getInt("alter_id")) }
             naive.forEach { assertEquals(number, nodeOutbound(it).getInt("insecure_concurrency")) }
             ws.forEach { assertEquals(number, nodeOutbound(it).getJSONObject("transport").getInt("max_early_data")) }
         }
-        // VMess share links encode aid as text inside their Base64 JSON payload.
-        assertEquals(8, json("vmess", "\"aid\":\"8\"").nodes.single().alterId)
-        // Clash VLESS subscriptions sometimes emit alterId/alterid; VLESS ignores it.
-        for (opt in listOf("alterId: 0", "alterid: 0", "alter-id: 0")) {
-            val vless = clash("vless", "uuid: 00000000-0000-4000-8000-000000000001\n$opt").nodes.single()
-            assertFalse(nodeOutbound(vless).has("alter_id"))
+        // Legacy alterId/aid fields in subscriptions are ignored cleanly.
+        for (node in listOf(
+            json("vmess", "\"aid\":\"8\"").nodes.single(),
+            clash("vmess", "alterId: 64").nodes.single(),
+            clash("vless", "uuid: 00000000-0000-4000-8000-000000000001\nalterid: 0").nodes.single()
+        )) {
+            assertFalse(nodeOutbound(node).has("alter_id"))
         }
 
         for (raw in listOf("1.5", "2147483648", "true", "\"oops\"")) {
             val invalid = listOf(
-                json("vmess", "\"alter_id\":$raw") to "alter_id",
                 json("naive", "\"insecure_concurrency\":$raw") to "insecure_concurrency",
                 json("vless", "\"transport\":{\"type\":\"ws\",\"max_early_data\":$raw}") to "transport.max_early_data"
             )
@@ -110,7 +107,6 @@ class ProtocolOptionValidationTest {
                 assertEquals(mapOf("invalid_node_option:$field" to 1), result.diagnostics.reasonCounts)
             }
             for ((type, options, field) in listOf(
-                Triple("vmess", "alterId: $raw", "alter_id"),
                 Triple("naive", "insecure-concurrency: $raw", "insecure_concurrency"),
                 Triple("vless", "network: ws\nws-opts: {max-early-data: $raw}", "ws_opts.max_early_data")
             )) {

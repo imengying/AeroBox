@@ -83,6 +83,7 @@ object ClashParser {
             "anytls" -> ProxyType.ANYTLS
             "hysteria2", "hy2" -> ProxyType.HYSTERIA2
             "tuic" -> ProxyType.TUIC
+            "tsubasa" -> ProxyType.TSUBASA
             "naive", "naive+https", "naive+quic" -> ProxyType.NAIVE
             "socks", "socks5" -> ProxyType.SOCKS
             "http", "https" -> ProxyType.HTTP

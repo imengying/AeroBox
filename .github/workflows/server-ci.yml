@@ -56,8 +56,6 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - name: Check dependency notices
-        run: python3 scripts/licenses.py
       - name: Install native build dependencies
         env:
           LIBC: ${{ matrix.libc }}

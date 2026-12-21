@@ -74,41 +74,24 @@ impl VmessTcpClientHandler {
         target: NetLocation,
         command: u8,
     ) -> std::io::Result<VmessStream> {
-        let legacy = self.alter_id != 0;
-        // The legacy authenticator is deterministic within a second. The
-        // reference client always uses the current second; AEAD keeps its
-        // independent random auth ID and accepted timestamp window.
-        let timestamp = if legacy {
-            unix_time_secs(crate::clock::now()?)?
-        } else {
-            random_auth_id_timestamp()?
-        };
+        let timestamp = random_auth_id_timestamp()?;
         let mut header = vec![0u8; 38];
         header[0] = 1;
         rand::rng().fill_bytes(&mut header[1..34]);
         let request_iv: [u8; 16] = header[1..17].try_into().unwrap();
         let request_key: [u8; 16] = header[17..33].try_into().unwrap();
         let response_authentication_v = header[33];
-        let response_iv: [u8; 16] = if legacy {
-            compute_md5(&request_iv)
-        } else {
-            super::super::sha2::compute_sha256(&request_iv)[..16]
-                .try_into()
-                .unwrap()
-        };
-        let response_key: [u8; 16] = if legacy {
-            compute_md5(&request_key)
-        } else {
-            super::super::sha2::compute_sha256(&request_key)[..16]
-                .try_into()
-                .unwrap()
-        };
+        let response_iv: [u8; 16] = super::super::sha2::compute_sha256(&request_iv)[..16]
+            .try_into()
+            .unwrap();
+        let response_key: [u8; 16] = super::super::sha2::compute_sha256(&request_key)[..16]
+            .try_into()
+            .unwrap();
         let cipher = match self.data_cipher {
             DataCipher::Any => DataCipher::ChaCha20Poly1305,
             ref cipher => cipher.clone(),
         };
         let security = match cipher {
-            DataCipher::Aes128Cfb => 1,
             DataCipher::Aes128Gcm => 3,
             DataCipher::ChaCha20Poly1305 => 4,
             DataCipher::None => 5,
@@ -155,16 +138,7 @@ impl VmessTcpClientHandler {
         let mut checksum = Fnv1aHasher::new();
         checksum.write(&header);
         header.extend_from_slice(&checksum.finish().to_be_bytes());
-        let request = if legacy {
-            super::super::legacy::seal_request(
-                &self.instruction_key,
-                &self.alter_key,
-                timestamp,
-                &header,
-            )
-        } else {
-            self.seal_aead_request(timestamp, header)?
-        };
+        let request = self.seal_aead_request(timestamp, header)?;
         write_all(&mut stream, &request).await?;
         stream.flush().await?;
 
@@ -201,7 +175,7 @@ impl VmessTcpClientHandler {
         } else {
             (None, None)
         };
-        let mut stream = VmessStream::new(
+        let stream = VmessStream::new(
             stream,
             command == COMMAND_UDP,
             data_keys,
@@ -222,10 +196,7 @@ impl VmessTcpClientHandler {
             &request_key,
             &request_iv,
         );
-        if cipher == DataCipher::Aes128Cfb {
-            stream = stream.with_cfb(&response_key, &response_iv, &request_key, &request_iv);
-        }
-        Ok(stream.with_legacy_response(legacy))
+        Ok(stream)
     }
 
     fn seal_aead_request(&self, timestamp: u64, mut header: Vec<u8>) -> std::io::Result<Vec<u8>> {

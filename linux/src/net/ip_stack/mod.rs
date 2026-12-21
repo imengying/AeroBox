@@ -6,14 +6,10 @@ use smoltcp::{
 };
 use tcp_conn::{TcpConnectionControl, TcpSocketState};
 
-pub(crate) mod driver;
 pub(crate) mod packet;
 pub(crate) mod tcp_conn;
 #[cfg(test)]
 pub(crate) mod test_gate;
-#[cfg(test)]
-mod tests;
-pub(crate) mod udp;
 pub(crate) mod wake;
 
 // Matches Linux tcp_keepalive_time and shadowsocks-rust.

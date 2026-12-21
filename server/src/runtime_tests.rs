@@ -362,3 +362,158 @@ async fn vless_blocks_loopback_targets_by_default() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
+    use aerobox_tsubasa::{
+        ClientConfig, DefaultUdpSocketFactory, ObfsMode, ServerConfig as TsubasaServerConfig,
+        ServerUser as TsubasaServerUser, TsubasaClient,
+    };
+
+    timeout(Duration::from_secs(15), async {
+        let echo_tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp_dest = echo_tcp.local_addr().unwrap();
+        let echo_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let udp_dest = echo_udp.local_addr().unwrap();
+
+        let mut helpers = JoinSet::new();
+        helpers.spawn(async move {
+            while let Ok((mut s, _)) = echo_tcp.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = s.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        helpers.spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok((n, peer)) = echo_udp.recv_from(&mut buf).await {
+                let _ = echo_udp.send_to(&buf[..n], peer).await;
+            }
+        });
+
+        let psk = [0x91u8; 32];
+
+        // 1. With allow_loopback = true, TCP & UDP echo succeed cleanly.
+        let srv_allow = TsubasaServer::bind(
+            TsubasaServerConfig {
+                listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+                users: vec![TsubasaServerUser {
+                    name: "u".into(),
+                    password: String::new(),
+                    psk: Some(psk),
+                }],
+                obfs: true,
+                obfs_mode: ObfsMode::Tls,
+                fec: false,
+                pq: true,
+                max_wire: 0,
+            },
+            Arc::new(ServerOutboundDialer {
+                allow_loopback: true,
+            }),
+        )
+        .await
+        .unwrap();
+        let allow_addr = srv_allow.local_addrs()[0];
+        let mut workers = JoinSet::new();
+        workers.spawn(async move {
+            let _ = srv_allow.run().await;
+        });
+
+        let (cli, driver) = TsubasaClient::connect(
+            ClientConfig {
+                server_addr: allow_addr,
+                password: String::new(),
+                psk: Some(psk),
+                obfs: true,
+                obfs_mode: ObfsMode::Tls,
+                fec: false,
+                paths: 1,
+                pq: true,
+                max_wire: 0,
+            },
+            Arc::new(DefaultUdpSocketFactory),
+        )
+        .await
+        .unwrap();
+        workers.spawn(driver.run());
+
+        let mut st = cli.open_tcp(&tcp_dest.to_string()).unwrap();
+        st.write_all(b"tsubasa-server-tcp").await.unwrap();
+        st.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        st.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"tsubasa-server-tcp");
+
+        let udp = cli.open_udp(&udp_dest.to_string()).unwrap();
+        udp.send_datagram(b"tsubasa-server-udp").unwrap();
+        let reply = udp.recv_datagram().await.unwrap().unwrap();
+        assert_eq!(reply, b"tsubasa-server-udp");
+        cli.close();
+        workers.shutdown().await;
+
+        // 2. With allow_loopback = false (default), both 127.0.0.1 and localhost are refused.
+        let srv_deny = TsubasaServer::bind(
+            TsubasaServerConfig {
+                listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+                users: vec![TsubasaServerUser {
+                    name: "u".into(),
+                    password: String::new(),
+                    psk: Some(psk),
+                }],
+                obfs: false,
+                obfs_mode: ObfsMode::Tls,
+                fec: false,
+                pq: true,
+                max_wire: 0,
+            },
+            Arc::new(ServerOutboundDialer {
+                allow_loopback: false,
+            }),
+        )
+        .await
+        .unwrap();
+        let deny_addr = srv_deny.local_addrs()[0];
+        let mut workers = JoinSet::new();
+        workers.spawn(async move {
+            let _ = srv_deny.run().await;
+        });
+
+        let (cli, driver) = TsubasaClient::connect(
+            ClientConfig {
+                server_addr: deny_addr,
+                password: String::new(),
+                psk: Some(psk),
+                obfs: false,
+                obfs_mode: ObfsMode::Tls,
+                fec: false,
+                paths: 1,
+                pq: true,
+                max_wire: 0,
+            },
+            Arc::new(DefaultUdpSocketFactory),
+        )
+        .await
+        .unwrap();
+        workers.spawn(driver.run());
+
+        for target in [
+            tcp_dest.to_string(),
+            format!("localhost:{}", tcp_dest.port()),
+        ] {
+            let mut st = cli.open_tcp(&target).unwrap();
+            let _ = st.write_all(b"x").await;
+            let mut b = [0u8; 1];
+            match timeout(Duration::from_secs(3), st.read(&mut b)).await {
+                Ok(Err(_)) | Ok(Ok(0)) => {}
+                other => panic!("loopback target {target} was unexpectedly allowed: {other:?}"),
+            }
+        }
+        cli.close();
+        workers.shutdown().await;
+        helpers.shutdown().await;
+    })
+    .await
+    .unwrap();
+}

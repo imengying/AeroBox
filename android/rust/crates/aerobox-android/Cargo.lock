@@ -113,6 +113,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "aerobox-tsubasa"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "blake2",
+ "bytes",
+ "ctr",
+ "getrandom 0.4.3",
+ "hkdf",
+ "log",
+ "ml-kem",
+ "parking_lot",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "aes"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3087,6 +3109,7 @@ dependencies = [
  "aerobox-net-common",
  "aerobox-primitives",
  "aerobox-tls-cert-policy",
+ "aerobox-tsubasa",
  "aho-corasick",
  "anyhow",
  "async-trait",

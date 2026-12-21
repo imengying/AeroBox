@@ -69,18 +69,6 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             p
         }
         "vmess" => {
-            let alter_id = match f.take("alter_id") {
-                None => 0,
-                Some(value) => value
-                    .as_u64()
-                    .filter(|value| *value <= u16::MAX as u64)
-                    .ok_or_else(|| {
-                        error(
-                            format!("{path}.alter_id"),
-                            "expected an integer in 0..65535",
-                        )
-                    })?,
-            };
             let encoding = packet_encoding(&mut f, false)?;
             let cipher = f.string("security")?.unwrap_or("auto".into());
             let cipher = if cipher == "auto" {
@@ -88,7 +76,7 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             } else {
                 cipher
             };
-            let mut p = json!({"type":"vmess", "packet_encoding":encoding, "cipher":cipher, "user_id":f.text("uuid")?, "alter_id":alter_id});
+            let mut p = json!({"type":"vmess", "packet_encoding":encoding, "cipher":cipher, "user_id":f.text("uuid")?});
             f.copy("global_padding", &mut p, "global_padding");
             f.copy("authenticated_length", &mut p, "authenticated_length");
             p
@@ -315,6 +303,34 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             f.copy("congestion_control", &mut p, "congestion_control");
             p
         }
+        "tsubasa" => {
+            let password = f.text("password")?;
+            if password.is_empty() {
+                return Err(error(format!("{path}.password"), "must not be empty"));
+            }
+            let obfs = f.boolean("obfs", false)?;
+            let obfs_mode = f.string("obfs_mode")?.unwrap_or_else(|| "tls".into());
+            if !matches!(obfs_mode.as_str(), "plain" | "tls") {
+                return Err(error(format!("{path}.obfs_mode"), "expected plain or tls"));
+            }
+            let fec = f.boolean("fec", false)?;
+            let paths = match f.take("paths") {
+                None => 1u64,
+                Some(v) => v.as_u64().filter(|n| (1..=16).contains(n)).ok_or_else(|| {
+                    error(format!("{path}.paths"), "expected an integer in 1..=16")
+                })?,
+            };
+            let pq = f.boolean("pq", true)?;
+            json!({
+                "type": "tsubasa",
+                "password": password,
+                "obfs": obfs,
+                "obfs_mode": obfs_mode,
+                "fec": fec,
+                "paths": paths,
+                "pq": pq,
+            })
+        }
         "naive" => {
             let quic = f.boolean("quic", false)?;
             let mut settings = json!({"quic": quic});
@@ -457,6 +473,12 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             "this protocol requires TLS",
         ));
     }
+    if kind == "tsubasa" && has_tls {
+        return Err(error(
+            format!("{path}.tls.enabled"),
+            "Tsubasa uses its own built-in encryption and cannot use outer TLS",
+        ));
+    }
     let native_quic = ["hysteria2", "tuic"].contains(&kind.as_str())
         || (kind == "naive" && protocol["settings"]["quic"] == true);
     let plugin_quic = crate::ss_plugin::uses_quic(&protocol);
@@ -468,6 +490,12 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     }
     let mut quic_transport = native_quic || plugin_quic;
     if let Some(v) = f.take("transport") {
+        if kind == "tsubasa" {
+            return Err(error(
+                format!("{path}.transport"),
+                "Tsubasa uses its own UDP transport",
+            ));
+        }
         if vision && !vless_encrypted {
             return Err(error(
                 format!("{path}.transport"),
@@ -487,8 +515,15 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     }
     if quic_transport {
         client["transport"] = "quic".into();
+    } else if kind == "tsubasa" {
+        client["transport"] = "udp".into();
     }
-    crate::dial_fields::convert(&mut f, &mut client, &kind, quic_transport)?;
+    crate::dial_fields::convert(
+        &mut f,
+        &mut client,
+        &kind,
+        quic_transport || kind == "tsubasa",
+    )?;
     if let Some(uot) = f.take("udp_over_tcp") {
         let (enabled, version) = match uot {
             Value::Bool(enabled) => (enabled, 2),

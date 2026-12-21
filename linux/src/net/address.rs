@@ -338,17 +338,6 @@ impl From<NetLocation> for NetLocationPortRange {
 }
 
 impl NetLocationPortRange {
-    pub(crate) fn literal_socket_addr(&self) -> Option<SocketAddr> {
-        let &[port] = self.ports.as_slice() else {
-            return None;
-        };
-        match &self.address {
-            Address::Ipv4(ip) => Some(SocketAddr::new(IpAddr::V4(*ip), port)),
-            Address::Ipv6(ip) => Some(SocketAddr::new(IpAddr::V6(*ip), port)),
-            Address::Hostname(host) => format!("{host}:{port}").parse().ok(),
-        }
-    }
-
     pub(crate) fn is_literal(&self) -> bool {
         match &self.address {
             Address::Ipv4(_) | Address::Ipv6(_) => true,

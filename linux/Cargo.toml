@@ -37,6 +37,7 @@ stress-tests = ["integration-tests"]
 [dependencies]
 aerobox-net-common = { path = "../crates/net-common" }
 aerobox-tls-cert-policy = { path = "../crates/tls-cert-policy" }
+aerobox-tsubasa = { path = "../crates/tsubasa" }
 anyhow = "1.0.104"
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
@@ -87,7 +88,6 @@ h2 = "*"
 h3 = { version = "*", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
 h3-quinn = "*"
 hickory-resolver = { version = "*", default-features = false, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto", "system-config"] }
-gotatun = { version = "*", default-features = false, features = ["device", "rustcrypto"] }
 rtnetlink = "0.24"
 http = "*"
 http-body-util = "*"
@@ -157,6 +157,8 @@ panic = "abort"
 # Keep hot crypto and packet-processing crates at peak optimization.
 [profile.release.package.aerobox-crypto]
 opt-level = 3
+[profile.release.package.aerobox-tsubasa]
+opt-level = 3
 [profile.release.package.blake3]
 opt-level = 3
 [profile.release.package.chacha20poly1305]
@@ -182,7 +184,6 @@ smoltcp = { path = "vendor/smoltcp" }
 quinn = { path = "vendor/quinn" }
 quinn-proto = { path = "vendor/quinn-proto" }
 rcgen = { path = "vendor/rcgen" }
-gotatun = { path = "vendor/gotatun" }
 
 [[bin]]
 name = "aerobox-network-fixture"

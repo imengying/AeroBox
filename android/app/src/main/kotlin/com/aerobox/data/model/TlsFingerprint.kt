@@ -7,7 +7,7 @@ internal fun normalizeTlsFingerprint(value: String?): String? = value?.let {
 
 /** TLS fields on the outbound itself; Shadowsocks plugins own their separate TLS settings. */
 internal fun ProxyNode.hasTlsOptions(): Boolean = when (type) {
-    ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022, ProxyType.SOCKS -> false
+    ProxyType.SHADOWSOCKS, ProxyType.SHADOWSOCKS_2022, ProxyType.SOCKS, ProxyType.TSUBASA -> false
     ProxyType.VMESS, ProxyType.HTTP -> tls
     ProxyType.VLESS -> tls || !publicKey.isNullOrBlank()
     else -> true

@@ -263,3 +263,50 @@ fn kernel_tls_flags_reach_only_ordinary_direct_stream_tls() {
         assert!(convert_outbound(input, "$.node").is_err());
     }
 }
+
+#[test]
+fn tsubasa_outbound_conversion_sets_udp_and_rejects_invalid_options() {
+    let converted = convert_outbound(
+        json!({
+            "type": "tsubasa",
+            "tag": "ts-node",
+            "server": "example.com",
+            "server_port": 8443,
+            "password": "secret",
+            "obfs": true,
+            "obfs_mode": "plain",
+            "fec": true,
+            "paths": 4,
+            "pq": false,
+            "udp_fragment": true
+        }),
+        "$.outbounds[0]",
+    )
+    .unwrap();
+    let client = &converted["client_chains"][0]["chain"][0];
+    assert_eq!(client["transport"], "udp");
+    assert_eq!(client["protocol"]["type"], "tsubasa");
+    assert_eq!(client["protocol"]["password"], "secret");
+    assert_eq!(client["protocol"]["obfs"], true);
+    assert_eq!(client["protocol"]["obfs_mode"], "plain");
+    assert_eq!(client["protocol"]["fec"], true);
+    assert_eq!(client["protocol"]["paths"], 4);
+    assert_eq!(client["protocol"]["pq"], false);
+    assert_eq!(client["dial_options"]["udp_fragment"], true);
+
+    for bad in [
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":""}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","obfs_mode":"quic"}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","paths":0}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","paths":17}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","tls":{"enabled":true}}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","transport":{"type":"ws"}}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","tcp_fast_open":true}),
+        json!({"type":"tsubasa","tag":"t","server":"example.com","server_port":443,"password":"p","tcp_keep_alive":"30s"}),
+    ] {
+        assert!(
+            convert_outbound(bad.clone(), "$.outbounds[0]").is_err(),
+            "accepted invalid tsubasa outbound: {bad}"
+        );
+    }
+}

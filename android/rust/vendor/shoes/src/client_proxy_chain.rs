@@ -826,6 +826,29 @@ impl CarrierDialer for PrefixDialer {
             .connect_quic_early(&resolver, &self.target)
             .await
     }
+
+    async fn open_udp_socket(
+        &self,
+        target: Option<ResolvedLocation>,
+    ) -> std::io::Result<(Arc<tokio::net::UdpSocket>, std::net::SocketAddr)> {
+        if self.route.last_proxy().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "Tsubasa requires a first-hop UDP socket carrier",
+            ));
+        }
+        let target = target.unwrap_or_else(|| self.target.clone());
+        let resolver = self
+            .domain_resolver
+            .as_ref()
+            .filter(|_| {
+                target.resolved_addr().is_none() && target.location().address().hostname().is_some()
+            })
+            .map(|config| crate::dns::routing::endpoint_resolver(&self.route.resolver, config))
+            .transpose()?
+            .unwrap_or_else(|| self.route.resolver.clone());
+        self.route.socket().connect_raw_udp(&resolver, target).await
+    }
 }
 
 /// A group of proxy chains for round-robin selection.

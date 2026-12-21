@@ -76,7 +76,7 @@ data class NodeEditDraft(
                 val raw = value(field)
                 val value = if (field.key == "obfsPassword") raw else raw.trim()
                 val required = when (field.key) {
-                    "name", "server", "port", "uuid", "alterId" -> true
+                    "name", "server", "port", "uuid" -> true
                     "password" -> node.type !in setOf(ProxyType.SOCKS, ProxyType.HTTP, ProxyType.NAIVE)
                     "obfsPassword" -> !node.obfsType.isNullOrBlank()
                     else -> false

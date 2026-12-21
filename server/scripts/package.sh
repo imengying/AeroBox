@@ -17,7 +17,6 @@ case "$arch" in
   *) printf 'Unknown architecture: %s\n' "$arch" >&2; exit 2 ;;
 esac
 export LC_ALL=C
-python3 "$server_dir/scripts/licenses.py"
 header=$(readelf -hW "$binary")
 segments=$(readelf -lW "$binary")
 dynamic=$(readelf -dW "$binary")
@@ -31,7 +30,7 @@ case "$libc" in
   *) printf 'Unknown libc: %s\n' "$libc" >&2; exit 2 ;;
 esac
 dest=$staging/$bundle
-mkdir -p "$dest/licenses" "$output"
+mkdir -p "$dest" "$output"
 install -m 755 "$binary" "$dest/aerobox-server"
 strip --strip-unneeded "$dest/aerobox-server"
 actual_version=$("$dest/aerobox-server" --version)
@@ -40,21 +39,5 @@ if [[ "$actual_version" != "aerobox-server $version" ]]; then
   exit 1
 fi
 install -m 644 "$server_dir/config.example.json" "$dest/"
-install -m 644 "$server_dir/../linux/LICENSE" "$dest/LICENSE"
-shoes=$server_dir/../android/rust/vendor/shoes
-cp "$shoes/LICENSE" "$dest/licenses/shoes.txt"
-cp "$server_dir/licenses/NOTICE" "$dest/THIRD_PARTY_NOTICES.txt"
-cp "$shoes/THIRD_PARTY_NOTICES.md" "$dest/licenses/shoes-NOTICES.md"
-cp -r "$shoes/licenses/." "$dest/licenses/"
-cp "$server_dir/LICENSE-shadowsocks" "$dest/licenses/shadowsocks.txt"
-cp "$server_dir/licenses/dependencies.txt" "$dest/licenses/server-dependencies.txt"
-# Use the installed compiler's notice, since the server follows Rust stable.
-sysroot=$(rustc --print sysroot)
-rust_notice=$sysroot/share/doc/rust/COPYRIGHT-library.html
-if [[ ! -f "$rust_notice" ]]; then
-  rust_notice=$sysroot/share/licenses/rust/COPYRIGHT-library.html.rustc
-fi
-install -m 644 "$rust_notice" "$dest/licenses/rust-COPYRIGHT-library.html"
-rustc --version > "$dest/licenses/rust-toolchain.txt"
 tar -C "$staging" -czf "$staging/$bundle.tar.gz" "$bundle"
 mv "$staging/$bundle.tar.gz" "$output/$bundle.tar.gz"

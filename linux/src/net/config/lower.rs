@@ -3,10 +3,7 @@
 use super::resolved::*;
 use super::{ClientConfig, ClientProxyConfig};
 
-pub(super) fn client(
-    source: ClientConfig,
-    carrier: Option<ResolvedClientChain>,
-) -> ResolvedClientConfig {
+pub(super) fn client(source: ClientConfig) -> ResolvedClientConfig {
     ResolvedClientConfig {
         name: source.name,
         control: source.control,
@@ -16,49 +13,19 @@ pub(super) fn client(
         connect_timeout_ms: source.connect_timeout_ms,
         dial_options: source.dial_options,
         tcp_enabled: source.tcp_enabled,
-        protocol: client_protocol(source.protocol, carrier),
+        protocol: client_protocol(source.protocol),
         transport: source.transport,
         tcp_settings: source.tcp_settings,
         quic_settings: source.quic_settings,
     }
 }
 
-fn client_protocol(
-    source: ClientProxyConfig,
-    carrier: Option<ResolvedClientChain>,
-) -> ResolvedClientProxyConfig {
+fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
     match source {
-        ClientProxyConfig::SudokuMask(config) => {
-            ResolvedClientProxyConfig::SudokuMask(crate::net::sudoku_mask::SudokuMaskConfig {
-                password: config.password,
-                ascii: config.ascii,
-                custom_table: config.custom_table,
-                custom_tables: config.custom_tables,
-                padding_min: config.padding_min,
-                padding_max: config.padding_max,
-                protocol: Box::new(client_protocol(*config.protocol, None)),
-            })
-        }
         ClientProxyConfig::Direct => ResolvedClientProxyConfig::Direct,
         ClientProxyConfig::Hysteria2(config) => ResolvedClientProxyConfig::Hysteria2(config),
         ClientProxyConfig::Tuic(config) => ResolvedClientProxyConfig::Tuic(config),
-        ClientProxyConfig::Wireguard(config) => {
-            ResolvedClientProxyConfig::Wireguard(Box::new(ResolvedWireguardClientConfig {
-                settings: super::types::wireguard::WireguardClientRecord {
-                    private_key: config.private_key,
-                    public_key: config.public_key,
-                    pre_shared_key: config.pre_shared_key,
-                    addresses: config.addresses,
-                    allowed_ips: config.allowed_ips,
-                    persistent_keepalive: config.persistent_keepalive,
-                    mtu: config.mtu,
-                    resource_limits: config.resource_limits,
-                    peer_client_chain: carrier,
-                },
-                endpoint_id: String::new(),
-                connector: None,
-            }))
-        }
+        ClientProxyConfig::Tsubasa(config) => ResolvedClientProxyConfig::Tsubasa(config),
         ClientProxyConfig::Http {
             settings,
             username,
@@ -89,13 +56,6 @@ fn client_protocol(
             config,
             udp_enabled,
             plugin,
-        },
-        ClientProxyConfig::Snell {
-            config,
-            udp_enabled,
-        } => ResolvedClientProxyConfig::Snell {
-            config,
-            udp_enabled,
         },
         ClientProxyConfig::Vless {
             user_id,
@@ -146,7 +106,7 @@ fn client_protocol(
             sni_hostname,
             cipher_suites,
             vision,
-            protocol: Box::new(client_protocol(*protocol, None)),
+            protocol: Box::new(client_protocol(*protocol)),
         },
         ClientProxyConfig::ShadowTls {
             password,
@@ -155,7 +115,7 @@ fn client_protocol(
         } => ResolvedClientProxyConfig::ShadowTls {
             password,
             sni_hostname,
-            protocol: Box::new(client_protocol(*protocol, None)),
+            protocol: Box::new(client_protocol(*protocol)),
         },
         ClientProxyConfig::Tls(config) => ResolvedClientProxyConfig::Tls(ResolvedTlsClientConfig {
             options: config.options,
@@ -168,7 +128,7 @@ fn client_protocol(
             key: config.key,
             cert: config.cert,
             vision: config.vision,
-            protocol: Box::new(client_protocol(*config.protocol, None)),
+            protocol: Box::new(client_protocol(*config.protocol)),
         }),
         ClientProxyConfig::Vmess {
             cipher,
@@ -188,13 +148,13 @@ fn client_protocol(
             h2mux,
         },
         ClientProxyConfig::Multiplex(config) => {
-            ResolvedClientProxyConfig::Multiplex(config.map(|p| client_protocol(p, None)))
+            ResolvedClientProxyConfig::Multiplex(config.map(client_protocol))
         }
         ClientProxyConfig::Uot(config) => {
-            ResolvedClientProxyConfig::Uot(config.map(|p| client_protocol(p, None)))
+            ResolvedClientProxyConfig::Uot(config.map(client_protocol))
         }
         ClientProxyConfig::StreamTransport(config) => {
-            ResolvedClientProxyConfig::StreamTransport(config.map(|p| client_protocol(p, None)))
+            ResolvedClientProxyConfig::StreamTransport(config.map(client_protocol))
         }
         ClientProxyConfig::Websocket(config) => {
             ResolvedClientProxyConfig::Websocket(ResolvedWebsocketClientConfig {
@@ -203,7 +163,7 @@ fn client_protocol(
                 max_early_data: config.max_early_data,
                 early_data_header_name: config.early_data_header_name,
                 ping_type: config.ping_type,
-                protocol: Box::new(client_protocol(*config.protocol, None)),
+                protocol: Box::new(client_protocol(*config.protocol)),
             })
         }
         ClientProxyConfig::Xhttp(config) => {
@@ -222,7 +182,7 @@ fn client_protocol(
                 headers: config.headers,
                 limits: config.limits,
                 pool: config.pool,
-                protocol: Box::new(client_protocol(*config.protocol, None)),
+                protocol: Box::new(client_protocol(*config.protocol)),
             })
         }
         ClientProxyConfig::PortForward => ResolvedClientProxyConfig::PortForward,

@@ -8,11 +8,51 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
-async fn legacy_response_cfb_state_continues_into_fragmented_checked_body() {
-    for cfb in [false, true] {
+async fn authenticated_empty_datagrams_survive_then_transport_eof_is_explicit() {
+    let (wire, peer) = tokio::io::duplex(4096);
+    let build = |wire: tokio::io::DuplexStream| {
+        response_test_stream(Box::new(wire), Some(&AES_128_GCM), true, true, None)
+    };
+    let mut writer = build(wire);
+    let mut reader = build(peer);
+    // The shared test helper builds a TCP stream by default.
+    writer.is_udp = true;
+    reader.is_udp = true;
+    assert!(!reader.read_message_eof_on_empty());
+    for expected in [b"".as_slice(), b"after empty"] {
+        std::future::poll_fn(|cx| Pin::new(&mut writer).poll_write_message(cx, expected))
+            .await
+            .unwrap();
+        std::future::poll_fn(|cx| Pin::new(&mut writer).poll_flush_message(cx))
+            .await
+            .unwrap();
+        let mut bytes = [0; 128];
+        let mut output = ReadBuf::new(&mut bytes);
+        std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut output))
+            .await
+            .unwrap();
+        assert_eq!(output.filled(), expected);
+    }
+    std::future::poll_fn(|cx| Pin::new(&mut writer).poll_shutdown_message(cx))
+        .await
+        .unwrap();
+    let mut bytes = [0; 128];
+    let mut output = ReadBuf::new(&mut bytes);
+    assert_eq!(
+        std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut output))
+            .await
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
+}
+
+#[tokio::test]
+async fn invalid_response_auth_never_exposes_body_on_retry() {
+    for initial_feed in [false, true] {
         let key = [33; 16];
         let iv = [44; 16];
-        let (wire, mut peer) = tokio::io::duplex(5);
+        let (wire, mut peer) = tokio::io::duplex(4096);
         let mut reader = VmessStream::new(
             Box::new(wire),
             false,
@@ -26,308 +66,99 @@ async fn legacy_response_cfb_state_continues_into_fragmented_checked_body() {
                 response_header_iv: iv,
                 response_authentication_v: 81,
             }),
-        );
-        if cfb {
-            reader = reader.with_cfb(&key, &iv, &key, &iv);
-        }
-        reader = reader.with_legacy_response(true);
-        let payload = b"fragmented legacy response body";
-        let mut bytes = vec![81, 0, 0, 0];
-        let mut cipher = super::super::legacy::Cfb128::new(&key, &iv);
-        cipher.encrypt(&mut bytes);
-        let mut body = ((payload.len() + if cfb { 4 } else { 0 }) as u16)
-            .to_be_bytes()
-            .to_vec();
-        if cfb {
-            let mut checksum = super::super::fnv1a::Fnv1aHasher::new();
-            checksum.write(payload);
-            body.extend_from_slice(&checksum.finish().to_be_bytes());
-        }
-        body.extend_from_slice(payload);
-        if cfb {
-            cipher.encrypt(&mut body);
-        }
-        bytes.extend(body);
-        let sender = async {
-            for byte in bytes {
-                peer.write_u8(byte).await.unwrap();
-            }
-            peer.shutdown().await.unwrap();
-        };
-        let receiver = async {
-            let mut output = Vec::new();
-            reader.read_to_end(&mut output).await.unwrap();
-            assert_eq!(output, payload);
-        };
-        tokio::join!(sender, receiver);
-    }
-}
-
-#[tokio::test]
-async fn cfb_rejects_modified_checksum_and_preserves_datagram_boundaries() {
-    for corrupt in [false, true] {
-        let key = [12; 16];
-        let iv = [19; 16];
-        let (wire, mut peer) = tokio::io::duplex(65536);
-        let mut reader =
-            VmessStream::new(Box::new(wire), true, None, None, None, false, None, None)
-                .with_cfb(&key, &iv, &key, &iv);
-        let mut cipher = super::super::legacy::Cfb128::new(&key, &iv);
-        let mut bytes = Vec::new();
-        for payload in [b"first datagram".as_slice(), b"second datagram"] {
-            let mut checksum = super::super::fnv1a::Fnv1aHasher::new();
-            checksum.write(payload);
-            let mut frame = ((payload.len() + 4) as u16).to_be_bytes().to_vec();
-            frame.extend_from_slice(&(checksum.finish() ^ u32::from(corrupt)).to_be_bytes());
-            frame.extend_from_slice(payload);
-            cipher.encrypt(&mut frame);
-            bytes.extend(frame);
-        }
-        peer.write_all(&bytes).await.unwrap();
-        for expected in [b"first datagram".as_slice(), b"second datagram"] {
-            let mut bytes = [0; 128];
-            let mut output = ReadBuf::new(&mut bytes);
-            let result =
-                std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut output))
-                    .await;
-            if corrupt {
-                assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
-                break;
-            }
-            result.unwrap();
-            assert_eq!(output.filled(), expected);
-        }
-    }
-}
-
-#[tokio::test]
-async fn authenticated_empty_datagrams_survive_then_transport_eof_is_explicit() {
-    for cfb in [false, true] {
-        let (wire, peer) = tokio::io::duplex(4096);
-        let build = |wire: tokio::io::DuplexStream| {
-            if cfb {
-                VmessStream::new(Box::new(wire), true, None, None, None, false, None, None)
-                    .with_cfb(&[12; 16], &[19; 16], &[12; 16], &[19; 16])
-            } else {
-                response_test_stream(Box::new(wire), Some(&AES_128_GCM), true, true, None)
-            }
-        };
-        let mut writer = build(wire);
-        let mut reader = build(peer);
-        // The shared test helper builds a TCP stream by default.
-        writer.is_udp = true;
-        reader.is_udp = true;
-        assert!(!reader.read_message_eof_on_empty());
-        for expected in [b"".as_slice(), b"after empty"] {
-            std::future::poll_fn(|cx| Pin::new(&mut writer).poll_write_message(cx, expected))
-                .await
-                .unwrap();
-            std::future::poll_fn(|cx| Pin::new(&mut writer).poll_flush_message(cx))
-                .await
-                .unwrap();
-            let mut bytes = [0; 128];
-            let mut output = ReadBuf::new(&mut bytes);
-            std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut output))
-                .await
-                .unwrap();
-            assert_eq!(output.filled(), expected);
-        }
-        std::future::poll_fn(|cx| Pin::new(&mut writer).poll_shutdown_message(cx))
-            .await
-            .unwrap();
-        let mut bytes = [0; 128];
-        let mut output = ReadBuf::new(&mut bytes);
-        assert_eq!(
-            std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut output))
-                .await
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::UnexpectedEof
-        );
-    }
-}
-
-#[tokio::test]
-async fn cancelling_cfb_flush_preserves_feedback_and_partially_written_frame() {
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        let (wire, mut peer) = tokio::io::duplex(1);
-        let key = [12; 16];
-        let iv = [19; 16];
-        let mut writer =
-            VmessStream::new(Box::new(wire), false, None, None, None, false, None, None)
-                .with_cfb(&key, &iv, &key, &iv);
-        writer.write_all(b"first").await.unwrap();
-        {
-            let flush = writer.flush();
-            tokio::pin!(flush);
-            assert!(futures::poll!(flush.as_mut()).is_pending());
-        }
-        let send = async {
-            writer.flush().await.unwrap();
-            writer.write_all(b"second").await.unwrap();
-            writer.flush().await.unwrap();
-        };
-        let receive = async {
-            let mut wire = [0; 23];
-            peer.read_exact(&mut wire).await.unwrap();
-            super::super::legacy::Cfb128::new(&key, &iv).decrypt(&mut wire);
-            let mut cursor = 0;
-            for payload in [b"first".as_slice(), b"second"] {
-                let length =
-                    u16::from_be_bytes(wire[cursor..cursor + 2].try_into().unwrap()) as usize;
-                assert_eq!(length, payload.len() + 4);
-                let mut checksum = super::super::fnv1a::Fnv1aHasher::new();
-                checksum.write(payload);
-                assert_eq!(
-                    &wire[cursor + 2..cursor + 6],
-                    &checksum.finish().to_be_bytes()
+        )
+        .with_raw_body(true);
+        let header = vec![80, 0, 0, 0];
+        let mut bytes = {
+            let seal = |mut value: Vec<u8>, key_label: &[u8], iv_label: &[u8]| {
+                let key = super::super::sha2::kdf(&key, &[key_label]);
+                let nonce = super::super::sha2::kdf(&iv, &[iv_label]);
+                let mut cipher = SealingKey::new(
+                    UnboundKey::new(&AES_128_GCM, &key[..16]).unwrap(),
+                    SingleUseNonce::new(&nonce[..12]),
                 );
-                assert_eq!(&wire[cursor + 6..cursor + 2 + length], payload);
-                cursor += 2 + length;
-            }
-        };
-        tokio::join!(send, receive);
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn invalid_response_auth_never_exposes_body_on_retry() {
-    for legacy in [false, true] {
-        for initial_feed in [false, true] {
-            let key = [33; 16];
-            let iv = [44; 16];
-            let (wire, mut peer) = tokio::io::duplex(4096);
-            let mut reader = VmessStream::new(
-                Box::new(wire),
-                false,
-                None,
-                None,
-                None,
-                false,
-                None,
-                Some(ReadHeaderInfo {
-                    response_header_key: key,
-                    response_header_iv: iv,
-                    response_authentication_v: 81,
-                }),
-            )
-            .with_raw_body(true)
-            .with_legacy_response(legacy);
-            let mut header = vec![80, 0, 0, 0];
-            let mut bytes = if legacy {
-                super::super::legacy::Cfb128::new(&key, &iv).encrypt(&mut header);
-                header
-            } else {
-                let seal = |mut value: Vec<u8>, key_label: &[u8], iv_label: &[u8]| {
-                    let key = super::super::sha2::kdf(&key, &[key_label]);
-                    let nonce = super::super::sha2::kdf(&iv, &[iv_label]);
-                    let mut cipher = SealingKey::new(
-                        UnboundKey::new(&AES_128_GCM, &key[..16]).unwrap(),
-                        SingleUseNonce::new(&nonce[..12]),
-                    );
-                    cipher
-                        .seal_in_place_append_tag(Aad::empty(), &mut value)
-                        .unwrap();
-                    value
-                };
-                let mut bytes = seal(
-                    vec![0, 4],
-                    b"AEAD Resp Header Len Key",
-                    b"AEAD Resp Header Len IV",
-                );
-                bytes.extend(seal(
-                    header,
-                    b"AEAD Resp Header Key",
-                    b"AEAD Resp Header IV",
-                ));
-                bytes
+                cipher
+                    .seal_in_place_append_tag(Aad::empty(), &mut value)
+                    .unwrap();
+                value
             };
-            bytes.extend_from_slice(b"untrusted response body");
-            if initial_feed {
-                assert_eq!(
-                    reader.feed_initial_read_data(&bytes).unwrap_err().kind(),
-                    std::io::ErrorKind::InvalidData,
-                );
-            } else {
-                peer.write_all(&bytes).await.unwrap();
-                peer.shutdown().await.unwrap();
-            }
-            for _ in 0..2 {
-                let mut bytes = [0; 128];
-                let mut output = ReadBuf::new(&mut bytes);
-                let error =
-                    std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read(cx, &mut output))
-                        .await
-                        .unwrap_err();
-                assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-                assert!(output.filled().is_empty());
-            }
+            let mut bytes = seal(
+                vec![0, 4],
+                b"AEAD Resp Header Len Key",
+                b"AEAD Resp Header Len IV",
+            );
+            bytes.extend(seal(
+                header,
+                b"AEAD Resp Header Key",
+                b"AEAD Resp Header IV",
+            ));
+            bytes
+        };
+        bytes.extend_from_slice(b"untrusted response body");
+        if initial_feed {
+            assert_eq!(
+                reader.feed_initial_read_data(&bytes).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData,
+            );
+        } else {
+            peer.write_all(&bytes).await.unwrap();
+            peer.shutdown().await.unwrap();
+        }
+        for _ in 0..2 {
+            let mut bytes = [0; 128];
+            let mut output = ReadBuf::new(&mut bytes);
+            let error =
+                std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read(cx, &mut output))
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert!(output.filled().is_empty());
         }
     }
 }
 
 #[tokio::test]
 async fn malformed_frame_discards_preceding_buffered_plaintext_after_error() {
-    for cfb in [false, true] {
-        let (wire, mut peer) = tokio::io::duplex(4096);
-        let mut reader = if cfb {
-            VmessStream::new(Box::new(wire), false, None, None, None, false, None, None)
-                .with_cfb(&[42; 16], &[23; 16], &[42; 16], &[23; 16])
-        } else {
-            response_test_stream(Box::new(wire), Some(&AES_128_GCM), false, false, None)
-        };
-        let mut cfb_cipher = super::super::legacy::Cfb128::new(&[42; 16], &[23; 16]);
-        let mut aead_cipher = SealingKey::new(
-            UnboundKey::new(&AES_128_GCM, &[42; 16]).unwrap(),
-            VmessNonceSequence::new(&[23; 16]),
-        );
-        let mut bytes = Vec::new();
-        for (index, payload) in [b"buffered".as_slice(), b"corrupt"].into_iter().enumerate() {
-            if cfb {
-                let mut checksum = super::super::fnv1a::Fnv1aHasher::new();
-                checksum.write(payload);
-                let mut frame = ((payload.len() + 4) as u16).to_be_bytes().to_vec();
-                frame.extend_from_slice(&(checksum.finish() ^ index as u32).to_be_bytes());
-                frame.extend_from_slice(payload);
-                cfb_cipher.encrypt(&mut frame);
-                bytes.extend(frame);
-            } else {
-                let mut frame = payload.to_vec();
-                aead_cipher
-                    .seal_in_place_append_tag(Aad::empty(), &mut frame)
-                    .unwrap();
-                if index == 1 {
-                    *frame.last_mut().unwrap() ^= 1;
-                }
-                bytes.extend_from_slice(&(frame.len() as u16).to_be_bytes());
-                bytes.extend(frame);
-            }
+    let (wire, mut peer) = tokio::io::duplex(4096);
+    let mut reader = response_test_stream(Box::new(wire), Some(&AES_128_GCM), false, false, None);
+    let mut aead_cipher = SealingKey::new(
+        UnboundKey::new(&AES_128_GCM, &[42; 16]).unwrap(),
+        VmessNonceSequence::new(&[23; 16]),
+    );
+    let mut bytes = Vec::new();
+    for (index, payload) in [b"buffered".as_slice(), b"corrupt"].into_iter().enumerate() {
+        let mut frame = payload.to_vec();
+        aead_cipher
+            .seal_in_place_append_tag(Aad::empty(), &mut frame)
+            .unwrap();
+        if index == 1 {
+            *frame.last_mut().unwrap() ^= 1;
         }
-        peer.write_all(&bytes).await.unwrap();
-        peer.shutdown().await.unwrap();
-        let mut bytes = [0; 128];
-        let mut output = ReadBuf::new(&mut bytes);
-        let first_error =
-            std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read(cx, &mut output))
-                .await
-                .unwrap_err();
-        assert!(output.filled().is_empty());
-        for message in [false, true] {
-            let error = std::future::poll_fn(|cx| {
-                if message {
-                    Pin::new(&mut reader).poll_read_message(cx, &mut output)
-                } else {
-                    Pin::new(&mut reader).poll_read(cx, &mut output)
-                }
-            })
+        bytes.extend_from_slice(&(frame.len() as u16).to_be_bytes());
+        bytes.extend(frame);
+    }
+    peer.write_all(&bytes).await.unwrap();
+    peer.shutdown().await.unwrap();
+    let mut bytes = [0; 128];
+    let mut output = ReadBuf::new(&mut bytes);
+    let first_error =
+        std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read(cx, &mut output))
             .await
             .unwrap_err();
-            assert_eq!(error.kind(), first_error.kind());
-            assert_eq!(error.to_string(), first_error.to_string());
-            assert!(output.filled().is_empty());
-        }
+    assert!(output.filled().is_empty());
+    for message in [false, true] {
+        let error = std::future::poll_fn(|cx| {
+            if message {
+                Pin::new(&mut reader).poll_read_message(cx, &mut output)
+            } else {
+                Pin::new(&mut reader).poll_read(cx, &mut output)
+            }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), first_error.kind());
+        assert_eq!(error.to_string(), first_error.to_string());
+        assert!(output.filled().is_empty());
     }
 }
 

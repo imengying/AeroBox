@@ -83,4 +83,15 @@ pub trait CarrierDialer: Debug + Send + Sync {
             deadline,
         ))
     }
+
+    /// Connected raw UDP socket on the first hop, returning socket and resolved peer address.
+    async fn open_udp_socket(
+        &self,
+        _target: Option<ResolvedLocation>,
+    ) -> io::Result<(Arc<tokio::net::UdpSocket>, std::net::SocketAddr)> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Tsubasa requires a first-hop UDP socket carrier",
+        ))
+    }
 }

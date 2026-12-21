@@ -58,7 +58,6 @@ const COMMAND_MUX: u8 = 3; // MUX/XUDP mode
 pub(crate) enum DataCipher {
     Any,
     Aes128Gcm,
-    Aes128Cfb,
     ChaCha20Poly1305,
     None,
 }
@@ -70,7 +69,6 @@ impl TryFrom<&str> for DataCipher {
         Ok(match name {
             "" | "any" => DataCipher::Any,
             "aes-128-gcm" => DataCipher::Aes128Gcm,
-            "aes-128-cfb" => DataCipher::Aes128Cfb,
             "chacha20-poly1305" | "chacha20-ietf-poly1305" => DataCipher::ChaCha20Poly1305,
             "none" | "zero" => DataCipher::None,
             _ => {
@@ -386,7 +384,6 @@ impl TcpServerHandler for VmessTcpServerHandler {
         // the developer docs have incorrect values for the data type,
         // see headers.pb.go in v2ray-core for the correct values.
         let requested_data_cipher = match fixed_header[35] & 0b1111 {
-            1 => DataCipher::Aes128Cfb,
             3 => DataCipher::Aes128Gcm,
             4 => DataCipher::ChaCha20Poly1305,
             5 => DataCipher::None,
@@ -399,20 +396,11 @@ impl TcpServerHandler for VmessTcpServerHandler {
         };
 
         if option & 1 == 0
-            && (!matches!(
-                requested_data_cipher,
-                DataCipher::None | DataCipher::Aes128Cfb
-            ) || command == COMMAND_UDP)
+            && (!matches!(requested_data_cipher, DataCipher::None) || command == COMMAND_UDP)
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "VMess payload requires chunk framing",
-            ));
-        }
-        if requested_data_cipher == DataCipher::Aes128Cfb && authenticated_length {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "CFB does not support authenticated lengths",
             ));
         }
 
@@ -459,7 +447,7 @@ impl TcpServerHandler for VmessTcpServerHandler {
                         .unwrap(),
                 ))
             }
-            DataCipher::None | DataCipher::Aes128Cfb => None,
+            DataCipher::None => None,
             DataCipher::Any => unreachable!(),
         };
 
@@ -565,14 +553,6 @@ impl TcpServerHandler for VmessTcpServerHandler {
                     );
 
                     vmess_stream = vmess_stream.with_raw_body(option & 1 == 0);
-                    if requested_data_cipher == DataCipher::Aes128Cfb {
-                        vmess_stream = vmess_stream.with_cfb(
-                            data_encryption_key.try_into().unwrap(),
-                            data_encryption_iv.try_into().unwrap(),
-                            &response_header_key,
-                            &response_header_iv,
-                        );
-                    }
                     let unparsed_data = stream_reader.unparsed_data();
                     if !unparsed_data.is_empty() {
                         vmess_stream.feed_initial_read_data(unparsed_data)?;
@@ -615,14 +595,6 @@ impl TcpServerHandler for VmessTcpServerHandler {
                 );
 
                 vmess_stream = vmess_stream.with_raw_body(option & 1 == 0);
-                if requested_data_cipher == DataCipher::Aes128Cfb {
-                    vmess_stream = vmess_stream.with_cfb(
-                        data_encryption_key.try_into().unwrap(),
-                        data_encryption_iv.try_into().unwrap(),
-                        &response_header_key,
-                        &response_header_iv,
-                    );
-                }
                 let unparsed_data = stream_reader.unparsed_data();
                 if !unparsed_data.is_empty() {
                     vmess_stream.feed_initial_read_data(unparsed_data)?;
@@ -667,14 +639,6 @@ impl TcpServerHandler for VmessTcpServerHandler {
                 );
 
                 vmess_stream = vmess_stream.with_raw_body(option & 1 == 0);
-                if requested_data_cipher == DataCipher::Aes128Cfb {
-                    vmess_stream = vmess_stream.with_cfb(
-                        data_encryption_key.try_into().unwrap(),
-                        data_encryption_iv.try_into().unwrap(),
-                        &response_header_key,
-                        &response_header_iv,
-                    );
-                }
                 let unparsed_data = stream_reader.unparsed_data();
                 if !unparsed_data.is_empty() {
                     vmess_stream.feed_initial_read_data(unparsed_data)?;
@@ -716,14 +680,6 @@ impl TcpServerHandler for VmessTcpServerHandler {
                 );
 
                 vmess_stream = vmess_stream.with_raw_body(option & 1 == 0);
-                if requested_data_cipher == DataCipher::Aes128Cfb {
-                    vmess_stream = vmess_stream.with_cfb(
-                        data_encryption_key.try_into().unwrap(),
-                        data_encryption_iv.try_into().unwrap(),
-                        &response_header_key,
-                        &response_header_iv,
-                    );
-                }
                 let unparsed_data = stream_reader.unparsed_data();
                 if !unparsed_data.is_empty() {
                     vmess_stream.feed_initial_read_data(unparsed_data)?;
@@ -785,8 +741,6 @@ pub struct VmessTcpClientHandler {
     authenticated_length: bool,
     packet_encoding: crate::packet_encoding::PacketEncoding,
     resolver: Option<Arc<dyn Resolver>>,
-    alter_key: [u8; 16],
-    alter_id: u16,
 }
 
 impl std::fmt::Debug for VmessTcpClientHandler {
@@ -799,11 +753,6 @@ impl std::fmt::Debug for VmessTcpClientHandler {
 }
 
 impl VmessTcpClientHandler {
-    pub fn with_alter_id(mut self, alter_id: u16) -> Self {
-        self.alter_id = alter_id;
-        self
-    }
-
     pub fn with_packet_encoding(
         mut self,
         encoding: Option<crate::packet_encoding::PacketEncoding>,
@@ -826,7 +775,6 @@ impl VmessTcpClientHandler {
         authenticated_length: bool,
     ) -> std::io::Result<Self> {
         let mut user_id_bytes = crate::uuid_util::parse_vmess_user_id(user_id).to_vec();
-        let alter_key = super::legacy::alter_id(user_id_bytes.as_slice().try_into().unwrap());
         user_id_bytes.extend(b"c48619fe-8f02-49e0-b9e9-edf763e17e21");
         let instruction_key: [u8; 16] = compute_md5(&user_id_bytes);
 
@@ -843,8 +791,6 @@ impl VmessTcpClientHandler {
             authenticated_length,
             packet_encoding: Default::default(),
             resolver: None,
-            alter_key,
-            alter_id: 0,
         })
     }
 }
@@ -942,7 +888,6 @@ mod header_tests {
             ("any", DataCipher::Any),
             ("none", DataCipher::None),
             ("zero", DataCipher::None),
-            ("aes-128-cfb", DataCipher::Aes128Cfb),
             ("aes-128-gcm", DataCipher::Aes128Gcm),
             ("chacha20-poly1305", DataCipher::ChaCha20Poly1305),
             ("chacha20-ietf-poly1305", DataCipher::ChaCha20Poly1305),

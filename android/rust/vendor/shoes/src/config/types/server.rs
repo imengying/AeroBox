@@ -113,44 +113,6 @@ where
     state.end()
 }
 
-/// Custom deserializer for ServerProxyConfig::Vmess that validates legacy force_aead field
-fn deserialize_vmess_server<'de, D>(deserializer: D) -> Result<(String, String, bool), D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::de::Error;
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct VmessServerTemp {
-        cipher: String,
-        user_id: String,
-        #[serde(default = "default_true")]
-        udp_enabled: bool,
-        #[serde(default)]
-        force_aead: Option<bool>,
-    }
-
-    let temp = VmessServerTemp::deserialize(deserializer)?;
-
-    // Check if force_aead was explicitly set
-    if let Some(force_aead_value) = temp.force_aead {
-        if !force_aead_value {
-            return Err(Error::custom(
-                "Non-AEAD VMess mode (force_aead=false) is no longer supported. \
-                 Please remove the force_aead field from your configuration, or set it to true.",
-            ));
-        }
-        // Warn about deprecated field
-        log::warn!(
-            "The 'force_aead' field in VMess server configuration is deprecated and will be removed in a future version. \
-             AEAD mode is now always enabled. Please remove this field from your configuration."
-        );
-    }
-
-    Ok((temp.cipher, temp.user_id, temp.udp_enabled))
-}
-
 pub fn direct_allow_rule() -> NoneOrSome<ConfigSelection<RuleConfig>> {
     NoneOrSome::One(ConfigSelection::Config(RuleConfig::default()))
 }
@@ -561,7 +523,6 @@ pub enum ServerProxyConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tls_buffer_size: Option<usize>,
     },
-    #[serde(deserialize_with = "deserialize_vmess_server")]
     Vmess {
         cipher: String,
         user_id: String,

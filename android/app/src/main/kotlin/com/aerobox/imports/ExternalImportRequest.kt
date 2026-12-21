@@ -20,6 +20,7 @@ object ExternalImportParser {
         "hysteria2",
         "hy2",
         "tuic",
+        "tsubasa",
         "naive",
         "naive+https",
         "naive+quic",

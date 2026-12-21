@@ -58,6 +58,7 @@ internal object UriNodeParser {
                 "anytls" -> ProxyType.ANYTLS
                 "hysteria2", "hy2" -> ProxyType.HYSTERIA2
                 "tuic" -> ProxyType.TUIC
+                "tsubasa" -> ProxyType.TSUBASA
                 "naive", "naive+https", "naive+quic" -> ProxyType.NAIVE
                 "socks", "socks5" -> ProxyType.SOCKS
                 "http", "https" -> ProxyType.HTTP
@@ -74,6 +75,7 @@ internal object UriNodeParser {
                 ProxyType.ANYTLS -> parseAnyTlsUri(uri, params)
                 ProxyType.HYSTERIA2 -> parseHysteria2Uri(uri, params)
                 ProxyType.TUIC -> parseTuicUri(uri, params)
+                ProxyType.TSUBASA -> parseTsubasaUri(uri)
                 ProxyType.NAIVE -> parseNaiveUri(uri, params)
                 ProxyType.SOCKS -> parseSocksUri(uri, params)
                 ProxyType.HTTP -> parseHttpProxyUri(uri, params)
@@ -342,6 +344,50 @@ internal object UriNodeParser {
             heartbeat = firstNonBlank(params["heartbeat"], params["tuic-heartbeat"], params["tuic_heartbeat"])
         )
             .withUriTlsOptions(params)
+    }
+
+    private fun parseTsubasaUri(uri: String): ProxyNode? {
+        val raw = uri.substringAfter("://", "")
+        if (raw.isEmpty()) return null
+        val mainAndQuery = raw.substringBefore('#')
+        val fragment = raw.substringAfter('#', "").takeIf { it.isNotBlank() }?.let(::percentDecode)
+        val core = mainAndQuery.substringBefore('?')
+        val at = core.lastIndexOf('@')
+        if (at <= 0 || at >= core.lastIndex) return null
+        val password = percentDecode(core.substring(0, at)).takeIf { it.isNotBlank() } ?: return null
+        val endpoint = parseTlsUriEndpoint(
+            percentDecode(core.substring(at + 1)),
+            allowPortHopping = false
+        ) ?: return null
+
+        return ProxyNode(
+            name = fragment ?: "Tsubasa",
+            type = ProxyType.TSUBASA,
+            server = endpoint.server,
+            port = endpoint.port,
+            password = password
+        )
+    }
+
+    private fun percentDecode(value: String): String {
+        if ('%' !in value) return value
+        val out = java.io.ByteArrayOutputStream(value.length)
+        var i = 0
+        while (i < value.length) {
+            if (value[i] == '%' && i + 2 < value.length) {
+                val hi = value[i + 1].digitToIntOrNull(16)
+                val lo = value[i + 2].digitToIntOrNull(16)
+                if (hi != null && lo != null) {
+                    out.write((hi shl 4) or lo)
+                    i += 3
+                    continue
+                }
+            }
+            val bytes = value[i].toString().toByteArray(StandardCharsets.UTF_8)
+            out.write(bytes)
+            i++
+        }
+        return out.toString(StandardCharsets.UTF_8.name())
     }
 
     private fun parseNaiveUri(uri: String, params: Map<String, String>): ProxyNode? {

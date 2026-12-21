@@ -145,7 +145,6 @@ struct PreparedServers {
     validated: ValidatedConfigs,
     dns: DnsRegistry,
     tcp: TcpListeners,
-    wireguard: crate::net::wireguard::Prepared,
     tun_fds: std::collections::HashMap<std::os::fd::RawFd, std::sync::Arc<std::os::fd::OwnedFd>>,
 }
 
@@ -273,12 +272,6 @@ async fn prepare_tracking_mode(
                 )
             })?;
     }
-    let wireguard = if let Some(previous) = previous {
-        crate::net::wireguard::Prepared::with_forbidden(&mut validated, previous.forbidden_ranges())
-            .await?
-    } else {
-        crate::net::wireguard::Prepared::new(&mut validated).await?
-    };
     for config in &mut validated.configs {
         let ResolvedConfig::Server(server) = config else {
             continue;
@@ -373,7 +366,6 @@ async fn prepare_tracking_mode(
         validated,
         dns,
         tcp: TcpListeners::default(),
-        wireguard,
         tun_fds,
     })
 }
@@ -386,7 +378,6 @@ struct RunningServers {
     reporter: Option<resources::ResourceReporter>,
     dns_snapshots: Option<dns::DnsSnapshotTask>,
     quic_retirements: crate::net::listener_tasks::QuicRetirements,
-    wireguard: crate::net::wireguard::Running,
 }
 
 impl RunningServers {
@@ -399,7 +390,6 @@ impl RunningServers {
         if let (Some(control), Some(generation)) = (control, &prepared.generation) {
             control.runtime.begin_activation(generation).await?;
         }
-        self.wireguard.cancel();
         lifetime.cancel();
         self.stop().await;
         lifetime.wait().await;
@@ -417,18 +407,6 @@ impl RunningServers {
         self.configure_runtime(prepared).await?;
         network.refresh_bootstrap()?;
         prepared.dns = build_runtime_dns(&prepared.validated, Some(&prepared.dns)).await?;
-        match tokio::time::timeout(Duration::from_secs(3), prepared.wireguard.refresh_peers()).await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                log::warn!(
-                    "WireGuard peer refresh incomplete; retaining unresolved peer endpoints: {error}"
-                )
-            }
-            Err(_) => {
-                log::warn!("WireGuard peer refresh timed out; retaining unresolved peer endpoints")
-            }
-        }
         if let Some(generation) = &prepared.generation {
             generation.probes.reset_network(
                 prepared.dns.get_or_create_default(),
@@ -503,7 +481,6 @@ impl RunningServers {
         for task in self.listeners.drain(..) {
             let _ = task.await;
         }
-        self.wireguard.stop().await;
         self.reporter = None;
         self.dns_snapshots = None;
     }
@@ -524,14 +501,6 @@ impl RunningServers {
         self.configure_runtime(prepared).await?;
         self.reporter = Some(resources::ResourceReporter::start());
         self.dns_snapshots = Some(prepared.dns.snapshot_task());
-        if let Err(error) = prepared
-            .wireguard
-            .start(&mut prepared.dns, &mut self.wireguard)
-            .await
-        {
-            self.stop().await;
-            return Err(error);
-        }
         for config in &prepared.validated.configs {
             let dns_ref = match config {
                 ResolvedConfig::Server(server) => server.dns.as_ref(),

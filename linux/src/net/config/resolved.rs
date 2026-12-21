@@ -12,14 +12,6 @@
 //! let _: ResolvedClientConfig = serde_yaml::from_str("{}").unwrap();
 //! ```
 //!
-//! Carrier routes cannot reintroduce source syntax through a resolved client.
-//! ```compile_fail
-//! use aerobox_for_linux::net::config::{ClientChain, resolved::ResolvedWireguardClientConfig};
-//! fn replace_carrier(client: &mut ResolvedWireguardClientConfig, source: ClientChain) {
-//!     client.peer_client_chain = Some(source);
-//! }
-//! ```
-
 //! Source routes cannot contain resolved choices.
 //! ```compile_fail
 //! use aerobox_for_linux::net::config::{ClientChainHop, resolved::ResolvedClientChoice};
@@ -41,16 +33,13 @@
 //! use aerobox_for_linux::net::config::{ClientChain, ClientChainHop, ClientConfig, ConfigSelection};
 //! use aerobox_for_linux::net::config::resolved::{
 //!     ResolvedClientChain, ResolvedClientChoice, ResolvedClientConfig,
-//!     ResolvedClientHop, ResolvedWireguardClientConfig,
+//!     ResolvedClientHop,
 //! };
 //! let _: ClientConfig = ClientConfig::default();
 //! let _: ResolvedClientConfig = ResolvedClientConfig::default();
 //! let _: ClientChain = ClientChain::default();
 //! fn parse_source(yaml: &str) -> Result<ClientConfig, serde_yaml::Error> {
 //!     serde_yaml::from_str(yaml)
-//! }
-//! fn replace_carrier(client: &mut ResolvedWireguardClientConfig, route: ResolvedClientChain) {
-//!     client.peer_client_chain = Some(route);
 //! }
 //! fn source(client: ClientConfig) -> ClientChainHop {
 //!     ClientChainHop::Single(ConfigSelection::Config(client))
@@ -65,7 +54,7 @@
 use serde::Serialize;
 
 use super::GroupType;
-use super::types::{client, rules, server, tun, wireguard, xhttp};
+use super::types::{client, rules, server, tun, xhttp};
 use crate::net::option_util::OneOrSome;
 
 pub use client::ResolvedClientProxyConfig;
@@ -76,30 +65,6 @@ pub type ResolvedTlsClientConfig = client::TlsClientRecord<ResolvedClientProxyCo
 pub type ResolvedWebsocketClientConfig = client::WebsocketClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedXhttpClientConfig = xhttp::XhttpClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedXhttpServerConfig = xhttp::XhttpServerRecord<ResolvedServerProxyConfig>;
-#[derive(Debug, Clone, Serialize)]
-pub struct ResolvedWireguardClientConfig {
-    #[serde(flatten)]
-    pub(crate) settings: wireguard::WireguardClientRecord<ResolvedClientChain>,
-    #[serde(skip)]
-    pub(crate) endpoint_id: String,
-    #[serde(skip)]
-    pub(crate) connector:
-        Option<std::sync::Arc<dyn crate::net::tcp::socket_connector::SocketConnector>>,
-}
-
-impl std::ops::Deref for ResolvedWireguardClientConfig {
-    type Target = wireguard::WireguardClientRecord<ResolvedClientChain>;
-    fn deref(&self) -> &Self::Target {
-        &self.settings
-    }
-}
-
-impl std::ops::DerefMut for ResolvedWireguardClientConfig {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.settings
-    }
-}
-pub type ResolvedWireguardServerConfig = wireguard::WireguardServerRecord<ResolvedClientChain>;
 
 pub type ResolvedRuleConfig = rules::RuleRecord<ResolvedClientChain>;
 pub type ResolvedRuleActionConfig = rules::RuleActionRecord<ResolvedClientChain>;

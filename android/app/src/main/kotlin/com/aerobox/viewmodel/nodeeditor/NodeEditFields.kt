@@ -8,6 +8,7 @@ import com.aerobox.data.model.effectiveTransportType
 import com.aerobox.data.model.effectiveTlsFingerprint
 import com.aerobox.data.model.hasTlsOptions
 import com.aerobox.data.model.usesQuicTransport
+import com.aerobox.data.model.usesUdpOnlyTransport
 
 enum class EditorSection(val title: Int) {
     GENERAL(R.string.node_edit_section_general), AUTH(R.string.node_edit_section_authentication),
@@ -43,7 +44,7 @@ object NodeEditFields {
     private fun canMultiplex(n: ProxyNode) = n.type in muxTypes
     private fun hasH2Transport(n: ProxyNode) = n.type in transportTypes &&
         (n.effectiveTransportType() == "grpc" || (hasTls(n) && n.effectiveTransportType() in setOf("http", "h2")))
-    private fun hasVmessAead(n: ProxyNode) = n.type == ProxyType.VMESS && n.security !in setOf("none", "zero", "aes-128-cfb")
+    private fun hasVmessAead(n: ProxyNode) = n.type == ProxyType.VMESS && n.security !in setOf("none", "zero")
     fun usesReality(n: ProxyNode) = n.type in setOf(ProxyType.VLESS, ProxyType.TROJAN) && !n.publicKey.isNullOrBlank()
     fun usesVision(n: ProxyNode) = n.type == ProxyType.VLESS && n.flow == "xtls-rprx-vision"
     fun usesVlessEncryption(n: ProxyNode) = n.type == ProxyType.VLESS && !n.vlessEncryption.isNullOrEmpty() && n.vlessEncryption != "none"
@@ -51,6 +52,7 @@ object NodeEditFields {
     fun usesEch(n: ProxyNode) = n.echEnabled != false && (n.echEnabled == true ||
         !n.echConfig.isNullOrBlank() || !n.echConfigPath.isNullOrBlank() || !n.echQueryServerName.isNullOrBlank())
     fun usesQuic(n: ProxyNode) = n.usesQuicTransport()
+    fun usesUdpOnly(n: ProxyNode) = n.usesUdpOnlyTransport()
     fun canUseKernelTls(n: ProxyNode) = hasTls(n) && !usesQuic(n) && !usesReality(n) && !usesTlsVision(n) &&
         n.tlsFragment != true && n.tlsRecordFragment != true
     fun hasTls(n: ProxyNode) = n.hasTlsOptions()
@@ -97,14 +99,10 @@ object NodeEditFields {
             read = { n -> n.pluginOpts.orEmpty() },
             write = { n, v -> n.copy(pluginOpts = v.ifEmpty { null }) }),
         NodeEditField("security", R.string.node_edit_security, EditorSection.AUTH, EditorInput.TEXT,
-            choices = { listOf("", "auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305", "aes-128-cfb") },
+            choices = { listOf("", "auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305") },
             visible = { n -> n.type == ProxyType.VMESS },
             read = { n -> n.security.orEmpty() },
             write = { n, v -> n.copy(security = v.trim().ifEmpty { null }) }),
-        NodeEditField("alterId", R.string.node_edit_alter_id, EditorSection.AUTH, EditorInput.NUMBER,
-            visible = { n -> n.type == ProxyType.VMESS },
-            read = { n -> n.alterId.toString() },
-            write = { n, v -> n.copy(alterId = v.trim().toIntOrNull() ?: n.alterId) }),
         NodeEditField("flow", R.string.node_edit_flow, EditorSection.AUTH, EditorInput.TEXT,
             choices = { listOf("", "xtls-rprx-vision") },
             visible = { n -> n.type == ProxyType.VLESS },
@@ -304,6 +302,28 @@ object NodeEditFields {
             visible = { n -> n.type == ProxyType.TUIC },
             read = { n -> n.heartbeat.orEmpty() },
             write = { n, v -> n.copy(heartbeat = v.trim().ifEmpty { null }) }),
+        NodeEditField("tsubasaObfs", R.string.node_edit_tsubasa_obfs, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            visible = { n -> n.type == ProxyType.TSUBASA },
+            read = { n -> n.tsubasaObfs?.toString().orEmpty() },
+            write = { n, v -> n.copy(tsubasaObfs = v.toBooleanStrictOrNull()) }),
+        NodeEditField("tsubasaObfsMode", R.string.node_edit_tsubasa_obfs_mode, EditorSection.PROTOCOL, EditorInput.TEXT,
+            choices = { listOf("", "tls", "plain") },
+            visible = { n -> n.type == ProxyType.TSUBASA && (n.tsubasaObfs == true || !n.tsubasaObfsMode.isNullOrBlank()) },
+            read = { n -> n.tsubasaObfsMode.orEmpty() },
+            write = { n, v -> n.copy(tsubasaObfsMode = v.trim().ifEmpty { null }) }),
+        NodeEditField("tsubasaFec", R.string.node_edit_tsubasa_fec, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            visible = { n -> n.type == ProxyType.TSUBASA },
+            read = { n -> n.tsubasaFec?.toString().orEmpty() },
+            write = { n, v -> n.copy(tsubasaFec = v.toBooleanStrictOrNull()) }),
+        NodeEditField("tsubasaPaths", R.string.node_edit_tsubasa_paths, EditorSection.PROTOCOL, EditorInput.NUMBER,
+            visible = { n -> n.type == ProxyType.TSUBASA },
+            read = { n -> n.tsubasaPaths?.toString().orEmpty() },
+            write = { n, v -> n.copy(tsubasaPaths = v.trim().toIntOrNull()) }),
+        NodeEditField("tsubasaPq", R.string.node_edit_tsubasa_pq, EditorSection.PROTOCOL, EditorInput.OPTIONAL_BOOLEAN,
+            advanced = true,
+            visible = { n -> n.type == ProxyType.TSUBASA },
+            read = { n -> n.tsubasaPq?.toString().orEmpty() },
+            write = { n, v -> n.copy(tsubasaPq = v.toBooleanStrictOrNull()) }),
         NodeEditField("naiveProtocol", R.string.node_edit_naive_protocol, EditorSection.PROTOCOL, EditorInput.TEXT,
             choices = { listOf("https", "quic") },
             visible = { n -> n.type == ProxyType.NAIVE },
@@ -551,7 +571,7 @@ object NodeEditFields {
             write = { n, v -> n.copy(connectTimeout = v.trim().ifEmpty { null }) }),
         NodeEditField("tcpMultiPath", R.string.node_edit_tcp_multi_path, EditorSection.DIAL, EditorInput.OPTIONAL_BOOLEAN,
             advanced = true,
-            visible = { n -> !usesQuic(n) },
+            visible = { n -> !usesUdpOnly(n) },
             read = { n -> n.tcpMultiPath?.toString().orEmpty() },
             write = { n, v -> n.copy(tcpMultiPath = v.toBooleanStrictOrNull()) }),
         NodeEditField("udpFragment", R.string.node_edit_udp_fragment, EditorSection.DIAL, EditorInput.OPTIONAL_BOOLEAN,
@@ -577,22 +597,22 @@ object NodeEditFields {
             write = { n, v -> n.copy(fallbackDelay = v.trim().ifEmpty { null }) }),
         NodeEditField("disableTcpKeepAlive", R.string.node_edit_disable_tcp_keep_alive, EditorSection.DIAL, EditorInput.OPTIONAL_BOOLEAN,
             advanced = true,
-            visible = { n -> !usesQuic(n) },
+            visible = { n -> !usesUdpOnly(n) },
             read = { n -> n.disableTcpKeepAlive?.toString().orEmpty() },
             write = { n, v -> n.copy(disableTcpKeepAlive = v.toBooleanStrictOrNull()) }),
         NodeEditField("tcpKeepAlive", R.string.node_edit_tcp_keep_alive, EditorSection.DIAL, EditorInput.TEXT,
             advanced = true,
-            visible = { n -> !usesQuic(n) },
+            visible = { n -> !usesUdpOnly(n) },
             read = { n -> n.tcpKeepAlive.orEmpty() },
             write = { n, v -> n.copy(tcpKeepAlive = v.trim().ifEmpty { null }) }),
         NodeEditField("tcpKeepAliveInterval", R.string.node_edit_tcp_keep_alive_interval, EditorSection.DIAL, EditorInput.TEXT,
             advanced = true,
-            visible = { n -> !usesQuic(n) },
+            visible = { n -> !usesUdpOnly(n) },
             read = { n -> n.tcpKeepAliveInterval.orEmpty() },
             write = { n, v -> n.copy(tcpKeepAliveInterval = v.trim().ifEmpty { null }) }),
         NodeEditField("tcpFastOpen", R.string.node_edit_tcp_fast_open, EditorSection.DIAL, EditorInput.OPTIONAL_BOOLEAN,
             advanced = true,
-            visible = { n -> n.type != ProxyType.ANYTLS && !usesQuic(n) },
+            visible = { n -> n.type != ProxyType.ANYTLS && !usesUdpOnly(n) },
             read = { n -> n.tcpFastOpen?.toString().orEmpty() },
             write = { n, v -> n.copy(tcpFastOpen = v.toBooleanStrictOrNull()) })
     )

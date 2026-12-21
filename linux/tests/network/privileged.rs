@@ -6,7 +6,3 @@ mod naiveproxy_uot;
 mod tun;
 #[path = "cases/privileged/tun_kernel.rs"]
 mod tun_kernel;
-#[path = "cases/privileged/wireguard_kernel.rs"]
-mod wireguard_kernel;
-#[path = "cases/wireguard_support.rs"]
-mod wireguard_support;

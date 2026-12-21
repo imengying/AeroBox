@@ -16,11 +16,11 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
     @Test fun generatedOutboundReimportsWithoutLosingCredentialsAndConnectionOptions() {
         val first = nodeOutbound(original).toString()
         val outbound = JSONObject(first)
-        val quic = original.type in setOf(ProxyType.HYSTERIA2, ProxyType.TUIC) || original.naiveProtocol == "quic"
+        val udpOnly = original.type in setOf(ProxyType.HYSTERIA2, ProxyType.TUIC, ProxyType.TSUBASA) || original.naiveProtocol == "quic"
         for (key in listOf("tcp_multi_path", "disable_tcp_keep_alive", "tcp_keep_alive", "tcp_keep_alive_interval")) {
-            assertEquals("$label $key", !quic, outbound.has(key))
+            assertEquals("$label $key", !udpOnly, outbound.has(key))
         }
-        assertEquals(!quic && original.type != ProxyType.ANYTLS, outbound.has("tcp_fast_open"))
+        assertEquals(!udpOnly && original.type != ProxyType.ANYTLS, outbound.has("tcp_fast_open"))
         assertEquals("5s", outbound.getString("connect_timeout"))
         assertTrue(outbound.getBoolean("udp_fragment"))
         val restored = JsonNodeParser.parseJsonContent(first).nodes.single()
@@ -37,6 +37,11 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
         assertEquals(original.publicKey, restored.publicKey)
         assertEquals(original.obfsPassword, restored.obfsPassword)
         assertEquals(original.congestionControl, restored.congestionControl)
+        assertEquals(original.tsubasaObfs, restored.tsubasaObfs)
+        assertEquals(original.tsubasaObfsMode, restored.tsubasaObfsMode)
+        assertEquals(original.tsubasaFec, restored.tsubasaFec)
+        assertEquals(original.tsubasaPaths, restored.tsubasaPaths)
+        assertEquals(original.tsubasaPq, restored.tsubasaPq)
         val again = nodeOutbound(restored).toString()
         assertEquals(canonical(JSONObject(first)), canonical(JSONObject(again)))
         val twice = JsonNodeParser.parseJsonContent(again).nodes.single()
@@ -75,6 +80,8 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                     serverPorts = "443,8443", hopInterval = "10s", hopIntervalMax = "30s"),
                 node(ProxyType.TUIC).copy(uuid = id, password = "fixture", tls = true, sni = "example.invalid",
                     congestionControl = "bbr", udpRelayMode = "native", heartbeat = "10s"),
+                node(ProxyType.TSUBASA).copy(password = "fixture-psk", tsubasaObfs = true,
+                    tsubasaObfsMode = "tls", tsubasaFec = true, tsubasaPaths = 4, tsubasaPq = true),
                 node(ProxyType.SOCKS).copy(username = "fixture-user", password = "fixture", socksVersion = "5"),
                 node(ProxyType.HTTP).copy(username = "fixture-user", password = "fixture", tls = true, sni = "example.invalid",
                     httpVersion = 0, httpDisableVersionFallback = true, httpIdleTimeout = "1.5s", httpPingTimeout = "250ms"),

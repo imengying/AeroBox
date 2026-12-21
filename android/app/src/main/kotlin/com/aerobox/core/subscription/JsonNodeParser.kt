@@ -62,6 +62,7 @@ internal object JsonNodeParser {
                 typeRaw == "anytls" -> ProxyType.ANYTLS
                 typeRaw.contains("hysteria2") || typeRaw == "hy2" -> ProxyType.HYSTERIA2
                 typeRaw.contains("tuic") -> ProxyType.TUIC
+                typeRaw == "tsubasa" -> ProxyType.TSUBASA
                 typeRaw.contains("naive") -> ProxyType.NAIVE
                 typeRaw == "socks" || typeRaw == "socks5" -> ProxyType.SOCKS
                 typeRaw == "http" || typeRaw == "https" -> ProxyType.HTTP

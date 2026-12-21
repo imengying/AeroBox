@@ -14,6 +14,7 @@ enum class ProxyType {
     ANYTLS,
     HYSTERIA2,
     TUIC,
+    TSUBASA,
     NAIVE,
     SOCKS,
     HTTP;
@@ -57,7 +58,6 @@ data class ProxyNode(
     val fallbackNetworkType: String? = null,
     val fallbackDelay: String? = null,
     val uuid: String? = null,
-    val alterId: Int = 0,
     // VMess-specific
     val globalPadding: Boolean? = null,
     val authenticatedLength: Boolean? = null,
@@ -155,6 +155,12 @@ data class ProxyNode(
     val udpOverStream: Boolean? = null,
     val zeroRttHandshake: Boolean? = null,
     val heartbeat: String? = null,
+    // Tsubasa-specific
+    val tsubasaObfs: Boolean? = null,
+    val tsubasaObfsMode: String? = null,
+    val tsubasaFec: Boolean? = null,
+    val tsubasaPaths: Int? = null,
+    val tsubasaPq: Boolean? = null,
     // Naive-specific
     val naiveProtocol: String? = null,
     val naiveExtraHeaders: String? = null,
@@ -211,6 +217,9 @@ fun ProxyNode.usesQuicTransport(): Boolean = when (type) {
         plugin == "v2ray-plugin" && pluginOption(pluginOpts, "mode") == "quic"
     else -> false
 }
+
+fun ProxyNode.usesUdpOnlyTransport(): Boolean =
+    usesQuicTransport() || type == ProxyType.TSUBASA
 
 /** SIP003 escapes delimiters; the first occurrence of an option wins. */
 private fun pluginOption(raw: String?, name: String): String? {

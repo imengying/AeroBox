@@ -94,7 +94,6 @@
     <string name="node_edit_anytls_duration_hint">6～4294967295 整秒，例如 30s 或 1m；留空使用 30s。</string>
     <string name="node_edit_tls_certificate_sha256">整张证书 SHA-256（十六进制）</string>
     <string name="node_edit_invalid_choice">请选择支持的选项。</string>
-    <string name="node_edit_invalid_alter_id">Alter ID 必须在 0～65535 之间。</string>
     <string name="node_edit_invalid_anytls_duration">请输入 6～4294967295 整秒，单位为 ms、s、m 或 h，不支持小数或复合时长。</string>
     <string name="node_edit_invalid_heartbeat">请输入 1s～30s 的整秒时长。</string>
     <string name="node_edit_invalid_hop_interval">0 使用默认的 30 秒，其他值须为至少 5 秒的整秒时长。</string>
@@ -153,4 +152,10 @@
     <string name="node_edit_invalid_vless_encryption">请输入 none，或包含模式、0rtt/1rtt、可选填充和 Base64url 公钥的 VLESS 加密串。</string>
     <string name="node_edit_kernel_tls_conflict">内核 TLS 需要直连 TCP 上的普通 TLS，不能同时使用 REALITY、QUIC、TLS 分片或未启用 VLESS 加密的 Vision。</string>
     <string name="node_edit_mux_limits_conflict">最大流数量不能与最大连接数或最小流数量同时设置；请清空其中一组。</string>
+    <string name="node_edit_tsubasa_obfs">启用流量混淆</string>
+    <string name="node_edit_tsubasa_obfs_mode">混淆模式</string>
+    <string name="node_edit_tsubasa_fec">前向纠错（FEC）</string>
+    <string name="node_edit_tsubasa_paths">并发路径数（1–16）</string>
+    <string name="node_edit_tsubasa_pq">后量子密钥升级（ML-KEM-768）</string>
+    <string name="node_edit_invalid_tsubasa_paths">请输入 1–16 之间的整数，留空使用默认值 1。</string>
 </resources>

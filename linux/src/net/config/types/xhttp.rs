@@ -640,9 +640,6 @@ pub(crate) fn contains_resolved_server(
     protocol: &crate::net::config::ResolvedServerProxyConfig,
 ) -> bool {
     match protocol {
-        crate::net::config::ResolvedServerProxyConfig::SudokuMask(config) => {
-            contains_resolved_server(&config.protocol)
-        }
         crate::net::config::ResolvedServerProxyConfig::Xhttp(_) => true,
         crate::net::config::ResolvedServerProxyConfig::Tls {
             tls_targets,
@@ -673,7 +670,6 @@ pub(crate) fn contains_resolved_server(
 
 pub(crate) fn contains_server(protocol: &ServerProxyConfig) -> bool {
     match protocol {
-        ServerProxyConfig::SudokuMask(config) => contains_server(&config.protocol),
         ServerProxyConfig::Xhttp(_) => true,
         ServerProxyConfig::Tls {
             tls_targets,
@@ -704,11 +700,7 @@ pub(crate) fn validate_server_transport(
     protocol: &ServerProxyConfig,
     transport: &super::Transport,
 ) -> io::Result<()> {
-    crate::net::sudoku_mask::validate_server(protocol, transport)?;
     match protocol {
-        ServerProxyConfig::SudokuMask(config) => {
-            validate_server_transport(&config.protocol, transport)?
-        }
         ServerProxyConfig::Xhttp(config) => {
             let quic = *transport == super::Transport::Quic;
             if (quic && !matches!(config.http_version, XhttpVersion::Auto | XhttpVersion::H3))

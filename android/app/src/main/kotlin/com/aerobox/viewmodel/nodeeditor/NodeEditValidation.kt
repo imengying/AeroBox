@@ -28,7 +28,6 @@ internal object NodeEditValidation {
             return R.string.node_edit_invalid_choice
         }
         return when (field.key) {
-            "alterId" -> if ((value.toIntOrNull() ?: -1) > 65535) R.string.node_edit_invalid_alter_id else null
             "naiveInsecureConcurrency" -> if ((value.toIntOrNull() ?: 0) == 0) R.string.node_edit_invalid_naive_concurrency else null
             "anytlsIdleSessionCheckInterval", "anytlsIdleSessionTimeout" ->
                 if (wholeSeconds(value)?.let { it in 6L..0xffffffffL } != true) R.string.node_edit_invalid_anytls_duration else null
@@ -43,6 +42,7 @@ internal object NodeEditValidation {
             "hopIntervalMax" -> if (wholeSeconds(value, allowBare = true) == null) R.string.node_edit_invalid_hop_interval_max else null
             "obfsPassword" -> if (node.obfsPassword.orEmpty().toByteArray(Charsets.UTF_8).size < 4) R.string.node_edit_invalid_obfs_password else null
             "obfsMinPacketSize", "obfsMaxPacketSize" -> if ((value.toIntOrNull() ?: -1) !in 0..2048) R.string.node_edit_invalid_obfs_packet_size else null
+            "tsubasaPaths" -> if ((value.toIntOrNull() ?: 0) !in 1..16) R.string.node_edit_invalid_tsubasa_paths else null
             "muxMaxConnections" -> if ((value.toIntOrNull() ?: 0) > 64) R.string.node_edit_invalid_mux_connections else null
             "muxMaxStreams", "muxMinStreams" -> if ((value.toIntOrNull() ?: 0) > 128) R.string.node_edit_invalid_mux_streams else null
             "tlsCertificatePublicKeySha256" -> if (!validList(value, ::validPublicKeyPin)) R.string.node_edit_invalid_public_key_pin else null
@@ -203,7 +203,7 @@ internal object NodeEditValidation {
             splitList(n.fallbackNetworkType.orEmpty()).isNotEmpty() || !n.fallbackDelay.isNullOrBlank()
         if (policy) {
             if (!n.bindInterface.isNullOrBlank()) error("bindInterface", R.string.node_edit_network_policy_conflict)
-            if (!quic && n.type != ProxyType.ANYTLS && n.tcpFastOpen == true) error("tcpFastOpen", R.string.node_edit_network_policy_conflict)
+            if (!NodeEditFields.usesUdpOnly(n) && n.type != ProxyType.ANYTLS && n.tcpFastOpen == true) error("tcpFastOpen", R.string.node_edit_network_policy_conflict)
         }
     }
 

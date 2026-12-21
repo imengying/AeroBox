@@ -173,16 +173,6 @@ where
     task
 }
 
-pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
-    let context = NetworkTasks::current();
-    async move {
-        match context {
-            Some(context) => context.scope(future).await,
-            None => future.await,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

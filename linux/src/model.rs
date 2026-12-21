@@ -397,6 +397,7 @@ pub fn is_connection_node(node: &Value) -> bool {
             "anytls",
             "hysteria2",
             "tuic",
+            "tsubasa",
             "naive",
             "socks",
             "http",

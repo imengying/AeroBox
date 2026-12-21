@@ -23,7 +23,6 @@ use crate::net::resolver::Resolver;
 use crate::net::rustls_config_util::try_create_server_config;
 use crate::net::shadow_tls::{ShadowTlsServerTarget, ShadowTlsServerTargetHandshake};
 use crate::net::shadowsocks::ShadowsocksTcpHandler;
-use crate::net::snell::snell_handler::SnellServerHandler;
 use crate::net::socks_handler::SocksTcpServerHandler;
 use crate::net::tcp::chain_builder::try_build_client_proxy_chain;
 use crate::net::tcp::tcp_handler::TcpServerHandler;
@@ -139,19 +138,6 @@ fn create_handler(
     scope: &mut ServiceScope<'_>,
 ) -> std::io::Result<Box<dyn TcpServerHandler>> {
     Ok(match server_proxy_config {
-        ResolvedServerProxyConfig::SudokuMask(config) => {
-            let prepared = config.prepare()?;
-            Box::new(crate::net::sudoku_mask::handler::ServerHandler {
-                config: prepared,
-                inner: create_handler(
-                    *config.protocol,
-                    client_proxy_selector,
-                    resolver,
-                    bind_ip,
-                    &mut scope.child("sudoku_mask".into()),
-                )?,
-            })
-        }
         ResolvedServerProxyConfig::Xhttp(config) => {
             let service = match scope.services.xhttp.entry(scope.path.clone()) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -226,17 +212,6 @@ fn create_handler(
                 resolver.clone(),
             )),
         },
-        ResolvedServerProxyConfig::Snell {
-            cipher,
-            password,
-            udp_enabled,
-        } => Box::new(SnellServerHandler::new(
-            cipher.as_str().try_into().unwrap(),
-            &password,
-            udp_enabled,
-            client_proxy_selector.clone(),
-            resolver.clone(),
-        )),
         ResolvedServerProxyConfig::Vless {
             user_id,
             udp_enabled,
@@ -870,24 +845,15 @@ mod tests {
 
     #[test]
     fn native_vless_services_share_only_within_one_generation_and_protocol_path() {
-        for mask_depth in 0..=2 {
-            check_native_service_scope(mask_depth);
-        }
-    }
-
-    fn check_native_service_scope(mask_depth: usize) {
         let selector = Arc::new(ClientProxySelector::new(vec![]));
         let resolver: Arc<dyn Resolver> = Arc::new(crate::net::resolver::NativeResolver::new());
-        let mut value = json!({
+        let value = json!({
             "type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000",
             "decryption": "mlkem768x25519plus.native.600s.CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         });
-        for _ in 0..mask_depth {
-            value = json!({"type":"sudoku_mask","protocol":value});
-        }
         let config: ResolvedServerProxyConfig =
             crate::net::config::test_support::from_json(value).unwrap();
-        let path = vec!["sudoku_mask".to_owned(); mask_depth];
+        let path = Vec::<String>::new();
         let mut services = HandlerServices::default();
         let first = create_tcp_server_handler_shared(
             config.clone(),

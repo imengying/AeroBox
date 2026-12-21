@@ -42,8 +42,6 @@ mod shadowsocks_uot;
 mod shadowsocks_uot_edge_cases;
 #[path = "cases/integration/shadowtls_integration.rs"]
 mod shadowtls;
-#[path = "cases/integration/snell_integration.rs"]
-mod snell;
 #[path = "cases/integration/socks_integration.rs"]
 mod socks;
 #[path = "cases/integration/socks5_udp_associate_test.rs"]
@@ -76,9 +74,3 @@ mod vless_xudp_true_multiplexing;
 mod vmess;
 #[path = "cases/integration/vmess_xudp_integration.rs"]
 mod vmess_xudp;
-#[cfg(unix)]
-#[path = "cases/integration/wireguard_integration.rs"]
-mod wireguard;
-#[cfg(unix)]
-#[path = "cases/wireguard_support.rs"]
-mod wireguard_support;

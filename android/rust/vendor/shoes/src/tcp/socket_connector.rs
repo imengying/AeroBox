@@ -92,6 +92,19 @@ pub trait SocketConnector: Send + Sync + Debug {
         self.connect_udp_bidirectional(resolver, target).await
     }
 
+    /// Create a connected raw UDP socket protected and bound according to this
+    /// connector's network policy and dial options.
+    async fn connect_raw_udp(
+        &self,
+        _resolver: &Arc<dyn Resolver>,
+        _target: ResolvedLocation,
+    ) -> std::io::Result<(Arc<tokio::net::UdpSocket>, std::net::SocketAddr)> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "raw UDP socket carrier is unsupported",
+        ))
+    }
+
     /// Returns the bind interface configured for this socket connector, if any.
     fn bind_interface(&self) -> Option<&str>;
 }

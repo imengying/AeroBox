@@ -45,6 +45,9 @@ fn create_proxy_connector_inner(
             config,
         )?)));
     }
+    if config.protocol.is_tsubasa() {
+        return Ok(Some(Box::new(crate::net::tsubasa::Client::new(config)?)));
+    }
     Ok(ProxyConnectorImpl::from_config(config, resolver)?
         .map(|connector| Box::new(connector) as Box<dyn ProxyConnector>))
 }
@@ -163,7 +166,6 @@ impl ProxyConnectorImpl {
         config: ResolvedClientConfig,
         resolver: Arc<dyn Resolver>,
     ) -> std::io::Result<Option<Self>> {
-        crate::net::sudoku_mask::validate_resolved_client(&config.protocol, &config.transport)?;
         let ech = crate::net::ech::contains(&config.protocol);
         if config.protocol.is_direct() {
             return Ok(None);
@@ -417,8 +419,6 @@ mod tests {
                 .with_root_certificates(rustls::RootCertStore::empty())
                 .with_no_client_auth(),
         );
-        let sudoku: crate::net::sudoku_mask::SudokuMaskConfig<()> =
-            serde_json::from_value(serde_json::json!({"protocol": null})).unwrap();
         let mut public_key = [0; 32];
         public_key[0] = 9;
         let inner = || Box::new(PoolProbe { open_transport }) as Box<dyn TcpClientHandler>;
@@ -460,13 +460,6 @@ mod tests {
                     Default::default(),
                     inner(),
                 )),
-            ),
-            (
-                "sudoku",
-                Box::new(crate::net::sudoku_mask::handler::ClientHandler {
-                    config: sudoku.prepare().unwrap(),
-                    inner: inner(),
-                }),
             ),
         ]
     }
@@ -512,7 +505,6 @@ mod tests {
                         peer.read_exact(&mut prefix).await.unwrap();
                         match name {
                             "websocket" => assert_eq!(&prefix, b"GET "),
-                            "sudoku" => assert_ne!(&prefix, &PROBE_PAYLOAD[..4]),
                             _ => assert_eq!(&prefix[..2], &[0x16, 0x03]),
                         }
                         // Closing the peer ends handshakes after their first flight.

@@ -128,7 +128,6 @@ pub struct Client {
     version: XhttpVersion,
     mode: XhttpMode,
     security: Security,
-    masks: Vec<Arc<crate::net::sudoku_mask::Prepared>>,
     memory: Arc<Budget>,
     admission: Arc<Budget>,
     tasks: Tasks,
@@ -177,7 +176,6 @@ impl Client {
             version,
             mode,
             security,
-            masks: Vec::new(),
             slots: parking_lot::Mutex::new(Vec::new()),
         })
     }
@@ -201,11 +199,6 @@ impl Client {
         });
     }
 
-    pub(super) fn with_masks(mut self, masks: Vec<Arc<crate::net::sudoku_mask::Prepared>>) -> Self {
-        self.masks = masks;
-        self
-    }
-
     async fn dial(&self, dialer: &Arc<dyn CarrierDialer>) -> io::Result<Arc<Carrier>> {
         let header_limit = 8192 + MAX_PADDING_BYTES as usize;
         let carrier = tokio::time::timeout(
@@ -215,19 +208,7 @@ impl Client {
                     Carrier::quic(dialer.open_quic().await?, header_limit).await
                 } else {
                     let reopen: crate::net::tcp::tcp_handler::ReopenTransport<'_> =
-                        Arc::new(|| {
-                            Box::pin(async {
-                                let mut stream = dialer.open_stream().await?;
-                                for config in &self.masks {
-                                    stream = Box::new(crate::net::sudoku_mask::SudokuStream::new(
-                                        stream,
-                                        config.clone(),
-                                        crate::net::sudoku_mask::Role::Client,
-                                    ));
-                                }
-                                Ok(stream)
-                            })
-                        });
+                        Arc::new(|| Box::pin(async { dialer.open_stream().await }));
                     let transport = crate::net::tcp::tcp_handler::ClientTransport {
                         route: dialer.clone(),
                         open: reopen(),
@@ -1114,49 +1095,6 @@ mod tests {
             .await
             .unwrap();
         }
-    }
-
-    #[test]
-    fn sudoku_mask_carriers_preserve_security_scheme_and_disabled_sni() {
-        let resolver: Arc<dyn crate::net::resolver::Resolver> =
-            Arc::new(crate::net::resolver::NativeResolver::new());
-        let xhttp = json!({"type":"xhttp","protocol":{"type":"socks"}});
-        let mask = |protocol| json!({"type":"sudoku_mask","protocol":protocol});
-        for (protocol, secure, count) in [
-            (mask(xhttp.clone()), false, 1),
-            (mask(mask(xhttp.clone())), false, 2),
-            (mask(json!({"type":"tls","protocol":xhttp})), true, 1),
-            (mask(mask(json!({"type":"tls","protocol":xhttp}))), true, 2),
-        ] {
-            let config = crate::net::config::test_support::from_json(
-                json!({"address":"origin.example:443","protocol":protocol}),
-            )
-            .unwrap();
-            let (client, _) = super::super::connector::build(&config, resolver.clone())
-                .unwrap()
-                .unwrap();
-            assert_eq!(client.masks.len(), count);
-            let request = client.request("session", None, false, Body::Empty).unwrap();
-            assert_eq!(
-                request.uri().scheme_str(),
-                Some(if secure { "https" } else { "http" })
-            );
-            if let Security::Tls(handler) = &client.security {
-                assert_eq!(handler.server_name.to_str(), "origin.example");
-            }
-        }
-        let config = crate::net::config::test_support::from_json(
-            json!({"address":"origin.example:443","protocol":mask(json!({
-            "type":"tls","sni_hostname":null,"protocol":xhttp}))}),
-        )
-        .unwrap();
-        let (client, _) = super::super::connector::build(&config, resolver)
-            .unwrap()
-            .unwrap();
-        let Security::Tls(handler) = &client.security else {
-            panic!("expected TLS")
-        };
-        assert!(!handler.client_config.enable_sni);
     }
 
     #[test]

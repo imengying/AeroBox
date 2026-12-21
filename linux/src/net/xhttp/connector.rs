@@ -59,7 +59,6 @@ impl Security {
 
 pub fn contains(config: &ResolvedClientProxyConfig) -> bool {
     match config {
-        ResolvedClientProxyConfig::SudokuMask(config) => contains(&config.protocol),
         ResolvedClientProxyConfig::Xhttp(_) => true,
         ResolvedClientProxyConfig::Tls(tls) => contains(&tls.protocol),
         ResolvedClientProxyConfig::Reality { protocol, .. }
@@ -91,17 +90,10 @@ pub(crate) fn build_with_limits(
     if !contains(&config.protocol) {
         return Ok(None);
     }
-    crate::net::sudoku_mask::validate_resolved_client(&config.protocol, &config.transport)?;
     if config.transport == Transport::Udp {
         return Err(invalid("XHTTP requires TCP or QUIC transport"));
     }
-    let mut protocol = &config.protocol;
-    let mut masks = Vec::new();
-    while let ResolvedClientProxyConfig::SudokuMask(mask) = protocol {
-        masks.push(mask.prepare()?);
-        protocol = &mask.protocol;
-    }
-    let mut outer = protocol.clone();
+    let mut outer = config.protocol.clone();
     let default_sni = config.address.address().hostname().map(str::to_owned);
     let (xhttp, effective_sni, security, tls_alpn, reality) = match &mut outer {
         ResolvedClientProxyConfig::Xhttp(xhttp) => (
@@ -261,8 +253,7 @@ pub(crate) fn build_with_limits(
         version,
         mode,
         security,
-    )?
-    .with_masks(masks);
+    )?;
     Ok(Some((Arc::new(client), inner)))
 }
 
@@ -270,30 +261,6 @@ pub(crate) fn build_with_limits(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn xhttp_rejects_masks_inside_security_and_logical_sessions() {
-        let resolver: Arc<dyn Resolver> = Arc::new(crate::net::resolver::NativeResolver::new());
-        let mask = |protocol| json!({"type":"sudoku_mask","protocol":protocol});
-        let xhttp = json!({"type":"xhttp","protocol":{"type":"socks"}});
-        for protocol in [
-            json!({"type":"tls","protocol":mask(xhttp.clone())}),
-            json!({"type":"reality","public_key":"unused","protocol":mask(xhttp)}),
-            json!({"type":"xhttp","protocol":mask(json!({"type":"socks"}))}),
-        ] {
-            for protocol in [protocol.clone(), mask(protocol)] {
-                let config = crate::net::config::test_support::from_json(json!({
-                    "address":"localhost:443","protocol":protocol
-                }))
-                .unwrap();
-                let error = build(&config, resolver.clone()).unwrap_err();
-                assert!(
-                    error.to_string().contains("outermost protocol layer"),
-                    "{error}"
-                );
-            }
-        }
-    }
 
     #[test]
     fn ipv6_literal_endpoints_do_not_require_a_host_override() {

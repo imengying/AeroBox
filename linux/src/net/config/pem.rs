@@ -324,13 +324,6 @@ fn gather_pem_file_paths_from_server_proxy(
     visitor: &mut PemVisitor<'_>,
 ) -> std::io::Result<()> {
     match server_proxy {
-        ServerProxyConfig::Wireguard(config) => {
-            if let Some(chain) = &mut config.peer_client_chain {
-                for hop in chain.hops.iter_mut() {
-                    gather_pem_file_paths_from_chain_hop(hop, visitor);
-                }
-            }
-        }
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,
@@ -403,9 +396,6 @@ fn gather_pem_file_paths_from_server_proxy(
                     gather_pem_file_paths_from_rule(rule, visitor);
                 }
             }
-        }
-        ServerProxyConfig::SudokuMask(config) => {
-            gather_pem_file_paths_from_server_proxy(&mut config.protocol, visitor)?;
         }
         ServerProxyConfig::Xhttp(config) => {
             gather_pem_file_paths_from_server_proxy(&mut config.protocol, visitor)?;
@@ -502,13 +492,6 @@ fn gather_pem_file_paths_from_client_proxy(
                 }
             }
         }
-        ClientProxyConfig::Wireguard(config) => {
-            if let Some(chain) = &mut config.peer_client_chain {
-                for hop in chain.hops.iter_mut() {
-                    gather_pem_file_paths_from_chain_hop(hop, visitor);
-                }
-            }
-        }
         ClientProxyConfig::Tls(tls_config) => {
             for root in &mut tls_config.options.root_certificates {
                 visitor(root, PemUsage::Reload);
@@ -536,9 +519,6 @@ fn gather_pem_file_paths_from_client_proxy(
         }
         ClientProxyConfig::Websocket(ws_config) => {
             gather_pem_file_paths_from_client_proxy(&mut ws_config.protocol, visitor);
-        }
-        ClientProxyConfig::SudokuMask(config) => {
-            gather_pem_file_paths_from_client_proxy(&mut config.protocol, visitor);
         }
         ClientProxyConfig::Xhttp(config) => {
             gather_pem_file_paths_from_client_proxy(&mut config.protocol, visitor);

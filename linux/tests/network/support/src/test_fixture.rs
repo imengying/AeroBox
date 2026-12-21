@@ -599,18 +599,6 @@ pub enum ProxyType {
         uot_version: u8, // 1 or 2
     },
 
-    // Snell (uses Shadowsocks ciphers but different key derivation)
-    ShoesSnellServer {
-        cipher: ShadowsocksCipher,
-        password: String,
-    },
-    ShoesSnellClient {
-        upstream_ip: String,
-        upstream_port: u16,
-        cipher: ShadowsocksCipher,
-        password: String,
-    },
-
     // AnyTLS
     ShoesAnyTlsServer {
         password: String,
@@ -1337,48 +1325,6 @@ impl ProxyTestFixture {
                 cipher,
                 password: password.to_string(),
                 uot_version,
-            },
-            port,
-            role,
-        });
-        self
-    }
-
-    /// Add a shoes Snell server
-    pub fn with_shoes_snell_server(mut self, cipher: ShadowsocksCipher, password: &str) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::ShoesSnellServer {
-                cipher,
-                password: password.to_string(),
-            },
-            port,
-            role,
-        });
-        self
-    }
-
-    /// Add a shoes Snell client
-    pub fn with_shoes_snell_client(mut self, cipher: ShadowsocksCipher, password: &str) -> Self {
-        let (ip, port) = self.ports.get_listener_port();
-        let role = if self.proxies.is_empty() {
-            ProxyRole::Entry
-        } else {
-            ProxyRole::Intermediate
-        };
-        self.proxies.push(ProxyConfig {
-            ip,
-            proxy_type: ProxyType::ShoesSnellClient {
-                upstream_ip: String::new(),
-                upstream_port: 0,
-                cipher,
-                password: password.to_string(),
             },
             port,
             role,
@@ -2746,7 +2692,6 @@ impl ProxyTestFixture {
                 ProxyType::SingboxShadowsocksUotClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::SingboxAnyTlsClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::ShoesAnyTlsClient { upstream_port, .. } => *upstream_port == 0,
-                ProxyType::ShoesSnellClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::ShoesNaiveProxyClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::SingboxNaiveClient { upstream_port, .. } => *upstream_port == 0,
                 ProxyType::NaiveProxyClient { upstream_port, .. } => *upstream_port == 0,
@@ -2986,14 +2931,6 @@ impl ProxyTestFixture {
                             *upstream_port = next_port
                         }
                         ProxyType::ShoesAnyTlsClient {
-                            upstream_ip,
-                            upstream_port,
-                            ..
-                        } => {
-                            *upstream_ip = next_ip.clone();
-                            *upstream_port = next_port
-                        }
-                        ProxyType::ShoesSnellClient {
                             upstream_ip,
                             upstream_port,
                             ..
@@ -3795,45 +3732,6 @@ impl ProxyTestFixture {
     - address: "{}:{}"
       protocol:
         type: shadowsocks
-        cipher: {}
-        password: "{}"
-
-- address: "{}:{}"
-  protocol:
-    type: http
-  rule:
-    mask: "0.0.0.0/0"
-    action: allow
-    client_chain: default"#,
-                    upstream_ip,
-                    upstream_port,
-                    cipher.as_str(),
-                    password,
-                    proxy.ip,
-                    proxy.port
-                )),
-                ProxyType::ShoesSnellServer { cipher, password } => Some(format!(
-                    r#"- address: "{}:{}"
-  protocol:
-    type: snell
-    cipher: {}
-    password: "{}""#,
-                    proxy.ip,
-                    proxy.port,
-                    cipher.as_str(),
-                    password
-                )),
-                ProxyType::ShoesSnellClient {
-                    upstream_ip,
-                    upstream_port,
-                    cipher,
-                    password,
-                } => Some(format!(
-                    r#"- client_group: default
-  client_chains:
-    - address: "{}:{}"
-      protocol:
-        type: snell
         cipher: {}
         password: "{}"
 

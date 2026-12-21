@@ -9,7 +9,6 @@ import org.json.JSONObject
 internal data class ImportedNodeOptions(
     val transportType: String? = null,
     val network: String? = null,
-    val alterId: Int? = null,
     val wsMaxEarlyData: Int? = null,
     val naiveInsecureConcurrency: Int? = null,
     val udpOverTcpEnabled: Boolean? = null,
@@ -32,7 +31,12 @@ internal data class ImportedNodeOptions(
     val hysteria2DisableLossCompensation: Boolean? = null,
     val congestionControl: String? = null,
     val hopInterval: String? = null,
-    val hopIntervalMax: String? = null
+    val hopIntervalMax: String? = null,
+    val tsubasaObfs: Boolean? = null,
+    val tsubasaObfsMode: String? = null,
+    val tsubasaFec: Boolean? = null,
+    val tsubasaPaths: Int? = null,
+    val tsubasaPq: Boolean? = null
 ) {
     enum class Format { JSON, CLASH, URI }
     class InvalidField(val field: String) : IllegalArgumentException(field)
@@ -40,7 +44,6 @@ internal data class ImportedNodeOptions(
     fun applyTo(node: ProxyNode): ProxyNode = node.copy(
         transportType = transportType ?: node.transportType,
         network = network ?: node.network,
-        alterId = alterId ?: node.alterId,
         wsMaxEarlyData = wsMaxEarlyData ?: node.wsMaxEarlyData,
         naiveInsecureConcurrency = naiveInsecureConcurrency ?: node.naiveInsecureConcurrency,
         udpOverTcpEnabled = udpOverTcpEnabled ?: node.udpOverTcpEnabled,
@@ -63,7 +66,12 @@ internal data class ImportedNodeOptions(
         hysteria2DisableLossCompensation = hysteria2DisableLossCompensation ?: node.hysteria2DisableLossCompensation,
         congestionControl = congestionControl ?: node.congestionControl,
         hopInterval = hopInterval ?: node.hopInterval,
-        hopIntervalMax = hopIntervalMax ?: node.hopIntervalMax
+        hopIntervalMax = hopIntervalMax ?: node.hopIntervalMax,
+        tsubasaObfs = tsubasaObfs ?: node.tsubasaObfs,
+        tsubasaObfsMode = tsubasaObfsMode ?: node.tsubasaObfsMode,
+        tsubasaFec = tsubasaFec ?: node.tsubasaFec,
+        tsubasaPaths = tsubasaPaths ?: node.tsubasaPaths,
+        tsubasaPq = tsubasaPq ?: node.tsubasaPq
     )
 
     companion object {
@@ -82,7 +90,6 @@ internal data class ImportedNodeOptions(
             return ImportedNodeOptions(
                 transportType = transport,
                 network = policy.takeUnless { format == Format.CLASH },
-                alterId = if (type == ProxyType.VMESS) reader.integer("alter_id", "alterid", "aid", textAllowed = true) else null,
                 wsMaxEarlyData = if (transport == "ws") when (format) {
                     Format.JSON -> reader.integer("transport.max_early_data")
                     Format.CLASH -> reader.integer("ws_opts.max_early_data")
@@ -109,7 +116,12 @@ internal data class ImportedNodeOptions(
                 hysteria2DisableLossCompensation = if (type == ProxyType.HYSTERIA2) reader.boolean("disable_loss_compensation") else null,
                 congestionControl = if (type == ProxyType.HYSTERIA2) reader.text("congestion_control", "congestion_controller", "quic_congestion_control") else null,
                 hopInterval = hopping.first,
-                hopIntervalMax = hopping.second
+                hopIntervalMax = hopping.second,
+                tsubasaObfs = if (type == ProxyType.TSUBASA) reader.boolean("obfs") else null,
+                tsubasaObfsMode = if (type == ProxyType.TSUBASA) reader.text("obfs_mode") else null,
+                tsubasaFec = if (type == ProxyType.TSUBASA) reader.boolean("fec") else null,
+                tsubasaPaths = if (type == ProxyType.TSUBASA) reader.integer("paths") else null,
+                tsubasaPq = if (type == ProxyType.TSUBASA) reader.boolean("pq") else null
             )
         }
     }

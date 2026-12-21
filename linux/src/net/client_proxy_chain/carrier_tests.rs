@@ -547,7 +547,7 @@ async fn linear_tcp_preserves_early_data_boundaries_on_fixed_and_composed_paths(
 #[tokio::test]
 async fn udp_chain_preserves_preparation_order_and_ignores_intermediate_early_data() {
     let resolver: Arc<dyn Resolver> = Arc::new(crate::net::resolver::NativeResolver::new());
-    for initial in ["direct", "wireguard", "proxy"] {
+    for initial in ["direct", "proxy"] {
         for intermediates in [0, 2] {
             let calls = Arc::new(Mutex::new(Vec::new()));
             let proxy = |address| {
@@ -561,7 +561,6 @@ async fn udp_chain_preserves_preparation_order_and_ignores_intermediate_early_da
             let socket = Arc::new(Socket(0, calls.clone()));
             let entry = match initial {
                 "direct" => InitialHopEntry::Direct(socket),
-                "wireguard" => InitialHopEntry::Wireguard(socket),
                 "proxy" => InitialHopEntry::Proxy {
                     socket,
                     proxy: proxy("initial.test:80"),

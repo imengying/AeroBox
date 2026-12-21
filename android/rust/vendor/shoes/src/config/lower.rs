@@ -23,6 +23,7 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
         ClientProxyConfig::Direct => ResolvedClientProxyConfig::Direct,
         ClientProxyConfig::Hysteria2(config) => ResolvedClientProxyConfig::Hysteria2(config),
         ClientProxyConfig::Tuic(config) => ResolvedClientProxyConfig::Tuic(config),
+        ClientProxyConfig::Tsubasa(config) => ResolvedClientProxyConfig::Tsubasa(config),
 
         ClientProxyConfig::Http {
             settings,
@@ -124,7 +125,6 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
             packet_encoding,
             global_padding,
             authenticated_length,
-            alter_id,
         } => ResolvedClientProxyConfig::Vmess {
             cipher,
             user_id,
@@ -133,7 +133,6 @@ fn client_protocol(source: ClientProxyConfig) -> ResolvedClientProxyConfig {
             packet_encoding,
             global_padding,
             authenticated_length,
-            alter_id,
         },
         ClientProxyConfig::Multiplex(config) => {
             ResolvedClientProxyConfig::Multiplex(config.map(client_protocol))

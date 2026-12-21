@@ -36,14 +36,7 @@ fn rules(value: NoneOrSome<ConfigSelection<RuleConfig>>) -> NoneOrSome<ResolvedR
 impl Inline for ResolvedClientConfig {
     type Source = ClientConfig;
     fn inline(source: ClientConfig) -> Self {
-        let carrier = match &source.protocol {
-            ClientProxyConfig::Wireguard(config) => config
-                .peer_client_chain
-                .clone()
-                .map(ResolvedClientChain::inline),
-            _ => None,
-        };
-        super::lower::client(source, carrier)
+        super::lower::client(source)
     }
 }
 
@@ -119,29 +112,6 @@ impl Inline for ResolvedServerProxyConfig {
     type Source = ServerProxyConfig;
     fn inline(source: Self::Source) -> Self {
         match source {
-            ServerProxyConfig::SudokuMask(config) => {
-                Self::SudokuMask(crate::net::sudoku_mask::SudokuMaskConfig {
-                    password: config.password,
-                    ascii: config.ascii,
-                    custom_table: config.custom_table,
-                    custom_tables: config.custom_tables,
-                    padding_min: config.padding_min,
-                    padding_max: config.padding_max,
-                    protocol: Box::new(Self::inline(*config.protocol)),
-                })
-            }
-            ServerProxyConfig::Wireguard(config) => {
-                Self::Wireguard(Box::new(ResolvedWireguardServerConfig {
-                    wireguard_name: config.wireguard_name,
-                    private_key: config.private_key,
-                    addresses: config.addresses,
-                    peers: config.peers,
-                    mtu: config.mtu,
-                    resource_limits: config.resource_limits,
-                    bind_interface: config.bind_interface,
-                    peer_client_chain: config.peer_client_chain.map(ResolvedClientChain::inline),
-                }))
-            }
             ServerProxyConfig::Xhttp(config) => {
                 Self::Xhttp(ResolvedXhttpServerConfig::inline(config))
             }
@@ -186,15 +156,6 @@ impl Inline for ResolvedServerProxyConfig {
                 udp_enabled,
             } => Self::Shadowsocks {
                 config,
-                udp_enabled,
-            },
-            ServerProxyConfig::Snell {
-                cipher,
-                password,
-                udp_enabled,
-            } => Self::Snell {
-                cipher,
-                password,
                 udp_enabled,
             },
             ServerProxyConfig::Vless {

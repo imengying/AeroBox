@@ -618,6 +618,7 @@ pub fn uri(input: &str) -> Result<Value> {
             "trojan",
             "hysteria2",
             "tuic",
+            "tsubasa",
             "anytls",
             "naive",
             "socks",
@@ -647,6 +648,7 @@ pub fn uri(input: &str) -> Result<Value> {
             "min-idle-session" => "min_idle_session",
             "http_version" | "http-version" if typ == "http" => "version",
             "disable-version-fallback" => "disable_version_fallback",
+            "obfs-mode" => "obfs_mode",
             key => key,
         };
         ensure!(
@@ -789,6 +791,28 @@ pub fn uri(input: &str) -> Result<Value> {
             }
             if query.contains_key("min_idle_session") {
                 node["min_idle_session"] = integer("min_idle_session")?.into();
+            }
+        }
+        "tsubasa" => {
+            node["password"] = json!(if pass.is_empty() {
+                user
+            } else {
+                format!("{user}:{pass}")
+            });
+            if query.contains_key("obfs") {
+                node["obfs"] = query_bool(q("obfs"), "obfs")?.into();
+            }
+            if let Some(mode) = query.get("obfs_mode").filter(|v| !v.is_empty()) {
+                node["obfs_mode"] = mode.as_str().into();
+            }
+            if query.contains_key("fec") {
+                node["fec"] = query_bool(q("fec"), "fec")?.into();
+            }
+            if query.contains_key("paths") {
+                node["paths"] = integer("paths")?.into();
+            }
+            if query.contains_key("pq") {
+                node["pq"] = query_bool(q("pq"), "pq")?.into();
             }
         }
         "naive" => {
@@ -957,6 +981,7 @@ fn clash(v: &Value) -> Result<Value> {
             "trojan",
             "hysteria2",
             "tuic",
+            "tsubasa",
             "anytls",
             "naive",
             "socks",
@@ -1091,10 +1116,42 @@ fn clash(v: &Value) -> Result<Value> {
     }
     if matches!(
         typ,
-        "shadowsocks" | "trojan" | "anytls" | "hysteria2" | "tuic" | "naive" | "socks" | "http"
+        "shadowsocks"
+            | "trojan"
+            | "anytls"
+            | "hysteria2"
+            | "tuic"
+            | "tsubasa"
+            | "naive"
+            | "socks"
+            | "http"
     ) && let Some(value) = v.get("password")
     {
         n["password"] = value.clone();
+    }
+    if typ == "tsubasa" {
+        if let Some(obfs) = v.get("obfs") {
+            ensure!(obfs.is_boolean(), "Clash obfs 参数须为开关");
+            n["obfs"] = obfs.clone();
+        }
+        ensure!(
+            v.get("obfs-mode").is_none() || v.get("obfs_mode").is_none(),
+            "Clash 节点重复设置 obfs_mode"
+        );
+        if let Some(mode) = v.get("obfs-mode").or_else(|| v.get("obfs_mode")) {
+            n["obfs_mode"] = mode.clone();
+        }
+        if let Some(fec) = v.get("fec") {
+            ensure!(fec.is_boolean(), "Clash fec 参数须为开关");
+            n["fec"] = fec.clone();
+        }
+        if let Some(paths) = v.get("paths") {
+            n["paths"] = paths.clone();
+        }
+        if let Some(pq) = v.get("pq") {
+            ensure!(pq.is_boolean(), "Clash pq 参数须为开关");
+            n["pq"] = pq.clone();
+        }
     }
     if matches!(typ, "naive" | "socks" | "http")
         && let Some(value) = v.get("username")
@@ -1770,5 +1827,59 @@ mod import_boundary_tests {
             node["type"] = protocol.into();
             assert!(parse(&json!({"proxies": [node]}).to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn tsubasa_uri_clash_and_json_roundtrip_and_validate() {
+        let link = "tsubasa://my%3Apass@example.com:8443?obfs=1&obfs-mode=plain&fec=true&paths=4&pq=0#Tsubasa%20Demo";
+        let from_uri = parse(link).unwrap();
+        assert_eq!(from_uri.len(), 1);
+        assert_eq!(from_uri[0]["type"], "tsubasa");
+        assert_eq!(from_uri[0]["tag"], "Tsubasa Demo");
+        assert_eq!(from_uri[0]["password"], "my:pass");
+        assert_eq!(from_uri[0]["obfs"], true);
+        assert_eq!(from_uri[0]["obfs_mode"], "plain");
+        assert_eq!(from_uri[0]["fec"], true);
+        assert_eq!(from_uri[0]["paths"], 4);
+        assert_eq!(from_uri[0]["pq"], false);
+
+        let clash_doc = json!({"proxies": [{
+            "name": "Tsubasa Clash",
+            "type": "tsubasa",
+            "server": "example.com",
+            "port": 443,
+            "password": "secret",
+            "obfs": true,
+            "obfs-mode": "tls",
+            "fec": true,
+            "paths": 2,
+            "pq": true,
+            "udp": false
+        }]});
+        let from_clash = parse(&clash_doc.to_string()).unwrap();
+        assert_eq!(from_clash.len(), 1);
+        assert_eq!(from_clash[0]["type"], "tsubasa");
+        assert_eq!(from_clash[0]["network"], "tcp");
+        assert_eq!(from_clash[0]["obfs_mode"], "tls");
+        assert_eq!(from_clash[0]["paths"], 2);
+
+        let json_doc = json!({"outbounds": [{
+            "type": "tsubasa",
+            "tag": "Tsubasa JSON",
+            "server": "example.com",
+            "server_port": 443,
+            "password": "secret",
+            "obfs": false,
+            "fec": false,
+            "paths": 1,
+            "pq": true
+        }]});
+        let from_json = parse(&json_doc.to_string()).unwrap();
+        assert_eq!(from_json.len(), 1);
+        assert_eq!(from_json[0]["type"], "tsubasa");
+
+        assert!(parse("tsubasa://secret@example.com:443?paths=17#BadPaths").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?obfs_mode=quic#BadMode").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?security=tls#BadTls").is_err());
     }
 }

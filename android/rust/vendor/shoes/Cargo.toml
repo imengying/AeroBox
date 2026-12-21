@@ -97,6 +97,7 @@ required-features = ["optional-peer-tests"]
 [dependencies]
 aerobox-net-common = { path = "../../../../crates/net-common" }
 aerobox-tls-cert-policy = { path = "../../../../crates/tls-cert-policy" }
+aerobox-tsubasa = { path = "../../../../crates/tsubasa" }
 aho-corasick = "1"
 anyhow = "1"
 async-trait = "*"

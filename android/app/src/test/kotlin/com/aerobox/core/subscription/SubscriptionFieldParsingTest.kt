@@ -452,6 +452,58 @@ class SubscriptionFieldParsingTest {
         }
     }
 
+    @Test fun tsubasaFieldsParseFromUriClashAndJson() {
+        val uriBatch = UriNodeParser.parseUriList(
+            "tsubasa://my%3Apass@proxy.example:8443?obfs=1&obfs_mode=plain&fec=true&paths=4&pq=0#Tsubasa%20Node"
+        )
+        assertTrue(uriBatch.diagnostics.reasonCounts.isEmpty())
+        val fromUri = uriBatch.nodes.single()
+        assertEquals(ProxyType.TSUBASA, fromUri.type)
+        assertEquals("Tsubasa Node", fromUri.name)
+        assertEquals("proxy.example", fromUri.server)
+        assertEquals(8443, fromUri.port)
+        assertEquals("my:pass", fromUri.password)
+        assertEquals(true, fromUri.tsubasaObfs)
+        assertEquals("plain", fromUri.tsubasaObfsMode)
+        assertEquals(true, fromUri.tsubasaFec)
+        assertEquals(4, fromUri.tsubasaPaths)
+        assertEquals(false, fromUri.tsubasaPq)
+        assertFalse(fromUri.tls)
+
+        val fromClash = clash("tsubasa", """
+            obfs: true
+            obfs-mode: tls
+            fec: true
+            paths: 3
+            pq: false
+            udp: false
+        """).nodes.single()
+        assertEquals(ProxyType.TSUBASA, fromClash.type)
+        assertEquals(true, fromClash.tsubasaObfs)
+        assertEquals("tls", fromClash.tsubasaObfsMode)
+        assertEquals(true, fromClash.tsubasaFec)
+        assertEquals(3, fromClash.tsubasaPaths)
+        assertEquals(false, fromClash.tsubasaPq)
+        assertEquals("tcp", fromClash.network)
+
+        val fromJson = json("tsubasa", """
+            "obfs": true,
+            "obfs_mode": "tls",
+            "fec": true,
+            "paths": 2,
+            "pq": true
+        """).nodes.single()
+        val exported = nodeOutbound(fromJson)
+        assertEquals("tsubasa", exported.getString("type"))
+        assertEquals("fixture", exported.getString("password"))
+        assertEquals(true, exported.getBoolean("obfs"))
+        assertEquals("tls", exported.getString("obfs_mode"))
+        assertEquals(true, exported.getBoolean("fec"))
+        assertEquals(2, exported.getInt("paths"))
+        assertEquals(true, exported.getBoolean("pq"))
+        assertFalse(exported.has("tls"))
+    }
+
     private fun clash(type: String, fields: String): ClashParser.ClashParseResult =
         requireNotNull(ClashParser.parseClashYaml(
             "proxies:\n- name: test\n  type: $type\n  server: proxy.example\n  port: 443\n  password: fixture\n" +

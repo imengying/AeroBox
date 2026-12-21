@@ -62,6 +62,8 @@ strip = "debuginfo"
 # Keep hot crypto and packet-processing crates at peak optimization.
 [profile.release.package.aerobox-crypto]
 opt-level = 3
+[profile.release.package.aerobox-tsubasa]
+opt-level = 3
 [profile.release.package.blake3]
 opt-level = 3
 [profile.release.package.chacha20poly1305]

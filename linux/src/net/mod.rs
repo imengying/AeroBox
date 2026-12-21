@@ -1,5 +1,4 @@
 //! AeroBox networking: protocol transports, DNS, routing and session lifecycle.
-//! Derived from MIT-licensed shoes; see ../docs/linux/network-origin for attribution.
 
 pub(crate) mod address;
 mod anytls;
@@ -53,7 +52,6 @@ mod rustls_connection_util;
 mod shadow_tls;
 mod shadowsocks;
 mod slide_buffer;
-mod snell;
 mod sniff;
 mod socket_policy;
 mod socket_util;
@@ -63,7 +61,6 @@ mod splice;
 pub mod ss_plugin;
 mod stream_reader;
 mod stream_transport;
-mod sudoku_mask;
 mod sync_adapter;
 mod tcp;
 pub(crate) mod thread_util;
@@ -71,6 +68,7 @@ mod tls_client_handler;
 mod tls_fragment;
 mod tls_server_handler;
 mod trojan_handler;
+mod tsubasa;
 mod tuic_server;
 mod udp_fragments;
 mod uot;
@@ -95,6 +93,5 @@ pub mod logging;
 pub mod tun;
 
 pub(crate) mod ip_stack;
-pub(crate) mod wireguard;
 
 mod xhttp;

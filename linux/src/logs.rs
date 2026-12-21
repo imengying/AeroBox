@@ -226,7 +226,7 @@ impl Logs {
 fn redact(text: &str) -> String {
     static URL: OnceLock<Regex> = OnceLock::new();
     static SECRET: OnceLock<Regex> = OnceLock::new();
-    let url = URL.get_or_init(|| Regex::new(r#"(?i-u:\b(?:https?|socks(?:4a?|5h?)?|ss|ssr|vmess|vless|trojan|anytls|hy2?|hysteria2?|tuic|naive(?:\+(?:https|quic))?|quic|tls))://[^ \t\r\n<>"']+"#).unwrap());
+    let url = URL.get_or_init(|| Regex::new(r#"(?i-u:\b(?:https?|socks(?:4a?|5h?)?|ss|ssr|vmess|vless|trojan|anytls|hy2?|hysteria2?|tuic|tsubasa|naive(?:\+(?:https|quic))?|quic|tls))://[^ \t\r\n<>"']+"#).unwrap());
     let secret = SECRET.get_or_init(|| Regex::new(r#"(["']?(?i-u:\b(?:password|passwd|token|secret|uuid|user_id|authorization|private[_-]?key|public[_-]?key|short[_-]?id|obfs[_-]?password|salamander|psk|api[_-]?key|cookie|auth|subscription[_-]?url))["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^ \t\r\n,;]+)"#).unwrap());
     let text = url.replace_all(text, "[URL已隐藏]");
     let text = secret.replace_all(&text, "${1}[已隐藏]");

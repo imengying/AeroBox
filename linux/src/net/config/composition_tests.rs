@@ -80,12 +80,6 @@ fn composition_validation_preserves_fixed_and_variable_prefixes() {
     }
 }
 
-fn wireguard(carrier: Value) -> Value {
-    let mut group = crate::net::wireguard::test_support::client(51820);
-    group["client_chains"][0]["protocol"]["peer_client_chain"] = carrier;
-    group
-}
-
 #[test]
 fn naive_choice_entries_and_shared_variable_suffixes_are_supported() {
     let naive = json!({"address":"192.0.2.20:443",
@@ -115,78 +109,10 @@ fn naive_choice_entries_and_shared_variable_suffixes_are_supported() {
 }
 
 #[test]
-fn health_review5_dynamic_wireguard_allowed_in_unused_groups_and_all_policies() {
-    for kind in ["round-robin", "selector", "url-test"] {
-        let mut carrier = json!({"client_group":"carrier", "type":kind,
-            "client_chains":[{"chain": ["direct"]}, {"chain": [proxy("tcp-only")]}]});
-        if kind == "url-test" {
-            carrier["url"] = json!("http://192.0.2.1/");
-        }
-        validate(json!([
-            wireguard(json!("carrier")),
-            carrier,
-            selector(json!(["wg"]))
-        ]))
-        .unwrap();
-    }
-}
-
-#[test]
-fn health_review5_wireguard_health_covers_recursive_and_separate_hops() {
-    let carrier = json!({"client_group":"carrier", "type":"selector", "client_chains":[{"chain": ["direct"]}, {"chain": [proxy("tcp-only")]}]});
-    let mut inner = wireguard(json!("carrier"));
-    inner["client_group"] = json!("inner");
-    inner["client_chains"][0]["name"] = json!("inner-wg");
-    inner["client_chains"][0]["address"] = json!("127.0.0.1:51821");
-    inner["client_chains"][0]["protocol"]["private_key"] =
-        json!(crate::net::wireguard::test_support::key(44));
-    inner["client_chains"][0]["protocol"]["public_key"] =
-        json!(crate::net::wireguard::test_support::public(45));
-    inner["client_chains"][0]["protocol"]["addresses"] = json!(["10.78.0.2/32"]);
-    let mut outer = wireguard(json!("inner"));
-    outer["client_chains"][0]["protocol"]["mtu"] = json!(1280);
-    validate(json!([
-        inner.clone(), carrier.clone(), outer.clone(),
-        {"client_group":"out", "client_chains":["wg"]}
-    ]))
-    .unwrap();
-    validate(json!([
-        inner,
-        carrier.clone(),
-        outer,
-        selector(json!(["wg"]))
-    ]))
-    .unwrap();
-
-    for dns in [false, true] {
-        let chain = json!(["wg", "out"]);
-        let consumer = if dns {
-            json!({"dns_group":"dns", "dns_servers":[{"url":"tcp://192.0.2.53", "client_chain":{"chain":chain}}]})
-        } else {
-            server(chain)
-        };
-        validate(json!([
-            wireguard(json!("carrier")),
-            carrier.clone(),
-            selector(json!([proxy("end")])),
-            consumer
-        ]))
-        .unwrap();
-    }
-    // A group can combine a selector branch and a dynamic WireGuard sibling.
-    validate(
-        json!([wireguard(json!("carrier")), carrier, selector(json!(["direct"])),
-        {"client_group":"mixed", "client_chains":[{"chain": ["out"]}, {"chain": ["wg"]}]}]),
-    )
-    .unwrap();
-}
-
-#[test]
 fn naive_acceptance_covers_prefixes_wrappers_and_dns() {
     let naive = json!({"type":"naive", "username":"user", "password":"secret"});
     for protocol in [
         naive.clone(),
-        json!({"type":"sudoku_mask", "protocol":{"type":"tls", "verify":false, "protocol":naive.clone()}}),
         json!({"type":"tls", "verify":false, "protocol":naive.clone()}),
         json!({"type":"ws", "protocol":naive.clone()}),
         json!({"type":"shadowtls", "password":"secret", "protocol":naive.clone()}),
@@ -219,60 +145,6 @@ fn naive_acceptance_covers_prefixes_wrappers_and_dns() {
 }
 
 #[test]
-fn health_review5_inline_carriers_are_expanded_without_route_health_restrictions() {
-    let mut inner = wireguard(json!("carrier"))["client_chains"][0].clone();
-    inner["address"] = json!("127.0.0.1:51821");
-    inner["protocol"]["private_key"] = json!(crate::net::wireguard::test_support::key(44));
-    inner["protocol"]["public_key"] = json!(crate::net::wireguard::test_support::public(45));
-    inner["protocol"]["addresses"] = json!(["10.78.0.2/32"]);
-    let mut outer = wireguard(json!({"chain":[{"pool":["out", inner]}]}));
-    outer["client_chains"][0]["protocol"]["mtu"] = json!(1280);
-    let carrier = json!({"client_group":"carrier", "type":"selector", "client_chains":[{"chain": ["direct"]}, {"chain": [proxy("tcp-only")]}]});
-    validate(
-        json!([outer.clone(), carrier.clone(), {"client_group":"out", "client_chains":["direct"]}]),
-    )
-    .unwrap();
-    validate(json!([outer, carrier, selector(json!(["direct"]))])).unwrap();
-}
-
-#[test]
-fn health_review7_peer_chains_accept_dynamic_carriers_with_group_health() {
-    let carrier = json!({"client_group":"carrier", "type":"selector",
-        "client_chains":[{"chain": ["direct"]}, {"chain": [proxy("tcp-only")]}]});
-    let mut inner = wireguard(json!("carrier"));
-    inner["client_group"] = json!("inner");
-    inner["client_chains"][0]["name"] = json!("inner-wg");
-    inner["client_chains"][0]["address"] = json!("127.0.0.1:51821");
-    inner["client_chains"][0]["protocol"]["private_key"] =
-        json!(crate::net::wireguard::test_support::key(44));
-    inner["client_chains"][0]["protocol"]["public_key"] =
-        json!(crate::net::wireguard::test_support::public(45));
-    inner["client_chains"][0]["protocol"]["addresses"] = json!(["10.78.0.2/32"]);
-    let members = json!([{"name":"end", "address":"192.0.2.10:80",
-        "protocol":crate::net::wireguard::test_support::vless_protocol()}]);
-
-    for chain in [
-        json!({"chain":["inner", "out"]}),
-        json!({"chain":[{"pool":["out", "inner"]}]}),
-    ] {
-        let mut outer = wireguard(chain);
-        outer["client_chains"][0]["protocol"]["mtu"] = json!(1280);
-        for used in [false, true] {
-            let mut configs = vec![inner.clone(), carrier.clone(), outer.clone()];
-            if used {
-                configs.push(server(json!("wg")));
-            }
-            let mut ordinary = configs.clone();
-            ordinary.push(json!({"client_group":"out", "client_chains":members}));
-            validate(json!(ordinary)).unwrap();
-
-            configs.push(selector(members.clone()));
-            validate(json!(configs)).unwrap();
-        }
-    }
-}
-
-#[test]
 fn naive_allows_fixed_and_shared_variable_prefixes() {
     let naive = json!({"name":"naive", "address":"192.0.2.20:443",
         "protocol":{"type":"naive", "username":"user", "password":"secret"}});
@@ -294,24 +166,6 @@ fn naive_allows_fixed_and_shared_variable_prefixes() {
     validate(json!([server(
         json!([{"pool":[proxy("a"), proxy("b")]}, naive])
     )]))
-    .unwrap();
-}
-
-#[test]
-fn health_review5_static_wireguard_and_resolver_only_dynamics_remain_supported() {
-    validate(json!([
-        wireguard(json!("direct")),
-        selector(json!(["wg"])),
-        server(json!("out"))
-    ]))
-    .unwrap();
-    let carrier = json!({"client_group":"carrier", "type":"selector", "client_chains":[{"chain": ["direct"]}, {"chain": [proxy("tcp-only")]}]});
-    validate(
-        json!([wireguard(json!("carrier")), carrier, selector(json!([proxy("a")])),
-        {"dns_group":"dns", "dns_servers":[{"url":"tcp://192.0.2.53", "client_chain":"wg"}]},
-        {"address":"127.0.0.1:0", "protocol":{"type":"socks"}, "dns":{"servers":"dns"},
-            "rules":[{"mask":"0.0.0.0/0", "action":"allow", "client_chain":"out"}]}]),
-    )
     .unwrap();
 }
 

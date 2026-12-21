@@ -88,23 +88,6 @@ pub trait AsyncReadTargetedMessage {
     ) -> Poll<std::io::Result<NetLocation>>;
 }
 
-pub trait AsyncWriteTargetedMessage {
-    fn poll_write_targeted_message(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-        target: &NetLocation,
-    ) -> Poll<std::io::Result<()>>;
-}
-
-pub trait AsyncReadSourcedMessage {
-    fn poll_read_sourced_message(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<SocketAddr>>;
-}
-
 pub trait AsyncWriteSourcedMessage {
     fn supports_hostname_source(&self) -> bool {
         true
@@ -243,19 +226,6 @@ pub trait AsyncTargetedMessageStream:
     fn peer_addr(&self) -> Option<std::net::SocketAddr> {
         None
     }
-}
-
-/// Client stream trait connected directly to targets or to proxy servers, where received messages
-/// come with a source address, and we write where we want messages to be sent.
-pub trait AsyncSourcedMessageStream:
-    AsyncReadSourcedMessage
-    + AsyncWriteTargetedMessage
-    + AsyncFlushMessage
-    + AsyncShutdownMessage
-    + AsyncPing
-    + Unpin
-    + Send
-{
 }
 
 /// Session-based stream trait for protocols like XUDP that multiplex sessions over a single connection.
@@ -469,48 +439,6 @@ impl<T: ?Sized + AsyncReadTargetedMessage + Unpin> AsyncReadTargetedMessage for 
     }
 }
 
-impl<T: ?Sized + AsyncWriteTargetedMessage + Unpin> AsyncWriteTargetedMessage for Box<T> {
-    fn poll_write_targeted_message(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-        target: &NetLocation,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut **self).poll_write_targeted_message(cx, buf, target)
-    }
-}
-
-impl<T: ?Sized + AsyncWriteTargetedMessage + Unpin> AsyncWriteTargetedMessage for &mut T {
-    fn poll_write_targeted_message(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-        target: &NetLocation,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut **self).poll_write_targeted_message(cx, buf, target)
-    }
-}
-
-impl<T: ?Sized + AsyncReadSourcedMessage + Unpin> AsyncReadSourcedMessage for Box<T> {
-    fn poll_read_sourced_message(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<SocketAddr>> {
-        Pin::new(&mut **self).poll_read_sourced_message(cx, buf)
-    }
-}
-
-impl<T: ?Sized + AsyncReadSourcedMessage + Unpin> AsyncReadSourcedMessage for &mut T {
-    fn poll_read_sourced_message(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<SocketAddr>> {
-        Pin::new(&mut **self).poll_read_sourced_message(cx, buf)
-    }
-}
-
 impl<T: ?Sized + AsyncWriteSourcedMessage + Unpin> AsyncWriteSourcedMessage for Box<T> {
     fn supports_hostname_source(&self) -> bool {
         (**self).supports_hostname_source()
@@ -605,9 +533,6 @@ impl<T: ?Sized + AsyncTargetedMessageStream + Unpin> AsyncTargetedMessageStream 
         (**self).peer_addr()
     }
 }
-
-impl<T: ?Sized + AsyncSourcedMessageStream + Unpin> AsyncSourcedMessageStream for Box<T> {}
-impl<T: ?Sized + AsyncSourcedMessageStream + Unpin> AsyncSourcedMessageStream for &mut T {}
 
 impl<T: ?Sized + AsyncReadSessionMessage + Unpin> AsyncReadSessionMessage for Box<T> {
     fn poll_read_session_message(

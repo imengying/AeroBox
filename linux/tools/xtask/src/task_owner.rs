@@ -808,9 +808,6 @@ impl Audit<'_> {
             ("crate::net::session", Some("Session"), "start_with_source") => {
                 Some("Session owns the command channel; Process::run stops when all senders close")
             }
-            ("crate::net::wireguard", Some("PreparedEndpoint"), "start") => Some(
-                "EndpointRuntime cancels on Drop and Running::stop awaits device and socket retirement",
-            ),
             ("crate::net::certificates::runtime", Some("Registry"), "start")
                 if self
                     .dropped_fields

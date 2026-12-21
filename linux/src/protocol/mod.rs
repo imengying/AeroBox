@@ -196,6 +196,7 @@ pub fn validate(node: &Value) -> anyhow::Result<()> {
             "anytls",
             "hysteria2",
             "tuic",
+            "tsubasa",
             "naive",
             "socks",
             "http"

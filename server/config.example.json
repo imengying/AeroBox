@@ -20,6 +20,17 @@
       "listen_port": 8388,
       "method": "2022-blake3-aes-128-gcm",
       "password": "<Base64 key from generate ss2022-128>"
+    },
+    {
+      "type": "tsubasa",
+      "tag": "tsubasa-udp",
+      "listen": "127.0.0.1",
+      "listen_port": 8444,
+      "password": "<Password from generate tsubasa-password>",
+      "obfs": true,
+      "obfs_mode": "tls",
+      "fec": false,
+      "pq": true
     }
   ]
 }

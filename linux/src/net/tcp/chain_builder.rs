@@ -28,7 +28,7 @@ pub(crate) fn supports_udp_offline(
                 ResolvedClientHop::Single(config) => {
                     let mut input = if config.tcp_enabled { required & 1 } else { 0 };
                     if required & 2 != 0 {
-                        if config.protocol.is_direct() || config.protocol.is_wireguard() {
+                        if config.protocol.is_direct() {
                             input |= 2;
                         } else if let Some(proxy) =
                             create_proxy_connector(config.clone(), resolver.clone())?
@@ -105,22 +105,12 @@ pub(crate) fn build_client_proxy_chain_with_limits(
     }
 
     for (index, config) in hops.iter().enumerate() {
-        crate::net::sudoku_mask::validate_resolved_client(&config.protocol, &config.transport)?;
         config.validate_quic_key_exchange(index == 0)?;
         crate::net::quic_client::validate_resolved(config, index == 0)?;
+        crate::net::tsubasa::validate_resolved(config, index == 0)?;
     }
     let config = &hops[0];
-    let initial_hop = if let crate::net::config::ResolvedClientProxyConfig::Wireguard(reference) =
-        &config.protocol
-    {
-        let connector = reference.connector.clone().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotConnected,
-                "WireGuard endpoint registry has not been prepared",
-            )
-        })?;
-        InitialHopEntry::Wireguard(connector)
-    } else {
+    let initial_hop = {
         let socket = SocketConnectorImpl::from_config_with_limits(
             config,
             find_first_proxy_address(&hops),
@@ -274,42 +264,6 @@ mod tests {
 
     fn direct_config() -> ResolvedClientConfig {
         ResolvedClientConfig::default()
-    }
-
-    #[test]
-    fn sudoku_mask_placement_is_checked_in_every_chain_hop_and_pool() {
-        use serde_json::json;
-        let mask = json!({"type":"sudoku_mask","protocol":{"type":"socks"}});
-        for (protocol, valid) in [
-            (mask.clone(), true),
-            (json!({"type":"tls","protocol":mask}), false),
-        ] {
-            let config: ResolvedClientConfig = crate::net::config::test_support::from_json(json!({
-                "address":"localhost:1080","protocol":protocol
-            }))
-            .unwrap();
-            for hop in [
-                ResolvedClientHop::Single(config.clone()),
-                pool(vec![socks_config(1081), config]),
-            ] {
-                for index in 0..=1 {
-                    let mut hops = Vec::new();
-                    if index == 1 {
-                        hops.push(ResolvedClientHop::Single(direct_config()));
-                    }
-                    hops.push(hop.clone());
-                    let result =
-                        try_build_client_proxy_chain(OneOrSome::Some(hops), mock_resolver());
-                    assert_eq!(result.is_ok(), valid);
-                    if let Err(error) = result {
-                        assert!(
-                            error.to_string().contains("outermost protocol layer"),
-                            "{error}"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]

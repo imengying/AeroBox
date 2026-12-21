@@ -73,7 +73,6 @@ fun SettingsScreen(
     onNavigateToLog: () -> Unit = {},
     onNavigateToConnections: () -> Unit = {},
     onNavigateToBackup: () -> Unit = {},
-    onNavigateToLicense: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(
         factory = AppViewModelFactory,
         viewModelStoreOwner = requireNotNull(LocalView.current.context.findComponentActivity()) {
@@ -342,14 +341,6 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        position = SettingItemPosition.MIDDLE
-                    )
-                    SettingItem(
-                        onClick = onNavigateToLicense,
-                        icon = { Icon(AppIcons.Description, contentDescription = null) },
-                        title = stringResource(R.string.open_source_licenses),
-                        supporting = stringResource(R.string.settings_about_supporting),
-                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                         position = SettingItemPosition.BOTTOM
                     )
                 }

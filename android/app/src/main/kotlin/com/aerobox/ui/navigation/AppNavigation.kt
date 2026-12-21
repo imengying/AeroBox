@@ -74,7 +74,6 @@ import com.aerobox.ui.screens.BackupScreen
 import com.aerobox.ui.screens.ConnectionsScreen
 import com.aerobox.ui.screens.GroupNodesScreen
 import com.aerobox.ui.screens.HomeScreen
-import com.aerobox.ui.screens.LicenseScreen
 import com.aerobox.ui.screens.LogScreen
 import com.aerobox.ui.screens.NodeEditScreen
 import com.aerobox.ui.screens.PerAppProxyScreen
@@ -177,9 +176,6 @@ fun AppNavigation(
                     },
                     onNavigateToBackup = {
                         navController.navigate("backup") { launchSingleTop = true }
-                    },
-                    onNavigateToLicense = {
-                        navController.navigate("license") { launchSingleTop = true }
                     }
                 )
             }
@@ -237,11 +233,6 @@ fun AppNavigation(
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
-            composable("license") {
-                LicenseScreen(
-                    onNavigateBack = { navController.popBackStack() }
-                )
-            }
         }
     }
 }
@@ -254,8 +245,7 @@ private fun MainScreen(
     onNavigateToRouting: () -> Unit,
     onNavigateToLog: () -> Unit,
     onNavigateToConnections: () -> Unit,
-    onNavigateToBackup: () -> Unit,
-    onNavigateToLicense: () -> Unit
+    onNavigateToBackup: () -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { bottomNavItems.size })
     val coroutineScope = rememberCoroutineScope()
@@ -326,8 +316,7 @@ private fun MainScreen(
                     onNavigateToRouting = onNavigateToRouting,
                     onNavigateToLog = onNavigateToLog,
                     onNavigateToConnections = onNavigateToConnections,
-                    onNavigateToBackup = onNavigateToBackup,
-                    onNavigateToLicense = onNavigateToLicense
+                    onNavigateToBackup = onNavigateToBackup
                 )
             }
         }

@@ -2195,7 +2195,7 @@ async fn url_test_pooled_h2_sessions_record_carrier_demand() {
                 groups,
             });
             let chain = ClientProxyChain::new(
-                vec![InitialHopEntry::Wireguard(socket.clone())],
+                vec![InitialHopEntry::Direct(socket.clone())],
                 vec![vec![Box::new(proxy)]],
             );
             let target: ResolvedLocation =

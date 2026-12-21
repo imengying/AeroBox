@@ -1,5 +1,4 @@
 //! Linux SS2022 server service used by AeroBox.
-//! Upstream provenance and local changes are recorded in docs/server/third-party.md.
 
 #[cfg(not(all(
     target_os = "linux",

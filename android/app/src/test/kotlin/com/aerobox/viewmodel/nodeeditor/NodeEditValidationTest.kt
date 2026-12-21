@@ -118,12 +118,10 @@ class NodeEditValidationTest {
 
     @Test fun nativeOptionAliasesAndNewlyOfferedValuesRemainEditable() {
         val vmess = NodeEditDraft(node.copy(type = ProxyType.VMESS))
-        for (security in listOf("auto", "any", "aes-128-cfb", "chacha20-ietf-poly1305", "zero")) {
+        for (security in listOf("auto", "any", "chacha20-ietf-poly1305", "zero")) {
             assertValid(vmess.change("security", security))
         }
-        assertEquals(R.string.node_edit_invalid_alter_id, vmess.change("alterId", "65536").errors()["alterId"])
-        assertValid(vmess.change("alterId", "65535"))
-        assertTrue("aes-128-cfb" in NodeEditFields.byKey.getValue("security").choices(vmess.node()))
+        assertFalse("aes-128-cfb" in NodeEditFields.byKey.getValue("security").choices(vmess.node()))
         for (type in listOf(ProxyType.NAIVE, ProxyType.TUIC)) {
             val draft = NodeEditDraft(node.copy(type = type, naiveProtocol = "quic", password = "secret"))
             for (control in listOf("bbr2", "new_reno", "newreno", "reno")) assertValid(draft.change("congestionControl", control))
@@ -152,7 +150,7 @@ class NodeEditValidationTest {
         assertFalse("transportIdleTimeout" in keys(node.copy(transportType = "http")))
         assertTrue("transportIdleTimeout" in keys(node.copy(transportType = "http", tls = true)))
         assertTrue("transportIdleTimeout" in keys(node.copy(transportType = "grpc")))
-        for (security in listOf("none", "zero", "aes-128-cfb")) {
+        for (security in listOf("none", "zero")) {
             assertFalse("globalPadding" in keys(node.copy(type = ProxyType.VMESS, security = security)))
             assertFalse("authenticatedLength" in keys(node.copy(type = ProxyType.VMESS, security = security)))
         }
@@ -442,5 +440,30 @@ class NodeEditValidationTest {
         assertEquals(R.string.node_edit_hopping_requires_ports, hopping.errors()["hopIntervalMax"])
         assertTrue("hopIntervalMax" in keys(hopping.node()))
         assertEquals("30s", outbound(hopping).getString("hop_interval_max"))
+    }
+
+    @Test fun tsubasaFieldsHideTlsAndTcpOptionsAndValidatePathsRange() {
+        val base = NodeEditDraft(node.copy(type = ProxyType.TSUBASA, password = "secret"))
+        val visible = keys(base.node())
+        assertTrue("password" in visible)
+        assertTrue("tsubasaObfs" in visible)
+        assertTrue("tsubasaFec" in visible)
+        assertTrue("tsubasaPaths" in visible)
+        assertTrue("tsubasaPq" in visible)
+        assertFalse("tsubasaObfsMode" in visible)
+        assertFalse("tls" in visible)
+        assertFalse("sni" in visible)
+        assertFalse("tcpFastOpen" in visible)
+        assertFalse("tcpMultiPath" in visible)
+        assertFalse("tcpKeepAlive" in visible)
+        assertTrue("udpFragment" in visible)
+
+        val obfs = base.change("tsubasaObfs", "true")
+        assertTrue("tsubasaObfsMode" in keys(obfs.node()))
+        assertValid(obfs.change("tsubasaObfsMode", "tls").change("tsubasaFec", "true").change("tsubasaPaths", "4").change("tsubasaPq", "false"))
+        assertEquals(R.string.node_edit_invalid_choice, obfs.change("tsubasaObfsMode", "quic").errors()["tsubasaObfsMode"])
+        assertEquals(R.string.node_edit_invalid_tsubasa_paths, base.change("tsubasaPaths", "0").errors()["tsubasaPaths"])
+        assertEquals(R.string.node_edit_invalid_tsubasa_paths, base.change("tsubasaPaths", "17").errors()["tsubasaPaths"])
+        assertEquals(R.string.node_edit_required, base.change("password", "").errors()["password"])
     }
 }

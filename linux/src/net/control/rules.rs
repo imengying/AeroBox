@@ -154,12 +154,6 @@ impl Builder {
                     );
                 }
             }
-            ResolvedServerProxyConfig::SudokuMask(config) => self.project_protocol(
-                &mut config.protocol,
-                inbound,
-                &format!("{scope}/sudoku_mask"),
-                inherited,
-            ),
             ResolvedServerProxyConfig::Xhttp(config) => self.project_target(
                 &mut NoneOrSome::None,
                 &mut config.protocol,
@@ -179,13 +173,10 @@ pub fn inbound_type(protocol: &ResolvedServerProxyConfig) -> &'static str {
         ResolvedServerProxyConfig::Vless { .. } => "VLESS",
         ResolvedServerProxyConfig::Vmess { .. } => "Vmess",
         ResolvedServerProxyConfig::Shadowsocks { .. } => "Shadowsocks",
-        ResolvedServerProxyConfig::Snell { .. } => "Snell",
         ResolvedServerProxyConfig::Trojan { .. } => "Trojan",
         ResolvedServerProxyConfig::Anytls { .. } => "AnyTLS",
-        ResolvedServerProxyConfig::Wireguard(_) => "WireGuard",
         ResolvedServerProxyConfig::Tls { .. } => "TLS",
         ResolvedServerProxyConfig::Websocket { .. } => "WebSocket",
-        ResolvedServerProxyConfig::SudokuMask(config) => inbound_type(&config.protocol),
         ResolvedServerProxyConfig::Xhttp(_) => "XHTTP",
         _ => "AeroBox",
     }
@@ -220,16 +211,6 @@ pub fn attach(
                 let inbound = tun.name.clone().unwrap_or_else(|| format!("tun-{index}"));
                 builder.project_rules(&mut tun.rules, &inbound, "root", "Tun");
             }
-        }
-    }
-    for endpoint in &mut validated.wireguard_endpoints {
-        if let Some(inbound) = &mut endpoint.inbound {
-            builder.project_rules(
-                &mut inbound.rules,
-                inbound.name.as_deref().unwrap_or(&endpoint.id),
-                "wireguard",
-                "WireGuard",
-            );
         }
     }
     if serde_json::to_vec(&builder.rules)
@@ -376,67 +357,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn sudoku_mask_preserves_nested_rule_scope_and_flow_context() {
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-        let configs = serde_json::from_value(serde_json::json!([{
-            "name": "masked",
-            "address": "127.0.0.1:1080",
-            "rules": "allow-all-direct",
-            "protocol": {
-                "type": "sudoku_mask",
-                "protocol": {
-                    "type": "tls",
-                    "default_target": {
-                        "cert": cert.cert.pem(),
-                        "key": cert.signing_key.serialize_pem(),
-                        "override_rules": "block-all",
-                        "protocol": {"type": "socks"}
-                    }
-                }
-            }
-        }]))
-        .unwrap();
-        let mut validated = crate::net::config::create_server_configs(configs).unwrap();
-        let registry = Arc::new(FlowRegistry::default());
-        let rules = attach(&mut validated, 7, Some(registry.clone())).unwrap();
-        assert_eq!(rules.len(), 2);
-        assert_eq!(rules[0]["aerobox"]["scope"], "root");
-        assert_eq!(rules[0]["proxy"], "DIRECT");
-        assert_eq!(rules[1]["aerobox"]["inbound"], "masked");
-        assert_eq!(rules[1]["aerobox"]["scope"], "root/sudoku_mask/tls/default");
-        assert_eq!(rules[1]["proxy"], "REJECT");
-
-        let ResolvedConfig::Server(server) = &validated.configs[0] else {
-            panic!()
-        };
-        assert_eq!(inbound_type(&server.protocol), "TLS");
-        let ResolvedServerProxyConfig::SudokuMask(mask) = &server.protocol else {
-            panic!()
-        };
-        let ResolvedServerProxyConfig::Tls {
-            default_tls_target: Some(target),
-            ..
-        } = mask.protocol.as_ref()
-        else {
-            panic!()
-        };
-        let rule = target.override_rules.iter().next().unwrap();
-        let context = rule
-            .criteria
-            .description
-            .as_ref()
-            .unwrap()
-            .context
-            .as_ref()
-            .unwrap();
-        assert!(Arc::ptr_eq(&context.registry, &registry));
-        assert_eq!(context.generation, 7);
-        assert_eq!(context.inbound, "masked");
-        assert_eq!(context.scope, "root/sudoku_mask/tls/default");
-        assert_eq!(context.protocol, "Socks5");
     }
 
     #[test]

@@ -59,6 +59,9 @@ jobs:
           cargo fmt --manifest-path ../crates/net-common/Cargo.toml --check
           cargo clippy --manifest-path ../crates/net-common/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path ../crates/net-common/Cargo.toml --locked
+          cargo fmt --manifest-path ../crates/tsubasa/Cargo.toml --check
+          cargo clippy --manifest-path ../crates/tsubasa/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path ../crates/tsubasa/Cargo.toml --locked
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --features "$AEROBOX_TEST_FEATURES" --locked -- -D warnings
       - name: Check network task ownership and fuzz formatting

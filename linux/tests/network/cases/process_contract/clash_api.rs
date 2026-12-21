@@ -968,23 +968,8 @@ async fn variable_length_udp_choices_pin_associations_and_fail_closed() {
 
 #[tokio::test]
 async fn auth_errors_rules_providers_and_outbound_probes() {
-    let mut fixture = Fixture::new().await;
-    let mut unused = super::wireguard_support::client(51820);
-    unused["client_chains"][0]["name"] = json!("inactive-wireguard");
-    unused["client_chains"][0]["address"] = json!("unresolvable.invalid:51820");
-    fixture.config.as_array_mut().unwrap().push(unused);
+    let fixture = Fixture::new().await;
     let mut process = fixture.start().await;
-    assert_eq!(
-        api(
-            fixture.api,
-            "GET",
-            "/proxies/inactive-wireguard/delay?url=http%3A%2F%2F192.0.2.1%2F&timeout=1000",
-            Value::Null
-        )
-        .await
-        .0,
-        503
-    );
     for path in [
         "/",
         "/proxies",
@@ -1684,7 +1669,7 @@ async fn layered_and_multiplexed_tcp_counts_payload_and_cancels_only_one_stream(
         },
     ];
     // This fixture opens stream listeners; native SS UDP is covered against sing-box.
-    for (name, exercise_udp) in [("shadowsocks", false), ("snell", true), ("trojan", true)] {
+    for (name, exercise_udp) in [("shadowsocks", false), ("trojan", true)] {
         let mut protocol = json!({"type":name, "password":"test-secret"});
         if name != "trojan" {
             protocol["cipher"] = json!("chacha20-ietf-poly1305");

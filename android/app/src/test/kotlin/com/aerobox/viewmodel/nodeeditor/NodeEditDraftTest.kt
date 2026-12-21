@@ -76,17 +76,13 @@ class NodeEditDraftTest {
     }
 
     @Test fun invalidNumbersCannotSilentlyBecomeDefaults() {
-        val original = node.copy(type = ProxyType.VMESS, alterId = 4)
+        val original = node.copy(type = ProxyType.VMESS)
         for (raw in listOf("", "0", "65536", "999999999999", "abc")) {
             assertTrue(raw, "port" in NodeEditDraft(original).change("port", raw).errors())
         }
-        for (raw in listOf("-1", "999999999999", "1.5", "oops")) {
-            assertEquals(R.string.node_edit_invalid_number, NodeEditDraft(original).change("alterId", raw).errors()["alterId"])
-        }
-        val valid = NodeEditDraft(original).change("port", " 80 ").change("alterId", " 0 ")
+        val valid = NodeEditDraft(original).change("port", " 80 ")
         assertTrue(valid.errors().isEmpty())
         assertEquals(80, valid.node().port)
-        assertEquals(0, valid.node().alterId)
     }
 
     @Test fun headersSupportJsonAndLinesButRejectMalformedInput() {

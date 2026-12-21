@@ -81,9 +81,6 @@ pub struct VmessStream {
     opening_key: Option<OpeningKey<VmessNonceSequence>>,
     sealing_key: Option<SealingKey<VmessNonceSequence>>,
     tag_len: usize,
-    read_cfb: Option<super::legacy::Cfb128>,
-    write_cfb: Option<super::legacy::Cfb128>,
-    legacy_response_cfb: Option<super::legacy::Cfb128>,
     raw_body: bool,
     read_length_mask: Option<LengthMask>,
     write_length_mask: Option<LengthMask>,
@@ -133,8 +130,6 @@ pub struct ReadHeaderInfo {
 enum ReadHeaderState {
     ReadAeadLength,
     ReadAeadContent(usize),
-    ReadLegacy,
-    ReadLegacyCommand(usize),
     Done,
 }
 
@@ -223,9 +218,6 @@ impl VmessStream {
             opening_key,
             sealing_key,
             tag_len,
-            read_cfb: None,
-            write_cfb: None,
-            legacy_response_cfb: None,
             raw_body: false,
             read_length_key: None,
             write_length_key: None,
@@ -334,9 +326,6 @@ impl VmessStream {
             ReadHeaderState::ReadAeadContent(content_len) => {
                 self.process_read_header_aead_content(content_len)
             }
-            ReadHeaderState::ReadLegacy | ReadHeaderState::ReadLegacyCommand(_) => {
-                self.process_read_header_legacy()
-            }
             ReadHeaderState::Done => {
                 panic!("process_read_header called with Done state");
             }
@@ -346,80 +335,6 @@ impl VmessStream {
     pub(super) fn with_raw_body(mut self, raw: bool) -> Self {
         self.raw_body = raw;
         self
-    }
-
-    pub(super) fn with_cfb(
-        mut self,
-        read_key: &[u8; 16],
-        read_iv: &[u8; 16],
-        write_key: &[u8; 16],
-        write_iv: &[u8; 16],
-    ) -> Self {
-        self.read_cfb = Some(super::legacy::Cfb128::new(read_key, read_iv));
-        self.write_cfb = Some(super::legacy::Cfb128::new(write_key, write_iv));
-        // CFB chunks prepend a four-byte FNV-1a checksum, rather than an AEAD tag.
-        self.tag_len = 4;
-        self
-    }
-
-    pub(super) fn with_legacy_response(mut self, legacy: bool) -> Self {
-        if legacy {
-            let info = self
-                .read_header_info
-                .as_ref()
-                .expect("client response metadata");
-            self.legacy_response_cfb = Some(super::legacy::Cfb128::new(
-                &info.response_header_key,
-                &info.response_header_iv,
-            ));
-            self.read_header_state = ReadHeaderState::ReadLegacy;
-        }
-        self
-    }
-
-    fn process_read_header_legacy(&mut self) -> std::io::Result<()> {
-        if self.read_header_state == ReadHeaderState::ReadLegacy {
-            if self.unprocessed_end_offset - self.unprocessed_start_offset < 4 {
-                return Ok(());
-            }
-            let header = &mut self.unprocessed_buf
-                [self.unprocessed_start_offset..self.unprocessed_start_offset + 4];
-            self.legacy_response_cfb.as_mut().unwrap().decrypt(header);
-            check_header_response(
-                header,
-                self.read_header_info
-                    .as_ref()
-                    .unwrap()
-                    .response_authentication_v,
-            )?;
-            let command_length = usize::from(header[3]);
-            self.unprocessed_start_offset += 4;
-            self.read_header_state = ReadHeaderState::ReadLegacyCommand(command_length);
-        }
-        let ReadHeaderState::ReadLegacyCommand(length) = self.read_header_state else {
-            unreachable!()
-        };
-        if self.unprocessed_end_offset - self.unprocessed_start_offset < length {
-            return Ok(());
-        }
-        self.legacy_response_cfb.as_mut().unwrap().decrypt(
-            &mut self.unprocessed_buf
-                [self.unprocessed_start_offset..self.unprocessed_start_offset + length],
-        );
-        self.unprocessed_start_offset += length;
-        if self.read_cfb.is_some() {
-            // Legacy CFB data continues the response header's cipher state.
-            self.read_cfb = self.legacy_response_cfb.take();
-        } else {
-            self.legacy_response_cfb = None;
-        }
-        self.read_header_info = None;
-        self.read_header_state = ReadHeaderState::Done;
-        if self.unprocessed_start_offset == self.unprocessed_end_offset {
-            self.unprocessed_start_offset = 0;
-            self.unprocessed_end_offset = 0;
-        }
-        Ok(())
     }
 
     fn process_read_header_aead_length(&mut self) -> std::io::Result<()> {
@@ -579,12 +494,6 @@ impl VmessStream {
             if count == 0 {
                 return Ok(DecryptState::BufferFull);
             }
-            if let Some(cipher) = &mut self.read_cfb {
-                cipher.decrypt(
-                    &mut self.unprocessed_buf
-                        [self.unprocessed_start_offset..self.unprocessed_start_offset + count],
-                );
-            }
             self.processed_buf[self.processed_end_offset..self.processed_end_offset + count]
                 .copy_from_slice(
                     &self.unprocessed_buf
@@ -612,10 +521,6 @@ impl VmessStream {
 
                 let length_bytes = &mut self.unprocessed_buf
                     [self.unprocessed_start_offset..self.unprocessed_start_offset + header_len];
-
-                if let Some(cipher) = &mut self.read_cfb {
-                    cipher.decrypt(length_bytes);
-                }
 
                 if let Some(key) = &mut self.read_length_key {
                     key.open_in_place(Aad::empty(), length_bytes).map_err(|_| {
@@ -666,14 +571,6 @@ impl VmessStream {
                         std::io::ErrorKind::InvalidData,
                         "padding exceeds VMess chunk length",
                     ));
-                }
-                if self.read_cfb.is_some() && data_len == 0 && padding_len == 0 {
-                    self.unprocessed_start_offset += header_len;
-                    if self.unprocessed_start_offset == self.unprocessed_end_offset {
-                        self.unprocessed_start_offset = 0;
-                        self.unprocessed_end_offset = 0;
-                    }
-                    return Ok(DecryptState::ReceivedEof);
                 }
                 if self.tag_len > 0 && (data_len - padding_len) < self.tag_len {
                     return Err(std::io::Error::new(
@@ -740,23 +637,7 @@ impl VmessStream {
         }
 
         let processed_data_len = data_len - padding_len - self.tag_len;
-        let payload_start = if let Some(cipher) = &mut self.read_cfb {
-            let bytes = &mut self.unprocessed_buf
-                [self.unprocessed_start_offset..self.unprocessed_start_offset + data_len];
-            cipher.decrypt(bytes);
-            let expected = u32::from_be_bytes(bytes[..4].try_into().unwrap());
-            let mut checksum = super::fnv1a::Fnv1aHasher::new();
-            checksum.write(&bytes[4..4 + processed_data_len]);
-            if checksum.finish() != expected {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "VMess CFB chunk checksum mismatch",
-                ));
-            }
-            self.unprocessed_start_offset + 4
-        } else {
-            self.unprocessed_start_offset
-        };
+        let payload_start = self.unprocessed_start_offset;
         self.processed_buf
             [self.processed_end_offset..self.processed_end_offset + processed_data_len]
             .copy_from_slice(
@@ -871,12 +752,6 @@ impl VmessStream {
             }
             self.write_packet[self.write_packet_end_offset..self.write_packet_end_offset + count]
                 .copy_from_slice(&self.write_cache[..count]);
-            if let Some(cipher) = &mut self.write_cfb {
-                cipher.encrypt(
-                    &mut self.write_packet
-                        [self.write_packet_end_offset..self.write_packet_end_offset + count],
-                );
-            }
             self.write_packet_end_offset += count;
             self.write_cache
                 .copy_within(count..self.write_cache_size, 0);
@@ -928,8 +803,7 @@ impl VmessStream {
         let write_packet_size: usize = data_size + padding_len + self.tag_len;
         assert!(write_packet_size + header_len <= self.write_packet.len());
 
-        let frame_start = self.write_packet_end_offset;
-        let mut next_index = frame_start;
+        let mut next_index = self.write_packet_end_offset;
 
         let write_packet_size = if self.write_length_key.is_some() {
             (write_packet_size as u16).wrapping_sub(16)
@@ -949,13 +823,6 @@ impl VmessStream {
             self.write_packet[next_index + 2..next_index + 18].copy_from_slice(tag.as_ref());
         }
         next_index += header_len;
-        if self.write_cfb.is_some() {
-            let mut checksum = super::fnv1a::Fnv1aHasher::new();
-            checksum.write(&self.write_cache[..data_size]);
-            self.write_packet[next_index..next_index + 4]
-                .copy_from_slice(&checksum.finish().to_be_bytes());
-            next_index += 4;
-        }
         self.write_packet[next_index..next_index + data_size]
             .copy_from_slice(&self.write_cache[0..data_size]);
 
@@ -981,10 +848,6 @@ impl VmessStream {
         if padding_len > 0 {
             rand::rng().fill_bytes(&mut self.write_packet[next_index..next_index + padding_len]);
             next_index += padding_len;
-        }
-
-        if let Some(cipher) = &mut self.write_cfb {
-            cipher.encrypt(&mut self.write_packet[frame_start..next_index]);
         }
 
         self.write_packet_end_offset = next_index;
@@ -1602,15 +1465,7 @@ impl AsyncWriteMessage for VmessStream {
                 .map_err(|_| std::io::Error::other("VMess length encryption failed"))?;
             this.write_packet[2..18].copy_from_slice(tag.as_ref());
         }
-        let payload_start = if this.write_cfb.is_some() {
-            let mut checksum = super::fnv1a::Fnv1aHasher::new();
-            checksum.write(buf);
-            this.write_packet[header_len..header_len + 4]
-                .copy_from_slice(&checksum.finish().to_be_bytes());
-            header_len + 4
-        } else {
-            header_len
-        };
+        let payload_start = header_len;
         let mut end_index = payload_start + buf.len();
         this.write_packet[payload_start..end_index].copy_from_slice(buf);
 
@@ -1630,9 +1485,6 @@ impl AsyncWriteMessage for VmessStream {
         if padding_len > 0 {
             rand::rng().fill_bytes(&mut this.write_packet[end_index..end_index + padding_len]);
             end_index += padding_len;
-        }
-        if let Some(cipher) = &mut this.write_cfb {
-            cipher.encrypt(&mut this.write_packet[..end_index]);
         }
         this.write_packet_end_offset = end_index;
 

@@ -149,79 +149,6 @@ where
     state.end()
 }
 
-/// Custom deserializer for ClientProxyConfig::Vmess that validates legacy aead field
-fn deserialize_vmess_client<'de, D>(
-    deserializer: D,
-) -> Result<
-    (
-        String,
-        String,
-        bool,
-        Option<H2MuxConfig>,
-        bool,
-        bool,
-        Option<crate::packet_encoding::PacketEncoding>,
-        u16,
-    ),
-    D::Error,
->
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::de::Error;
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct VmessClientTemp {
-        cipher: String,
-        user_id: String,
-        #[serde(default, alias = "force_aead")]
-        aead: Option<bool>,
-        #[serde(default = "default_true")]
-        udp_enabled: bool,
-        #[serde(default)]
-        h2mux: Option<H2MuxConfig>,
-        #[serde(default)]
-        global_padding: bool,
-        #[serde(default)]
-        authenticated_length: bool,
-        #[serde(default)]
-        packet_encoding: Option<crate::packet_encoding::PacketEncoding>,
-        #[serde(default)]
-        alter_id: u16,
-    }
-
-    let temp = VmessClientTemp::deserialize(deserializer)?;
-
-    // Check if aead/force_aead was explicitly set
-    if let Some(aead_value) = temp.aead {
-        if !aead_value && temp.alter_id == 0 {
-            return Err(Error::custom(
-                "Non-AEAD VMess mode requires an explicit positive alter_id.",
-            ));
-        }
-        if aead_value && temp.alter_id != 0 {
-            return Err(Error::custom("aead=true conflicts with positive alter_id"));
-        }
-        // Warn about deprecated field
-        log::warn!(
-            "The 'aead'/'force_aead' field in VMess client configuration is deprecated and will be removed in a future version. \
-             Select authentication using alter_id instead."
-        );
-    }
-
-    Ok((
-        temp.cipher,
-        temp.user_id,
-        temp.udp_enabled,
-        temp.h2mux,
-        temp.global_padding,
-        temp.authenticated_length,
-        temp.packet_encoding,
-        temp.alter_id,
-    ))
-}
-
 /// Deserialize and validate the TLS client settings.
 fn deserialize_tls_client_config<'de, D>(deserializer: D) -> Result<TlsClientConfig, D::Error>
 where
@@ -341,7 +268,9 @@ impl<'de> Deserialize<'de> for ClientConfig {
         }
         let fields = Fields::deserialize(deserializer)?;
         let transport = fields.transport.unwrap_or_else(|| {
-            if fields.protocol.is_native_quic()
+            if fields.protocol.is_tsubasa() {
+                Transport::Udp
+            } else if fields.protocol.is_native_quic()
                 || crate::ss_plugin::quic::source(&fields.protocol).is_some()
             {
                 Transport::Quic
@@ -428,6 +357,58 @@ impl<P> ClientRecord<P> {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub enum TsubasaObfsMode {
+    Plain,
+    #[default]
+    Tls,
+}
+
+fn default_tsubasa_paths() -> u8 {
+    1
+}
+
+fn is_one_u8(v: &u8) -> bool {
+    *v == 1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TsubasaClientConfig {
+    pub password: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub obfs: bool,
+    #[serde(default)]
+    pub obfs_mode: TsubasaObfsMode,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fec: bool,
+    #[serde(default = "default_tsubasa_paths", skip_serializing_if = "is_one_u8")]
+    pub paths: u8,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub pq: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub udp_enabled: bool,
+}
+
+impl TsubasaClientConfig {
+    pub fn validate(&self) -> std::io::Result<()> {
+        if self.password.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa password must not be empty",
+            ));
+        }
+        if !(1..=16).contains(&self.paths) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa paths must be in 1..=16",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum HttpVersion {
     #[default]
     H1,
@@ -443,6 +424,7 @@ pub enum ClientProxyConfig {
     Hysteria2(super::quic_client::Hysteria2ClientConfig),
     #[serde(alias = "tuicv5")]
     Tuic(super::quic_client::TuicClientConfig),
+    Tsubasa(TsubasaClientConfig),
     Http {
         #[serde(default)]
         settings: crate::http_handler::HttpClientOptions,
@@ -551,7 +533,6 @@ pub enum ClientProxyConfig {
 
     #[serde(deserialize_with = "deserialize_tls_variant")]
     Tls(TlsClientConfig),
-    #[serde(deserialize_with = "deserialize_vmess_client")]
     Vmess {
         cipher: String,
         user_id: String,
@@ -566,8 +547,6 @@ pub enum ClientProxyConfig {
         authenticated_length: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         packet_encoding: Option<crate::packet_encoding::PacketEncoding>,
-        #[serde(default)]
-        alter_id: u16,
     },
     #[serde(alias = "ws")]
     Websocket(WebsocketClientConfig),
@@ -628,6 +607,10 @@ impl ClientProxyConfig {
             || matches!(self,Self::Naiveproxy{settings,..} if settings.quic)
     }
 
+    pub fn is_tsubasa(&self) -> bool {
+        matches!(self, Self::Tsubasa(_))
+    }
+
     pub fn is_direct(&self) -> bool {
         matches!(self, ClientProxyConfig::Direct)
     }
@@ -639,6 +622,7 @@ impl ClientProxyConfig {
 
             ClientProxyConfig::Hysteria2(_) => "Hysteria2",
             ClientProxyConfig::Tuic(_) => "TUIC",
+            ClientProxyConfig::Tsubasa(_) => "Tsubasa",
             ClientProxyConfig::Http { .. } => "HTTP",
             ClientProxyConfig::Socks { .. } => "SOCKS5",
             ClientProxyConfig::Shadowsocks { .. } => "Shadowsocks",
@@ -736,6 +720,7 @@ pub enum ResolvedClientProxyConfig {
 
     Hysteria2(super::quic_client::Hysteria2ClientConfig),
     Tuic(super::quic_client::TuicClientConfig),
+    Tsubasa(TsubasaClientConfig),
     Http {
         #[serde(default)]
         settings: crate::http_handler::HttpClientOptions,
@@ -828,8 +813,6 @@ pub enum ResolvedClientProxyConfig {
         authenticated_length: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         packet_encoding: Option<crate::packet_encoding::PacketEncoding>,
-        #[serde(default)]
-        alter_id: u16,
     },
     Websocket(crate::config::resolved::ResolvedWebsocketClientConfig),
     #[serde(rename = "stream_transport")]
@@ -869,6 +852,10 @@ impl ResolvedClientProxyConfig {
             || matches!(self,Self::Naiveproxy{settings,..} if settings.quic)
     }
 
+    pub fn is_tsubasa(&self) -> bool {
+        matches!(self, Self::Tsubasa(_))
+    }
+
     pub fn is_direct(&self) -> bool {
         matches!(self, ResolvedClientProxyConfig::Direct)
     }
@@ -880,6 +867,7 @@ impl ResolvedClientProxyConfig {
 
             ResolvedClientProxyConfig::Hysteria2(_) => "Hysteria2",
             ResolvedClientProxyConfig::Tuic(_) => "TUIC",
+            ResolvedClientProxyConfig::Tsubasa(_) => "Tsubasa",
             ResolvedClientProxyConfig::Http { .. } => "HTTP",
             ResolvedClientProxyConfig::Socks { .. } => "SOCKS5",
             ResolvedClientProxyConfig::Shadowsocks { .. } => "Shadowsocks",

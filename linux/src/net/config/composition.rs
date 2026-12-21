@@ -2,10 +2,7 @@ use std::io;
 
 #[cfg(test)]
 use super::resolved::ResolvedClientChain as ClientChain;
-use super::resolved::{
-    ResolvedClientConfig as ClientConfig, ResolvedClientHop as ClientChainHop,
-    ResolvedClientProxyConfig as ClientProxyConfig,
-};
+use super::resolved::{ResolvedClientConfig as ClientConfig, ResolvedClientHop as ClientChainHop};
 use crate::net::option_util::OneOrSome;
 
 pub(crate) const MAX_NODES: usize = 16_384;
@@ -25,23 +22,8 @@ pub(crate) fn pool_choice(members: Vec<ClientChain>) -> ClientChainHop {
     super::plan_ops::pool_choice(members)
 }
 
-pub(crate) fn measure(hop: &ClientChainHop, depth: usize) -> io::Result<(usize, usize)> {
-    super::plan_ops::measure(hop, depth, client_nodes)
-}
-
-pub(crate) fn client_nodes(client: &ClientConfig, depth: usize) -> io::Result<usize> {
-    let mut nodes = 1usize;
-    if let ClientProxyConfig::Wireguard(config) = &client.protocol
-        && let Some(chain) = &config.peer_client_chain
-    {
-        for hop in chain.hops.iter() {
-            nodes = nodes.saturating_add(measure(hop, depth + 1)?.0);
-        }
-    }
-    if nodes > MAX_NODES {
-        return Err(invalid("client composition exceeds 16384 nodes"));
-    }
-    Ok(nodes)
+pub(crate) fn client_nodes(_client: &ClientConfig, _depth: usize) -> io::Result<usize> {
+    Ok(1)
 }
 
 pub(crate) fn validate(hops: &OneOrSome<ClientChainHop>) -> io::Result<()> {
@@ -51,9 +33,9 @@ pub(crate) fn validate(hops: &OneOrSome<ClientChainHop>) -> io::Result<()> {
 pub(super) fn validate_position(client: &ClientConfig, offset: usize) -> io::Result<()> {
     client.validate_quic_key_exchange(offset == 0)?;
     crate::net::quic_client::validate_resolved(client, offset == 0)?;
+    crate::net::tsubasa::validate_resolved(client, offset == 0)?;
     validate_position_flags(
         client.protocol.is_direct(),
-        client.protocol.is_wireguard(),
         client.transport == super::Transport::Quic
             && crate::net::xhttp::connector::contains(&client.protocol),
         offset,
@@ -62,7 +44,6 @@ pub(super) fn validate_position(client: &ClientConfig, offset: usize) -> io::Res
 
 pub(super) fn validate_position_flags(
     direct: bool,
-    wireguard: bool,
     xhttp_h3: bool,
     offset: usize,
 ) -> io::Result<()> {
@@ -71,11 +52,6 @@ pub(super) fn validate_position_flags(
             return Err(invalid(format!(
                 "Direct connectors can only be used at hop 0, not hop {offset}"
             )));
-        }
-        if wireguard {
-            return Err(invalid(
-                "WireGuard is only supported at hop 0; configure peer_client_chain in the protocol for preceding proxies",
-            ));
         }
         if xhttp_h3 {
             return Err(invalid("XHTTP H3 is only supported at hop 0"));
@@ -232,40 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn group_origins_do_not_enter_wireguard_carriers_or_include_builtin_direct() {
-        let mut wireguard = crate::net::wireguard::test_support::client(51820);
-        wireguard["client_chains"][0]["name"] = json!("tunnel");
-        wireguard["client_chains"][0]["protocol"]["peer_client_chain"] = json!("carrier");
-        let validated = validate(json!([
-            {"client_group":"carrier","type":"selector","client_chains":["direct"]},
-            wireguard,
-            {"client_group":"out","type":"selector","client_chains":[{"chain": ["wg"]},{"chain": ["direct"]}]},
-            {"address":"127.0.0.1:0","protocol":{"type":"socks"},
-             "rules":[{"mask":"0.0.0.0/0","action":"allow","client_chain":"out"}]}
-        ]))
-        .unwrap();
-        let hop = route(&validated).hops.iter().next().unwrap();
-        let leaves: Vec<_> = clients(hop).collect();
-        assert_eq!(
-            leaves[0].control.as_ref().unwrap().path,
-            [("out".into(), "wg".into()), ("wg".into(), "tunnel".into())]
-        );
-        assert_eq!(
-            leaves[1].control.as_ref().unwrap().path,
-            [("out".into(), "DIRECT".into())]
-        );
-        let super::super::ResolvedClientProxyConfig::Wireguard(config) = &leaves[0].protocol else {
-            panic!()
-        };
-        let carrier = config.peer_client_chain.as_ref().unwrap();
-        let leaf = clients(carrier.hops.iter().next().unwrap()).next().unwrap();
-        assert_eq!(
-            leaf.control.as_ref().unwrap().path,
-            [("carrier".into(), "DIRECT".into())]
-        );
-    }
-
-    #[test]
     fn group_chain_wrappers_are_strict_and_selector_labels_are_explicit() {
         for members in [
             json!([]),
@@ -406,21 +348,6 @@ mod tests {
             groups.push(
                 json!({"client_group":format!("g{index}"),"client_chains":[{"chain": [previous]},{"chain": [previous]}]}),
             );
-        }
-        let error = validate(json!(groups)).err().unwrap();
-        assert!(error.to_string().contains("16384 nodes"), "{error}");
-    }
-
-    #[test]
-    fn expansion_budget_includes_nested_wireguard_carriers() {
-        let mut groups = vec![json!({"client_group":"g0","client_chains":["direct"]})];
-        for index in 1..20 {
-            let mut group = crate::net::wireguard::test_support::client(51820);
-            group["client_group"] = json!(format!("g{index}"));
-            let previous = format!("g{}", index - 1);
-            group["client_chains"][0]["protocol"]["peer_client_chain"] =
-                json!([{"pool":[previous,previous]}]);
-            groups.push(group);
         }
         let error = validate(json!(groups)).err().unwrap();
         assert!(error.to_string().contains("16384 nodes"), "{error}");
