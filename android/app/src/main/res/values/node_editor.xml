@@ -152,10 +152,15 @@
     <string name="node_edit_invalid_vless_encryption">请输入 none，或包含模式、0rtt/1rtt、可选填充和 Base64url 公钥的 VLESS 加密串。</string>
     <string name="node_edit_kernel_tls_conflict">内核 TLS 需要直连 TCP 上的普通 TLS，不能同时使用 REALITY、QUIC、TLS 分片或未启用 VLESS 加密的 Vision。</string>
     <string name="node_edit_mux_limits_conflict">最大流数量不能与最大连接数或最小流数量同时设置；请清空其中一组。</string>
+    <string name="node_edit_tsubasa_look">伪装外观</string>
     <string name="node_edit_tsubasa_obfs">启用流量混淆</string>
     <string name="node_edit_tsubasa_obfs_mode">混淆模式</string>
     <string name="node_edit_tsubasa_fec">前向纠错（FEC）</string>
     <string name="node_edit_tsubasa_paths">并发路径数（1–16）</string>
+    <string name="node_edit_tsubasa_hop">会话轮换间隔</string>
     <string name="node_edit_tsubasa_pq">后量子密钥升级（ML-KEM-768）</string>
     <string name="node_edit_invalid_tsubasa_paths">请输入 1–16 之间的整数，留空使用默认值 1。</string>
+    <string name="node_edit_invalid_tsubasa_hop">请输入 0 或 30s–24h 之间的整秒时长（如 10m），留空禁用。</string>
+    <string name="node_edit_tsubasa_look_conflict">QUIC 伪装模式自带 1-RTT 混合后量子握手，不能开启传统混淆或关闭后量子升级。</string>
+    <string name="node_edit_tsubasa_sni_requires_look">Tsubasa 的 SNI 仅在启用 QUIC 伪装模式（look=quic）时可用。</string>
 </resources>

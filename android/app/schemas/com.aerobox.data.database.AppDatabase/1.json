@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "89105441d8c499b22e098e14cdb3318a",
+    "identityHash": "945c0de35d082637fc1b0ba0d9cb4022",
     "entities": [
       {
         "tableName": "proxy_nodes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `server` TEXT NOT NULL, `port` INTEGER NOT NULL, `bindInterface` TEXT, `connectTimeout` TEXT, `tcpFastOpen` INTEGER, `tcpMultiPath` INTEGER, `udpFragment` INTEGER, `networkStrategy` TEXT, `networkType` TEXT, `fallbackNetworkType` TEXT, `fallbackDelay` TEXT, `uuid` TEXT, `globalPadding` INTEGER, `authenticatedLength` INTEGER, `password` TEXT, `method` TEXT, `flow` TEXT, `vlessEncryption` TEXT, `security` TEXT, `network` TEXT, `transportType` TEXT, `tls` INTEGER NOT NULL, `sni` TEXT, `transportHost` TEXT, `transportPath` TEXT, `transportMethod` TEXT, `transportHeaders` TEXT, `transportIdleTimeout` TEXT, `transportPingTimeout` TEXT, `grpcPermitWithoutStream` INTEGER, `transportServiceName` TEXT, `wsMaxEarlyData` INTEGER, `wsEarlyDataHeaderName` TEXT, `alpn` TEXT, `tlsDisableSni` INTEGER, `tlsHandshakeTimeout` TEXT, `tlsMinVersion` TEXT, `tlsMaxVersion` TEXT, `tlsCipherSuites` TEXT, `tlsCurvePreferences` TEXT, `tlsCertificateSha256` TEXT, `tlsCertificateChainSha256` TEXT, `tlsCertificatePublicKeySha256` TEXT, `tlsClientCertificate` TEXT, `tlsClientCertificatePath` TEXT, `tlsClientKey` TEXT, `tlsClientKeyPath` TEXT, `tlsFragment` INTEGER, `tlsFragmentFallbackDelay` TEXT, `tlsRecordFragment` INTEGER, `tlsKernelTx` INTEGER, `tlsKernelRx` INTEGER, `fingerprint` TEXT, `publicKey` TEXT, `shortId` TEXT, `packetEncoding` TEXT, `subscriptionId` INTEGER NOT NULL, `latency` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `username` TEXT, `socksVersion` TEXT, `httpVersion` INTEGER, `httpDisableVersionFallback` INTEGER, `httpIdleTimeout` TEXT, `httpPingTimeout` TEXT, `allowInsecure` INTEGER NOT NULL, `plugin` TEXT, `pluginOpts` TEXT, `udpOverTcpEnabled` INTEGER, `udpOverTcpVersion` INTEGER, `anytlsIdleSessionCheckInterval` TEXT, `anytlsIdleSessionTimeout` TEXT, `anytlsMinIdleSession` INTEGER, `anytlsClientMetadata` TEXT, `anytlsDisableReuse` INTEGER, `obfsType` TEXT, `obfsPassword` TEXT, `obfsMinPacketSize` INTEGER, `obfsMaxPacketSize` INTEGER, `serverPorts` TEXT, `hopInterval` TEXT, `hopIntervalMax` TEXT, `hysteria2DisableLossCompensation` INTEGER, `upMbps` INTEGER, `downMbps` INTEGER, `brutalDebug` INTEGER, `muxEnabled` INTEGER, `muxProtocol` TEXT, `muxMaxConnections` INTEGER, `muxMinStreams` INTEGER, `muxMaxStreams` INTEGER, `muxPadding` INTEGER, `muxBrutalEnabled` INTEGER, `muxBrutalUpMbps` INTEGER, `muxBrutalDownMbps` INTEGER, `congestionControl` TEXT, `udpRelayMode` TEXT, `udpOverStream` INTEGER, `zeroRttHandshake` INTEGER, `heartbeat` TEXT, `tsubasaObfs` INTEGER, `tsubasaObfsMode` TEXT, `tsubasaFec` INTEGER, `tsubasaPaths` INTEGER, `tsubasaPq` INTEGER, `naiveProtocol` TEXT, `naiveExtraHeaders` TEXT, `naiveInsecureConcurrency` INTEGER, `naiveStreamReceiveWindow` TEXT, `naiveQuicSessionReceiveWindow` TEXT, `tlsCertificate` TEXT, `tlsCertificatePath` TEXT, `echEnabled` INTEGER, `echConfig` TEXT, `echConfigPath` TEXT, `echQueryServerName` TEXT, `disableTcpKeepAlive` INTEGER, `tcpKeepAlive` TEXT, `tcpKeepAliveInterval` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `server` TEXT NOT NULL, `port` INTEGER NOT NULL, `bindInterface` TEXT, `connectTimeout` TEXT, `tcpFastOpen` INTEGER, `tcpMultiPath` INTEGER, `udpFragment` INTEGER, `networkStrategy` TEXT, `networkType` TEXT, `fallbackNetworkType` TEXT, `fallbackDelay` TEXT, `uuid` TEXT, `globalPadding` INTEGER, `authenticatedLength` INTEGER, `password` TEXT, `method` TEXT, `flow` TEXT, `vlessEncryption` TEXT, `security` TEXT, `network` TEXT, `transportType` TEXT, `tls` INTEGER NOT NULL, `sni` TEXT, `transportHost` TEXT, `transportPath` TEXT, `transportMethod` TEXT, `transportHeaders` TEXT, `transportIdleTimeout` TEXT, `transportPingTimeout` TEXT, `grpcPermitWithoutStream` INTEGER, `transportServiceName` TEXT, `wsMaxEarlyData` INTEGER, `wsEarlyDataHeaderName` TEXT, `alpn` TEXT, `tlsDisableSni` INTEGER, `tlsHandshakeTimeout` TEXT, `tlsMinVersion` TEXT, `tlsMaxVersion` TEXT, `tlsCipherSuites` TEXT, `tlsCurvePreferences` TEXT, `tlsCertificateSha256` TEXT, `tlsCertificateChainSha256` TEXT, `tlsCertificatePublicKeySha256` TEXT, `tlsClientCertificate` TEXT, `tlsClientCertificatePath` TEXT, `tlsClientKey` TEXT, `tlsClientKeyPath` TEXT, `tlsFragment` INTEGER, `tlsFragmentFallbackDelay` TEXT, `tlsRecordFragment` INTEGER, `tlsKernelTx` INTEGER, `tlsKernelRx` INTEGER, `fingerprint` TEXT, `publicKey` TEXT, `shortId` TEXT, `packetEncoding` TEXT, `subscriptionId` INTEGER NOT NULL, `latency` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `username` TEXT, `socksVersion` TEXT, `httpVersion` INTEGER, `httpDisableVersionFallback` INTEGER, `httpIdleTimeout` TEXT, `httpPingTimeout` TEXT, `allowInsecure` INTEGER NOT NULL, `plugin` TEXT, `pluginOpts` TEXT, `udpOverTcpEnabled` INTEGER, `udpOverTcpVersion` INTEGER, `anytlsIdleSessionCheckInterval` TEXT, `anytlsIdleSessionTimeout` TEXT, `anytlsMinIdleSession` INTEGER, `anytlsClientMetadata` TEXT, `anytlsDisableReuse` INTEGER, `obfsType` TEXT, `obfsPassword` TEXT, `obfsMinPacketSize` INTEGER, `obfsMaxPacketSize` INTEGER, `serverPorts` TEXT, `hopInterval` TEXT, `hopIntervalMax` TEXT, `hysteria2DisableLossCompensation` INTEGER, `upMbps` INTEGER, `downMbps` INTEGER, `brutalDebug` INTEGER, `muxEnabled` INTEGER, `muxProtocol` TEXT, `muxMaxConnections` INTEGER, `muxMinStreams` INTEGER, `muxMaxStreams` INTEGER, `muxPadding` INTEGER, `muxBrutalEnabled` INTEGER, `muxBrutalUpMbps` INTEGER, `muxBrutalDownMbps` INTEGER, `congestionControl` TEXT, `udpRelayMode` TEXT, `udpOverStream` INTEGER, `zeroRttHandshake` INTEGER, `heartbeat` TEXT, `tsubasaObfs` INTEGER, `tsubasaObfsMode` TEXT, `tsubasaLook` TEXT, `tsubasaFec` INTEGER, `tsubasaPaths` INTEGER, `tsubasaPq` INTEGER, `tsubasaHop` TEXT, `naiveProtocol` TEXT, `naiveExtraHeaders` TEXT, `naiveInsecureConcurrency` INTEGER, `naiveStreamReceiveWindow` TEXT, `naiveQuicSessionReceiveWindow` TEXT, `tlsCertificate` TEXT, `tlsCertificatePath` TEXT, `echEnabled` INTEGER, `echConfig` TEXT, `echConfigPath` TEXT, `echQueryServerName` TEXT, `disableTcpKeepAlive` INTEGER, `tcpKeepAlive` TEXT, `tcpKeepAliveInterval` TEXT)",
         "fields": [
           {
             "fieldPath": "id",
@@ -544,6 +544,11 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "tsubasaLook",
+            "columnName": "tsubasaLook",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "tsubasaFec",
             "columnName": "tsubasaFec",
             "affinity": "INTEGER"
@@ -557,6 +562,11 @@
             "fieldPath": "tsubasaPq",
             "columnName": "tsubasaPq",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "tsubasaHop",
+            "columnName": "tsubasaHop",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "naiveProtocol",
@@ -758,7 +768,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '89105441d8c499b22e098e14cdb3318a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '945c0de35d082637fc1b0ba0d9cb4022')"
     ]
   }
 }

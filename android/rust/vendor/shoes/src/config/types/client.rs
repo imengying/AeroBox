@@ -363,12 +363,30 @@ pub enum TsubasaObfsMode {
     Tls,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TsubasaLookMode {
+    #[default]
+    None,
+    Quic,
+}
+
+impl TsubasaLookMode {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
 fn default_tsubasa_paths() -> u8 {
     1
 }
 
 fn is_one_u8(v: &u8) -> bool {
     *v == 1
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -379,12 +397,18 @@ pub struct TsubasaClientConfig {
     pub obfs: bool,
     #[serde(default)]
     pub obfs_mode: TsubasaObfsMode,
+    #[serde(default, skip_serializing_if = "TsubasaLookMode::is_none")]
+    pub look: TsubasaLookMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sni: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub fec: bool,
     #[serde(default = "default_tsubasa_paths", skip_serializing_if = "is_one_u8")]
     pub paths: u8,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub pq: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub hop_secs: u64,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub udp_enabled: bool,
 }
@@ -401,6 +425,31 @@ impl TsubasaClientConfig {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Tsubasa paths must be in 1..=16",
+            ));
+        }
+        if self.look == TsubasaLookMode::Quic {
+            if self.obfs {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Tsubasa look: quic cannot be combined with obfs: true",
+                ));
+            }
+            if !self.pq {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Tsubasa look: quic requires pq: true",
+                ));
+            }
+        } else if self.sni.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa sni requires look: quic",
+            ));
+        }
+        if self.hop_secs > 0 && !(30..=86_400).contains(&self.hop_secs) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Tsubasa hop_secs must be 0 or in 30..=86400",
             ));
         }
         Ok(())

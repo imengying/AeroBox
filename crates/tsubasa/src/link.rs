@@ -78,6 +78,15 @@ struct PathRx {
     owed: bool,
     min_rtt_us: u64,
     last_rtt_us: u64,
+    sent_pkts: u64,
+    last_ack_pkts: u64,
+    last_sent_at_ack: u64,
+    loss_ewma: f64,
+    loss_samples: u32,
+    owd_base_us: i64,
+    owd_ewma_us: f64,
+    has_owd: bool,
+    last_ack_at: Option<Instant>,
     sent_times: HashMap<u64, Instant>,
 }
 
@@ -91,6 +100,15 @@ impl PathRx {
             owed: false,
             min_rtt_us: 0,
             last_rtt_us: 0,
+            sent_pkts: 0,
+            last_ack_pkts: 0,
+            last_sent_at_ack: 0,
+            loss_ewma: 0.0,
+            loss_samples: 0,
+            owd_base_us: 0,
+            owd_ewma_us: 0.0,
+            has_owd: false,
+            last_ack_at: None,
             sent_times: HashMap::new(),
         }
     }
@@ -331,11 +349,57 @@ impl Link {
     }
 
     fn pick_path(&self) -> u8 {
-        let n = self.active_paths.load(Ordering::Relaxed);
+        let n = self.active_paths.load(Ordering::Relaxed).min(MAX_PATHS);
         if n <= 1 {
             return 0;
         }
-        (self.rr_cursor.fetch_add(1, Ordering::Relaxed) % n) as u8
+        let now = Instant::now();
+        let paths = self.paths.lock();
+        let mut live = [0usize; MAX_PATHS];
+        let mut live_len = 0usize;
+        for (i, p) in paths.iter().enumerate().take(n) {
+            if p.last_ack_at
+                .is_some_and(|t| now.saturating_duration_since(t) <= Duration::from_secs(10))
+            {
+                live[live_len] = i;
+                live_len += 1;
+            }
+        }
+        let (cand, cand_len) = if live_len > 0 {
+            (&live[..live_len], live_len)
+        } else {
+            let rr = self.rr_cursor.fetch_add(1, Ordering::Relaxed) % n;
+            return rr as u8;
+        };
+        let mut best_loss = f64::INFINITY;
+        for &idx in &cand[..cand_len] {
+            let loss = if paths[idx].loss_samples > 0 {
+                paths[idx].loss_ewma
+            } else {
+                0.0
+            };
+            if loss < best_loss {
+                best_loss = loss;
+            }
+        }
+        let mut tied = [0usize; MAX_PATHS];
+        let mut tied_len = 0usize;
+        for &idx in &cand[..cand_len] {
+            let loss = if paths[idx].loss_samples > 0 {
+                paths[idx].loss_ewma
+            } else {
+                0.0
+            };
+            if loss <= best_loss + 0.02 {
+                tied[tied_len] = idx;
+                tied_len += 1;
+            }
+        }
+        if tied_len == 0 {
+            return cand[0] as u8;
+        }
+        let rr = self.rr_cursor.fetch_add(1, Ordering::Relaxed) % tied_len;
+        tied[rr] as u8
     }
 
     fn seal_on(&self, path: u8, pl: &[u8]) -> Vec<u8> {
@@ -344,6 +408,7 @@ impl Link {
             let ctr = u64::from_be_bytes(wire[4..12].try_into().unwrap());
             let mut paths = self.paths.lock();
             let st = &mut paths[path as usize];
+            st.sent_pkts = st.sent_pkts.saturating_add(1);
             if st.sent_times.len() > 2048 {
                 let cutoff = Instant::now()
                     .checked_sub(Duration::from_secs(5))
@@ -895,6 +960,7 @@ impl Link {
                     self.acks_on.store(true, Ordering::Relaxed);
                     let mut paths = self.paths.lock();
                     let p = &mut paths[ack.path as usize];
+                    p.last_ack_at = Some(now);
                     if let Some(sent_at) = p.sent_times.remove(&ack.ctr) {
                         let sample = now.saturating_duration_since(sent_at);
                         let hold = Duration::from_micros(ack.hold as u64);
@@ -903,6 +969,35 @@ impl Link {
                         p.last_rtt_us = rtt_us;
                         if p.min_rtt_us == 0 || rtt_us < p.min_rtt_us {
                             p.min_rtt_us = rtt_us;
+                        }
+                        let sent_us =
+                            sent_at.saturating_duration_since(self.epoch).as_micros() as i64;
+                        let owd_raw = (ack.recv_at as i64).saturating_sub(sent_us);
+                        if !p.has_owd || owd_raw < p.owd_base_us {
+                            p.owd_base_us = owd_raw;
+                        }
+                        let rel = (owd_raw - p.owd_base_us).max(0) as f64;
+                        p.owd_ewma_us = if p.has_owd {
+                            p.owd_ewma_us * 0.75 + rel * 0.25
+                        } else {
+                            p.has_owd = true;
+                            rel
+                        };
+                    }
+                    if ack.packets >= p.last_ack_pkts {
+                        let d_sent = p.sent_pkts.saturating_sub(p.last_sent_at_ack);
+                        let d_got = ack.packets - p.last_ack_pkts;
+                        if d_sent >= 4 {
+                            let sample_loss =
+                                (d_sent.saturating_sub(d_got) as f64) / (d_sent as f64);
+                            p.loss_ewma = if p.loss_samples == 0 {
+                                sample_loss
+                            } else {
+                                p.loss_ewma * 0.75 + sample_loss * 0.25
+                            };
+                            p.loss_samples = p.loss_samples.saturating_add(1);
+                            p.last_ack_pkts = ack.packets;
+                            p.last_sent_at_ack = p.sent_pkts;
                         }
                     }
                     let _ = parse_counter(ack.ctr);

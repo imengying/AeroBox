@@ -25,6 +25,103 @@ pub const STREAM_FRAME_OVERHEAD: usize = 1 + 1 + 10 + 10 + 10;
 pub const MEMBER_ROOM: usize = 1 + 2 + 3;
 pub const REPAIR_HEADER: usize = 1 + 10 + 2 + 2 + 4 + 3;
 pub const SEEN_ROOM: usize = 5;
+/// Inline frame capacity avoiding heap allocations for common stream packets (`v301.01`).
+pub const INLINE_FRAMES: usize = 4;
+
+/// Stack-backed frame list holding up to [`INLINE_FRAMES`] frames without heap allocation,
+/// spilling cleanly to a `Vec` only when a packet carries more frames.
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
+pub enum InlineFrames<'a> {
+    Inline {
+        len: usize,
+        items: [StreamFrame<'a>; INLINE_FRAMES],
+    },
+    Heap(Vec<StreamFrame<'a>>),
+}
+
+impl<'a> Default for InlineFrames<'a> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a> InlineFrames<'a> {
+    #[inline]
+    pub fn new() -> Self {
+        Self::Inline {
+            len: 0,
+            items: [
+                StreamFrame::Ping,
+                StreamFrame::Ping,
+                StreamFrame::Ping,
+                StreamFrame::Ping,
+            ],
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, frame: StreamFrame<'a>) {
+        match self {
+            Self::Inline { len, items } => {
+                if *len < INLINE_FRAMES {
+                    items[*len] = frame;
+                    *len += 1;
+                } else {
+                    let mut v = Vec::with_capacity(INLINE_FRAMES * 2);
+                    for slot in items.iter_mut() {
+                        v.push(std::mem::replace(slot, StreamFrame::Ping));
+                    }
+                    v.push(frame);
+                    *self = Self::Heap(v);
+                }
+            }
+            Self::Heap(v) => v.push(frame),
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[StreamFrame<'a>] {
+        match self {
+            Self::Inline { len, items } => &items[..*len],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn is_inline(&self) -> bool {
+        matches!(self, Self::Inline { .. })
+    }
+}
+
+impl<'a> std::ops::Deref for InlineFrames<'a> {
+    type Target = [StreamFrame<'a>];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl<'a, 'b> IntoIterator for &'b InlineFrames<'a> {
+    type Item = &'b StreamFrame<'a>;
+    type IntoIter = std::slice::Iter<'b, StreamFrame<'a>>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
 
 #[inline]
 pub fn put_uv(b: &mut Vec<u8>, mut v: u64) {
@@ -250,13 +347,13 @@ pub fn own_part(p: &[u8]) -> &[u8] {
 pub struct ParsedPacket<'a> {
     pub pn: u64,
     pub below: u64,
-    pub reports: Vec<StreamFrame<'a>>,
-    pub frames: Vec<StreamFrame<'a>>,
+    pub reports: InlineFrames<'a>,
+    pub frames: InlineFrames<'a>,
 }
 
 pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
     let mut r = WireReader::new(p);
-    let mut reports = Vec::new();
+    let mut reports = InlineFrames::new();
     if p.first() == Some(&0) {
         let _ = r.byte()?;
         let n = r.uv()? as usize;
@@ -268,7 +365,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
                 pn: 0,
                 below: 0,
                 reports,
-                frames: Vec::new(),
+                frames: InlineFrames::new(),
             });
         }
     }
@@ -277,7 +374,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
     if pn == 0 {
         return Err(Error::StreamFrame);
     }
-    let mut frames = Vec::new();
+    let mut frames = InlineFrames::new();
     parse_frames(&mut r, &mut frames, false)?;
     Ok(ParsedPacket {
         pn,
@@ -289,7 +386,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
 
 fn parse_frames<'a>(
     r: &mut WireReader<'a>,
-    out: &mut Vec<StreamFrame<'a>>,
+    out: &mut InlineFrames<'a>,
     reports: bool,
 ) -> Result<()> {
     while !r.b.is_empty() {
@@ -389,4 +486,37 @@ fn parse_frames<'a>(
         out.push(frame);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_frames_stay_inline_up_to_four_and_spill_above() {
+        for empty in [&[0u8, 0][..], &[1u8, 0][..]] {
+            let p = parse_packet(empty).unwrap();
+            assert!(p.reports.is_empty());
+            assert!(p.frames.is_empty());
+            assert!(p.frames.is_inline());
+        }
+        let mut rep = Vec::new();
+        append_seen(&mut rep, 1, 2);
+        for count in 1..=12usize {
+            let mut pkt = Vec::new();
+            append_report_part(&mut pkt, &rep);
+            put_uv(&mut pkt, 7);
+            put_uv(&mut pkt, 1);
+            for i in 0..count {
+                append_datagram(&mut pkt, 3, &[i as u8]);
+            }
+            let parsed = parse_packet(&pkt).unwrap();
+            assert_eq!(parsed.pn, 7);
+            assert_eq!(parsed.below, 1);
+            assert_eq!(parsed.reports.len(), 1);
+            assert!(parsed.reports.is_inline());
+            assert_eq!(parsed.frames.len(), count);
+            assert_eq!(parsed.frames.is_inline(), count <= INLINE_FRAMES);
+        }
+    }
 }

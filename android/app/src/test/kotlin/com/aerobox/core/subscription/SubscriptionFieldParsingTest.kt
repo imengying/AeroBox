@@ -502,6 +502,18 @@ class SubscriptionFieldParsingTest {
         assertEquals(2, exported.getInt("paths"))
         assertEquals(true, exported.getBoolean("pq"))
         assertFalse(exported.has("tls"))
+
+        val quicUri = UriNodeParser.parseUriList(
+            "tsubasa://secret@proxy.example:443?look=quic&sni=www.bing.com&hop=10m&paths=2#Tsubasa%20QUIC"
+        ).nodes.single()
+        assertEquals("quic", quicUri.tsubasaLook)
+        assertEquals("www.bing.com", quicUri.sni)
+        assertEquals("10m", quicUri.tsubasaHop)
+        val quicOut = nodeOutbound(quicUri)
+        assertEquals("quic", quicOut.getString("look"))
+        assertEquals("www.bing.com", quicOut.getString("sni"))
+        assertEquals("10m", quicOut.getString("hop"))
+        assertFalse(quicOut.has("tls"))
     }
 
     private fun clash(type: String, fields: String): ClashParser.ClashParseResult =

@@ -81,7 +81,9 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                 node(ProxyType.TUIC).copy(uuid = id, password = "fixture", tls = true, sni = "example.invalid",
                     congestionControl = "bbr", udpRelayMode = "native", heartbeat = "10s"),
                 node(ProxyType.TSUBASA).copy(password = "fixture-psk", tsubasaObfs = true,
-                    tsubasaObfsMode = "tls", tsubasaFec = true, tsubasaPaths = 4, tsubasaPq = true),
+                    tsubasaObfsMode = "tls", tsubasaFec = true, tsubasaPaths = 4, tsubasaPq = true, tsubasaHop = "10m"),
+                node(ProxyType.TSUBASA).copy(password = "fixture-psk", tsubasaLook = "quic",
+                    sni = "www.bing.com", tsubasaPaths = 2, tsubasaHop = "5m"),
                 node(ProxyType.SOCKS).copy(username = "fixture-user", password = "fixture", socksVersion = "5"),
                 node(ProxyType.HTTP).copy(username = "fixture-user", password = "fixture", tls = true, sni = "example.invalid",
                     httpVersion = 0, httpDisableVersionFallback = true, httpIdleTimeout = "1.5s", httpPingTimeout = "250ms"),
@@ -90,7 +92,10 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                 node(ProxyType.NAIVE).copy(username = "fixture-user", password = "fixture", tls = true,
                     sni = "example.invalid", naiveProtocol = "quic", transportType = "quic", congestionControl = "bbr")
             )
-            return cases.map { arrayOf(it.type.name + (it.naiveProtocol?.let { protocol -> "-$protocol" } ?: ""), it) }
+            return cases.map {
+                val suffix = it.naiveProtocol ?: it.tsubasaLook
+                arrayOf(it.type.name + (suffix?.let { tag -> "-$tag" } ?: ""), it)
+            }
         }
     }
 }

@@ -15,6 +15,8 @@ pub const SYM_LEN_HDR: usize = 2;
 pub const MAX_GEN_K: usize = 1024;
 /// Maximum coded symbol size in bytes.
 pub const MAX_SYM_E: usize = 65535;
+/// Number of repairs batched per source pass (`v300.05` / `v301.01`).
+pub const FEC_TOGETHER: usize = 4;
 
 struct GfTables {
     exp: [u8; 512],
@@ -58,15 +60,117 @@ pub fn add_mul(dst: &mut [u8], src: &[u8], c: u8) {
     if c == 0 {
         return;
     }
+    let n = dst.len().min(src.len());
+    let dst = &mut dst[..n];
+    let src = &src[..n];
     if c == 1 {
-        for (d, &s) in dst.iter_mut().zip(src.iter()) {
+        let (d_chunks, d_rem) = dst.as_chunks_mut::<8>();
+        let (s_chunks, s_rem) = src.as_chunks::<8>();
+        for (dc, sc) in d_chunks.iter_mut().zip(s_chunks.iter()) {
+            let a = u64::from_ne_bytes(*dc);
+            let b = u64::from_ne_bytes(*sc);
+            *dc = (a ^ b).to_ne_bytes();
+        }
+        for (d, &s) in d_rem.iter_mut().zip(s_rem) {
             *d ^= s;
         }
         return;
     }
     let row = &GF.mul[c as usize];
-    for (d, &s) in dst.iter_mut().zip(src.iter()) {
+    let (d_chunks, d_rem) = dst.as_chunks_mut::<8>();
+    let (s_chunks, s_rem) = src.as_chunks::<8>();
+    for (dc, sc) in d_chunks.iter_mut().zip(s_chunks.iter()) {
+        dc[0] ^= row[sc[0] as usize];
+        dc[1] ^= row[sc[1] as usize];
+        dc[2] ^= row[sc[2] as usize];
+        dc[3] ^= row[sc[3] as usize];
+        dc[4] ^= row[sc[4] as usize];
+        dc[5] ^= row[sc[5] as usize];
+        dc[6] ^= row[sc[6] as usize];
+        dc[7] ^= row[sc[7] as usize];
+    }
+    for (d, &s) in d_rem.iter_mut().zip(s_rem) {
         *d ^= row[s as usize];
+    }
+}
+
+/// Reads `src` once and accumulates `c[k] * src` into up to 4 destination buffers.
+fn add_mul_multi(dsts: &mut [&mut [u8]], src: &[u8], coeffs: &[u8]) {
+    match dsts {
+        [] => {}
+        [d0] => add_mul(d0, src, coeffs[0]),
+        [d0, d1] => {
+            let r0 = &GF.mul[coeffs[0] as usize];
+            let r1 = &GF.mul[coeffs[1] as usize];
+            let n = src.len().min(d0.len()).min(d1.len());
+            for i in 0..n {
+                let s = src[i] as usize;
+                d0[i] ^= r0[s];
+                d1[i] ^= r1[s];
+            }
+        }
+        [d0, d1, d2] => {
+            let r0 = &GF.mul[coeffs[0] as usize];
+            let r1 = &GF.mul[coeffs[1] as usize];
+            let r2 = &GF.mul[coeffs[2] as usize];
+            let n = src.len().min(d0.len()).min(d1.len()).min(d2.len());
+            for i in 0..n {
+                let s = src[i] as usize;
+                d0[i] ^= r0[s];
+                d1[i] ^= r1[s];
+                d2[i] ^= r2[s];
+            }
+        }
+        [d0, d1, d2, d3] => {
+            let r0 = &GF.mul[coeffs[0] as usize];
+            let r1 = &GF.mul[coeffs[1] as usize];
+            let r2 = &GF.mul[coeffs[2] as usize];
+            let r3 = &GF.mul[coeffs[3] as usize];
+            let n = src
+                .len()
+                .min(d0.len())
+                .min(d1.len())
+                .min(d2.len())
+                .min(d3.len());
+            for i in 0..n {
+                let s = src[i] as usize;
+                d0[i] ^= r0[s];
+                d1[i] ^= r1[s];
+                d2[i] ^= r2[s];
+                d3[i] ^= r3[s];
+            }
+        }
+        _ => {
+            for (d, &c) in dsts.iter_mut().zip(coeffs.iter()) {
+                add_mul(d, src, c);
+            }
+        }
+    }
+}
+
+/// Accumulates length-prefixed `src` into up to `FEC_TOGETHER` coded symbols in a single pass.
+fn accumulate_source_batch(coded: &mut [Vec<u8>], src: &[u8], coeffs: &[u8]) {
+    let hi = src.len() >> 8;
+    let lo = src.len() & 0xff;
+    let mut dst_slices: [&mut [u8]; FEC_TOGETHER] = [&mut [], &mut [], &mut [], &mut []];
+    let mut active_coeffs = [0u8; FEC_TOGETHER];
+    let mut count = 0usize;
+    for (sym, &c) in coded.iter_mut().zip(coeffs.iter()) {
+        if c == 0 {
+            continue;
+        }
+        let row = &GF.mul[c as usize];
+        sym[0] ^= row[hi];
+        sym[1] ^= row[lo];
+        let end = (SYM_LEN_HDR + src.len()).min(sym.len());
+        if end > SYM_LEN_HDR {
+            dst_slices[count] = &mut sym[SYM_LEN_HDR..end];
+            active_coeffs[count] = c;
+            count += 1;
+        }
+    }
+    if count > 0 {
+        add_mul_multi(&mut dst_slices[..count], src, &active_coeffs[..count]);
     }
 }
 
@@ -195,25 +299,35 @@ impl FecBlock {
         self.e
     }
 
-    /// Produces `n` SplitMix64 repairs starting at index `r0` (gen `0`).
+    /// Produces `n` SplitMix64 repairs starting at index `r0` (gen `0`),
+    /// reading each source symbol once per batch of up to [`FEC_TOGETHER`] repairs.
     pub fn repairs(&self, r0: usize, n: usize) -> Vec<Repair> {
         let mut out = Vec::with_capacity(n);
-        let mut coeffs = vec![0u8; self.k];
-        for i in 0..n {
-            let seed = repair_seed(0, r0 + i);
-            fill_coeffs(&mut coeffs, seed, true);
-            let mut coded = vec![0u8; self.e];
-            for (j, s) in self.src.iter().enumerate() {
-                let f = coeffs[j];
-                if f == 0 {
-                    continue;
-                }
-                let row = &GF.mul[f as usize];
-                coded[0] ^= row[s.len() >> 8];
-                coded[1] ^= row[s.len() & 0xff];
-                add_mul(&mut coded[SYM_LEN_HDR..SYM_LEN_HDR + s.len()], s, f);
+        let mut offset = 0;
+        let mut coeff_buf = vec![0u8; FEC_TOGETHER * self.k];
+        while offset < n {
+            let batch = (n - offset).min(FEC_TOGETHER);
+            let mut seeds = [0u32; FEC_TOGETHER];
+            for i in 0..batch {
+                let seed = repair_seed(0, r0 + offset + i);
+                seeds[i] = seed;
+                fill_coeffs(&mut coeff_buf[i * self.k..(i + 1) * self.k], seed, true);
             }
-            out.push(Repair { seed, coded });
+            let mut coded: Vec<Vec<u8>> = (0..batch).map(|_| vec![0u8; self.e]).collect();
+            let mut src_coeffs = [0u8; FEC_TOGETHER];
+            for (j, s) in self.src.iter().enumerate() {
+                for i in 0..batch {
+                    src_coeffs[i] = coeff_buf[i * self.k + j];
+                }
+                accumulate_source_batch(&mut coded, s, &src_coeffs[..batch]);
+            }
+            for (i, sym) in coded.into_iter().enumerate() {
+                out.push(Repair {
+                    seed: seeds[i],
+                    coded: sym,
+                });
+            }
+            offset += batch;
         }
         out
     }
@@ -299,25 +413,26 @@ fn rebuild_internal(
         return None;
     }
 
-    // Subtract known sources from each picked repair.
-    let mut b: Vec<Vec<u8>> = Vec::with_capacity(m);
-    for (j, rp) in picked.iter().enumerate() {
-        let c = &rows[j];
-        let mut rhs = rp.coded.clone();
+    // Subtract known sources from picked repairs in batches of up to FEC_TOGETHER
+    // so each received source symbol is loaded once per batch.
+    let mut b: Vec<Vec<u8>> = picked.iter().map(|rp| rp.coded.clone()).collect();
+    let mut offset = 0;
+    let mut src_coeffs = [0u8; FEC_TOGETHER];
+    while offset < m {
+        let batch = (m - offset).min(FEC_TOGETHER);
         for (i, opt_p) in have.iter().enumerate() {
-            let f = c[i];
             let Some(p) = opt_p else { continue };
-            if f == 0 {
-                continue;
+            for k in 0..batch {
+                src_coeffs[k] = rows[offset + k][i];
             }
-            let hdr = (p.len() as u16).to_be_bytes();
-            add_mul(&mut rhs[..SYM_LEN_HDR], &hdr, f);
             let n = p.len().min(e.saturating_sub(SYM_LEN_HDR));
-            if n > 0 {
-                add_mul(&mut rhs[SYM_LEN_HDR..SYM_LEN_HDR + n], &p[..n], f);
-            }
+            accumulate_source_batch(
+                &mut b[offset..offset + batch],
+                &p[..n],
+                &src_coeffs[..batch],
+            );
         }
-        b.push(rhs);
+        offset += batch;
     }
 
     // Gauss-Jordan elimination over GF(256).
@@ -374,32 +489,38 @@ fn encode_repairs(
 ) -> (Vec<RepairMeta>, Vec<Vec<u8>>) {
     let k = src.len();
     let mut metas = Vec::with_capacity(n);
-    let mut coded = Vec::with_capacity(n);
-    let mut coeffs = vec![0u8; k];
-    for i in 0..n {
-        let seed = repair_seed(gen_id, start_r + i);
-        fill_coeffs(&mut coeffs, seed, mixed);
-        let mut sym = vec![0u8; e];
-        for (j, s) in src.iter().enumerate() {
-            let f = coeffs[j];
-            if f == 0 {
-                continue;
-            }
-            let row = &GF.mul[f as usize];
-            sym[0] ^= row[s.len() >> 8];
-            sym[1] ^= row[s.len() & 0xff];
-            add_mul(&mut sym[SYM_LEN_HDR..SYM_LEN_HDR + s.len()], s, f);
+    let mut coded_out = Vec::with_capacity(n);
+    let mut coeff_buf = vec![0u8; FEC_TOGETHER * k];
+    let mut offset = 0;
+    while offset < n {
+        let batch = (n - offset).min(FEC_TOGETHER);
+        let mut seeds = [0u32; FEC_TOGETHER];
+        for i in 0..batch {
+            let seed = repair_seed(gen_id, start_r + offset + i);
+            seeds[i] = seed;
+            fill_coeffs(&mut coeff_buf[i * k..(i + 1) * k], seed, mixed);
         }
-        metas.push(RepairMeta {
-            gen_id,
-            k: k as u16,
-            e: e as u16,
-            seed,
-            mixed,
-        });
-        coded.push(sym);
+        let mut syms: Vec<Vec<u8>> = (0..batch).map(|_| vec![0u8; e]).collect();
+        let mut src_coeffs = [0u8; FEC_TOGETHER];
+        for (j, s) in src.iter().enumerate() {
+            for i in 0..batch {
+                src_coeffs[i] = coeff_buf[i * k + j];
+            }
+            accumulate_source_batch(&mut syms, s, &src_coeffs[..batch]);
+        }
+        for (i, sym) in syms.into_iter().enumerate() {
+            metas.push(RepairMeta {
+                gen_id,
+                k: k as u16,
+                e: e as u16,
+                seed: seeds[i],
+                mixed,
+            });
+            coded_out.push(sym);
+        }
+        offset += batch;
     }
-    (metas, coded)
+    (metas, coded_out)
 }
 
 struct SealedGen {
@@ -411,10 +532,12 @@ struct SealedGen {
     sealed_at: Instant,
 }
 
-/// Generation-based Link/PQ RLNC encoder with optional HARQ retention.
+/// Generation-based Link/PQ RLNC encoder with optional HARQ retention and
+/// source buffer reuse (`v300.07`).
 pub struct FecEncoder {
     gen_id: u32,
     cur: Vec<Vec<u8>>,
+    cur_len: usize,
     keep_gens: usize,
     keep_bytes: usize,
     keep_age: Duration,
@@ -435,6 +558,7 @@ impl FecEncoder {
         Self {
             gen_id: 0,
             cur: Vec::new(),
+            cur_len: 0,
             keep_gens: 0,
             keep_bytes: 0,
             keep_age: Duration::ZERO,
@@ -467,27 +591,36 @@ impl FecEncoder {
 
     pub fn add_source(&mut self, payload: &[u8]) -> (u32, usize) {
         let gen_id = self.gen_id;
-        let idx = self.cur.len();
-        self.cur.push(payload.to_vec());
+        let idx = self.cur_len;
+        if idx < self.cur.len() {
+            self.cur[idx].clear();
+            self.cur[idx].extend_from_slice(payload);
+        } else {
+            self.cur.push(payload.to_vec());
+        }
+        self.cur_len += 1;
         (gen_id, idx)
     }
 
     pub fn pending(&self) -> usize {
-        self.cur.len()
+        self.cur_len
     }
 
     pub fn seal(&mut self, n: usize) -> (Vec<RepairMeta>, Vec<Vec<u8>>) {
-        if self.cur.is_empty() {
+        if self.cur_len == 0 {
             return (Vec::new(), Vec::new());
         }
-        let e = symbol_size(&self.cur);
+        let active = &self.cur[..self.cur_len];
+        let e = symbol_size(active);
         let (metas, coded) = if n > 0 {
-            encode_repairs(self.gen_id, 0, n, &self.cur, e, self.mixed)
+            encode_repairs(self.gen_id, 0, n, active, e, self.mixed)
         } else {
             (Vec::new(), Vec::new())
         };
         if self.keep_gens > 0 {
+            self.cur.truncate(self.cur_len);
             let src = std::mem::take(&mut self.cur);
+            self.cur_len = 0;
             let bytes: usize = src.iter().map(Vec::len).sum();
             self.kept.push(SealedGen {
                 gen_id: self.gen_id,
@@ -500,7 +633,7 @@ impl FecEncoder {
             self.kept_bytes += bytes;
             self.trim_kept();
         } else {
-            self.cur.clear();
+            self.cur_len = 0;
         }
         self.gen_id = self.gen_id.wrapping_add(1);
         (metas, coded)

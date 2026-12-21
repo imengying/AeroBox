@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod frame;
 pub mod gf256;
 pub mod link;
+pub mod mimic;
 pub mod obfs;
 pub mod pq;
 pub mod server;
@@ -16,6 +17,7 @@ pub use argon2id::derive_psk;
 pub use client::{
     ClientConfig, DefaultUdpSocketFactory, TsubasaClient, TsubasaClientDriver, UdpSocketFactory,
 };
+pub use mimic::LookMode;
 pub use obfs::ObfsMode;
 pub use server::{
     AsyncStream, DefaultOutboundDialer, OutboundDialer, ServerConfig, ServerUser, TsubasaServer,

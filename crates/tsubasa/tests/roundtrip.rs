@@ -3,13 +3,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aerobox_tsubasa::{
-    ClientConfig, DefaultOutboundDialer, DefaultUdpSocketFactory, ObfsMode, ServerConfig,
+    ClientConfig, DefaultOutboundDialer, DefaultUdpSocketFactory, LookMode, ObfsMode, ServerConfig,
     ServerUser, TsubasaClient, TsubasaServer,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 
-async fn run_e2e_case(obfs: bool, obfs_mode: ObfsMode, fec: bool, pq: bool, paths: u8) {
+async fn run_e2e_case(
+    obfs: bool,
+    obfs_mode: ObfsMode,
+    look: LookMode,
+    fec: bool,
+    pq: bool,
+    paths: u8,
+) {
     // 1. Start a local TCP echo server.
     let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tcp_addr = tcp_listener.local_addr().unwrap();
@@ -59,8 +66,11 @@ async fn run_e2e_case(obfs: bool, obfs_mode: ObfsMode, fec: bool, pq: bool, path
             }],
             obfs,
             obfs_mode,
+            look,
+            look_site: None,
             fec,
             pq,
+            max_rate: 0,
             max_wire: 0,
         },
         Arc::new(DefaultOutboundDialer),
@@ -80,9 +90,13 @@ async fn run_e2e_case(obfs: bool, obfs_mode: ObfsMode, fec: bool, pq: bool, path
             psk: Some(psk),
             obfs,
             obfs_mode,
+            look,
+            sni: "www.cloudflare.com".into(),
             fec,
             paths,
             pq,
+            hop_secs: 0,
+            max_rate: 0,
             max_wire: 0,
         },
         Arc::new(DefaultUdpSocketFactory),
@@ -126,15 +140,20 @@ async fn run_e2e_case(obfs: bool, obfs_mode: ObfsMode, fec: bool, pq: bool, path
 
 #[tokio::test]
 async fn e2e_plain_pq_tcp_and_udp() {
-    run_e2e_case(false, ObfsMode::Plain, false, true, 1).await;
+    run_e2e_case(false, ObfsMode::Plain, LookMode::None, false, true, 1).await;
 }
 
 #[tokio::test]
 async fn e2e_obfs_tls_fec_multipath_pq() {
-    run_e2e_case(true, ObfsMode::Tls, true, true, 2).await;
+    run_e2e_case(true, ObfsMode::Tls, LookMode::None, true, true, 2).await;
 }
 
 #[tokio::test]
 async fn e2e_obfs_plain_no_pq() {
-    run_e2e_case(true, ObfsMode::Plain, true, false, 1).await;
+    run_e2e_case(true, ObfsMode::Plain, LookMode::None, true, false, 1).await;
+}
+
+#[tokio::test]
+async fn e2e_quic_look_multipath_tcp_and_udp() {
+    run_e2e_case(false, ObfsMode::Tls, LookMode::Quic, false, true, 2).await;
 }

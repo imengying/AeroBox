@@ -6,7 +6,7 @@ use std::{
 };
 
 use aerobox_tsubasa::{
-    ObfsMode, ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser,
+    LookMode, ObfsMode, ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -73,10 +73,13 @@ enum Inbound {
         #[serde(default)]
         obfs: bool,
         obfs_mode: Option<String>,
+        look: Option<String>,
+        look_site: Option<String>,
         #[serde(default)]
         fec: bool,
         #[serde(default = "default_true")]
         pq: bool,
+        max_rate: Option<String>,
     },
 }
 
@@ -277,11 +280,14 @@ impl Listeners {
                     users,
                     obfs,
                     obfs_mode,
+                    look,
+                    look_site,
                     fec,
                     pq,
+                    max_rate,
                     ..
                 } => listeners.tsubasa.push(tsubasa(
-                    addresses, password, users, obfs, obfs_mode, fec, pq,
+                    addresses, password, users, obfs, obfs_mode, look, look_site, fec, pq, max_rate,
                 )?),
             }
         }
@@ -560,20 +566,58 @@ fn shadowsocks(
     Ok(config)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tsubasa(
     listen_addrs: Vec<SocketAddr>,
     password: Option<String>,
     users: Vec<TsubasaUser>,
     obfs: bool,
     obfs_mode: Option<String>,
+    look: Option<String>,
+    look_site: Option<String>,
     fec: bool,
     pq: bool,
+    max_rate: Option<String>,
 ) -> Result<TsubasaServerConfig> {
     let obfs_mode = match obfs_mode.as_deref() {
         None => ObfsMode::Tls,
         Some(raw) => {
             ObfsMode::parse(raw).context("无效的 Tsubasa obfs_mode（仅支持 plain 或 tls）")?
         }
+    };
+    let look = match look.as_deref() {
+        None => LookMode::None,
+        Some(raw) => LookMode::parse(raw).context("无效的 Tsubasa look（仅支持 quic 或留空）")?,
+    };
+    let look_site = look_site.and_then(|s| {
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    });
+    if look == LookMode::Quic {
+        ensure!(!obfs, "Tsubasa look=quic 不能与 obfs 同时开启");
+        ensure!(
+            pq,
+            "Tsubasa look=quic 始终使用 1-RTT 混合后量子握手，不能关闭 pq"
+        );
+        if let Some(site) = &look_site {
+            let (host, port) = site
+                .rsplit_once(':')
+                .context("Tsubasa look_site 必须为 host:port 格式")?;
+            let port: u16 = port.parse().context("无效的 Tsubasa look_site 端口")?;
+            ensure!(
+                !host.trim().is_empty() && port > 0,
+                "无效的 Tsubasa look_site"
+            );
+        }
+    } else {
+        ensure!(
+            look_site.is_none(),
+            "Tsubasa look_site 仅在 look=quic 时生效"
+        );
+    }
+    let max_rate = match max_rate.as_deref() {
+        None => 0,
+        Some(raw) => parse_tsubasa_rate(raw)?,
     };
     let mut resolved_users = Vec::new();
     let mut seen_passwords = HashSet::new();
@@ -610,10 +654,37 @@ fn tsubasa(
         users: resolved_users,
         obfs,
         obfs_mode,
+        look,
+        look_site,
         fec,
         pq,
+        max_rate,
         max_wire: 0,
     })
+}
+
+/// Parses upstream `-max-rate` notation (e.g. `100M` / `100Mbps` = 100 Mbit/s, `10MB` = 10 MB/s,
+/// or plain integer bytes/sec) into bytes per second.
+fn parse_tsubasa_rate(raw: &str) -> Result<u64> {
+    let s = raw.trim();
+    ensure!(!s.is_empty(), "Tsubasa max_rate 不能为空");
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let num: u64 = s[..split].parse().context("无效的 Tsubasa max_rate 数值")?;
+    ensure!(num > 0, "Tsubasa max_rate 必须大于 0");
+    let unit = s[split..].trim();
+    let bytes_per_sec = match unit {
+        "" | "B" | "B/s" | "b/s" => Some(num),
+        "KB" | "kB" | "KB/s" => num.checked_mul(1_000),
+        "MB" | "MB/s" => num.checked_mul(1_000_000),
+        "GB" | "GB/s" => num.checked_mul(1_000_000_000),
+        "K" | "k" | "Kbps" | "kbps" | "kbit" => num.checked_mul(1_000).map(|v| v / 8),
+        "M" | "m" | "Mbps" | "mbps" | "mbit" => num.checked_mul(1_000_000).map(|v| v / 8),
+        "G" | "g" | "Gbps" | "gbps" | "gbit" => num.checked_mul(1_000_000_000).map(|v| v / 8),
+        _ => anyhow::bail!("无效的 Tsubasa max_rate 单位: {unit}"),
+    }
+    .context("Tsubasa max_rate 溢出")?;
+    ensure!(bytes_per_sec > 0, "Tsubasa max_rate 必须大于 0");
+    Ok(bytes_per_sec)
 }
 
 #[cfg(test)]

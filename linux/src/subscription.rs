@@ -805,6 +805,12 @@ pub fn uri(input: &str) -> Result<Value> {
             if let Some(mode) = query.get("obfs_mode").filter(|v| !v.is_empty()) {
                 node["obfs_mode"] = mode.as_str().into();
             }
+            if let Some(look) = query.get("look").filter(|v| !v.is_empty()) {
+                node["look"] = look.as_str().into();
+            }
+            if let Some(sni) = query.get("sni").filter(|v| !v.is_empty()) {
+                node["sni"] = sni.as_str().into();
+            }
             if query.contains_key("fec") {
                 node["fec"] = query_bool(q("fec"), "fec")?.into();
             }
@@ -813,6 +819,9 @@ pub fn uri(input: &str) -> Result<Value> {
             }
             if query.contains_key("pq") {
                 node["pq"] = query_bool(q("pq"), "pq")?.into();
+            }
+            if let Some(hop) = query.get("hop").filter(|v| !v.is_empty()) {
+                node["hop"] = hop.as_str().into();
             }
         }
         "naive" => {
@@ -1141,6 +1150,12 @@ fn clash(v: &Value) -> Result<Value> {
         if let Some(mode) = v.get("obfs-mode").or_else(|| v.get("obfs_mode")) {
             n["obfs_mode"] = mode.clone();
         }
+        if let Some(look) = v.get("look") {
+            n["look"] = look.clone();
+        }
+        if let Some(sni) = v.get("sni").or_else(|| v.get("servername")) {
+            n["sni"] = sni.clone();
+        }
         if let Some(fec) = v.get("fec") {
             ensure!(fec.is_boolean(), "Clash fec 参数须为开关");
             n["fec"] = fec.clone();
@@ -1151,6 +1166,9 @@ fn clash(v: &Value) -> Result<Value> {
         if let Some(pq) = v.get("pq") {
             ensure!(pq.is_boolean(), "Clash pq 参数须为开关");
             n["pq"] = pq.clone();
+        }
+        if let Some(hop) = v.get("hop").or_else(|| v.get("hop-interval")) {
+            n["hop"] = hop.clone();
         }
     }
     if matches!(typ, "naive" | "socks" | "http")
@@ -1878,8 +1896,19 @@ mod import_boundary_tests {
         assert_eq!(from_json.len(), 1);
         assert_eq!(from_json[0]["type"], "tsubasa");
 
+        let quic_link = "tsubasa://secret@example.com:443?look=quic&sni=www.bing.com&hop=10m&paths=2#Tsubasa%20QUIC";
+        let from_quic = parse(quic_link).unwrap();
+        assert_eq!(from_quic.len(), 1);
+        assert_eq!(from_quic[0]["look"], "quic");
+        assert_eq!(from_quic[0]["sni"], "www.bing.com");
+        assert_eq!(from_quic[0]["hop"], "10m");
+
         assert!(parse("tsubasa://secret@example.com:443?paths=17#BadPaths").is_err());
         assert!(parse("tsubasa://secret@example.com:443?obfs_mode=quic#BadMode").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?look=quic&obfs=1#BadCombo").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?look=quic&pq=0#BadPq").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?sni=www.bing.com#SniNoLook").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?hop=5s#HopTooShort").is_err());
         assert!(parse("tsubasa://secret@example.com:443?security=tls#BadTls").is_err());
     }
 }

@@ -34,9 +34,12 @@ internal data class ImportedNodeOptions(
     val hopIntervalMax: String? = null,
     val tsubasaObfs: Boolean? = null,
     val tsubasaObfsMode: String? = null,
+    val tsubasaLook: String? = null,
+    val tsubasaSni: String? = null,
     val tsubasaFec: Boolean? = null,
     val tsubasaPaths: Int? = null,
-    val tsubasaPq: Boolean? = null
+    val tsubasaPq: Boolean? = null,
+    val tsubasaHop: String? = null
 ) {
     enum class Format { JSON, CLASH, URI }
     class InvalidField(val field: String) : IllegalArgumentException(field)
@@ -69,9 +72,12 @@ internal data class ImportedNodeOptions(
         hopIntervalMax = hopIntervalMax ?: node.hopIntervalMax,
         tsubasaObfs = tsubasaObfs ?: node.tsubasaObfs,
         tsubasaObfsMode = tsubasaObfsMode ?: node.tsubasaObfsMode,
+        tsubasaLook = tsubasaLook ?: node.tsubasaLook,
+        sni = tsubasaSni ?: node.sni,
         tsubasaFec = tsubasaFec ?: node.tsubasaFec,
         tsubasaPaths = tsubasaPaths ?: node.tsubasaPaths,
-        tsubasaPq = tsubasaPq ?: node.tsubasaPq
+        tsubasaPq = tsubasaPq ?: node.tsubasaPq,
+        tsubasaHop = tsubasaHop ?: node.tsubasaHop
     )
 
     companion object {
@@ -119,9 +125,12 @@ internal data class ImportedNodeOptions(
                 hopIntervalMax = hopping.second,
                 tsubasaObfs = if (type == ProxyType.TSUBASA) reader.boolean("obfs") else null,
                 tsubasaObfsMode = if (type == ProxyType.TSUBASA) reader.text("obfs_mode") else null,
+                tsubasaLook = if (type == ProxyType.TSUBASA) reader.text("look") else null,
+                tsubasaSni = if (type == ProxyType.TSUBASA) reader.text("sni", "servername") else null,
                 tsubasaFec = if (type == ProxyType.TSUBASA) reader.boolean("fec") else null,
                 tsubasaPaths = if (type == ProxyType.TSUBASA) reader.integer("paths") else null,
-                tsubasaPq = if (type == ProxyType.TSUBASA) reader.boolean("pq") else null
+                tsubasaPq = if (type == ProxyType.TSUBASA) reader.boolean("pq") else null,
+                tsubasaHop = if (type == ProxyType.TSUBASA) reader.text("hop", "hop_interval") else null
             )
         }
     }

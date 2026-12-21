@@ -464,6 +464,15 @@ class NodeEditValidationTest {
         assertEquals(R.string.node_edit_invalid_choice, obfs.change("tsubasaObfsMode", "quic").errors()["tsubasaObfsMode"])
         assertEquals(R.string.node_edit_invalid_tsubasa_paths, base.change("tsubasaPaths", "0").errors()["tsubasaPaths"])
         assertEquals(R.string.node_edit_invalid_tsubasa_paths, base.change("tsubasaPaths", "17").errors()["tsubasaPaths"])
+        assertEquals(R.string.node_edit_invalid_tsubasa_hop, base.change("tsubasaHop", "10s").errors()["tsubasaHop"])
+        assertValid(base.change("tsubasaHop", "10m"))
         assertEquals(R.string.node_edit_required, base.change("password", "").errors()["password"])
+
+        val quicLook = base.change("tsubasaLook", "quic")
+        assertTrue("sni" in keys(quicLook.node()))
+        assertValid(quicLook.change("sni", "www.bing.com").change("tsubasaHop", "10m"))
+        assertEquals(R.string.node_edit_tsubasa_look_conflict, quicLook.change("tsubasaObfs", "true").errors()["tsubasaObfs"])
+        assertEquals(R.string.node_edit_tsubasa_look_conflict, quicLook.change("tsubasaPq", "false").errors()["tsubasaPq"])
+        assertEquals(R.string.node_edit_tsubasa_sni_requires_look, base.change("sni", "www.bing.com").errors()["sni"])
     }
 }

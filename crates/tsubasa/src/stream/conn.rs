@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, mpsc};
 
-use crate::gf256::Repair;
+use crate::gf256::{FEC_TOGETHER, Repair};
 use crate::stream::bbr::{Bbr, BbrMode, INIT_CWND_PACKETS, RateSample};
 use crate::stream::stripe::{
     BULK, LossShare, MARK_DELAY, MAX_RECV_SETS, MAX_STRIPE_SPAN, REPORT_REPEAT, RecvSet, RecvStore,
@@ -87,6 +87,8 @@ pub struct StreamConfig {
     pub tail_repair: bool,
     pub idle_timeout: Option<Duration>,
     pub keepalive: Option<Duration>,
+    /// Optional transmit rate ceiling in bytes/sec (0 = unlimited, `v1.0.0-rc.3` `-max-rate`).
+    pub max_rate: u64,
 }
 
 impl StreamConfig {
@@ -106,6 +108,7 @@ impl StreamConfig {
             tail_repair,
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             keepalive: Some(DEFAULT_CLIENT_KEEPALIVE),
+            max_rate: 0,
         }
     }
 
@@ -125,6 +128,7 @@ impl StreamConfig {
             tail_repair,
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             keepalive: None,
+            max_rate: 0,
         }
     }
 }
@@ -1749,18 +1753,30 @@ impl StreamConnDriver {
         if s.done {
             return false;
         }
-        if s.poke > 0 {
+        self.stripe_grants(s, s.poke, s.rep_fly)
+    }
+
+    fn stripe_grants(&self, s: &SenderStripe, poke: usize, fly: usize) -> bool {
+        if poke > 0 {
             return true;
         }
-        if s.aim > 0.0 && s.rep_fly < 4 * s.member_pns.len() + 8 {
+        if s.aim > 0.0 && fly < 4 * s.member_pns.len() + 8 {
             let srcs = if s.ahead { s.fly } else { 0 };
             let mut p = self.sizing_loss().sized(s.tail || s.size <= 512);
             if s.aim < SURE && self.cc.fate_runs > 0 {
                 p = p.min(self.cc.loss_down);
             }
-            return covered(p, s.need(), srcs, s.rep_fly) < s.aim;
+            return covered(p, s.need(), srcs, fly) < s.aim;
         }
         false
+    }
+
+    fn stripe_due(&self, s: &SenderStripe) -> usize {
+        let mut n = 1usize;
+        while n < FEC_TOGETHER && self.stripe_grants(s, s.poke.saturating_sub(n), s.rep_fly + n) {
+            n += 1;
+        }
+        n
     }
 
     fn next_owing_stripe_idx(&mut self) -> Option<usize> {
@@ -2235,7 +2251,8 @@ impl StreamConnDriver {
                 rep_idx = self.next_probe_stripe_idx();
             }
             if let Some(idx) = rep_idx {
-                let (seed, sym) = self.stripes[idx].next_repair();
+                let due = self.stripe_due(&self.stripes[idx]);
+                let (seed, sym) = self.stripes[idx].next_repair_batched(due);
                 rep_seed = seed;
                 rep_sym = sym;
             }
@@ -2441,6 +2458,9 @@ impl StreamConnDriver {
             self.burst_left = self.burst_left.saturating_sub(pkt_len);
         } else if let Some(idx) = rep_idx {
             rate = rate.max(self.stripes[idx].burst_rate);
+        }
+        if self.shared.cfg.max_rate > 0 {
+            rate = rate.min(self.shared.cfg.max_rate as f64);
         }
         if rate > 0.0 {
             let gap = Duration::from_secs_f64((pkt_len as f64) / rate);

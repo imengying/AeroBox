@@ -43,6 +43,7 @@ internal object NodeEditValidation {
             "obfsPassword" -> if (node.obfsPassword.orEmpty().toByteArray(Charsets.UTF_8).size < 4) R.string.node_edit_invalid_obfs_password else null
             "obfsMinPacketSize", "obfsMaxPacketSize" -> if ((value.toIntOrNull() ?: -1) !in 0..2048) R.string.node_edit_invalid_obfs_packet_size else null
             "tsubasaPaths" -> if ((value.toIntOrNull() ?: 0) !in 1..16) R.string.node_edit_invalid_tsubasa_paths else null
+            "tsubasaHop" -> if (wholeSeconds(value)?.let { it == 0L || it in 30L..86_400L } != true) R.string.node_edit_invalid_tsubasa_hop else null
             "muxMaxConnections" -> if ((value.toIntOrNull() ?: 0) > 64) R.string.node_edit_invalid_mux_connections else null
             "muxMaxStreams", "muxMinStreams" -> if ((value.toIntOrNull() ?: 0) > 128) R.string.node_edit_invalid_mux_streams else null
             "tlsCertificatePublicKeySha256" -> if (!validList(value, ::validPublicKeyPin)) R.string.node_edit_invalid_public_key_pin else null
@@ -188,6 +189,14 @@ internal object NodeEditValidation {
         }
         if (n.type == ProxyType.TUIC && n.udpOverStream == true && !n.udpRelayMode.isNullOrBlank()) {
             error("udpOverStream", R.string.node_edit_tuic_udp_conflict)
+        }
+        if (n.type == ProxyType.TSUBASA) {
+            if (n.tsubasaLook == "quic") {
+                if (n.tsubasaObfs == true) error("tsubasaObfs", R.string.node_edit_tsubasa_look_conflict)
+                if (n.tsubasaPq == false) error("tsubasaPq", R.string.node_edit_tsubasa_look_conflict)
+            } else if (!n.sni.isNullOrBlank()) {
+                error("sni", R.string.node_edit_tsubasa_sni_requires_look)
+            }
         }
         if (NodeEditFields.byKey.getValue("muxEnabled").visible(n) && n.muxEnabled == true &&
             (n.muxBrutalEnabled == true || n.muxBrutalEnabled == null &&

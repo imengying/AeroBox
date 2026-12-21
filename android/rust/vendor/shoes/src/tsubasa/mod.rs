@@ -10,8 +10,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use aerobox_tsubasa::{
-    ClientConfig as ProtoClientConfig, ObfsMode, TsubasaClient, TsubasaStream, UdpSocketFactory,
-    derive_psk,
+    ClientConfig as ProtoClientConfig, LookMode, ObfsMode, TsubasaClient, TsubasaStream,
+    UdpSocketFactory, derive_psk,
 };
 use async_trait::async_trait;
 use log::debug;
@@ -28,7 +28,7 @@ use crate::async_stream::{
 };
 use crate::config::{
     ClientConfig, ClientProxyConfig, ResolvedClientConfig, ResolvedClientProxyConfig, Transport,
-    client::{TsubasaClientConfig, TsubasaObfsMode},
+    client::{TsubasaClientConfig, TsubasaLookMode, TsubasaObfsMode},
 };
 use crate::tcp::carrier_dialer::{CarrierDialer, RouteKey};
 use crate::tcp::proxy_connector::ProxyConnector;
@@ -168,15 +168,23 @@ impl Pool {
                     TsubasaObfsMode::Plain => ObfsMode::Plain,
                     TsubasaObfsMode::Tls => ObfsMode::Tls,
                 };
+                let look = match config.look {
+                    TsubasaLookMode::None => LookMode::None,
+                    TsubasaLookMode::Quic => LookMode::Quic,
+                };
                 let proto_cfg = ProtoClientConfig {
                     server_addr,
                     password: String::new(),
                     psk: Some(psk),
                     obfs: config.obfs,
                     obfs_mode,
+                    look,
+                    sni: config.sni.clone().unwrap_or_default(),
                     fec: config.fec,
                     paths: config.paths,
                     pq: config.pq,
+                    hop_secs: config.hop_secs,
+                    max_rate: 0,
                     max_wire: 0,
                 };
 
@@ -562,8 +570,11 @@ mod tests {
             }],
             obfs: true,
             obfs_mode: ObfsMode::Tls,
+            look: LookMode::None,
+            look_site: None,
             fec: true,
             pq: true,
+            max_rate: 0,
             max_wire: 0,
         };
         let server = TsubasaServer::bind(server_cfg, Arc::new(DefaultOutboundDialer))

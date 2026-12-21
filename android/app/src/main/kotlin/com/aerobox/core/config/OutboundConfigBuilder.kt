@@ -141,9 +141,12 @@ internal object OutboundConfigBuilder {
                 node.password?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
                 node.tsubasaObfs?.let { outbound.put("obfs", it) }
                 node.tsubasaObfsMode?.takeIf { it.isNotBlank() }?.let { outbound.put("obfs_mode", it) }
+                node.tsubasaLook?.takeIf { it.isNotBlank() }?.let { outbound.put("look", it) }
+                node.sni?.takeIf { it.isNotBlank() }?.let { outbound.put("sni", it) }
                 node.tsubasaFec?.let { outbound.put("fec", it) }
                 node.tsubasaPaths?.let { outbound.put("paths", it) }
                 node.tsubasaPq?.let { outbound.put("pq", it) }
+                node.tsubasaHop?.takeIf { it.isNotBlank() }?.let { outbound.put("hop", it) }
             }
 
             ProxyType.NAIVE -> {

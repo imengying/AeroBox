@@ -308,11 +308,24 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
             if password.is_empty() {
                 return Err(error(format!("{path}.password"), "must not be empty"));
             }
+            let look = f
+                .string("look")?
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty() && s != "none");
+            if let Some(ref l) = look
+                && l != "quic"
+            {
+                return Err(error(format!("{path}.look"), "expected quic"));
+            }
             let obfs = f.boolean("obfs", false)?;
             let obfs_mode = f.string("obfs_mode")?.unwrap_or_else(|| "tls".into());
             if !matches!(obfs_mode.as_str(), "plain" | "tls") {
                 return Err(error(format!("{path}.obfs_mode"), "expected plain or tls"));
             }
+            let sni = f
+                .string("sni")?
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let fec = f.boolean("fec", false)?;
             let paths = match f.take("paths") {
                 None => 1u64,
@@ -321,7 +334,39 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 })?,
             };
             let pq = f.boolean("pq", true)?;
-            json!({
+            let hop_secs = match f.take("hop") {
+                None => 0u64,
+                Some(v) => {
+                    let ms = crate::duration::millis(&v, &format!("{path}.hop"))?;
+                    if ms == 0 {
+                        0
+                    } else if ms % 1000 != 0 || !(30_000..=86_400_000).contains(&ms) {
+                        return Err(error(
+                            format!("{path}.hop"),
+                            "expected 0 or a whole-second duration between 30s and 24h",
+                        ));
+                    } else {
+                        u64::from(ms / 1000)
+                    }
+                }
+            };
+            if look.as_deref() == Some("quic") {
+                if obfs {
+                    return Err(error(
+                        format!("{path}.obfs"),
+                        "cannot be enabled when look is quic",
+                    ));
+                }
+                if !pq {
+                    return Err(error(
+                        format!("{path}.pq"),
+                        "cannot be disabled when look is quic",
+                    ));
+                }
+            } else if sni.is_some() {
+                return Err(error(format!("{path}.sni"), "requires look: quic"));
+            }
+            let mut p = json!({
                 "type": "tsubasa",
                 "password": password,
                 "obfs": obfs,
@@ -329,7 +374,17 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 "fec": fec,
                 "paths": paths,
                 "pq": pq,
-            })
+            });
+            if let Some(l) = look {
+                p["look"] = l.into();
+            }
+            if let Some(s) = sni {
+                p["sni"] = s.into();
+            }
+            if hop_secs > 0 {
+                p["hop_secs"] = hop_secs.into();
+            }
+            p
         }
         "naive" => {
             let quic = f.boolean("quic", false)?;

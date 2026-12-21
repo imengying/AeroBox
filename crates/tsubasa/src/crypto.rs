@@ -9,6 +9,10 @@ use aes_gcm::{
     aead::{AeadInPlace, Nonce, Tag},
 };
 use hkdf::Hkdf;
+use ml_kem::{
+    MlKem768,
+    kem::{Decapsulate, KeyExport, TryKeyInit},
+};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -49,6 +53,17 @@ pub const CAPABILITIES_DEFAULT: u64 = CAP_PQ | CAP_STREAM | CAP_DATAGRAM;
 const FIELD_END: u8 = 0;
 const FIELD_VERSIONS: u8 = 1;
 const FIELD_CAPS: u8 = 2;
+const FIELD_PATH: u8 = 3;
+
+/// Size of an ML-KEM-768 encapsulation key in bytes.
+pub const HYBRID_KEM_KEY_SIZE: usize = 1184;
+/// Size of an ML-KEM-768 ciphertext in bytes.
+pub const HYBRID_KEM_CIPHER_SIZE: usize = 1088;
+/// Minimum sealed length of a hybrid init payload (`ts(8) + fields(16) + tag(16)`).
+pub const HYBRID_INIT_MIN: usize = 8 + 16 + TAG_SIZE;
+/// Minimum sealed length of a hybrid reply payload (`ts(8) + sid(4) + fields(16) + tag(16)`).
+pub const HYBRID_REPLY_MIN: usize = 8 + 4 + 16 + TAG_SIZE;
+const HYBRID_LABEL: &[u8] = b"tsubasa-hybrid-v1|";
 
 const PHASE_BIT: u64 = 1u64 << 63;
 const PATH_SHIFT: u32 = 56;
@@ -686,31 +701,7 @@ impl Responder {
             return Err(Error::AuthFailed);
         };
 
-        if pt.len() < 8 {
-            return Err(Error::MalformedHandshake);
-        }
-        let raw_ts = u64::from_be_bytes(pt[..8].try_into().unwrap());
-        if raw_ts > i64::MAX as u64 {
-            return Err(Error::StaleHandshake);
-        }
-        let ts = raw_ts as i64;
-        let now = unix_now();
-        if ts < now - MAX_SKEW_SECS || ts > now + MAX_SKEW_SECS {
-            return Err(Error::StaleHandshake);
-        }
-        let (versions, peer_caps) = parse_fields(&pt[8..]).ok_or(Error::MalformedHandshake)?;
-        if versions.len() != 2 || versions[0] > versions[1] {
-            return Err(Error::MalformedHandshake);
-        }
-
-        {
-            let mut seen = self.seen.lock();
-            seen.retain(|_, t| now - *t <= 2 * MAX_SKEW_SECS);
-            if seen.contains_key(&eph_c) {
-                return Err(Error::Replay);
-            }
-            seen.insert(eph_c, now);
-        }
+        let (versions, peer_caps, now) = self.vet(&eph_c, &pt)?;
 
         let psk = &self.psks[key_idx];
         let version = versions[1].min(self.max_version);
@@ -735,6 +726,185 @@ impl Responder {
         )?;
         let resp = self.respond(psk, &eph_c, &eph_s, now, sid, &[version])?;
         Ok((resp, sess, key_idx))
+    }
+
+    /// Returns the number of configured PSKs.
+    pub fn psk_count(&self) -> usize {
+        self.psks.len()
+    }
+
+    /// Returns the PSK at `idx`.
+    pub fn psk_at(&self, idx: usize) -> Option<&[u8; 32]> {
+        self.psks.get(idx).map(|p| &**p)
+    }
+
+    /// Validates a 1-RTT hybrid handshake (QUIC look, Section 8.1), sharing the `ephC`
+    /// replay cache with plain handshakes.
+    pub fn accept_hybrid(
+        &self,
+        init: &HybridInit,
+        only_key: Option<usize>,
+        reply_len: usize,
+    ) -> Result<(HybridReply, Session, usize)> {
+        let (reply, sess, key_idx, _) = self.accept_hybrid_path(init, only_key, reply_len)?;
+        Ok((reply, sess, key_idx))
+    }
+
+    /// Like [`Self::accept_hybrid`], also returning any [`PathJoin`] field announced by
+    /// the client for opening an additional multipath flow under a look.
+    pub fn accept_hybrid_path(
+        &self,
+        init: &HybridInit,
+        only_key: Option<usize>,
+        reply_len: usize,
+    ) -> Result<(HybridReply, Session, usize, Option<PathJoin>)> {
+        if init.kem_key.len() != HYBRID_KEM_KEY_SIZE || init.sealed.len() < HYBRID_INIT_MIN {
+            return Err(Error::ShortPacket);
+        }
+        if reply_len < HYBRID_REPLY_MIN {
+            return Err(Error::InvalidConfig(
+                "hybrid reply shorter than minimum fields".into(),
+            ));
+        }
+        let mut aad = Vec::with_capacity(PUB_SIZE + HYBRID_KEM_KEY_SIZE);
+        aad.extend_from_slice(&init.x25519);
+        aad.extend_from_slice(&init.kem_key);
+
+        let mut matched: Option<(usize, Vec<u8>)> = None;
+        for (i, psk) in self.psks.iter().enumerate() {
+            if let Some(only) = only_key
+                && i != only
+            {
+                continue;
+            }
+            let k_init = hybrid_init_key(psk, &init.x25519);
+            if let Ok(pt) = gcm_open(&k_init, &init.nonce, &aad, &init.sealed) {
+                matched = Some((i, pt));
+                break;
+            }
+        }
+        let Some((key_idx, pt)) = matched else {
+            return Err(Error::AuthFailed);
+        };
+
+        let (versions, peer_caps, now) = self.vet(&init.x25519, &pt)?;
+        let path_join = parse_path_join(&pt[8..]);
+
+        let psk = &self.psks[key_idx];
+        let version = versions[1].min(self.max_version);
+        if version < versions[0] || version < self.min_version {
+            return Err(Error::VersionMismatch {
+                peer_min: versions[0],
+                peer_max: versions[1],
+                local_min: self.min_version,
+                local_max: self.max_version,
+            });
+        }
+
+        let ek = ml_kem::EncapsulationKey::<MlKem768>::new_from_slice(&init.kem_key)
+            .map_err(|_| Error::MalformedHandshake)?;
+        let mut raw = Zeroizing::new(random_bytes::<32>()?);
+        let secret = StaticSecret::from(*raw);
+        let eph_s = PublicKey::from(&secret).to_bytes();
+        raw.zeroize();
+
+        let dh = Zeroizing::new(
+            secret
+                .diffie_hellman(&PublicKey::from(init.x25519))
+                .to_bytes(),
+        );
+        let mut kem_rnd = Zeroizing::new([0u8; 32]);
+        getrandom::fill(kem_rnd.as_mut()).map_err(|_| Error::RandomFailed)?;
+        let (ct, shared) = ek.encapsulate_deterministic(&(*kem_rnd).into());
+        let ct_bytes: Vec<u8> = ct.as_slice().to_vec();
+        let shared_bytes: Zeroizing<[u8; 32]> = Zeroizing::new(shared.into());
+
+        let sid = random_sid()?;
+        let sess = hybrid_session(
+            psk,
+            &dh,
+            &init.x25519,
+            &eph_s,
+            sid,
+            false,
+            version,
+            self.caps,
+            peer_caps,
+            shared_bytes.as_ref(),
+            &init.kem_key,
+            &ct_bytes,
+        )?;
+        let reply = self.build_hybrid_reply(
+            psk,
+            &init.x25519,
+            &eph_s,
+            &ct_bytes,
+            now,
+            sid,
+            &[version],
+            reply_len,
+        )?;
+        Ok((reply, sess, key_idx, path_join))
+    }
+
+    fn vet(&self, eph_c: &[u8; 32], pt: &[u8]) -> Result<(Vec<u8>, u64, i64)> {
+        if pt.len() < 8 {
+            return Err(Error::MalformedHandshake);
+        }
+        let raw_ts = u64::from_be_bytes(pt[..8].try_into().unwrap());
+        if raw_ts > i64::MAX as u64 {
+            return Err(Error::StaleHandshake);
+        }
+        let ts = raw_ts as i64;
+        let now = unix_now();
+        if ts < now - MAX_SKEW_SECS || ts > now + MAX_SKEW_SECS {
+            return Err(Error::StaleHandshake);
+        }
+        let (versions, peer_caps) = parse_fields(&pt[8..]).ok_or(Error::MalformedHandshake)?;
+        if versions.len() != 2 || versions[0] > versions[1] {
+            return Err(Error::MalformedHandshake);
+        }
+        {
+            let mut seen = self.seen.lock();
+            seen.retain(|_, t| now - *t <= 2 * MAX_SKEW_SECS);
+            if seen.contains_key(eph_c) {
+                return Err(Error::Replay);
+            }
+            seen.insert(*eph_c, now);
+        }
+        Ok((versions, peer_caps, now))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_hybrid_reply(
+        &self,
+        psk: &[u8; 32],
+        eph_c: &[u8; 32],
+        eph_s: &[u8; 32],
+        ct: &[u8],
+        now: i64,
+        sid: u32,
+        versions: &[u8],
+        reply_len: usize,
+    ) -> Result<HybridReply> {
+        let nonce = random_bytes::<NONCE_SIZE>()?;
+        let mut pt = vec![0u8; reply_len - TAG_SIZE];
+        pt[..8].copy_from_slice(&(now as u64).to_be_bytes());
+        pt[8..12].copy_from_slice(&sid.to_be_bytes());
+        put_fields(&mut pt[12..], versions, self.caps);
+
+        let k_reply = hybrid_reply_key(psk, eph_c, eph_s);
+        let mut aad = Vec::with_capacity(PUB_SIZE + ct.len());
+        aad.extend_from_slice(eph_s);
+        aad.extend_from_slice(ct);
+        let mut sealed = Vec::with_capacity(reply_len);
+        gcm_seal_append(&k_reply, &nonce, &aad, &pt, &mut sealed)?;
+        Ok(HybridReply {
+            x25519: *eph_s,
+            kem_cipher: ct.to_vec(),
+            nonce,
+            sealed,
+        })
     }
 
     fn respond(
@@ -764,6 +934,260 @@ impl Responder {
         resp.extend_from_slice(&nonce);
         gcm_seal_append(&k_resp, &nonce, eph_s, &pt, &mut resp)?;
         Ok(resp)
+    }
+}
+
+/// Identifies an additional path flow opened under a look (e.g. QUIC look).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathJoin {
+    pub sid: u32,
+    pub path: u8,
+}
+
+/// Initiator message of a 1-RTT hybrid handshake (`PROTOCOL.md` §8.1).
+#[derive(Debug, Clone)]
+pub struct HybridInit {
+    pub x25519: [u8; 32],
+    pub kem_key: Vec<u8>,
+    pub nonce: [u8; 12],
+    pub sealed: Vec<u8>,
+}
+
+/// Responder message of a 1-RTT hybrid handshake (`PROTOCOL.md` §8.1).
+#[derive(Debug, Clone)]
+pub struct HybridReply {
+    pub x25519: [u8; 32],
+    pub kem_cipher: Vec<u8>,
+    pub nonce: [u8; 12],
+    pub sealed: Vec<u8>,
+}
+
+fn hybrid_init_key(psk: &[u8; 32], eph_c: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let mut bind = Vec::with_capacity(HYBRID_LABEL.len() + 5 + PUB_SIZE);
+    bind.extend_from_slice(HYBRID_LABEL);
+    bind.extend_from_slice(b"init|");
+    bind.extend_from_slice(eph_c);
+    handshake_key(psk, &bind)
+}
+
+fn hybrid_reply_key(psk: &[u8; 32], eph_c: &[u8; 32], eph_s: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let mut bind = Vec::with_capacity(HYBRID_LABEL.len() + 6 + 2 * PUB_SIZE);
+    bind.extend_from_slice(HYBRID_LABEL);
+    bind.extend_from_slice(b"reply|");
+    bind.extend_from_slice(eph_c);
+    bind.extend_from_slice(eph_s);
+    handshake_key(psk, &bind)
+}
+
+fn parse_path_join(mut fields: &[u8]) -> Option<PathJoin> {
+    while fields.len() >= 2 && fields[0] != FIELD_END {
+        let t = fields[0];
+        let l = fields[1] as usize;
+        if 2 + l > fields.len() {
+            return None;
+        }
+        if t == FIELD_PATH && l == 5 {
+            let sid = u32::from_be_bytes([fields[2], fields[3], fields[4], fields[5]]);
+            return Some(PathJoin {
+                sid,
+                path: fields[6],
+            });
+        }
+        fields = &fields[2 + l..];
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hybrid_session(
+    psk: &[u8; 32],
+    dh: &[u8; 32],
+    eph_c: &[u8; 32],
+    eph_s: &[u8; 32],
+    sid: u32,
+    initiator: bool,
+    version: u8,
+    mine: u64,
+    peer: u64,
+    shared: &[u8],
+    kem_key: &[u8],
+    kem_cipher: &[u8],
+) -> Result<Session> {
+    let sess = Session::new(
+        psk,
+        dh,
+        eph_c,
+        eph_s,
+        sid,
+        initiator,
+        version,
+        mine | CAP_PQ,
+        peer | CAP_PQ,
+    )?;
+    let mut transcript = Vec::with_capacity(HYBRID_LABEL.len() + kem_key.len() + kem_cipher.len());
+    transcript.extend_from_slice(HYBRID_LABEL);
+    transcript.extend_from_slice(kem_key);
+    transcript.extend_from_slice(kem_cipher);
+    sess.upgrade(shared, &transcript)?;
+    // Nothing is ever sent under phase-0 keys on a hybrid session.
+    sess.state.lock().phase[0] = None;
+    Ok(sess)
+}
+
+/// Client-side state for a 1-RTT hybrid X25519 + ML-KEM-768 handshake (`PROTOCOL.md` §8.1).
+pub struct HybridInitiator {
+    psk: Zeroizing<[u8; 32]>,
+    secret: StaticSecret,
+    pub_key: [u8; 32],
+    dk: ml_kem::DecapsulationKey<MlKem768>,
+    ek_bytes: Vec<u8>,
+    min_version: u8,
+    max_version: u8,
+    caps: u64,
+    path_join: Option<PathJoin>,
+}
+
+impl HybridInitiator {
+    pub fn new(psk: [u8; 32], caps: u64) -> Result<Self> {
+        let mut raw = Zeroizing::new(random_bytes::<32>()?);
+        let secret = StaticSecret::from(*raw);
+        let pub_key = PublicKey::from(&secret).to_bytes();
+        raw.zeroize();
+
+        let mut kem_seed = Zeroizing::new([0u8; 64]);
+        getrandom::fill(kem_seed.as_mut()).map_err(|_| Error::RandomFailed)?;
+        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed((*kem_seed).into());
+        let ek_bytes = dk.encapsulation_key().to_bytes().to_vec();
+        debug_assert_eq!(ek_bytes.len(), HYBRID_KEM_KEY_SIZE);
+
+        Ok(Self {
+            psk: Zeroizing::new(psk),
+            secret,
+            pub_key,
+            dk,
+            ek_bytes,
+            min_version: MIN_VERSION,
+            max_version: VERSION,
+            caps: caps | CAP_PQ,
+            path_join: None,
+        })
+    }
+
+    pub fn for_path(&mut self, join: PathJoin) {
+        self.path_join = Some(join);
+    }
+
+    pub fn x25519_pub(&self) -> &[u8; 32] {
+        &self.pub_key
+    }
+
+    pub fn init(&self, sealed_len: usize) -> Result<HybridInit> {
+        if sealed_len < HYBRID_INIT_MIN {
+            return Err(Error::InvalidConfig(
+                "hybrid init shorter than minimum fields".into(),
+            ));
+        }
+        let k_init = hybrid_init_key(&self.psk, &self.pub_key);
+        let nonce = random_bytes::<NONCE_SIZE>()?;
+        let mut pt = vec![0u8; sealed_len - TAG_SIZE];
+        pt[..8].copy_from_slice(&(unix_now() as u64).to_be_bytes());
+        put_fields(
+            &mut pt[8..],
+            &[self.min_version, self.max_version],
+            self.caps,
+        );
+        if let Some(join) = self.path_join {
+            const AT: usize = 8 + 4 + 10;
+            if pt.len() < AT + 7 {
+                return Err(Error::InvalidConfig(
+                    "hybrid init too short for path join field".into(),
+                ));
+            }
+            pt[AT] = FIELD_PATH;
+            pt[AT + 1] = 5;
+            pt[AT + 2..AT + 6].copy_from_slice(&join.sid.to_be_bytes());
+            pt[AT + 6] = join.path;
+        }
+
+        let mut aad = Vec::with_capacity(PUB_SIZE + self.ek_bytes.len());
+        aad.extend_from_slice(&self.pub_key);
+        aad.extend_from_slice(&self.ek_bytes);
+        let mut sealed = Vec::with_capacity(sealed_len);
+        gcm_seal_append(&k_init, &nonce, &aad, &pt, &mut sealed)?;
+        Ok(HybridInit {
+            x25519: self.pub_key,
+            kem_key: self.ek_bytes.clone(),
+            nonce,
+            sealed,
+        })
+    }
+
+    pub fn finish(&self, reply: &HybridReply) -> Result<Session> {
+        if reply.kem_cipher.len() != HYBRID_KEM_CIPHER_SIZE || reply.sealed.len() < HYBRID_REPLY_MIN
+        {
+            return Err(Error::ShortPacket);
+        }
+        let k_reply = hybrid_reply_key(&self.psk, &self.pub_key, &reply.x25519);
+        let mut aad = Vec::with_capacity(PUB_SIZE + reply.kem_cipher.len());
+        aad.extend_from_slice(&reply.x25519);
+        aad.extend_from_slice(&reply.kem_cipher);
+        let pt = gcm_open(&k_reply, &reply.nonce, &aad, &reply.sealed)?;
+        if pt.len() < 12 {
+            return Err(Error::MalformedHandshake);
+        }
+        let raw_ts = u64::from_be_bytes(pt[..8].try_into().unwrap());
+        if raw_ts > i64::MAX as u64 {
+            return Err(Error::StaleHandshake);
+        }
+        let ts = raw_ts as i64;
+        let now = unix_now();
+        if ts < now - MAX_SKEW_SECS || ts > now + MAX_SKEW_SECS {
+            return Err(Error::StaleHandshake);
+        }
+        let sid = u32::from_be_bytes(pt[8..12].try_into().unwrap());
+        let (versions, peer_caps) = parse_fields(&pt[12..]).ok_or(Error::MalformedHandshake)?;
+        if sid == 0 {
+            if versions.len() == 2 {
+                return Err(Error::VersionMismatch {
+                    peer_min: versions[0],
+                    peer_max: versions[1],
+                    local_min: self.min_version,
+                    local_max: self.max_version,
+                });
+            }
+            return Err(Error::MalformedHandshake);
+        }
+        if versions.len() != 1 || versions[0] < self.min_version || versions[0] > self.max_version {
+            return Err(Error::MalformedHandshake);
+        }
+
+        let dh = Zeroizing::new(
+            self.secret
+                .diffie_hellman(&PublicKey::from(reply.x25519))
+                .to_bytes(),
+        );
+        let ct_arr: [u8; HYBRID_KEM_CIPHER_SIZE] = reply
+            .kem_cipher
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::ShortPacket)?;
+        let shared = self.dk.decapsulate(&ct_arr.into());
+        let shared_bytes: Zeroizing<[u8; 32]> = Zeroizing::new(shared.into());
+
+        hybrid_session(
+            &self.psk,
+            &dh,
+            &self.pub_key,
+            &reply.x25519,
+            sid,
+            true,
+            versions[0],
+            self.caps,
+            peer_caps,
+            shared_bytes.as_ref(),
+            &self.ek_bytes,
+            &reply.kem_cipher,
+        )
     }
 }
 
@@ -814,5 +1238,49 @@ mod tests {
         assert!(hdr1.upgraded);
         assert_eq!(hdr1.path, 3);
         assert_eq!(hdr1.number, 0);
+    }
+
+    #[test]
+    fn hybrid_handshake_starts_upgraded_and_rejects_phase0() {
+        let psk = [0x22u8; 32];
+        let mut init = HybridInitiator::new(psk, CAPABILITIES_DEFAULT).unwrap();
+        init.for_path(PathJoin {
+            sid: 0x1122_3344,
+            path: 2,
+        });
+        let resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
+
+        let hi = init.init(164).unwrap();
+        assert_eq!(hi.sealed.len(), 164);
+
+        let (reply, srv_sess, key_idx, path_join) =
+            resp.accept_hybrid_path(&hi, None, 1217).unwrap();
+        assert_eq!(key_idx, 0);
+        assert_eq!(
+            path_join,
+            Some(PathJoin {
+                sid: 0x1122_3344,
+                path: 2
+            })
+        );
+        assert!(matches!(
+            resp.accept_hybrid_path(&hi, None, 1217),
+            Err(Error::Replay)
+        ));
+
+        let cli_sess = init.finish(&reply).unwrap();
+        assert_eq!(cli_sess.id(), srv_sess.id());
+        assert!(cli_sess.upgraded());
+        assert!(srv_sess.upgraded());
+
+        let pkt = cli_sess.seal(b"hybrid-1rtt");
+        let (pt, hdr) = srv_sess.open_packet(&pkt).unwrap();
+        assert_eq!(pt, b"hybrid-1rtt");
+        assert!(hdr.upgraded);
+
+        // Phase-0 packets must never open on a hybrid session.
+        let mut forged = pkt.clone();
+        forged[4] &= 0x7f;
+        assert!(srv_sess.open_packet(&forged).is_err());
     }
 }

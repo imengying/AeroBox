@@ -18,8 +18,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::argon2id::derive_psk;
-use crate::crypto::{CAP_DATAGRAM, CAP_PQ, CAP_STREAM, Initiator, MAX_PATHS};
+use crate::crypto::{CAP_DATAGRAM, CAP_PQ, CAP_STREAM, Initiator, MAX_PATHS, PathJoin};
 use crate::link::{Link, LinkEvent};
+use crate::mimic::{DATA_OVERHEAD_CLIENT, LookMode, QuicClientHandshake, QuicDataShaper};
 use crate::obfs::{OBFS_OVERHEAD, ObfsMode, Obfuscator};
 use crate::sizing::{DEFAULT_MAX_WIRE, Window};
 use crate::stream::{
@@ -29,11 +30,14 @@ use crate::{Error, Result};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
 const HANDSHAKE_RETRY: Duration = Duration::from_millis(250);
+const QUIC_HANDSHAKE_RETRY: Duration = Duration::from_millis(300);
 const PQ_TIMEOUT: Duration = Duration::from_secs(8);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const KEEPALIVE_PROBE_RETRY: Duration = Duration::from_secs(1);
+const IDLE_PROBE_DEAD: Duration = Duration::from_secs(15);
 const ACK_INTERVAL: Duration = Duration::from_millis(50);
 const FEC_FLUSH_INTERVAL: Duration = Duration::from_millis(25);
-const REKEY_IDLE_DEAD: Duration = Duration::from_secs(45);
+const DEFAULT_QUIC_SNI: &str = "www.cloudflare.com";
 
 /// Host-provided UDP socket factory (bound/protected/marked for the given server address).
 pub trait UdpSocketFactory: Send + Sync + 'static {
@@ -71,9 +75,13 @@ pub struct ClientConfig {
     pub psk: Option<[u8; 32]>,
     pub obfs: bool,
     pub obfs_mode: ObfsMode,
+    pub look: LookMode,
+    pub sni: String,
     pub fec: bool,
     pub paths: u8,
     pub pq: bool,
+    pub hop_secs: u64,
+    pub max_rate: u64,
     pub max_wire: usize,
 }
 
@@ -95,12 +103,57 @@ impl ClientConfig {
         }
     }
 
+    pub fn effective_sni(&self) -> &str {
+        let s = self.sni.trim();
+        if s.is_empty() { DEFAULT_QUIC_SNI } else { s }
+    }
+
     pub fn capabilities(&self) -> u64 {
         let mut caps = CAP_STREAM | CAP_DATAGRAM;
-        if self.pq {
+        if self.pq || self.look == LookMode::Quic {
             caps |= CAP_PQ;
         }
         caps
+    }
+}
+
+enum WireCodec {
+    Bare,
+    Obfs(Arc<Obfuscator>),
+    Quic(Arc<QuicDataShaper>),
+}
+
+impl WireCodec {
+    fn from_config(cfg: &ClientConfig, psk: &[u8; 32]) -> Self {
+        match cfg.look {
+            LookMode::Quic => Self::Quic(Arc::new(QuicDataShaper::new(psk, true))),
+            LookMode::None if cfg.obfs => Self::Obfs(Arc::new(Obfuscator::new(psk, cfg.obfs_mode))),
+            LookMode::None => Self::Bare,
+        }
+    }
+
+    fn overhead(&self) -> usize {
+        match self {
+            Self::Bare => 0,
+            Self::Obfs(_) => OBFS_OVERHEAD,
+            Self::Quic(_) => DATA_OVERHEAD_CLIENT,
+        }
+    }
+
+    fn wrap(&self, inner: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            Self::Bare => Ok(inner.to_vec()),
+            Self::Obfs(o) => o.wrap(inner),
+            Self::Quic(q) => q.wrap(inner),
+        }
+    }
+
+    fn unwrap(&self, raw: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            Self::Bare => Ok(raw.to_vec()),
+            Self::Obfs(o) => o.unwrap(raw),
+            Self::Quic(q) => q.unwrap(raw),
+        }
     }
 }
 
@@ -112,7 +165,7 @@ struct ActiveSession {
 struct ClientShared {
     cfg: ClientConfig,
     psk: [u8; 32],
-    obf: Option<Arc<Obfuscator>>,
+    wire: WireCodec,
     factory: Arc<dyn UdpSocketFactory>,
     token: u32,
     active: RwLock<ActiveSession>,
@@ -129,11 +182,7 @@ impl ClientShared {
         let Some(sock) = sock else {
             return Err(Error::Closed);
         };
-        let payload = if let Some(obf) = &self.obf {
-            obf.wrap(&wire)?
-        } else {
-            wire
-        };
+        let payload = self.wire.wrap(&wire)?;
         sock.send(&payload).await?;
         Ok(())
     }
@@ -175,7 +224,7 @@ pub struct TsubasaClient {
     streams: StreamConn,
 }
 
-/// Background driver owning the UDP receive loops, PQ/keepalive/multipath/re-handshake tasks,
+/// Background driver owning the UDP receive loops, PQ/keepalive/multipath/hop/re-handshake tasks,
 /// and the `StreamConnDriver`. Callers run `driver.run().await` inside their own supervisor.
 pub struct TsubasaClientDriver {
     shared: Arc<ClientShared>,
@@ -185,17 +234,16 @@ pub struct TsubasaClientDriver {
 }
 
 impl TsubasaClient {
-    /// Performs the initial UDP handshake (and in-session ML-KEM-768 PQ upgrade if enabled)
-    /// and returns `(client_handle, driver)`.
+    /// Performs the initial UDP handshake (1-RTT hybrid PQ under QUIC look, or standard
+    /// handshake + ML-KEM-768 upgrade) and returns `(client_handle, driver)`.
     pub async fn connect(
         cfg: ClientConfig,
         factory: Arc<dyn UdpSocketFactory>,
     ) -> Result<(Self, TsubasaClientDriver)> {
         let psk = cfg.resolved_psk();
-        let obf = cfg
-            .obfs
-            .then(|| Arc::new(Obfuscator::new(&psk, cfg.obfs_mode)));
-        let (link, sock) = dial_session(&cfg, &psk, obf.as_deref(), factory.as_ref()).await?;
+        let wire = WireCodec::from_config(&cfg, &psk);
+        let (link, sock) =
+            dial_session(&cfg, cfg.server_addr, &psk, &wire, factory.as_ref()).await?;
 
         if !link.has(CAP_STREAM) {
             return Err(Error::NoStreams);
@@ -206,10 +254,13 @@ impl TsubasaClient {
         let token = u32::from_be_bytes(token_bytes);
 
         let init_rtt = link.handshake_rtt();
+        let mut stream_cfg = StreamConfig::client(init_rtt, true);
+        stream_cfg.max_rate = cfg.max_rate;
+
         let shared = Arc::new(ClientShared {
-            cfg: cfg.clone(),
+            cfg,
             psk,
-            obf,
+            wire,
             factory,
             token,
             active: RwLock::new(ActiveSession {
@@ -222,8 +273,7 @@ impl TsubasaClient {
         let transport = Arc::new(ClientStreamTransport {
             shared: Arc::clone(&shared),
         });
-        let (streams, stream_driver, accept_rx) =
-            StreamConn::new(StreamConfig::client(init_rtt, true), transport);
+        let (streams, stream_driver, accept_rx) = StreamConn::new(stream_cfg, transport);
 
         let client = Self {
             shared: Arc::clone(&shared),
@@ -278,11 +328,13 @@ impl TsubasaClientDriver {
             _accept_rx,
         } = self;
 
-        // Request server ports if multipath is requested (> 1 path).
+        // Always discover server ports when multipath > 1 or session hopping is active.
         let want_paths = shared.cfg.effective_paths();
-        if want_paths > 1 {
+        if want_paths > 1 || shared.cfg.hop_secs > 0 {
             let link = shared.current_link();
-            link.enable_acks();
+            if want_paths > 1 {
+                link.enable_acks();
+            }
             let ask = link.encode_ports_ask(want_paths as u8);
             let _ = shared.send_raw_on(0, ask).await;
         }
@@ -298,39 +350,55 @@ impl TsubasaClientDriver {
     }
 }
 
+fn jittered_duration(base: Duration, pct: u32) -> Duration {
+    let mut b = [0u8; 2];
+    let _ = getrandom::fill(&mut b);
+    let r = u16::from_le_bytes(b) as f64 / (u16::MAX as f64); // 0.0 ..= 1.0
+    let frac = (pct as f64) / 100.0;
+    let scale = (1.0 - frac) + 2.0 * frac * r;
+    Duration::from_secs_f64((base.as_secs_f64() * scale).max(0.5))
+}
+
 async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
     let (rx_tx, mut rx_rx) = mpsc::channel::<(usize, Vec<u8>)>(2048);
     let mut readers = JoinSet::new();
 
     spawn_socket_readers(&shared, &rx_tx, &mut readers);
 
-    let mut ka_tick = tokio::time::interval(KEEPALIVE_INTERVAL);
-    ka_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ack_tick = tokio::time::interval(ACK_INTERVAL);
     ack_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut fec_tick = tokio::time::interval(FEC_FLUSH_INTERVAL);
     fec_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    let mut next_ka = Instant::now() + jittered_duration(KEEPALIVE_INTERVAL, 30);
+    let mut probe_started: Option<Instant> = None;
+    let mut next_hop = (shared.cfg.hop_secs > 0)
+        .then(|| Instant::now() + jittered_duration(Duration::from_secs(shared.cfg.hop_secs), 33));
+
     let mut last_rx = Instant::now();
     let mut ports_opened = false;
+    let mut known_ports: Vec<u16> = vec![shared.cfg.server_addr.port()];
+    let mut port_cursor: usize = 0;
 
     while !shared.closed.load(Ordering::Acquire) && !streams.is_closed() {
+        let mut wake_at = next_ka;
+        if let Some(hop_at) = next_hop
+            && hop_at < wake_at
+        {
+            wake_at = hop_at;
+        }
         tokio::select! {
             maybe = rx_rx.recv() => {
                 let Some((sock_idx, raw)) = maybe else { break };
-                let wire = if let Some(obf) = &shared.obf {
-                    match obf.unwrap(&raw) {
-                        Ok(w) => w,
-                        Err(_) => continue,
-                    }
-                } else {
-                    raw
+                let Ok(wire) = shared.wire.unwrap(&raw) else {
+                    continue;
                 };
                 let link = shared.current_link();
                 let Ok((events, _path, _newest)) = link.decode_on(&wire) else {
                     continue;
                 };
                 last_rx = Instant::now();
+                probe_started = None;
                 let _ = sock_idx;
 
                 for ev in events {
@@ -366,10 +434,13 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                             }
                         }
                         LinkEvent::Ports(ports) => {
+                            if !ports.is_empty() {
+                                known_ports = ports;
+                            }
                             let want = shared.cfg.effective_paths();
-                            if !ports_opened && want > 1 && !ports.is_empty() {
+                            if !ports_opened && want > 1 && !known_ports.is_empty() {
                                 ports_opened = true;
-                                open_extra_paths(&shared, &ports, want, &rx_tx, &mut readers).await;
+                                open_extra_paths(&shared, &known_ports, want, &rx_tx, &mut readers).await;
                             }
                         }
                         LinkEvent::Keepalive { .. }
@@ -379,41 +450,93 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                     }
                 }
             }
-            _ = ka_tick.tick() => {
-                let link = shared.current_link();
-                let n = link.active_paths();
-                for path in 0..n {
-                    let ka = link.keepalive_on(path as u8);
-                    let _ = shared.send_raw_on(path as u8, ka).await;
+            _ = tokio::time::sleep_until(wake_at.into()) => {
+                let now = Instant::now();
+                let should_hop = next_hop.is_some_and(|at| now >= at);
+                let mut need_rekey = should_hop;
+
+                if now >= next_ka {
+                    let link = shared.current_link();
+                    let n = link.active_paths();
+                    for path in 0..n {
+                        let ka = link.keepalive_on(path as u8);
+                        let _ = shared.send_raw_on(path as u8, ka).await;
+                    }
+                    // Idle dead-session check (`v300.04`): if unanswered, probe every 1s
+                    // until `IDLE_PROBE_DEAD`, then establish a fresh session.
+                    if last_rx.elapsed() >= KEEPALIVE_INTERVAL {
+                        match probe_started {
+                            None => {
+                                probe_started = Some(now);
+                                next_ka = now + KEEPALIVE_PROBE_RETRY;
+                            }
+                            Some(started) if now.saturating_duration_since(started) >= IDLE_PROBE_DEAD => {
+                                need_rekey = true;
+                                probe_started = None;
+                                next_ka = now + jittered_duration(KEEPALIVE_INTERVAL, 30);
+                            }
+                            Some(_) => {
+                                next_ka = now + KEEPALIVE_PROBE_RETRY;
+                            }
+                        }
+                    } else {
+                        next_ka = now + jittered_duration(KEEPALIVE_INTERVAL, 30);
+                    }
                 }
-                // Re-handshake if path appears dead (make-before-break + KeepInPlace).
-                if last_rx.elapsed() >= REKEY_IDLE_DEAD
-                    && let Ok((new_link, new_sock)) = dial_session(
-                        &shared.cfg,
-                        &shared.psk,
-                        shared.obf.as_deref(),
-                        shared.factory.as_ref(),
-                    )
-                    .await
-                {
-                    let old_link = shared.current_link();
-                    let in_place = new_link.keepalive_in_place_of(&old_link);
-                    {
-                        let mut act = shared.active.write();
-                        act.link = Arc::clone(&new_link);
-                        act.sockets = vec![new_sock];
+
+                if need_rekey {
+                    // Try discovered server ports in rotation so a blocked port costs at most one attempt.
+                    let attempts = known_ports.len().max(1);
+                    let mut dialed = None;
+                    for _ in 0..attempts {
+                        port_cursor = (port_cursor + 1) % known_ports.len().max(1);
+                        let port = known_ports
+                            .get(port_cursor)
+                            .copied()
+                            .unwrap_or_else(|| shared.cfg.server_addr.port());
+                        let target = SocketAddr::new(shared.cfg.server_addr.ip(), port);
+                        if let Ok(pair) = dial_session(
+                            &shared.cfg,
+                            target,
+                            &shared.psk,
+                            &shared.wire,
+                            shared.factory.as_ref(),
+                        )
+                        .await
+                        {
+                            dialed = Some(pair);
+                            break;
+                        }
                     }
-                    readers.abort_all();
-                    spawn_socket_readers(&shared, &rx_tx, &mut readers);
-                    let _ = shared.send_raw_on(0, in_place).await;
-                    if shared.cfg.effective_paths() > 1 {
-                        ports_opened = false;
-                        new_link.enable_acks();
-                        let ask = new_link.encode_ports_ask(shared.cfg.effective_paths() as u8);
-                        let _ = shared.send_raw_on(0, ask).await;
+                    if let Some((new_link, new_sock)) = dialed {
+                        let old_link = shared.current_link();
+                        let in_place = new_link.keepalive_in_place_of(&old_link);
+                        {
+                            let mut act = shared.active.write();
+                            act.link = Arc::clone(&new_link);
+                            act.sockets = vec![new_sock];
+                        }
+                        readers.abort_all();
+                        spawn_socket_readers(&shared, &rx_tx, &mut readers);
+                        let _ = shared.send_raw_on(0, in_place).await;
+                        if shared.cfg.effective_paths() > 1 || shared.cfg.hop_secs > 0 {
+                            ports_opened = false;
+                            if shared.cfg.effective_paths() > 1 {
+                                new_link.enable_acks();
+                            }
+                            let ask = new_link.encode_ports_ask(shared.cfg.effective_paths() as u8);
+                            let _ = shared.send_raw_on(0, ask).await;
+                        }
+                        streams.ping();
+                        last_rx = Instant::now();
+                        probe_started = None;
                     }
-                    streams.ping();
-                    last_rx = Instant::now();
+                    if shared.cfg.hop_secs > 0 {
+                        next_hop = Some(
+                            Instant::now()
+                                + jittered_duration(Duration::from_secs(shared.cfg.hop_secs), 33),
+                        );
+                    }
                 }
             }
             _ = ack_tick.tick() => {
@@ -475,13 +598,34 @@ async fn open_extra_paths(
     readers: &mut JoinSet<()>,
 ) {
     let base_ip = shared.cfg.server_addr.ip();
+    let cur_sid = shared.current_link().id();
     let mut added = Vec::new();
     for path_idx in 1..want {
         let port = ports[path_idx % ports.len()];
         let target = SocketAddr::new(base_ip, port);
-        if let Ok(sock) = shared.factory.open_udp(target).await {
-            added.push(sock);
+        let Ok(sock) = shared.factory.open_udp(target).await else {
+            continue;
+        };
+        // Under QUIC look, every extra flow opens with a hybrid PathJoin handshake flight.
+        if shared.cfg.look == LookMode::Quic {
+            let join = PathJoin {
+                sid: cur_sid,
+                path: path_idx as u8,
+            };
+            if dial_quic_handshake(
+                &sock,
+                &shared.psk,
+                shared.cfg.capabilities(),
+                shared.cfg.effective_sni(),
+                Some(join),
+            )
+            .await
+            .is_err()
+            {
+                continue;
+            }
         }
+        added.push(sock);
     }
     if added.is_empty() {
         return;
@@ -503,19 +647,75 @@ async fn open_extra_paths(
     }
 }
 
+async fn dial_quic_handshake(
+    sock: &UdpSocket,
+    psk: &[u8; 32],
+    caps: u64,
+    sni: &str,
+    path_join: Option<PathJoin>,
+) -> Result<(crate::crypto::Session, Duration)> {
+    let mut hs = QuicClientHandshake::new(*psk, caps, sni, path_join)?;
+    let started = Instant::now();
+    let deadline = started + HANDSHAKE_TIMEOUT;
+    let mut retry = QUIC_HANDSHAKE_RETRY;
+    let mut buf = vec![0u8; 4096];
+
+    loop {
+        for pkt in hs.next_flight()? {
+            sock.send(&pkt).await?;
+        }
+        let wait_until = (Instant::now() + retry).min(deadline);
+        loop {
+            match tokio::time::timeout_at(wait_until.into(), sock.recv(&mut buf)).await {
+                Ok(Ok(n)) => {
+                    if let Some(sess) = hs.feed(&buf[..n])? {
+                        if let Ok(second) = hs.second_flight() {
+                            for dg in second {
+                                let _ = sock.send(&dg).await;
+                            }
+                        }
+                        return Ok((sess, started.elapsed()));
+                    }
+                }
+                Ok(Err(e)) => return Err(Error::Io(e)),
+                Err(_) => break,
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::Timeout);
+        }
+        retry = (retry * 2).min(Duration::from_secs(2));
+    }
+}
+
 async fn dial_session(
     cfg: &ClientConfig,
+    target: SocketAddr,
     psk: &[u8; 32],
-    obf: Option<&Obfuscator>,
+    wire: &WireCodec,
     factory: &dyn UdpSocketFactory,
 ) -> Result<(Arc<Link>, Arc<UdpSocket>)> {
-    let sock = factory.open_udp(cfg.server_addr).await?;
+    let sock = factory.open_udp(target).await?;
+
+    if cfg.look == LookMode::Quic {
+        let (sess, hs_rtt) =
+            dial_quic_handshake(&sock, psk, cfg.capabilities(), cfg.effective_sni(), None).await?;
+        let link = Arc::new(Link::new(
+            sess,
+            Window::default(),
+            cfg.effective_max_wire(),
+            wire.overhead(),
+        )?);
+        link.set_handshake_rtt(hs_rtt);
+        if cfg.fec {
+            link.enable_fec(8, 1, true);
+        }
+        return Ok((link, sock));
+    }
+
     let init = Initiator::new(*psk, cfg.capabilities())?;
     let hello_raw = init.hello()?;
-    let hello_wire = match obf {
-        Some(o) => o.wrap(&hello_raw)?,
-        None => hello_raw,
-    };
+    let hello_wire = wire.wrap(&hello_raw)?;
 
     let started = Instant::now();
     let deadline = started + HANDSHAKE_TIMEOUT;
@@ -526,12 +726,8 @@ async fn dial_session(
         let wait_until = (Instant::now() + HANDSHAKE_RETRY).min(deadline);
         match tokio::time::timeout_at(wait_until.into(), sock.recv(&mut buf)).await {
             Ok(Ok(n)) => {
-                let inner = match obf {
-                    Some(o) => match o.unwrap(&buf[..n]) {
-                        Ok(w) => w,
-                        Err(_) => continue,
-                    },
-                    None => buf[..n].to_vec(),
+                let Ok(inner) = wire.unwrap(&buf[..n]) else {
+                    continue;
                 };
                 match init.finish(&inner) {
                     Ok(sess) => break (sess, started.elapsed()),
@@ -550,12 +746,11 @@ async fn dial_session(
         }
     };
 
-    let obfs_overhead = if obf.is_some() { OBFS_OVERHEAD } else { 0 };
     let link = Arc::new(Link::new(
         sess,
         Window::default(),
         cfg.effective_max_wire(),
-        obfs_overhead,
+        wire.overhead(),
     )?);
     link.set_handshake_rtt(hs_rtt);
     if cfg.fec {
@@ -566,11 +761,8 @@ async fn dial_session(
     if link.pq_pending() {
         let flight = link.pq_initiate()?;
         for pkt in flight {
-            let wire = match obf {
-                Some(o) => o.wrap(&pkt)?,
-                None => pkt,
-            };
-            sock.send(&wire).await?;
+            let out = wire.wrap(&pkt)?;
+            sock.send(&out).await?;
         }
 
         let pq_deadline = Instant::now() + PQ_TIMEOUT;
@@ -589,22 +781,15 @@ async fn dial_session(
             let wait_until = next_tick.min(pq_deadline);
             match tokio::time::timeout_at(wait_until.into(), sock.recv(&mut buf)).await {
                 Ok(Ok(n)) => {
-                    let inner = match obf {
-                        Some(o) => match o.unwrap(&buf[..n]) {
-                            Ok(w) => w,
-                            Err(_) => continue,
-                        },
-                        None => buf[..n].to_vec(),
+                    let Ok(inner) = wire.unwrap(&buf[..n]) else {
+                        continue;
                     };
                     if let Ok((evs, _, _)) = link.decode_on(&inner) {
                         for ev in evs {
                             if let LinkEvent::Reply(replies) = ev {
                                 for r in replies {
-                                    let wire = match obf {
-                                        Some(o) => o.wrap(&r)?,
-                                        None => r,
-                                    };
-                                    sock.send(&wire).await?;
+                                    let out = wire.wrap(&r)?;
+                                    sock.send(&out).await?;
                                 }
                             }
                         }
@@ -614,11 +799,8 @@ async fn dial_session(
                 Err(_) => {
                     if Instant::now() >= next_tick {
                         for pkt in link.pq_tick() {
-                            let wire = match obf {
-                                Some(o) => o.wrap(&pkt)?,
-                                None => pkt,
-                            };
-                            sock.send(&wire).await?;
+                            let out = wire.wrap(&pkt)?;
+                            sock.send(&out).await?;
                         }
                         next_tick = Instant::now() + tick_iv;
                     }

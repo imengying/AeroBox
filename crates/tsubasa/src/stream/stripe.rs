@@ -1,6 +1,6 @@
 //! Two-halves SplitMix64 stripe FEC for Tsubasa's reliable stream layer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use crate::gf256::{FecBlock, Repair, rebuild_mixed};
@@ -101,6 +101,7 @@ pub struct SenderStripe {
     pub done: bool,
     pub block: Option<FecBlock>,
     pub next_r: usize,
+    pub ready: VecDeque<Repair>,
     pub fly: usize,
     pub must: usize,
     pub rep_fly: usize,
@@ -128,6 +129,7 @@ impl SenderStripe {
             done: false,
             block: None,
             next_r: 0,
+            ready: VecDeque::new(),
             fly: 0,
             must: 0,
             rep_fly: 0,
@@ -167,8 +169,9 @@ impl SenderStripe {
         self.must == 0 && self.rep_fly == 0 && self.aim == 0.0 && self.poke == 0
     }
 
-    /// Lazily splits all member `ownPart` packets into two halves and generates the next repair.
-    pub fn next_repair(&mut self) -> (u32, Vec<u8>) {
+    /// Lazily splits all member `ownPart` packets into two halves and generates the next repair,
+    /// computing up to `batch` repairs in one pass over the sources (`v300.05` / `v301.01`).
+    pub fn next_repair_batched(&mut self, batch: usize) -> (u32, Vec<u8>) {
         if self.block.is_none() {
             let mut halves = Vec::with_capacity(2 * self.member_bytes.len());
             for p in &self.member_bytes {
@@ -179,8 +182,12 @@ impl SenderStripe {
             self.block = Some(FecBlock::new(halves));
             self.member_bytes.clear();
         }
-        let blk = self.block.as_ref().unwrap();
-        let rep = blk.repairs(self.next_r, 1).pop().unwrap();
+        if self.ready.is_empty() {
+            let blk = self.block.as_ref().unwrap();
+            let reps = blk.repairs(self.next_r, batch.max(1));
+            self.ready.extend(reps);
+        }
+        let rep = self.ready.pop_front().unwrap();
         self.next_r += 1;
         (rep.seed, rep.coded)
     }
@@ -191,6 +198,7 @@ impl SenderStripe {
         self.poke = 0;
         self.member_bytes.clear();
         self.block = None;
+        self.ready.clear();
     }
 }
 

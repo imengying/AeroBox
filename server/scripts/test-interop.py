@@ -191,7 +191,7 @@ def test(server, sing, xray, directory):
         stderr=subprocess.DEVNULL,
     )
     example = Path(__file__).resolve().parents[1] / "config.example.json"
-    vless, ss_example = json.loads(example.read_text())["inbounds"]
+    vless, ss_example, tsubasa_example = json.loads(example.read_text())["inbounds"]
     user_id = generate("uuid")
     other_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, "aerobox-interop.local"))
     vless.update(
@@ -359,12 +359,35 @@ def test(server, sing, xray, directory):
         )
     valid_count = len(outbounds)
     outbounds.extend(rejected)
+    ss_last = inbounds[-1]
+    tsubasa_in = dict(
+        tsubasa_example,
+        listen_port=port(),
+        password=generate("tsubasa-password"),
+    )
+    tsubasa_quic = {
+        "type": "tsubasa",
+        "tag": "tsubasa-quic-look",
+        "listen": HOST,
+        "listen_port": port(),
+        "password": generate("tsubasa-password"),
+        "look": "quic",
+        "look_site": "www.bing.com:443",
+        "max_rate": "100M",
+    }
     config_path = directory / "check.json"
-    config_path.write_text(json.dumps({"inbounds": inbounds}))
+    config_path.write_text(json.dumps({"inbounds": [*inbounds, tsubasa_in, tsubasa_quic]}))
     subprocess.run([server, "check", "-c", config_path], check=True)
     invalid_key = base64.b64encode(b"bad").decode()
     invalid_cases = [
-        dict(inbounds[-1], password=invalid_key),
+        dict(ss_last, password=invalid_key),
+        dict(tsubasa_in, password=""),
+        dict(tsubasa_in, obfs_mode="invalid"),
+        dict(tsubasa_quic, obfs=True),
+        dict(tsubasa_quic, pq=False),
+        dict(tsubasa_in, look_site="www.bing.com:443"),
+        dict(tsubasa_quic, max_rate="0M"),
+        dict(tsubasa_quic, max_rate="fast"),
         dict(vless, transport={"type": "ws"}),
         dict(vless, users=[vless["users"][0]] * 2),
         dict(vless, users=[vless["users"][0], {"uuid": other_id}]),
@@ -390,8 +413,8 @@ def test(server, sing, xray, directory):
                 ),
             ),
         ),
-        dict(inbounds[-1], method="aes-128-gcm"),
-        dict(inbounds[-1], network="quic"),
+        dict(ss_last, method="aes-128-gcm"),
+        dict(ss_last, network="quic"),
     ]
     for value in ["-1s", "1us", "forever"]:
         invalid_cases.append(

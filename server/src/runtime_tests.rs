@@ -366,8 +366,8 @@ async fn vless_blocks_loopback_targets_by_default() {
 #[tokio::test]
 async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
     use aerobox_tsubasa::{
-        ClientConfig, DefaultUdpSocketFactory, ObfsMode, ServerConfig as TsubasaServerConfig,
-        ServerUser as TsubasaServerUser, TsubasaClient,
+        ClientConfig, DefaultUdpSocketFactory, LookMode, ObfsMode,
+        ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser, TsubasaClient,
     };
 
     timeout(Duration::from_secs(15), async {
@@ -405,8 +405,11 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 }],
                 obfs: true,
                 obfs_mode: ObfsMode::Tls,
+                look: LookMode::None,
+                look_site: None,
                 fec: false,
                 pq: true,
+                max_rate: 0,
                 max_wire: 0,
             },
             Arc::new(ServerOutboundDialer {
@@ -428,9 +431,13 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 psk: Some(psk),
                 obfs: true,
                 obfs_mode: ObfsMode::Tls,
+                look: LookMode::None,
+                sni: String::new(),
                 fec: false,
                 paths: 1,
                 pq: true,
+                hop_secs: 0,
+                max_rate: 0,
                 max_wire: 0,
             },
             Arc::new(DefaultUdpSocketFactory),
@@ -464,8 +471,11 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 }],
                 obfs: false,
                 obfs_mode: ObfsMode::Tls,
+                look: LookMode::Quic,
+                look_site: None,
                 fec: false,
                 pq: true,
+                max_rate: 0,
                 max_wire: 0,
             },
             Arc::new(ServerOutboundDialer {
@@ -487,9 +497,13 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 psk: Some(psk),
                 obfs: false,
                 obfs_mode: ObfsMode::Tls,
+                look: LookMode::Quic,
+                sni: "www.cloudflare.com".into(),
                 fec: false,
                 paths: 1,
                 pq: true,
+                hop_secs: 0,
+                max_rate: 0,
                 max_wire: 0,
             },
             Arc::new(DefaultUdpSocketFactory),

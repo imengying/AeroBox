@@ -138,6 +138,31 @@ fn android_tsubasa_outbound_validates_fields_and_rejects_tcp_or_tls() {
     runtime.check(&probe.to_string()).unwrap();
     assert!(!runtime.is_running());
 
+    let quic_look = json!({
+        "inbounds":[{"type":"tun","address":["172.19.0.1/28"],"stack":"mixed","mtu":9000}],
+        "outbounds":[{
+            "type":"tsubasa",
+            "tag":"proxy",
+            "server":"127.0.0.1",
+            "server_port":443,
+            "password":"tsubasa-test-password",
+            "look":"quic",
+            "sni":"www.bing.com",
+            "hop":"10m",
+            "paths":2
+        }],
+        "route":{"final":"proxy"}
+    });
+    runtime.check(&quic_look.to_string()).unwrap();
+
+    let mut bad_combo = quic_look.clone();
+    bad_combo["outbounds"][0]["obfs"] = json!(true);
+    assert!(runtime.check(&bad_combo.to_string()).is_err());
+
+    let mut bad_hop = quic_look.clone();
+    bad_hop["outbounds"][0]["hop"] = json!("5s");
+    assert!(runtime.check(&bad_hop.to_string()).is_err());
+
     for (field, value) in [
         ("password", json!("")),
         ("obfs_mode", json!("quic")),
