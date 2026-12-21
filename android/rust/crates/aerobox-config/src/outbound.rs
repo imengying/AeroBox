@@ -446,18 +446,18 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
                 settings["alpn_fallback"] = (version == 2 && tls && !disable_fallback).into();
                 p["http_version"] = if version == 1 { "h1" } else { "h2" }.into();
                 for key in ["idle_timeout", "ping_timeout"] {
-                    if let Some(value) = f.string(key)? {
-                        if !value.is_empty() {
-                            let duration =
-                                crate::duration::nanos(&json!(value), &format!("{path}.{key}"))?;
-                            if version == 1 && duration != 0 {
-                                return Err(error(
-                                    format!("{path}.{key}"),
-                                    "HTTP/2 timeout requires HTTP version 2",
-                                ));
-                            }
-                            settings[key] = value.into();
+                    if let Some(value) = f.string(key)?
+                        && !value.is_empty()
+                    {
+                        let duration =
+                            crate::duration::nanos(&json!(value), &format!("{path}.{key}"))?;
+                        if version == 1 && duration != 0 {
+                            return Err(error(
+                                format!("{path}.{key}"),
+                                "HTTP/2 timeout requires HTTP version 2",
+                            ));
                         }
+                        settings[key] = value.into();
                     }
                 }
                 p["settings"] = settings;
@@ -1069,15 +1069,16 @@ fn tls_config(
                     ech["config"] = value.into();
                 }
             }
-            if let Some(path) = e.string("config_path")? {
-                if ech.get("config").is_none() && !path.is_empty() {
-                    ech["config_path"] = path.into();
-                }
+            if let Some(path) = e.string("config_path")?
+                && ech.get("config").is_none()
+                && !path.is_empty()
+            {
+                ech["config_path"] = path.into();
             }
-            if let Some(name) = e.string("query_server_name")? {
-                if !name.is_empty() {
-                    ech["query_server_name"] = name.into();
-                }
+            if let Some(name) = e.string("query_server_name")?
+                && !name.is_empty()
+            {
+                ech["query_server_name"] = name.into();
             }
             if out["options"]["disable_sni"] == true {
                 return Err(error(&e.path, "ECH requires SNI"));

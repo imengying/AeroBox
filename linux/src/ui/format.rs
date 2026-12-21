@@ -68,19 +68,19 @@ pub fn format_updated(timestamp: u64) -> String {
         .map_or_else(|| "—".into(), |dt| dt.format("%m-%d %H:%M").to_string())
 }
 
-pub fn theme_to_index(theme: &str) -> i32 {
+pub fn theme_to_index(theme: model::ThemeMode) -> i32 {
     match theme {
-        "light" => 1,
-        "dark" => 2,
-        _ => 0,
+        model::ThemeMode::System => 0,
+        model::ThemeMode::Light => 1,
+        model::ThemeMode::Dark => 2,
     }
 }
 
-pub fn index_to_theme(index: i32) -> &'static str {
+pub fn index_to_theme(index: i32) -> model::ThemeMode {
     match index {
-        1 => "light",
-        2 => "dark",
-        _ => "system",
+        1 => model::ThemeMode::Light,
+        2 => model::ThemeMode::Dark,
+        _ => model::ThemeMode::System,
     }
 }
 
@@ -100,23 +100,23 @@ pub fn index_to_font_pt(index: i32) -> u32 {
     }
 }
 
-pub fn log_level_to_index(level: &str) -> i32 {
+pub fn log_level_to_index(level: model::LogLevel) -> i32 {
     match level {
-        "trace" => 0,
-        "debug" => 1,
-        "info" => 2,
-        "warn" => 3,
-        _ => 4,
+        model::LogLevel::Trace => 0,
+        model::LogLevel::Debug => 1,
+        model::LogLevel::Info => 2,
+        model::LogLevel::Warn => 3,
+        model::LogLevel::Error => 4,
     }
 }
 
-pub fn index_to_log_level(index: i32) -> &'static str {
+pub fn index_to_log_level(index: i32) -> model::LogLevel {
     match index {
-        0 => "trace",
-        1 => "debug",
-        2 => "info",
-        3 => "warn",
-        _ => "error",
+        0 => model::LogLevel::Trace,
+        1 => model::LogLevel::Debug,
+        2 => model::LogLevel::Info,
+        3 => model::LogLevel::Warn,
+        _ => model::LogLevel::Error,
     }
 }
 

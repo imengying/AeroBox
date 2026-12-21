@@ -161,10 +161,7 @@ pub(crate) fn configure_logging(settings: &Settings, logs: &Arc<crate::logs::Log
         let _ = log::set_logger(&Logger);
     });
     *LOGS.lock().unwrap() = Some(Arc::downgrade(logs));
-    let level = settings
-        .log_level
-        .parse()
-        .unwrap_or(log::LevelFilter::Error);
+    let level = settings.log_level.as_filter();
     LOG_LEVEL.store(level as usize, std::sync::atomic::Ordering::Relaxed);
     logs.set_level(level);
     log::set_max_level(level);
@@ -268,7 +265,7 @@ pub(crate) fn prepare(
             false,
         ));
     }
-    if settings.routing_mode == "rule" {
+    if settings.routing_mode == model::RoutingMode::Rule {
         let mut enabled: Vec<_> = state.rulesets.iter().filter(|r| r.enabled).collect();
         enabled.sort_by_key(|r| {
             if r.action == "reject" {

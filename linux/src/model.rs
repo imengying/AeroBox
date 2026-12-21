@@ -32,16 +32,143 @@ pub const FONT_SIZE_MAX: u32 = 18;
 pub const UPDATE_INTERVAL_DEFAULT_MINUTES: u32 = 1440;
 pub const UPDATE_INTERVAL_MAX_MINUTES: u32 = 10_080;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+impl std::fmt::Display for ThemeMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for ThemeMode {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "system" => Ok(Self::System),
+            "light" => Ok(Self::Light),
+            "dark" => Ok(Self::Dark),
+            _ => bail!("无效的主题"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoutingMode {
+    #[default]
+    Rule,
+    Global,
+}
+
+impl RoutingMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rule => "rule",
+            Self::Global => "global",
+        }
+    }
+}
+
+impl std::fmt::Display for RoutingMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for RoutingMode {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "rule" => Ok(Self::Rule),
+            "global" => Ok(Self::Global),
+            _ => bail!("无效的出站模式"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    #[default]
+    Error,
+}
+
+impl LogLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Trace => "trace",
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+
+    pub const fn as_filter(self) -> log::LevelFilter {
+        match self {
+            Self::Trace => log::LevelFilter::Trace,
+            Self::Debug => log::LevelFilter::Debug,
+            Self::Info => log::LevelFilter::Info,
+            Self::Warn => log::LevelFilter::Warn,
+            Self::Error => log::LevelFilter::Error,
+        }
+    }
+}
+
+impl std::fmt::Display for LogLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for LogLevel {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "trace" => Ok(Self::Trace),
+            "debug" => Ok(Self::Debug),
+            "info" => Ok(Self::Info),
+            "warn" => Ok(Self::Warn),
+            "error" => Ok(Self::Error),
+            _ => bail!("无效的日志级别"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    pub theme: String,
+    pub theme: ThemeMode,
     /// Base UI font size in points. Zero follows the desktop's font size;
     /// explicit values scale rows and padding with the text.
     pub font_size: u32,
     pub active_subscription: String,
     pub system_proxy: bool,
-    pub routing_mode: String,
+    pub routing_mode: RoutingMode,
     pub ipv6: bool,
     pub tun_enabled: bool,
     pub tun_mtu: u32,
@@ -52,18 +179,18 @@ pub struct Settings {
     pub remote_dns: String,
     pub bypass_lan: bool,
     pub auto_detect_ip: bool,
-    pub log_level: String,
+    pub log_level: LogLevel,
     pub test_url: String,
     pub test_timeout: u32,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: "system".into(),
+            theme: ThemeMode::System,
             font_size: 0,
             active_subscription: String::new(),
             system_proxy: true,
-            routing_mode: "rule".into(),
+            routing_mode: RoutingMode::Rule,
             ipv6: true,
             tun_enabled: false,
             tun_mtu: 1500,
@@ -74,7 +201,7 @@ impl Default for Settings {
             remote_dns: "https://cloudflare-dns.com/dns-query".into(),
             bypass_lan: true,
             auto_detect_ip: true,
-            log_level: "error".into(),
+            log_level: LogLevel::Error,
             test_url: "https://www.gstatic.com/generate_204".into(),
             test_timeout: 5000,
         }
@@ -84,16 +211,8 @@ impl Default for Settings {
 impl Settings {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            matches!(self.theme.as_str(), "system" | "light" | "dark"),
-            "无效的主题"
-        );
-        ensure!(
             self.font_size == 0 || (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&self.font_size),
             "字体大小须跟随系统，或在 {FONT_SIZE_MIN} 到 {FONT_SIZE_MAX} 之间"
-        );
-        ensure!(
-            matches!(self.routing_mode.as_str(), "rule" | "global"),
-            "无效的出站模式"
         );
         ensure!(
             (576..=9000).contains(&self.tun_mtu),
@@ -102,13 +221,6 @@ impl Settings {
         ensure!(
             !self.tun_enabled || !self.ipv6 || self.tun_mtu >= 1280,
             "IPv6 的 TUN MTU 不能小于 1280"
-        );
-        ensure!(
-            matches!(
-                self.log_level.as_str(),
-                "trace" | "debug" | "info" | "warn" | "error"
-            ),
-            "无效的日志级别"
         );
         let test_url = url::Url::parse(&self.test_url).context("测速地址无效")?;
         ensure!(
@@ -548,14 +660,20 @@ mod tests {
     fn defaults_are_single_subscription_and_enable_desktop_proxy() {
         let state = State::default();
         assert!(state.settings.system_proxy);
-        assert_eq!(state.settings.log_level, "error");
+        assert_eq!(state.settings.log_level, LogLevel::Error);
         assert!(state.settings.active_subscription.is_empty());
         let value = serde_json::to_value(&state).unwrap();
         assert!(value.get("profiles").is_none());
         assert!(value["settings"].get("active_profile").is_none());
-        for level in ["info", "debug", "warn", "error"] {
+        for level in [
+            LogLevel::Trace,
+            LogLevel::Debug,
+            LogLevel::Info,
+            LogLevel::Warn,
+            LogLevel::Error,
+        ] {
             let settings = Settings {
-                log_level: level.into(),
+                log_level: level,
                 system_proxy: false,
                 ..Settings::default()
             };

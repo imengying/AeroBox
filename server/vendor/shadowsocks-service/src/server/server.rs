@@ -1,18 +1,18 @@
 //! SS2022 server instance.
 
-use std::{io, sync::Arc};
+use std::{future::Future, io, sync::Arc};
 
-use futures::future;
+use aerobox_net_common::ssrf::SsrfPolicy;
 use log::error;
 use shadowsocks::{config::ServerConfig, crypto::CipherKind, net::AcceptOpts};
+use tokio::task::JoinSet;
 
 use super::{context::ServiceContext, tcprelay::TcpServer, udprelay::UdpServer};
-use crate::utils::ServerHandle;
 
 pub struct ServerBuilder {
     svr_cfg: ServerConfig,
     udp_capacity: Option<usize>,
-    allow_loopback: bool,
+    ssrf_policy: SsrfPolicy,
 }
 
 impl ServerBuilder {
@@ -20,7 +20,7 @@ impl ServerBuilder {
         Self {
             svr_cfg,
             udp_capacity: None,
-            allow_loopback: false,
+            ssrf_policy: SsrfPolicy::default(),
         }
     }
 
@@ -28,8 +28,8 @@ impl ServerBuilder {
         self.udp_capacity = Some(capacity);
     }
 
-    pub fn set_allow_loopback(&mut self, allow: bool) {
-        self.allow_loopback = allow;
+    pub fn set_ssrf_policy(&mut self, policy: SsrfPolicy) {
+        self.ssrf_policy = policy;
     }
 
     /// Bind both transports before starting either listener.
@@ -45,7 +45,7 @@ impl ServerBuilder {
                 "only SS2022 is supported",
             ));
         }
-        let context = Arc::new(ServiceContext::new(self.allow_loopback));
+        let context = Arc::new(ServiceContext::new(self.ssrf_policy));
         let tcp_server = if self.svr_cfg.mode().enable_tcp() {
             Some(
                 TcpServer::new(context.clone(), self.svr_cfg.clone(), AcceptOpts::default())
@@ -89,16 +89,32 @@ impl Server {
     }
 
     pub async fn run(self) -> io::Result<()> {
-        let mut listeners = Vec::new();
+        self.run_until(std::future::pending()).await
+    }
+
+    pub async fn run_until(self, shutdown: impl Future<Output = ()>) -> io::Result<()> {
+        let mut listeners = JoinSet::new();
         if let Some(server) = self.tcp_server {
-            listeners.push(ServerHandle(tokio::spawn(server.run())));
+            listeners.spawn(server.run());
         }
         if let Some(server) = self.udp_server {
-            listeners.push(ServerHandle(tokio::spawn(server.run())));
+            listeners.spawn(server.run());
         }
-        if let (Err(error), ..) = future::select_all(listeners).await {
-            error!("server listener exited with error: {}", error);
+        tokio::pin!(shutdown);
+        tokio::select! {
+            _ = &mut shutdown => {
+                listeners.shutdown().await;
+                Ok(())
+            }
+            Some(result) = listeners.join_next() => {
+                listeners.shutdown().await;
+                match result {
+                    Ok(Err(error)) => error!("server listener exited with error: {}", error),
+                    Err(error) => error!("server listener task panicked: {}", error),
+                    Ok(Ok(())) => {}
+                }
+                Err(io::Error::other("server listener exited unexpectedly"))
+            }
         }
-        Err(io::Error::other("server listener exited unexpectedly"))
     }
 }

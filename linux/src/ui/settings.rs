@@ -13,11 +13,11 @@ impl AppController {
         let Some(win) = self.window() else { return };
         let settings = self.service.settings();
         self.settings.borrow_mut().baseline = Some(settings.clone());
-        self.apply_theme_and_font(&settings.theme, settings.font_size);
+        self.apply_theme_and_font(settings.theme, settings.font_size);
 
         let version = option_env!("AEROBOX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         win.set_settings_form(SettingsData {
-            theme_index: format::theme_to_index(&settings.theme),
+            theme_index: format::theme_to_index(settings.theme),
             font_size_index: format::font_pt_to_index(settings.font_size),
             system_proxy: settings.system_proxy,
             ipv6: settings.ipv6,
@@ -31,7 +31,7 @@ impl AppController {
             auto_detect_ip: settings.auto_detect_ip,
             test_url: settings.test_url.into(),
             test_timeout: settings.test_timeout.to_string().into(),
-            log_level_index: format::log_level_to_index(&settings.log_level),
+            log_level_index: format::log_level_to_index(settings.log_level),
             config_dir: self.service.dir().display().to_string().into(),
             version_text: version.into(),
             busy: false,
@@ -49,7 +49,7 @@ impl AppController {
             return false;
         };
         let form = win.get_settings_form();
-        form.theme_index != format::theme_to_index(&base.theme)
+        form.theme_index != format::theme_to_index(base.theme)
             || form.font_size_index != format::font_pt_to_index(base.font_size)
             || form.system_proxy != base.system_proxy
             || form.ipv6 != base.ipv6
@@ -63,7 +63,7 @@ impl AppController {
             || form.auto_detect_ip != base.auto_detect_ip
             || form.test_url.trim() != base.test_url
             || form.test_timeout.trim() != base.test_timeout.to_string()
-            || form.log_level_index != format::log_level_to_index(&base.log_level)
+            || form.log_level_index != format::log_level_to_index(base.log_level)
     }
 
     pub fn update_settings_dirty_flag(&self) {
@@ -77,7 +77,7 @@ impl AppController {
 
     pub fn revert_settings_preview(&self) {
         if let Some(base) = self.settings.borrow().baseline.clone() {
-            self.apply_theme_and_font(&base.theme, base.font_size);
+            self.apply_theme_and_font(base.theme, base.font_size);
         }
     }
 
@@ -94,7 +94,7 @@ impl AppController {
             .parse()
             .context("测速超时必须是 500 到 60000 之间的整数")?;
         let next = Settings {
-            theme: format::index_to_theme(form.theme_index).to_owned(),
+            theme: format::index_to_theme(form.theme_index),
             font_size: format::index_to_font_pt(form.font_size_index),
             active_subscription: live.active_subscription,
             system_proxy: form.system_proxy,
@@ -109,7 +109,7 @@ impl AppController {
             remote_dns: form.remote_dns.trim().to_owned(),
             bypass_lan: form.bypass_lan,
             auto_detect_ip: form.auto_detect_ip,
-            log_level: format::index_to_log_level(form.log_level_index).to_owned(),
+            log_level: format::index_to_log_level(form.log_level_index),
             test_url: form.test_url.trim().to_owned(),
             test_timeout,
         };

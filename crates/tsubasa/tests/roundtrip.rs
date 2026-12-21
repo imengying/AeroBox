@@ -274,3 +274,174 @@ async fn slow_probe_site_dial_does_not_stall_active_sessions() {
     srv_task.abort();
     tcp_task.abort();
 }
+
+#[tokio::test]
+async fn aborting_client_driver_closes_client_and_unblocks_streams() {
+    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_addr = tcp_listener.local_addr().unwrap();
+    let _tcp_task = tokio::spawn(async move {
+        if let Ok((_conn, _)) = tcp_listener.accept().await {
+            // Hold the connection open indefinitely to prove stream read unblocks on abort.
+            std::future::pending::<()>().await;
+        }
+    });
+
+    let psk = [0x33u8; 32];
+    let srv = TsubasaServer::bind(
+        ServerConfig {
+            listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+            users: vec![ServerUser {
+                name: "u".into(),
+                password: String::new(),
+                psk: Some(psk),
+            }],
+            obfs: true,
+            obfs_mode: ObfsMode::Tls,
+            look: LookMode::None,
+            look_site: None,
+            fec: false,
+            pq: false,
+            max_rate: 0,
+            max_wire: 0,
+        },
+        Arc::new(DefaultOutboundDialer),
+    )
+    .await
+    .unwrap();
+    let srv_addr = srv.local_addrs()[0];
+    let srv_task = tokio::spawn(async move {
+        let _ = srv.run().await;
+    });
+
+    let (client, driver) = TsubasaClient::connect(
+        ClientConfig {
+            server_addr: srv_addr,
+            password: String::new(),
+            psk: Some(psk),
+            obfs: true,
+            obfs_mode: ObfsMode::Tls,
+            look: LookMode::None,
+            sni: String::new(),
+            fec: false,
+            paths: 1,
+            pq: false,
+            hop_secs: 0,
+            max_rate: 0,
+            max_wire: 0,
+        },
+        Arc::new(DefaultUdpSocketFactory),
+    )
+    .await
+    .unwrap();
+    let cli_task = tokio::spawn(driver.run());
+
+    let mut stream = client.open_tcp(&tcp_addr.to_string()).unwrap();
+    stream.write_all(b"ping").await.unwrap();
+
+    // Simulate `NetworkLifetime::cancel()` aborting the driver task mid-await.
+    cli_task.abort();
+    let _ = cli_task.await;
+
+    assert!(
+        client.is_closed(),
+        "aborting driver must mark TsubasaClient closed immediately"
+    );
+    let mut buf = [0u8; 16];
+    let read_res = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf))
+        .await
+        .expect("stream read must unblock when driver is aborted");
+    assert!(
+        matches!(read_res, Ok(0) | Err(_)),
+        "expected EOF or error after driver abort, got {read_res:?}"
+    );
+
+    srv_task.abort();
+}
+
+#[tokio::test]
+async fn trigger_rekey_switches_session_without_breaking_active_stream() {
+    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_addr = tcp_listener.local_addr().unwrap();
+    let tcp_task = tokio::spawn(async move {
+        let (mut conn, _) = tcp_listener.accept().await.unwrap();
+        let (mut r, mut w) = conn.split();
+        let _ = tokio::io::copy(&mut r, &mut w).await;
+    });
+
+    let psk = [0x44u8; 32];
+    let srv = TsubasaServer::bind(
+        ServerConfig {
+            listen_addrs: vec![
+                "127.0.0.1:0".parse().unwrap(),
+                "127.0.0.1:0".parse().unwrap(),
+            ],
+            users: vec![ServerUser {
+                name: "u".into(),
+                password: String::new(),
+                psk: Some(psk),
+            }],
+            obfs: true,
+            obfs_mode: ObfsMode::Tls,
+            look: LookMode::None,
+            look_site: None,
+            fec: true,
+            pq: true,
+            max_rate: 0,
+            max_wire: 0,
+        },
+        Arc::new(DefaultOutboundDialer),
+    )
+    .await
+    .unwrap();
+    let srv_addr = srv.local_addrs()[0];
+    let srv_task = tokio::spawn(async move {
+        let _ = srv.run().await;
+    });
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (client, driver) = TsubasaClient::connect(
+            ClientConfig {
+                server_addr: srv_addr,
+                password: String::new(),
+                psk: Some(psk),
+                obfs: true,
+                obfs_mode: ObfsMode::Tls,
+                look: LookMode::None,
+                sni: String::new(),
+                fec: true,
+                paths: 2,
+                pq: true,
+                hop_secs: 0,
+                max_rate: 0,
+                max_wire: 0,
+            },
+            Arc::new(DefaultUdpSocketFactory),
+        )
+        .await
+        .unwrap();
+        let cli_task = tokio::spawn(driver.run());
+
+        let mut stream = client.open_tcp(&tcp_addr.to_string()).unwrap();
+        stream.write_all(b"before-rekey").await.unwrap();
+        let mut head = [0u8; 12];
+        stream.read_exact(&mut head).await.unwrap();
+        assert_eq!(&head, b"before-rekey");
+
+        // Trigger immediate background rekey and keep writing through the same stream.
+        client.trigger_rekey();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        stream.write_all(b"after-rekey!").await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut tail = Vec::new();
+        stream.read_to_end(&mut tail).await.unwrap();
+        assert_eq!(&tail, b"after-rekey!");
+
+        client.close();
+        cli_task.abort();
+    })
+    .await
+    .unwrap();
+
+    srv_task.abort();
+    tcp_task.abort();
+}

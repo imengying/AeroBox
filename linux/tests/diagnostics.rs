@@ -16,7 +16,10 @@ use support::{App, Server, runtime_lock};
 fn error_level_omits_application_and_network_lifecycle_records() {
     let _serial = runtime_lock();
     let app = App::new();
-    assert_eq!(app.service.settings().log_level, "error");
+    assert_eq!(
+        app.service.settings().log_level,
+        aerobox_for_linux::model::LogLevel::Error
+    );
     app.import(
         "fixture",
         vec![support::socks_node(
@@ -139,7 +142,7 @@ fn dns_negative_answers_and_failures_use_distinct_levels_and_obey_live_settings(
         app.service
             .update(|state| {
                 state.settings.direct_dns = format!("udp://{address}");
-                state.settings.log_level = "debug".into();
+                state.settings.log_level = aerobox_for_linux::model::LogLevel::Debug;
                 Ok(())
             })
             .unwrap();
@@ -151,7 +154,7 @@ fn dns_negative_answers_and_failures_use_distinct_levels_and_obey_live_settings(
         assert!(!logs.contains("ERROR connection"), "{logs}");
 
         let mut settings = app.service.settings();
-        settings.log_level = "error".into();
+        settings.log_level = aerobox_for_linux::model::LogLevel::Error;
         app.service.apply_settings(settings).unwrap();
         app.service.clear_logs();
         assert!(support::request(&app.service, "http://audit.example.test/").is_err());
@@ -174,7 +177,7 @@ fn closing_live_connections_is_a_debug_lifecycle_event() {
     let app = App::new();
     app.service
         .update(|state| {
-            state.settings.log_level = "debug".into();
+            state.settings.log_level = aerobox_for_linux::model::LogLevel::Debug;
             Ok(())
         })
         .unwrap();
@@ -245,7 +248,7 @@ fn tls_without_close_notify_is_reported_without_masking_protocol_truncation() {
         let app = App::new();
         app.service
             .update(|state| {
-                state.settings.log_level = "warn".into();
+                state.settings.log_level = aerobox_for_linux::model::LogLevel::Warn;
                 Ok(())
             })
             .unwrap();

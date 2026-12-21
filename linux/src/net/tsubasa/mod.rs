@@ -5,7 +5,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -96,6 +96,27 @@ impl Failure {
 }
 
 type Outcome = Option<Result<Arc<Session>, Failure>>;
+
+struct DriverCleanupGuard {
+    client: TsubasaClient,
+    slots: Weak<Mutex<HashMap<RouteKey, Slot>>>,
+    key: RouteKey,
+}
+
+impl Drop for DriverCleanupGuard {
+    fn drop(&mut self) {
+        self.client.close();
+        if let Some(slots) = self.slots.upgrade() {
+            let mut guard = slots.lock();
+            let is_dead = guard.get(&self.key).is_some_and(|slot| {
+                matches!(&*slot.result.borrow(), Some(Ok(session)) if session.client.is_closed())
+            });
+            if is_dead {
+                guard.remove(&self.key);
+            }
+        }
+    }
+}
 
 struct Session {
     client: TsubasaClient,
@@ -210,24 +231,18 @@ impl Pool {
                 }
             };
 
-            let driver_client = client.clone();
-            let slots_for_driver = slots;
-            let key_for_driver = key;
-            let driver_handle = AbortOnDropHandle::new(crate::net::network_tasks::spawn(
-                async move {
+            let cleanup_guard = DriverCleanupGuard {
+                client: client.clone(),
+                slots,
+                key,
+            };
+            let driver_handle =
+                AbortOnDropHandle::new(crate::net::network_tasks::spawn(async move {
+                    // Always mark the client closed and evict the slot, even if
+                    // `NetworkLifetime::cancel()` aborts this task mid-await.
+                    let _cleanup = cleanup_guard;
                     driver.run().await;
-                    driver_client.close();
-                    if let Some(slots) = slots_for_driver.upgrade() {
-                        let mut guard = slots.lock();
-                        let is_dead = guard.get(&key_for_driver).is_some_and(|slot| {
-                        matches!(&*slot.result.borrow(), Some(Ok(session)) if session.client.is_closed())
-                    });
-                        if is_dead {
-                            guard.remove(&key_for_driver);
-                        }
-                    }
-                },
-            ));
+                }));
 
             let session = Arc::new(Session {
                 client,

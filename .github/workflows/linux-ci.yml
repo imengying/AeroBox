@@ -59,6 +59,7 @@ jobs:
           cargo fmt --manifest-path ../crates/net-common/Cargo.toml --check
           cargo clippy --manifest-path ../crates/net-common/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path ../crates/net-common/Cargo.toml --locked
+          cargo fmt --manifest-path ../crates/tls-cert-policy/Cargo.toml --check
           cargo fmt --manifest-path ../crates/tsubasa/Cargo.toml --check
           cargo clippy --manifest-path ../crates/tsubasa/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path ../crates/tsubasa/Cargo.toml --locked

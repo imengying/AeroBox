@@ -387,7 +387,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeStart<'
             match AndroidPlatform::new(env, callbacks) {
                 Ok(platform) => Ok(Ok(platform)),
                 Err(error) => {
-                    let _ = env.exception_clear();
+                    env.exception_clear();
                     Ok(Err(io::Error::other(error.to_string())))
                 }
             }
@@ -576,7 +576,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeUrlTest
             match AndroidPlatform::new(env, callbacks) {
                 Ok(platform) => Ok(Ok(platform)),
                 Err(error) => {
-                    let _ = env.exception_clear();
+                    env.exception_clear();
                     Ok(Err(io::Error::other(error.to_string())))
                 }
             }

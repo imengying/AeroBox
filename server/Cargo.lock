@@ -95,6 +95,7 @@ dependencies = [
 name = "aerobox-server"
 version = "0.1.1"
 dependencies = [
+ "aerobox-net-common",
  "aerobox-tsubasa",
  "anyhow",
  "base64 0.22.1",
@@ -3116,6 +3117,7 @@ dependencies = [
 name = "shadowsocks-service"
 version = "1.25.0"
 dependencies = [
+ "aerobox-net-common",
  "bytes",
  "futures",
  "log",

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::RwLock;
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
 use crate::argon2id::derive_psk;
@@ -169,6 +169,7 @@ struct ClientShared {
     token: u32,
     active: RwLock<ActiveSession>,
     closed: AtomicBool,
+    rekey_notify: Notify,
 }
 
 impl ClientShared {
@@ -223,6 +224,18 @@ pub struct TsubasaClient {
     streams: StreamConn,
 }
 
+struct DriverCloseGuard {
+    shared: Arc<ClientShared>,
+    streams: StreamConn,
+}
+
+impl Drop for DriverCloseGuard {
+    fn drop(&mut self) {
+        self.shared.closed.store(true, Ordering::Release);
+        self.streams.close();
+    }
+}
+
 /// Background driver owning the UDP receive loops, PQ/keepalive/multipath/hop/re-handshake tasks,
 /// and the `StreamConnDriver`. Callers run `driver.run().await` inside their own supervisor.
 pub struct TsubasaClientDriver {
@@ -230,6 +243,7 @@ pub struct TsubasaClientDriver {
     streams: StreamConn,
     stream_driver: StreamConnDriver,
     _accept_rx: mpsc::Receiver<TsubasaStream>,
+    _close_guard: DriverCloseGuard,
 }
 
 impl TsubasaClient {
@@ -267,6 +281,7 @@ impl TsubasaClient {
                 sockets: vec![sock],
             }),
             closed: AtomicBool::new(false),
+            rekey_notify: Notify::new(),
         });
 
         let transport = Arc::new(ClientStreamTransport {
@@ -278,11 +293,16 @@ impl TsubasaClient {
             shared: Arc::clone(&shared),
             streams: streams.clone(),
         };
+        let close_guard = DriverCloseGuard {
+            shared: Arc::clone(&shared),
+            streams: streams.clone(),
+        };
         let driver = TsubasaClientDriver {
             shared,
             streams,
             stream_driver,
             _accept_rx: accept_rx,
+            _close_guard: close_guard,
         };
         Ok((client, driver))
     }
@@ -294,6 +314,14 @@ impl TsubasaClient {
     pub fn close(&self) {
         self.shared.closed.store(true, Ordering::Release);
         self.streams.close();
+    }
+
+    /// Requests an immediate non-blocking background rekey (e.g. after a mobile
+    /// network handoff or NAT rebinding) without tearing down active streams.
+    pub fn trigger_rekey(&self) {
+        if !self.is_closed() {
+            self.shared.rekey_notify.notify_one();
+        }
     }
 
     /// Opens a reliable TCP stream tunneled to `target_addr` (`"host:port"`).
@@ -325,6 +353,7 @@ impl TsubasaClientDriver {
             streams,
             stream_driver,
             _accept_rx,
+            _close_guard,
         } = self;
 
         // Always discover server ports when multipath > 1 or session hopping is active.
@@ -344,8 +373,8 @@ impl TsubasaClientDriver {
             _ = udp_loop => {}
             _ = stream_loop => {}
         }
-        shared.closed.store(true, Ordering::Release);
-        streams.close();
+        // `_close_guard` closes `shared` and `streams` on normal exit, panic, or task abort.
+        drop(_close_guard);
     }
 }
 
@@ -511,34 +540,11 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                     if should_hop {
                         next_hop = None;
                     }
-                    let shared_bg = Arc::clone(&shared);
-                    let ports_bg = known_ports.clone();
-                    let start_cursor = port_cursor;
-                    rekey_jobs.spawn(async move {
-                        let attempts = ports_bg.len().max(1);
-                        let mut cursor = start_cursor;
-                        for _ in 0..attempts {
-                            cursor = (cursor + 1) % ports_bg.len().max(1);
-                            let port = ports_bg
-                                .get(cursor)
-                                .copied()
-                                .unwrap_or_else(|| shared_bg.cfg.server_addr.port());
-                            let target = SocketAddr::new(shared_bg.cfg.server_addr.ip(), port);
-                            if let Ok((link, sock)) = dial_session(
-                                &shared_bg.cfg,
-                                target,
-                                &shared_bg.psk,
-                                &shared_bg.wire,
-                                shared_bg.factory.as_ref(),
-                            )
-                            .await
-                            {
-                                return Some((link, sock, cursor));
-                            }
-                        }
-                        None
-                    });
+                    spawn_rekey_job(&shared, &known_ports, port_cursor, &mut rekey_jobs);
                 }
+            }
+            _ = shared.rekey_notify.notified(), if rekey_jobs.is_empty() => {
+                spawn_rekey_job(&shared, &known_ports, port_cursor, &mut rekey_jobs);
             }
             _ = ack_tick.tick(), if acks_enabled => {
                 let link = shared.current_link();
@@ -551,6 +557,40 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
 
     rekey_jobs.abort_all();
     readers.abort_all();
+}
+
+fn spawn_rekey_job(
+    shared: &Arc<ClientShared>,
+    known_ports: &[u16],
+    start_cursor: usize,
+    rekey_jobs: &mut JoinSet<RekeyOutcome>,
+) {
+    let shared_bg = Arc::clone(shared);
+    let ports_bg = known_ports.to_vec();
+    rekey_jobs.spawn(async move {
+        let attempts = ports_bg.len().max(1);
+        let mut cursor = start_cursor;
+        for _ in 0..attempts {
+            cursor = (cursor + 1) % ports_bg.len().max(1);
+            let port = ports_bg
+                .get(cursor)
+                .copied()
+                .unwrap_or_else(|| shared_bg.cfg.server_addr.port());
+            let target = SocketAddr::new(shared_bg.cfg.server_addr.ip(), port);
+            if let Ok((link, sock)) = dial_session(
+                &shared_bg.cfg,
+                target,
+                &shared_bg.psk,
+                &shared_bg.wire,
+                shared_bg.factory.as_ref(),
+            )
+            .await
+            {
+                return Some((link, sock, cursor));
+            }
+        }
+        None
+    });
 }
 
 fn spawn_socket_readers(

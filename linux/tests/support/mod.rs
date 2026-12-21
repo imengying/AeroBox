@@ -58,7 +58,7 @@ impl App {
                 // hostname just to start a local protocol test.
                 state.settings.direct_dns = "udp://127.0.0.1:9".into();
                 state.settings.remote_dns = "tcp://127.0.0.1:9".into();
-                state.settings.routing_mode = "global".into();
+                state.settings.routing_mode = aerobox_for_linux::model::RoutingMode::Global;
                 state.rulesets.clear();
                 Ok(())
             })

@@ -432,20 +432,20 @@ impl AndroidRuntime {
                 return;
             };
             state.probe_users = state.probe_users.saturating_sub(1);
-            if state.probe_users == 0 {
-                if let Some(probes) = state.probes.take() {
-                    state.probe_closing = true;
-                    drop(state);
-                    let _closing_guard = std::mem::DropGuard::new((), |()| {
-                        if let Ok(mut state) = self.state.lock() {
-                            state.probe_closing = false;
-                            self.changed.notify_all();
-                        }
-                    });
-                    self.executor.block_on(probes.shutdown());
-                    drop(probes);
-                    return;
-                }
+            if state.probe_users == 0
+                && let Some(probes) = state.probes.take()
+            {
+                state.probe_closing = true;
+                drop(state);
+                let _closing_guard = std::mem::DropGuard::new((), |()| {
+                    if let Ok(mut state) = self.state.lock() {
+                        state.probe_closing = false;
+                        self.changed.notify_all();
+                    }
+                });
+                self.executor.block_on(probes.shutdown());
+                drop(probes);
+                return;
             }
             self.changed.notify_all();
         });
@@ -495,10 +495,10 @@ impl Drop for AndroidRuntime {
     fn drop(&mut self) {
         // Normal hosts call stop explicitly. This fallback still joins all
         // service tasks before the executor is destroyed.
-        if let Ok(state) = self.state.get_mut() {
-            if let Some(core) = state.core.take() {
-                let _ = self.executor.block_on(core.shutdown());
-            }
+        if let Ok(state) = self.state.get_mut()
+            && let Some(core) = state.core.take()
+        {
+            let _ = self.executor.block_on(core.shutdown());
         }
     }
 }

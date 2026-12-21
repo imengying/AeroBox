@@ -143,7 +143,7 @@ fn node(remote: &Dns) -> (Server, Arc<AtomicUsize>) {
 fn configure(app: &App, node: &Server, direct: &Dns, remote: &Dns) {
     app.import("DNS policy", vec![socks_node("selected", node.address)]);
     let mut settings = app.service.settings();
-    settings.routing_mode = "rule".into();
+    settings.routing_mode = aerobox_for_linux::model::RoutingMode::Rule;
     settings.direct_dns = direct.url();
     settings.remote_dns = remote.url();
     settings.dns_hijack = true;
@@ -318,7 +318,7 @@ fn policy_lookups_request_recursion_for_both_address_families() {
     configure(&app, &node, &direct, &remote);
     let mut settings = app.service.settings();
     settings.ipv6 = true;
-    settings.log_level = "debug".into();
+    settings.log_level = aerobox_for_linux::model::LogLevel::Debug;
     app.service.apply_settings(settings).unwrap();
     // Force domain requests through IP-based routing, as the built-in China
     // IP rules do. The proxy must receive traffic after remote DNS succeeds.

@@ -67,13 +67,13 @@ impl Fields {
         })
     }
     pub fn default_only(&mut self, key: &str, allowed: &[Value]) -> Result<()> {
-        if let Some(v) = self.take(key) {
-            if !allowed.contains(&v) {
-                return Err(error(
-                    format!("{}.{}", self.path, key),
-                    "this non-default option is not implemented by the Rust backend",
-                ));
-            }
+        if let Some(v) = self.take(key)
+            && !allowed.contains(&v)
+        {
+            return Err(error(
+                format!("{}.{}", self.path, key),
+                "this non-default option is not implemented by the Rust backend",
+            ));
         }
         Ok(())
     }
@@ -126,7 +126,7 @@ pub(crate) fn seconds(value: Value, path: &str) -> Result<u64> {
         .parse()
         .map_err(|_| error(path, "duration must be a non-negative integer"))?;
     if factor == 0 {
-        if count % 1000 != 0 {
+        if !count.is_multiple_of(1000) {
             return Err(error(path, "this option requires whole seconds"));
         }
         return Ok(count / 1000);

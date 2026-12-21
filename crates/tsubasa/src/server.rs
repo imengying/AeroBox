@@ -12,7 +12,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
@@ -44,7 +44,9 @@ const PROBE_MAX_PEERS: usize = 256;
 const PROBE_QUEUE_DEPTH: usize = 32;
 const MAX_PORT_VIA: usize = 8192;
 const MAX_SESSIONS: usize = 4096;
+const MAX_SESSIONS_PER_USER: usize = 512;
 const MAX_STREAM_CONNS: usize = 4096;
+const MAX_STREAM_CONNS_PER_USER: usize = 512;
 const ACK_INTERVAL: Duration = Duration::from_millis(50);
 const PRUNE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -332,7 +334,7 @@ struct ServerStreamEntry {
 struct ServerStreamTransport {
     cur_sess: Arc<RwLock<Arc<ServerSession>>>,
     token: u32,
-    ports: Arc<PortSet>,
+    ports: Weak<PortSet>,
     wire: ServerWire,
 }
 
@@ -342,11 +344,14 @@ impl StreamTransport for ServerStreamTransport {
         pkt: Vec<u8>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
+            let Some(ports) = self.ports.upgrade() else {
+                return Err(Error::Closed);
+            };
             let sess = Arc::clone(&self.cur_sess.read());
             let (path, wire) = sess.link.encode_stream(self.token, &pkt)?;
             let peer = sess.peer_for(path);
             let out = self.wire.wrap(&wire)?;
-            self.ports.send_to(&out, peer).await?;
+            ports.send_to(&out, peer).await?;
             Ok(())
         })
     }
@@ -369,13 +374,13 @@ struct ProbeEntry {
 
 struct ProbeRelay {
     site: String,
-    ports: Arc<PortSet>,
+    ports: Weak<PortSet>,
     dialer: Arc<dyn OutboundDialer>,
     peers: HashMap<SocketAddr, ProbeEntry>,
 }
 
 impl ProbeRelay {
-    fn new(site: String, ports: Arc<PortSet>, dialer: Arc<dyn OutboundDialer>) -> Self {
+    fn new(site: String, ports: Weak<PortSet>, dialer: Arc<dyn OutboundDialer>) -> Self {
         Self {
             site,
             ports,
@@ -422,7 +427,7 @@ impl ProbeRelay {
         );
 
         let site = self.site.clone();
-        let ports = Arc::clone(&self.ports);
+        let ports = Weak::clone(&self.ports);
         let dialer = Arc::clone(&self.dialer);
         tasks.spawn(async move {
             let Ok(Ok(sock)) =
@@ -491,6 +496,9 @@ impl ProbeRelay {
                             }
                             bytes_out = bytes_out.saturating_add(n);
                         }
+                        let Some(ports) = ports.upgrade() else {
+                            break;
+                        };
                         let _ = ports.send_to(pkt, peer).await;
                     }
                     _ = &mut idle_sleep => break,
@@ -591,13 +599,23 @@ impl TsubasaServer {
         sid: u32,
         ss: Arc<ServerSession>,
     ) -> bool {
-        if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&sid) {
-            let now = Instant::now();
-            sessions.retain(|_, existing| {
-                now.saturating_duration_since(*existing.last_rx.lock()) < SESSION_IDLE_TIMEOUT
-            });
-            if sessions.len() >= MAX_SESSIONS {
-                return false;
+        if !sessions.contains_key(&sid) {
+            let user_sessions = sessions
+                .values()
+                .filter(|existing| existing.key_idx == ss.key_idx)
+                .count();
+            if sessions.len() >= MAX_SESSIONS || user_sessions >= MAX_SESSIONS_PER_USER {
+                let now = Instant::now();
+                sessions.retain(|_, existing| {
+                    now.saturating_duration_since(*existing.last_rx.lock()) < SESSION_IDLE_TIMEOUT
+                });
+                let user_sessions = sessions
+                    .values()
+                    .filter(|existing| existing.key_idx == ss.key_idx)
+                    .count();
+                if sessions.len() >= MAX_SESSIONS || user_sessions >= MAX_SESSIONS_PER_USER {
+                    return false;
+                }
             }
         }
         sessions.insert(sid, ss);
@@ -606,6 +624,12 @@ impl TsubasaServer {
 
     /// Runs the server until the future is dropped/cancelled.
     pub async fn run(self) -> Result<()> {
+        self.run_until(std::future::pending()).await
+    }
+
+    /// Runs the server until `shutdown` resolves, then joins all internal socket
+    /// and relay tasks so bound UDP sockets are released before returning.
+    pub async fn run_until(self, shutdown: impl Future<Output = ()>) -> Result<()> {
         let (rx_tx, mut rx_rx) = mpsc::channel::<(usize, SocketAddr, Vec<u8>)>(4096);
         let mut tasks = JoinSet::new();
 
@@ -635,7 +659,7 @@ impl TsubasaServer {
                 .map(|site| {
                     ProbeRelay::new(
                         site.clone(),
-                        Arc::clone(&self.ports),
+                        Arc::downgrade(&self.ports),
                         Arc::clone(&self.dialer),
                     )
                 })
@@ -654,10 +678,12 @@ impl TsubasaServer {
             LookMode::None => 0,
         };
         let max_wire = self.cfg.effective_max_wire();
+        tokio::pin!(shutdown);
 
         loop {
             let any_acks = sessions.values().any(|ss| ss.link.acks_enabled());
             tokio::select! {
+                _ = &mut shutdown => break,
                 maybe = rx_rx.recv() => {
                     let Some((sock_idx, peer, raw)) = maybe else { break };
                     self.ports.note(peer, sock_idx, false);
@@ -801,6 +827,17 @@ impl TsubasaServer {
                 }
             }
         }
+        drop(probe_relay);
+        drop(rx_rx);
+        {
+            let mut map = stream_conns.lock();
+            for entry in map.values() {
+                entry.conn.close();
+            }
+            map.clear();
+        }
+        sessions.clear();
+        tasks.shutdown().await;
         Ok(())
     }
 
@@ -890,17 +927,25 @@ impl TsubasaServer {
                         {
                             Some(Arc::clone(existing))
                         } else {
-                            if map.len() >= MAX_STREAM_CONNS {
+                            let user_conns =
+                                map.keys().filter(|(idx, _)| *idx == ss.key_idx).count();
+                            if map.len() >= MAX_STREAM_CONNS
+                                || user_conns >= MAX_STREAM_CONNS_PER_USER
+                            {
                                 map.retain(|_, e| !e.conn.is_closed());
                             }
-                            if map.len() >= MAX_STREAM_CONNS {
+                            let user_conns =
+                                map.keys().filter(|(idx, _)| *idx == ss.key_idx).count();
+                            if map.len() >= MAX_STREAM_CONNS
+                                || user_conns >= MAX_STREAM_CONNS_PER_USER
+                            {
                                 None
                             } else {
                                 let cur_sess = Arc::new(RwLock::new(Arc::clone(&ss)));
                                 let transport = Arc::new(ServerStreamTransport {
                                     cur_sess: Arc::clone(&cur_sess),
                                     token,
-                                    ports: Arc::clone(&self.ports),
+                                    ports: Arc::downgrade(&self.ports),
                                     wire: user_wire.clone(),
                                 });
                                 let mut scfg =

@@ -7,6 +7,7 @@ publish = false
 license = "MIT"
 
 [dependencies]
+aerobox-net-common = { path = "../crates/net-common" }
 aerobox-tsubasa = { path = "../crates/tsubasa" }
 anyhow = "1"
 log = "0.4"
@@ -47,6 +48,8 @@ panic = "abort"
 strip = true
 
 [profile.release.package.aerobox-crypto]
+opt-level = 3
+[profile.release.package.aerobox-tsubasa]
 opt-level = 3
 [profile.release.package.blake3]
 opt-level = 3

@@ -274,12 +274,15 @@ fn importing_a_subscription_preserves_the_current_subscription_and_node() {
 fn offline_settings_are_saved_without_starting_networking() {
     let (_dir, s) = service();
     let settings = Settings {
-        theme: "dark".into(),
+        theme: aerobox_for_linux::model::ThemeMode::Dark,
         tun_enabled: true,
         ..s.settings()
     };
     s.apply_settings(settings).unwrap();
-    assert_eq!(s.snapshot().settings.theme, "dark");
+    assert_eq!(
+        s.snapshot().settings.theme,
+        aerobox_for_linux::model::ThemeMode::Dark
+    );
     assert!(s.snapshot().settings.tun_enabled);
     assert!(!s.status().running);
     let mut invalid = s.settings();
@@ -665,7 +668,10 @@ fn selected_nodes_subscriptions_and_modes_change_actual_traffic() {
     app.service.stop().unwrap();
     let reopened = support::service(Store::open(Some(app.dir.path().into())).unwrap());
     assert_eq!(reopened.snapshot().settings.active_subscription, second);
-    assert_eq!(reopened.runtime_mode(), "global");
+    assert_eq!(
+        reopened.runtime_mode(),
+        aerobox_for_linux::model::RoutingMode::Global
+    );
     reopened.start().unwrap();
     assert_eq!(request(&reopened, &url).unwrap(), "node C");
     reopened.shutdown().unwrap();
@@ -710,9 +716,9 @@ fn desktop_preferences_reuse_live_rules_and_keep_node_switching_working() {
     fs::remove_file(&source).unwrap();
     fs::remove_file(cache).unwrap();
     let mut settings = app.service.settings();
-    settings.theme = "dark".into();
+    settings.theme = aerobox_for_linux::model::ThemeMode::Dark;
     settings.font_size = 14;
-    settings.log_level = "warn".into();
+    settings.log_level = aerobox_for_linux::model::LogLevel::Warn;
     settings.auto_detect_ip = false;
     settings.test_url = "https://example.test/probe".into();
     settings.test_timeout = 1234;
@@ -767,7 +773,7 @@ fn failed_persistence_restores_runtime_selection_modes_and_settings() {
     let blocked = BlockStateWrite::new(app.dir.path());
     let mut settings = before.settings.clone();
     settings.sniff = !before.settings.sniff;
-    settings.routing_mode = "rule".into();
+    settings.routing_mode = aerobox_for_linux::model::RoutingMode::Rule;
     for operation in 0..4 {
         let result = match operation {
             0 => app.service.select_subscription_node(&first, "B"),
@@ -777,7 +783,10 @@ fn failed_persistence_restores_runtime_selection_modes_and_settings() {
         };
         assert!(result.is_err());
         assert_eq!(app.service.snapshot(), before);
-        assert_eq!(app.service.runtime_mode(), "global");
+        assert_eq!(
+            app.service.runtime_mode(),
+            aerobox_for_linux::model::RoutingMode::Global
+        );
         assert_eq!(app.service.subscription_revision(), revision);
         assert_eq!(request(&app.service, &url).unwrap(), "original");
     }

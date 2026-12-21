@@ -149,13 +149,13 @@ pub fn normalize_value(value: Value, tun_fd: Option<i32>) -> Result<Value> {
                 "borrowed TUN descriptor required",
             ));
         }
-        if let Some(stack) = f.string("stack")? {
-            if stack != "mixed" {
-                return Err(error(
-                    format!("{path}.stack"),
-                    "Android supports only the mixed TUN stack",
-                ));
-            }
+        if let Some(stack) = f.string("stack")?
+            && stack != "mixed"
+        {
+            return Err(error(
+                format!("{path}.stack"),
+                "Android supports only the mixed TUN stack",
+            ));
         }
         if let Some(addresses) = f.take("address") {
             if !addresses.is_array() {
@@ -194,21 +194,20 @@ pub fn normalize_value(value: Value, tun_fd: Option<i32>) -> Result<Value> {
         f.finish()?;
         entries.push(entry);
     }
-    if inbounds.is_empty() {
-        if let Some(plan) = &plan {
-            let dns = plan.for_inbound(None, 0)?;
-            entries.push(json!({"global_settings":{"default_dns":{"servers":dns["dns_group"]}}}));
-            entries.push(dns);
-        }
+    if inbounds.is_empty()
+        && let Some(plan) = &plan
+    {
+        let dns = plan.for_inbound(None, 0)?;
+        entries.push(json!({"global_settings":{"default_dns":{"servers":dns["dns_group"]}}}));
+        entries.push(dns);
     }
     if let Some(log) = root.take("log") {
         let mut f = Fields::new(log, "$.log")?;
-        if let Some(level) = f.string("level")? {
-            if !["trace", "debug", "info", "warn", "error", "fatal", "panic"]
+        if let Some(level) = f.string("level")?
+            && !["trace", "debug", "info", "warn", "error", "fatal", "panic"]
                 .contains(&level.as_str())
-            {
-                return Err(error("$.log.level", "unknown log level"));
-            }
+        {
+            return Err(error("$.log.level", "unknown log level"));
         }
         let _ = f.boolean("timestamp", false)?;
         f.finish()?;

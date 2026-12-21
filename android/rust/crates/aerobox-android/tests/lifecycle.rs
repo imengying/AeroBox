@@ -199,8 +199,10 @@ impl TunFixture {
         packet[12..16].copy_from_slice(&[172, 19, 0, 1]);
         packet[16..20].copy_from_slice(&[127, 0, 0, 1]);
         let mut checksum: u32 = packet[..20]
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]) as u32)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes(*pair) as u32)
             .sum();
         while checksum > u16::MAX as u32 {
             checksum = (checksum & 0xffff) + (checksum >> 16);
@@ -1019,7 +1021,7 @@ fn cancelling_one_host_probe_closes_its_socket_without_stopping_the_vpn_or_other
             let first = threads.spawn(move || {
                 let result = runtime.urltest_config(
                     first_id,
-                    &document,
+                    document,
                     "probe",
                     "http://192.0.2.22/",
                     30_000,
@@ -1032,7 +1034,7 @@ fn cancelling_one_host_probe_closes_its_socket_without_stopping_the_vpn_or_other
             let second = threads.spawn(move || {
                 let result = runtime.urltest_config(
                     second_id,
-                    &document,
+                    document,
                     "probe",
                     "http://192.0.2.22/",
                     30_000,

@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 
+use aerobox_net_common::ssrf::SsrfPolicy;
 use shadowsocks::{
     config::ServerType,
     context::{Context, SharedContext},
@@ -11,16 +12,16 @@ use shadowsocks::{
 pub(crate) struct ServiceContext {
     context: SharedContext,
     connect_opts: ConnectOpts,
-    allow_loopback: bool,
+    ssrf_policy: SsrfPolicy,
 }
 
 impl ServiceContext {
-    pub(crate) fn new(allow_loopback: bool) -> Self {
+    pub(crate) fn new(ssrf_policy: SsrfPolicy) -> Self {
         Self {
             // The protocol context enforces SS2022 authentication and replay checks.
             context: Context::new_shared(ServerType::Server),
             connect_opts: ConnectOpts::default(),
-            allow_loopback,
+            ssrf_policy,
         }
     }
 
@@ -36,23 +37,8 @@ impl ServiceContext {
         &self.connect_opts
     }
 
-    /// Reject SSRF-prone destinations (loopback unless explicitly enabled,
-    /// link-local / cloud metadata 169.254.0.0/16 & fe80::/10, unspecified, multicast, broadcast).
+    /// Reject SSRF-prone destinations according to the server's unified policy.
     pub(crate) fn is_target_ip_blocked(&self, ip: IpAddr) -> bool {
-        match ip.to_canonical() {
-            IpAddr::V4(v4) => {
-                (!self.allow_loopback && v4.is_loopback())
-                    || v4.is_unspecified()
-                    || v4.is_link_local()
-                    || v4.is_multicast()
-                    || v4.is_broadcast()
-            }
-            IpAddr::V6(v6) => {
-                (!self.allow_loopback && v6.is_loopback())
-                    || v6.is_unspecified()
-                    || v6.is_unicast_link_local()
-                    || v6.is_multicast()
-            }
-        }
+        self.ssrf_policy.is_blocked(ip)
     }
 }

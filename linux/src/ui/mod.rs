@@ -14,7 +14,7 @@ mod subscriptions;
 
 use aerobox_for_linux::{
     engine::Service,
-    model::{RuleSet, Subscription},
+    model::{self, RuleSet, Subscription},
     platform,
 };
 use anyhow::{Context, Result};
@@ -134,7 +134,7 @@ impl AppController {
         window
             .global::<Theme>()
             .set_system_font_px(platform::system_font_px());
-        ctrl.apply_theme_and_font(&initial_settings.theme, initial_settings.font_size);
+        ctrl.apply_theme_and_font(initial_settings.theme, initial_settings.font_size);
         ACTIVE_CONTROLLER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&ctrl));
         ctrl
     }
@@ -168,7 +168,7 @@ impl AppController {
         }
     }
 
-    pub fn apply_theme_and_font(&self, theme: &str, font_pt: u32) {
+    pub fn apply_theme_and_font(&self, theme: model::ThemeMode, font_pt: u32) {
         let Some(win) = self.window() else { return };
         self.sync_system_color_scheme();
         let g = win.global::<Theme>();
@@ -594,7 +594,7 @@ impl AppController {
         {
             let ctrl = self.clone();
             window.on_settings_font_size_changed(move |idx| {
-                let theme = ctrl.window().map_or("system", |w| {
+                let theme = ctrl.window().map_or(model::ThemeMode::System, |w| {
                     format::index_to_theme(w.get_settings_form().theme_index)
                 });
                 ctrl.apply_theme_and_font(theme, format::index_to_font_pt(idx));

@@ -225,7 +225,7 @@ fn encrypted_vless_keeps_vision_inside_the_encryption_layer() {
                 protocol = &protocol["protocol"];
             }
             assert_eq!(protocol["encryption"], KEY);
-            assert_eq!(protocol["vision"], flow != "");
+            assert_eq!(protocol["vision"], !flow.is_empty());
         }
     }
 }

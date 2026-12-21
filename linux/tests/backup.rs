@@ -547,10 +547,10 @@ fn stale_settings_form_cannot_overwrite_newer_state() {
     );
     assert_eq!(service.snapshot().settings, newer);
     let mut live = newer.clone();
-    live.routing_mode = "global".into();
+    live.routing_mode = aerobox_for_linux::model::RoutingMode::Global;
     service
         .update(|state| {
-            state.settings.routing_mode = live.routing_mode.clone();
+            state.settings.routing_mode = live.routing_mode;
             Ok(())
         })
         .unwrap();
@@ -583,7 +583,7 @@ fn reset_settings_preserves_resources_selection_and_window() {
     service
         .update(|state| {
             state.settings.active_subscription = id.clone();
-            state.settings.routing_mode = "global".into();
+            state.settings.routing_mode = aerobox_for_linux::model::RoutingMode::Global;
             Ok(())
         })
         .unwrap();
@@ -605,7 +605,10 @@ fn reset_settings_preserves_resources_selection_and_window() {
     );
     assert_eq!(json_eq(&after.rulesets), json_eq(&before.rulesets));
     assert_eq!(after.settings.active_subscription, id);
-    assert_eq!(after.settings.routing_mode, "global");
+    assert_eq!(
+        after.settings.routing_mode,
+        aerobox_for_linux::model::RoutingMode::Global
+    );
     assert_eq!(
         (
             service.window_geometry().width,
@@ -655,7 +658,10 @@ fn running_restore_failure_rolls_back_rule_files_and_actual_traffic() {
     app.service.restore_backup(&path).unwrap_err();
     drop(block);
     assert_eq!(app.service.status().generation, generation);
-    assert_eq!(app.service.runtime_mode(), "global");
+    assert_eq!(
+        app.service.runtime_mode(),
+        aerobox_for_linux::model::RoutingMode::Global
+    );
     assert_eq!(
         json_eq(app.service.snapshot().as_ref()),
         json_eq(before.as_ref())

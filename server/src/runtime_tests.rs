@@ -45,10 +45,11 @@ async fn ss_handshake_timeout_keeps_established_streams_alive() {
         )
         .unwrap();
         config.set_mode(Mode::TcpOnly);
-        let server = shadowsocks_builder(config.clone(), setup_timeout, true)
-            .build()
-            .await
-            .unwrap();
+        let server =
+            shadowsocks_builder(config.clone(), setup_timeout, SsrfPolicy::new(true, false))
+                .build()
+                .await
+                .unwrap();
         let proxy = server.tcp_server().unwrap().local_addr().unwrap();
         config.set_addr(proxy);
         let mut workers = JoinSet::new();
@@ -107,10 +108,14 @@ async fn ss_udp_users_own_their_sessions_and_replays_cannot_redirect_replies() {
             }
             config.set_user_manager(users);
             config.set_mode(Mode::UdpOnly);
-            let server = shadowsocks_builder(config, SS_SETUP_TIMEOUT, true)
-                .build()
-                .await
-                .unwrap();
+            let server = shadowsocks_builder(
+                config,
+                OUTBOUND_CONNECT_TIMEOUT,
+                SsrfPolicy::new(true, false),
+            )
+            .build()
+            .await
+            .unwrap();
             let proxy = server.udp_server().unwrap().local_addr().unwrap();
             let mut workers = JoinSet::new();
             workers.spawn(async move { server.run().await.unwrap() });
@@ -292,10 +297,14 @@ async fn ss_blocks_loopback_targets_by_default() {
         )
         .unwrap();
         config.set_mode(Mode::TcpOnly);
-        let server = shadowsocks_builder(config.clone(), SS_SETUP_TIMEOUT, false)
-            .build()
-            .await
-            .unwrap();
+        let server = shadowsocks_builder(
+            config.clone(),
+            OUTBOUND_CONNECT_TIMEOUT,
+            SsrfPolicy::default(),
+        )
+        .build()
+        .await
+        .unwrap();
         let proxy = server.tcp_server().unwrap().local_addr().unwrap();
         config.set_addr(proxy);
         let mut workers = JoinSet::new();
@@ -326,7 +335,7 @@ async fn ss_blocks_loopback_targets_by_default() {
 async fn vless_blocks_loopback_targets_by_default() {
     let _owner = CORE.lock().await;
     timeout(Duration::from_secs(10), async {
-        let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(false);
+        let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(SsrfPolicy::default());
         let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy = reservation.local_addr().unwrap();
         drop(reservation);
@@ -412,9 +421,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 max_rate: 0,
                 max_wire: 0,
             },
-            Arc::new(ServerOutboundDialer {
-                allow_loopback: true,
-            }),
+            Arc::new(ServerOutboundDialer::new(SsrfPolicy::new(true, false))),
         )
         .await
         .unwrap();
@@ -478,9 +485,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 max_rate: 0,
                 max_wire: 0,
             },
-            Arc::new(ServerOutboundDialer {
-                allow_loopback: false,
-            }),
+            Arc::new(ServerOutboundDialer::new(SsrfPolicy::default())),
         )
         .await
         .unwrap();
@@ -533,17 +538,90 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
 }
 
 #[test]
-fn ssrf_filter_still_blocks_non_loopback_restricted_ips_when_allow_loopback_is_set() {
-    let loopback_v4: IpAddr = "127.0.0.1".parse().unwrap();
-    let loopback_v6: IpAddr = "::1".parse().unwrap();
-    let mapped_loopback: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
-    assert!(is_blocked_ssrf_ip(loopback_v4, false));
-    assert!(is_blocked_ssrf_ip(loopback_v6, false));
-    assert!(is_blocked_ssrf_ip(mapped_loopback, false));
-    assert!(!is_blocked_ssrf_ip(loopback_v4, true));
-    assert!(!is_blocked_ssrf_ip(loopback_v6, true));
-    assert!(!is_blocked_ssrf_ip(mapped_loopback, true));
+fn cli_parser_supports_flags_in_any_order_and_rejects_duplicates() {
+    let os = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
 
+    assert_eq!(
+        parse_args(&os(&["run", "-c", "a.json"])).unwrap(),
+        Command::Run {
+            path: PathBuf::from("a.json"),
+            ssrf: SsrfPolicy::new(false, false),
+        }
+    );
+    assert_eq!(
+        parse_args(&os(&[
+            "run",
+            "--block-private",
+            "-c",
+            "a.json",
+            "--allow-loopback"
+        ]))
+        .unwrap(),
+        Command::Run {
+            path: PathBuf::from("a.json"),
+            ssrf: SsrfPolicy::new(true, true),
+        }
+    );
+    assert!(parse_args(&os(&["run", "--block-private"])).is_err());
+    assert!(
+        parse_args(&os(&[
+            "run",
+            "-c",
+            "a.json",
+            "--block-private",
+            "--block-private"
+        ]))
+        .is_err()
+    );
+    assert!(parse_args(&os(&["run", "-c", "a.json", "--unknown"])).is_err());
+}
+
+#[tokio::test]
+async fn tsubasa_dialer_enforces_block_private_and_connect_timeout() {
+    let dialer = ServerOutboundDialer {
+        ssrf_policy: SsrfPolicy::new(true, true),
+        connect_timeout: Duration::from_millis(80),
+    };
+    for target in [
+        "10.0.0.1:80",
+        "192.168.1.1:443",
+        "100.64.0.1:53",
+        "[fd00::1]:80",
+    ] {
+        let err = match dialer.dial_tcp(target).await {
+            Ok(_) => panic!("private target {target} should be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    // RFC 5737 TEST-NET-1 is non-routable on test runners; with a tiny connect timeout
+    // the dialer must return promptly (either TimedOut or immediate NetworkUnreachable).
+    let permissive = ServerOutboundDialer {
+        ssrf_policy: SsrfPolicy::new(true, false),
+        connect_timeout: Duration::from_millis(50),
+    };
+    let start = Instant::now();
+    let res = permissive.dial_tcp("192.0.2.1:81").await;
+    assert!(res.is_err());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "outbound dialer hung past connect_timeout"
+    );
+}
+
+#[test]
+fn ssrf_filter_enforces_loopback_and_private_policies() {
+    let default = SsrfPolicy::default();
+    let allow_lb = SsrfPolicy::new(true, false);
+    let strict = SsrfPolicy::new(false, true);
+
+    for ip in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+        let ip: std::net::IpAddr = ip.parse().unwrap();
+        assert!(default.is_blocked(ip));
+        assert!(!allow_lb.is_blocked(ip));
+        assert!(strict.is_blocked(ip));
+    }
     for restricted in [
         "0.0.0.0",
         "::",
@@ -554,18 +632,21 @@ fn ssrf_filter_still_blocks_non_loopback_restricted_ips_when_allow_loopback_is_s
         "255.255.255.255",
         "ff02::1",
     ] {
-        let ip: IpAddr = restricted.parse().unwrap();
-        assert!(
-            is_blocked_ssrf_ip(ip, false),
-            "{ip} should be blocked by default"
-        );
-        assert!(
-            is_blocked_ssrf_ip(ip, true),
-            "{ip} must stay blocked even with --allow-loopback"
-        );
+        let ip: std::net::IpAddr = restricted.parse().unwrap();
+        assert!(default.is_blocked(ip));
+        assert!(allow_lb.is_blocked(ip));
+        assert!(strict.is_blocked(ip));
     }
-
-    let public_ip: IpAddr = "1.1.1.1".parse().unwrap();
-    assert!(!is_blocked_ssrf_ip(public_ip, false));
-    assert!(!is_blocked_ssrf_ip(public_ip, true));
+    for private in [
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "fd00::1",
+    ] {
+        let ip: std::net::IpAddr = private.parse().unwrap();
+        assert!(!default.is_blocked(ip));
+        assert!(strict.is_blocked(ip));
+    }
+    assert!(!strict.is_blocked("1.1.1.1".parse().unwrap()));
 }

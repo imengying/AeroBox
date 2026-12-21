@@ -7,6 +7,9 @@ if [[ "$CARGO_TARGET_DIR" != /* ]]; then
   export CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR"
 fi
 cargo fmt --all --check
+cargo fmt --manifest-path crates/aerobox-android/Cargo.toml --check
+cargo clippy --locked -p aerobox-config --all-targets -- -D warnings
+cargo clippy --locked --manifest-path crates/aerobox-android/Cargo.toml --all-targets -- -D warnings
 # Default checks cover the App boundary. Run protocol-specific suites only
 # when changing that implementation; vendored library suites are not a gate.
 cargo test --locked -p aerobox-config

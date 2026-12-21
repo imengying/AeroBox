@@ -25,7 +25,11 @@ fn main() -> Result<()> {
         state.settings.dns_cache = false;
         state.settings.direct_dns = "udp://127.0.0.1:9".into();
         state.settings.remote_dns = "tcp://127.0.0.1:9".into();
-        state.settings.routing_mode = if case == "direct" { "rule" } else { "global" }.into();
+        state.settings.routing_mode = if case == "direct" {
+            aerobox_for_linux::model::RoutingMode::Rule
+        } else {
+            aerobox_for_linux::model::RoutingMode::Global
+        };
         state.rulesets.clear();
         if case == "direct" {
             state.rulesets.push(RuleSet {

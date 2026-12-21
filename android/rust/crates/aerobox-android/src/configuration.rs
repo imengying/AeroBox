@@ -15,30 +15,31 @@ impl AndroidRuntime {
         }
         std::fs::create_dir_all(directory)?;
         let directory = directory.canonicalize()?;
-        if let Err(directory) = self.storage_directory.set(directory) {
-            if self.storage_directory.get() != Some(&directory) {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "core storage is already initialized",
-                ));
-            }
+        if let Err(directory) = self.storage_directory.set(directory)
+            && self.storage_directory.get() != Some(&directory)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "core storage is already initialized",
+            ));
         }
         Ok(())
     }
 
     fn prepare_storage(&self, value: &mut Value) -> io::Result<()> {
-        if let Some(cache) = value.pointer_mut("/experimental/cache_file") {
-            if cache["enabled"] == true && cache.get("path").is_none() {
-                let directory = self.storage_directory.get().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "a private storage directory is required for cached rules",
-                    )
-                })?;
-                // Explicit paths remain untouched and undergo the core's
-                // normal no-follow and private-directory checks.
-                cache["path"] = serde_json::to_value(directory.join("cache"))?;
-            }
+        if let Some(cache) = value.pointer_mut("/experimental/cache_file")
+            && cache["enabled"] == true
+            && cache.get("path").is_none()
+        {
+            let directory = self.storage_directory.get().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a private storage directory is required for cached rules",
+                )
+            })?;
+            // Explicit paths remain untouched and undergo the core's
+            // normal no-follow and private-directory checks.
+            cache["path"] = serde_json::to_value(directory.join("cache"))?;
         }
         Ok(())
     }

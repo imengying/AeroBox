@@ -270,7 +270,7 @@ fn worker() {
             state.settings.tun_enabled = false;
             state.settings.ipv6 = true;
             state.settings.bypass_lan = true;
-            state.settings.routing_mode = "global".into();
+            state.settings.routing_mode = aerobox_for_linux::model::RoutingMode::Global;
             state.settings.sniff = false;
             state.settings.dns_cache = false;
             state.settings.dns_hijack = true;

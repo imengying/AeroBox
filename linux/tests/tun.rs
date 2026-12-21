@@ -114,11 +114,11 @@ fn store(directory: &Path, peer: &Peer, bootstrap: &BootstrapDns) -> Store {
             s.settings.system_proxy = false;
             s.settings.tun_enabled = true;
             s.settings.ipv6 = true;
-            s.settings.routing_mode = "global".into();
+            s.settings.routing_mode = aerobox_for_linux::model::RoutingMode::Global;
             s.settings.sniff = false;
             s.settings.dns_cache = false;
             s.settings.dns_hijack = true;
-            s.settings.log_level = "warn".into();
+            s.settings.log_level = aerobox_for_linux::model::LogLevel::Warn;
             s.settings.direct_dns = format!("udp://{}", bootstrap.address());
             s.settings.remote_dns = format!("udp://resolver-{}.example.test", uuid::Uuid::new_v4());
             s.rulesets.clear();

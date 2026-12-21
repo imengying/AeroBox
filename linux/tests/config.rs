@@ -27,10 +27,15 @@ fn lan_bypass_survives_mode_changes_and_is_shared_with_tun() {
     app.import("fixture", vec![socks_node("fixture", proxy.address)]);
     app.service.start().unwrap();
     let url = format!("http://{}/lan", origin.address);
-    for mode in ["rule", "global", "rule", "global"] {
+    for mode in [
+        model::RoutingMode::Rule,
+        model::RoutingMode::Global,
+        model::RoutingMode::Rule,
+        model::RoutingMode::Global,
+    ] {
         for bypass in [true, false] {
             let mut settings = app.service.settings();
-            settings.routing_mode = mode.into();
+            settings.routing_mode = mode;
             settings.bypass_lan = bypass;
             app.service.apply_settings(settings).unwrap();
             for scheme in ["http", "socks5h"] {
@@ -52,10 +57,10 @@ fn lan_bypass_survives_mode_changes_and_is_shared_with_tun() {
         }
     }
     app.service.stop().unwrap();
-    for mode in ["rule", "global"] {
+    for mode in [model::RoutingMode::Rule, model::RoutingMode::Global] {
         for ipv6 in [false, true] {
             let mut settings = app.service.settings();
-            settings.routing_mode = mode.into();
+            settings.routing_mode = mode;
             settings.bypass_lan = true;
             settings.tun_enabled = true;
             settings.ipv6 = ipv6;
@@ -142,9 +147,9 @@ fn invalid_dns_ports_and_themes_cannot_replace_saved_settings() {
             assert_eq!(fs::read(&state_path).unwrap(), saved);
         }
     }
-    let mut settings = before.clone();
-    settings.theme = "unknown".into();
-    assert!(app.service.apply_settings(settings).is_err());
+    let mut bad_theme = serde_json::to_value(&before).unwrap();
+    bad_theme["theme"] = json!("unknown");
+    assert!(serde_json::from_value::<model::Settings>(bad_theme).is_err());
     assert_eq!(app.service.snapshot().settings, before);
     assert_eq!(fs::read(state_path).unwrap(), saved);
 }
@@ -155,7 +160,7 @@ fn android_rule_seeds_are_accepted_without_an_external_compiler() {
     let app = setup();
     app.service
         .update(|state| {
-            state.settings.routing_mode = "rule".into();
+            state.settings.routing_mode = model::RoutingMode::Rule;
             state.rulesets = model::builtin_resources();
             for rule in &mut state.rulesets {
                 rule.source.clear();
@@ -212,11 +217,11 @@ fn native_modes_and_network_settings_validate_without_binding_privileged_interfa
     let _serial = support::runtime_lock();
     let app = setup();
     let original = app.service.snapshot();
-    for mode in ["rule", "global"] {
+    for mode in [model::RoutingMode::Rule, model::RoutingMode::Global] {
         for ipv6 in [false, true] {
             for tun_enabled in [false, true] {
                 let mut settings = app.service.settings();
-                settings.routing_mode = mode.into();
+                settings.routing_mode = mode;
                 settings.ipv6 = ipv6;
                 settings.tun_enabled = tun_enabled;
                 settings.dns_cache = false;
@@ -247,9 +252,9 @@ fn native_modes_and_network_settings_validate_without_binding_privileged_interfa
     assert_eq!(app.service.snapshot().subscriptions, original.subscriptions);
     let before = app.service.settings();
     assert!(app.service.set_routing_mode("direct").is_err());
-    let mut invalid = before.clone();
-    invalid.routing_mode = "direct".into();
-    assert!(app.service.apply_settings(invalid).is_err());
+    let mut bad_mode = serde_json::to_value(&before).unwrap();
+    bad_mode["routing_mode"] = json!("direct");
+    assert!(serde_json::from_value::<model::Settings>(bad_mode).is_err());
     assert_eq!(app.service.snapshot().settings, before);
 }
 

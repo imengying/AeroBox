@@ -5,7 +5,7 @@ mod rules;
 mod subscriptions;
 pub use crate::net::session::ConnectionSnapshot;
 use crate::{
-    model::{self, NodeSelection, Settings, State, Store},
+    model::{self, NodeSelection, RoutingMode, Settings, State, Store},
     network, platform,
     runtime::{self, Prepared, Session},
 };
@@ -89,12 +89,7 @@ impl Service {
         network::ensure_tls_provider();
         let logs = Arc::new(crate::logs::Logs::new(
             &store.dir,
-            store
-                .state
-                .settings
-                .log_level
-                .parse()
-                .unwrap_or(log::LevelFilter::Error),
+            store.state.settings.log_level.as_filter(),
         ));
         runtime::configure_logging(&store.state.settings, &logs);
         let desktop = desktop::DesktopState::new(&store.dir, logs.clone());
@@ -401,21 +396,21 @@ impl Service {
         candidate.settings.system_proxy = enabled;
         self.commit_state(&before, candidate)
     }
-    pub fn runtime_mode(&self) -> String {
+    pub fn runtime_mode(&self) -> RoutingMode {
         self.running
             .lock()
             .unwrap()
             .prepared
             .as_ref()
-            .map(|p| p.settings.routing_mode.clone())
+            .map(|p| p.settings.routing_mode)
             .unwrap_or_else(|| self.settings().routing_mode)
     }
     pub fn set_routing_mode(&self, mode: &str) -> Result<()> {
-        ensure!(matches!(mode, "rule" | "global"), "无效的出站模式");
+        let mode: RoutingMode = mode.parse()?;
         let _op = self.operation.lock().unwrap();
         let before = self.snapshot();
         let mut candidate = (*before).clone();
-        candidate.settings.routing_mode = mode.into();
+        candidate.settings.routing_mode = mode;
         self.commit_state(&before, candidate)
     }
     pub fn connections(&self) -> Result<Vec<ConnectionSnapshot>> {
@@ -514,7 +509,7 @@ impl Service {
             // These describe the local desktop and the live resource selection,
             // not preference defaults. Resources themselves remain untouched.
             active_subscription: before.settings.active_subscription.clone(),
-            routing_mode: before.settings.routing_mode.clone(),
+            routing_mode: before.settings.routing_mode,
             ..Settings::default()
         };
         self.commit_state(&before, candidate)
@@ -1033,7 +1028,7 @@ mod tun_activation_tests {
             .update(|state| {
                 state.settings.system_proxy = false;
                 state.settings.ipv6 = false;
-                state.settings.routing_mode = "global".into();
+                state.settings.routing_mode = RoutingMode::Global;
                 state.settings.direct_dns = "udp://127.0.0.1:9".into();
                 state.settings.remote_dns = "tcp://127.0.0.1:9".into();
                 state.rulesets.clear();

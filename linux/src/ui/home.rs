@@ -1,5 +1,7 @@
 use super::{AppController, format};
-use aerobox_for_linux::{engine::Service, net::session::NetworkState, network, traffic};
+use aerobox_for_linux::{
+    engine::Service, model::RoutingMode, net::session::NetworkState, network, traffic,
+};
 use std::{
     rc::Rc,
     sync::{
@@ -14,7 +16,7 @@ pub struct ExitIpKey {
     generation: Option<u64>,
     subscription: String,
     node: Option<String>,
-    mode: String,
+    mode: RoutingMode,
     ipv6: bool,
 }
 
@@ -53,7 +55,13 @@ impl AppController {
         win.set_home_node_title(node_title.into());
         win.set_home_can_start(home_state.can_start);
         if !mode_in_flight {
-            win.set_home_routing_mode_index(if mode == "global" { 1 } else { 0 });
+            win.set_home_routing_mode_index(
+                if mode == aerobox_for_linux::model::RoutingMode::Global {
+                    1
+                } else {
+                    0
+                },
+            );
         }
         if !in_flight {
             win.set_home_running(status.running);
@@ -177,7 +185,13 @@ impl AppController {
                     return;
                 }
                 if ctrl.jobs.get() == 0 {
-                    win.set_home_routing_mode_index(if sample.mode == "global" { 1 } else { 0 });
+                    win.set_home_routing_mode_index(
+                        if sample.mode == aerobox_for_linux::model::RoutingMode::Global {
+                            1
+                        } else {
+                            0
+                        },
+                    );
                 }
                 match sample.traffic {
                     Some(Ok(counters)) => {
@@ -318,7 +332,11 @@ impl AppController {
             self.refresh_home();
             return;
         }
-        let mode = if idx == 1 { "global" } else { "rule" };
+        let mode = if idx == 1 {
+            aerobox_for_linux::model::RoutingMode::Global
+        } else {
+            aerobox_for_linux::model::RoutingMode::Rule
+        };
         if self.service.runtime_mode() == mode {
             return;
         }
@@ -328,7 +346,7 @@ impl AppController {
         }
         let service = self.service.clone();
         self.spawn_job(
-            move || service.set_routing_mode(mode),
+            move || service.set_routing_mode(mode.as_str()),
             move |ctrl, result| {
                 ctrl.home.borrow_mut().mode_in_flight = false;
                 if let Err(err) = result {

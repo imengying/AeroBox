@@ -154,7 +154,7 @@ pub struct DashboardSample {
     pub generation: Option<u64>,
     pub memory: Option<network::MemoryUsage>,
     pub traffic: Option<Result<traffic::Counters>>,
-    pub mode: String,
+    pub mode: crate::model::RoutingMode,
 }
 
 impl Service {

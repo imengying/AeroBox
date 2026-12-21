@@ -11,7 +11,6 @@ pub use shadowsocks;
 
 mod net;
 pub mod server;
-mod utils;
 
 /// Default UDP association expiry duration.
 const DEFAULT_UDP_EXPIRY_DURATION: std::time::Duration = std::time::Duration::from_secs(5 * 60);
