@@ -20,31 +20,10 @@ pub fn parse_with_skips(body: &str) -> Result<(Vec<Value>, Vec<String>)> {
 pub fn import_input(input: &str) -> Result<crate::model::Subscription> {
     let input = input.trim_start_matches('\u{feff}').trim();
     ensure!(!input.is_empty(), "请粘贴订阅链接或节点内容");
-    let mut source = input.to_owned();
-    let mut name = None;
-    if let Some(wrapped) = input.strip_prefix("hiddify://import/") {
-        source = if wrapped.starts_with("http://") || wrapped.starts_with("https://") {
-            wrapped.to_owned()
-        } else {
-            aerobox_subscription::unescape(wrapped)
-        };
-    } else if input.starts_with("sing-box://import-remote-profile")
-        || input.starts_with("clash://install-config")
-    {
-        let wrapped = Url::parse(input).context("导入链接无效")?;
-        source = wrapped
-            .query_pairs()
-            .find(|(k, _)| k == "url")
-            .map(|(_, v)| v.into_owned())
-            .context("导入链接缺少订阅地址")?;
-        name = wrapped
-            .query_pairs()
-            .find(|(k, _)| k == "name")
-            .map(|(_, v)| v.into_owned());
-        if name.is_none() {
-            name = wrapped.fragment().map(aerobox_subscription::unescape);
-        }
-    }
+    let (source, mut name) = match aerobox_subscription::metadata::unwrap_import_link(input)? {
+        Some(unwrapped) => (unwrapped.url, unwrapped.name),
+        None => (input.to_owned(), None),
+    };
     if source.starts_with("http://") || source.starts_with("https://") {
         let mut url = Url::parse(&source).context("订阅地址无效")?;
         ensure!(
@@ -63,7 +42,6 @@ pub fn import_input(input: &str) -> Result<crate::model::Subscription> {
             ..Default::default()
         })
     } else {
-        ensure!(source == input, "导入链接须指向 HTTP 或 HTTPS 订阅");
         let (nodes, import_issues) = parse_with_skips(input)?;
         let name = if nodes.len() == 1 {
             nodes[0]["tag"].as_str().unwrap_or("本地订阅").to_owned()

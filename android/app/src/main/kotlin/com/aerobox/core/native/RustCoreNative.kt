@@ -36,7 +36,15 @@ object RustCoreNative {
     @JvmStatic private external fun nativeCheck(config: String): String
     @JvmStatic private external fun nativeTunOptions(config: String): String
     @JvmStatic private external fun nativeValidateRuleSetFile(path: String): String
-    @JvmStatic private external fun nativeParseSubscription(content: String): String
+    @JvmStatic private external fun nativeParseSubscription(content: String, stripLocalPaths: Boolean): String
+    @JvmStatic private external fun nativeParseSubscriptionMetadata(
+        source: String,
+        sourceUrl: String?,
+        headersJson: String?
+    ): String
+    @JvmStatic private external fun nativeIsValidRemoteSubscriptionUrl(url: String): String
+    @JvmStatic private external fun nativeDeriveSubscriptionName(url: String): String
+    @JvmStatic private external fun nativeParseDnsServer(address: String, mode: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
@@ -66,8 +74,18 @@ object RustCoreNative {
     /** Fully parse and compile an SRS file; run on IO before installing it. */
     fun validateRuleSetFile(file: java.io.File) { value(nativeValidateRuleSetFile(file.absolutePath)) }
     /** Parse Clash YAML, sing-box JSON, SIP008, Base64, or share URIs via Rust. */
-    fun parseSubscription(content: String): JSONObject =
-        value(nativeParseSubscription(content)) as JSONObject
+    fun parseSubscription(content: String, stripLocalPaths: Boolean = false): JSONObject =
+        value(nativeParseSubscription(content, stripLocalPaths)) as JSONObject
+    /** Parse subscription headers and leading comments via Rust. */
+    fun parseSubscriptionMetadata(source: String, sourceUrl: String?, headersJson: String?): JSONObject =
+        value(nativeParseSubscriptionMetadata(source, sourceUrl, headersJson)) as JSONObject
+    fun isValidRemoteSubscriptionUrl(url: String): Boolean =
+        value(nativeIsValidRemoteSubscriptionUrl(url)) as Boolean
+    fun deriveSubscriptionName(url: String): String? =
+        value(nativeDeriveSubscriptionName(url)) as? String
+    /** Parse/normalize a DNS endpoint ("raw", "remote", or "direct") via Rust. */
+    fun parseDnsServer(address: String, mode: String): JSONObject =
+        value(nativeParseDnsServer(address, mode)) as JSONObject
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
         value(nativeStart(configJson, tunFd, platform))

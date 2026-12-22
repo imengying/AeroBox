@@ -1,5 +1,5 @@
 use super::AndroidRuntime;
-use jni::sys::{jint, jlong};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{
     EnvUnowned, Outcome,
     objects::{Global, JByteArray, JClass, JLongArray, JObject, JObjectArray, JString, JValue},
@@ -68,6 +68,16 @@ fn read_string(unowned: &mut EnvUnowned<'_>, value: &JString<'_>) -> io::Result<
         Outcome::Err(error) => Err(io::Error::other(error.to_string())),
         Outcome::Panic(_) => Err(io::Error::other("JNI string conversion failed")),
     }
+}
+
+fn read_optional_string(
+    unowned: &mut EnvUnowned<'_>,
+    value: &JString<'_>,
+) -> io::Result<Option<String>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    read_string(unowned, value).map(Some)
 }
 
 struct AndroidPlatform {
@@ -446,9 +456,78 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSu
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     content: JString<'local>,
+    strip_local_paths: jboolean,
 ) -> JString<'local> {
     let content = read_string(&mut env, &content);
-    emit_serialized(&mut env, || super::parse_subscription(&content?))
+    emit_serialized(&mut env, || {
+        super::parse_subscription(&content?, strip_local_paths)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSubscriptionMetadata<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    source: JString<'local>,
+    source_url: JString<'local>,
+    headers_json: JString<'local>,
+) -> JString<'local> {
+    let source = read_string(&mut env, &source);
+    let source_url = read_optional_string(&mut env, &source_url);
+    let headers_json = read_optional_string(&mut env, &headers_json);
+    emit_serialized(&mut env, || {
+        super::parse_subscription_metadata(
+            &source?,
+            source_url?.as_deref(),
+            headers_json?.as_deref(),
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeIsValidRemoteSubscriptionUrl<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    url: JString<'local>,
+) -> JString<'local> {
+    let url = read_string(&mut env, &url);
+    emit(&mut env, || {
+        Ok(json!(
+            aerobox_subscription::metadata::is_valid_remote_https_url(&url?)
+        ))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeDeriveSubscriptionName<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    url: JString<'local>,
+) -> JString<'local> {
+    let url = read_string(&mut env, &url);
+    emit(&mut env, || {
+        Ok(json!(
+            aerobox_subscription::metadata::derive_subscription_name(&url?)
+        ))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseDnsServer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    address: JString<'local>,
+    mode: JString<'local>,
+) -> JString<'local> {
+    let address = read_string(&mut env, &address);
+    let mode = read_string(&mut env, &mode);
+    emit(&mut env, || super::parse_dns_server(&address?, &mode?))
 }
 
 macro_rules! no_args {

@@ -246,62 +246,58 @@ impl Service {
         ensure!(!sub.source.trim().is_empty(), "请填写订阅来源");
         (sub.upload, sub.download, sub.total, sub.expires) = (0, 0, 0, 0);
         let online = model::is_online_source(&sub.source);
-        let bytes = if online {
+        let (bytes, header_pairs) = if online {
             let (bytes, headers) = self.download(&sub.source, subscription::USER_AGENT)?;
+            let pairs: Vec<(String, String)> = headers
+                .iter()
+                .filter_map(|(name, value)| {
+                    value
+                        .to_str()
+                        .ok()
+                        .map(|v| (name.as_str().to_owned(), v.to_owned()))
+                })
+                .collect();
+            (bytes, pairs)
+        } else {
+            (
+                read_bounded_local_file(Path::new(&sub.source), 32 * 1024 * 1024)
+                    .context("无法读取订阅文件")?,
+                Vec::new(),
+            )
+        };
+        let text = std::str::from_utf8(&bytes)?;
+        let meta = aerobox_subscription::metadata::parse_metadata(
+            text,
+            online.then_some(sub.source.as_str()),
+            &header_pairs,
+        );
+        if online {
             if importing {
                 if sub.name == "新订阅"
-                    && let Some(title) = headers
-                        .get("profile-title")
-                        .and_then(|value| value.to_str().ok())
+                    && let Some(title) = meta.explicit_title.as_deref()
+                    && !title.starts_with("base64:")
                 {
-                    let decoded = title.strip_prefix("base64:").and_then(|encoded| {
-                        use base64::Engine;
-                        base64::engine::general_purpose::STANDARD
-                            .decode(encoded)
-                            .ok()
-                            .and_then(|bytes| String::from_utf8(bytes).ok())
-                    });
-                    let title = decoded.as_deref().unwrap_or(title).trim();
-                    if !title.is_empty() && !title.starts_with("base64:") {
-                        sub.name = title.to_owned();
-                    }
+                    sub.name = title.to_owned();
                 }
                 if sub.update_interval_minutes == model::UPDATE_INTERVAL_DEFAULT_MINUTES
-                    && let Some(hours) = headers
-                        .get("profile-update-interval")
-                        .and_then(|value| value.to_str().ok())
-                        .and_then(|value| value.parse::<u32>().ok())
+                    && let Some(hours) = meta
+                        .update_interval_hours
                         .filter(|hours| (1..=168).contains(hours))
                 {
-                    sub.update_interval_minutes = hours * 60;
+                    sub.update_interval_minutes = (hours as u32) * 60;
                 }
             }
-            if let Some(info) = headers
-                .get("subscription-userinfo")
-                .and_then(|h| h.to_str().ok())
-            {
-                for part in info.split(';') {
-                    if let Some((k, v)) = part.trim().split_once('=') {
-                        let n = v.parse().unwrap_or(0);
-                        match k {
-                            "upload" => sub.upload = n,
-                            "download" => sub.download = n,
-                            "total" => sub.total = n,
-                            "expire" => sub.expires = n,
-                            _ => {}
-                        }
-                    }
-                }
-            };
-            bytes
-        } else {
-            read_bounded_local_file(Path::new(&sub.source), 32 * 1024 * 1024)
-                .context("无法读取订阅文件")?
-        };
-        let (mut nodes, skipped) = subscription::parse_with_skips(std::str::from_utf8(&bytes)?)?;
+            if let Some(info) = meta.user_info {
+                sub.upload = info.upload_bytes.unwrap_or(0);
+                sub.download = info.download_bytes.unwrap_or(0);
+                sub.total = info.total_bytes.unwrap_or(0);
+                sub.expires = info.expire_timestamp_secs.unwrap_or(0);
+            }
+        }
+        let (mut nodes, skipped) = subscription::parse_with_skips(&meta.sanitized_content)?;
         if online {
             for node in &mut nodes {
-                strip_untrusted_local_paths(node);
+                aerobox_subscription::strip_untrusted_local_paths(node);
             }
         }
         if !skipped.is_empty() {
@@ -365,58 +361,4 @@ fn due(subscription: &model::Subscription) -> bool {
         && !subscription.source.trim().is_empty()
         && now().saturating_sub(subscription.updated)
             >= u64::from(subscription.update_interval_minutes) * 60
-}
-
-fn strip_untrusted_local_paths(node: &mut Value) {
-    let Some(obj) = node.as_object_mut() else {
-        return;
-    };
-    if let Some(tls) = obj.get_mut("tls").and_then(Value::as_object_mut) {
-        tls.remove("certificate_path");
-        tls.remove("client_certificate_path");
-        tls.remove("client_key_path");
-        if let Some(ech) = tls.get_mut("ech").and_then(Value::as_object_mut) {
-            ech.remove("config_path");
-        }
-    }
-    let is_v2ray_plugin = obj
-        .get("plugin")
-        .and_then(Value::as_str)
-        .is_some_and(|p| p.eq_ignore_ascii_case("v2ray-plugin"));
-    if is_v2ray_plugin && let Some(opts) = obj.get("plugin_opts").and_then(Value::as_str) {
-        let mut entries = Vec::new();
-        let mut current = String::new();
-        let mut escaped = false;
-        for ch in opts.chars() {
-            if escaped {
-                current.push('\\');
-                current.push(ch);
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == ';' {
-                entries.push(std::mem::take(&mut current));
-            } else {
-                current.push(ch);
-            }
-        }
-        if escaped {
-            current.push('\\');
-        }
-        if !current.is_empty() {
-            entries.push(current);
-        }
-        let filtered: Vec<_> = entries
-            .into_iter()
-            .filter(|entry| {
-                let key = entry.split('=').next().unwrap_or("").trim();
-                !key.eq_ignore_ascii_case("cert")
-            })
-            .collect();
-        if filtered.is_empty() {
-            obj.remove("plugin_opts");
-        } else {
-            obj.insert("plugin_opts".into(), Value::String(filtered.join(";")));
-        }
-    }
 }

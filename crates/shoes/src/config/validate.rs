@@ -1641,6 +1641,34 @@ pub fn validate_client_config(mut client: ClientConfig) -> std::io::Result<()> {
     validate_client_parameters(&mut client, ClientPems::DeferredFiles)
 }
 
+/// Offline validation for a converted single-client `ClientConfigGroup` JSON
+/// value (as produced by `aerobox_config::convert_outbound`).
+pub fn validate_single_client_group(value: serde_json::Value) -> std::io::Result<()> {
+    let config: Config = serde_json::from_value(value)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let Config::ClientConfigGroup(group) = config else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "expected a client config group",
+        ));
+    };
+    let mut members = group.client_chains.into_vec().into_iter();
+    let Some(super::ClientGroupMember::Client(ConfigSelection::Config(client))) = members.next()
+    else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "expected a standalone client configuration",
+        ));
+    };
+    if members.next().is_some() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "expected exactly one client configuration",
+        ));
+    }
+    validate_client_config(client)
+}
+
 #[derive(Clone, Copy)]
 enum ClientPems<'a> {
     Prepared(&'a HashMap<String, String>),

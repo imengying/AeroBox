@@ -171,14 +171,17 @@ object SubscriptionParser {
     )
     private val dateFormatter = DateTimeFormatter.ofPattern("yyyy-M-d")
 
-    suspend fun parseSubscriptionContent(content: String): ParsedSubscription = withContext(Dispatchers.Default) {
+    suspend fun parseSubscriptionContent(
+        content: String,
+        stripLocalPaths: Boolean = false
+    ): ParsedSubscription = withContext(Dispatchers.Default) {
         runCatching {
             val normalized = content.trim()
             if (normalized.isBlank()) {
                 return@runCatching ParsedSubscription(emptyList())
             }
 
-            val outcome = RustCoreNative.parseSubscription(normalized)
+            val outcome = RustCoreNative.parseSubscription(normalized, stripLocalPaths)
             val batch = JsonNodeParser.parseJsonArray(outcome.getJSONArray("nodes"))
             var diagnostics = batch.diagnostics
             val skipped = outcome.optJSONArray("skipped")

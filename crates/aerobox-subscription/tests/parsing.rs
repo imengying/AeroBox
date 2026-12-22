@@ -290,3 +290,81 @@ fn xhttp_uri_preserves_http_version_and_extra_options() {
     assert_eq!(t["x_padding_bytes"], "100-500");
     assert_eq!(t["no_grpc_header"], true);
 }
+
+#[test]
+fn metadata_headers_comments_redirects_and_local_path_stripping() {
+    use aerobox_subscription::{metadata, strip_untrusted_local_paths};
+
+    let title = STANDARD.encode("订阅标题");
+    let source = format!(
+        "# profile-title: comment\n# unknown: keep\nnode\n{}# profile-title: late",
+        "\n".repeat(8)
+    );
+    let headers = vec![
+        ("PROFILE-TITLE".into(), format!("BASE64:{title}")),
+        (
+            "Content-Disposition".into(),
+            "attachment; filename=fallback.yaml".into(),
+        ),
+        (
+            "subscription-userinfo".into(),
+            format!(
+                "upload={}; download={}; total=100; expire=1800000000",
+                u64::MAX,
+                u64::MAX
+            ),
+        ),
+    ];
+    let meta = metadata::parse_metadata(&source, Some("https://example.com/source.yaml"), &headers);
+    assert_eq!(meta.profile_title.as_deref(), Some("订阅标题"));
+    assert!(!meta.sanitized_content.contains("profile-title: comment"));
+    assert!(meta.sanitized_content.contains("# unknown: keep"));
+    assert!(meta.sanitized_content.ends_with("# profile-title: late"));
+    let info = meta.user_info.unwrap();
+    assert_eq!(info.remaining_bytes(), Some(0));
+    assert_eq!(info.expire_timestamp_ms, Some(1_800_000_000_000));
+    assert_eq!(info.expire_timestamp_secs, Some(1_800_000_000));
+
+    // Same-origin HTTPS redirect accepted; cross-origin or downgrade rejected.
+    let same = metadata::parse_metadata(
+        "node",
+        Some("https://example.com/v1"),
+        &[(
+            "moved-permanently-to".into(),
+            "https://example.com/v2".into(),
+        )],
+    );
+    assert_eq!(
+        same.canonical_url.as_deref(),
+        Some("https://example.com/v2")
+    );
+    let cross = metadata::parse_metadata(
+        "node",
+        Some("https://example.com/v1"),
+        &[(
+            "moved-permanently-to".into(),
+            "https://evil.example/v2".into(),
+        )],
+    );
+    assert_eq!(cross.canonical_url, None);
+
+    // Untrusted local paths are stripped cleanly including v2ray-plugin cert=.
+    let mut node = json!({
+        "type": "shadowsocks",
+        "plugin": "v2ray-plugin",
+        "plugin_opts": "tls;host=example.com;cert=/etc/passwd;path=/ws\\;x",
+        "tls": {
+            "enabled": true,
+            "certificate_path": "/etc/ca.pem",
+            "client_certificate_path": "/etc/client.pem",
+            "client_key_path": "/etc/client.key",
+            "ech": {"enabled": true, "config_path": "/etc/ech.pem"}
+        }
+    });
+    strip_untrusted_local_paths(&mut node);
+    assert_eq!(node["plugin_opts"], "tls;host=example.com;path=/ws\\;x");
+    assert!(node["tls"].get("certificate_path").is_none());
+    assert!(node["tls"].get("client_certificate_path").is_none());
+    assert!(node["tls"].get("client_key_path").is_none());
+    assert!(node["tls"]["ech"].get("config_path").is_none());
+}

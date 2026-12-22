@@ -4,6 +4,7 @@
 mod brutal;
 mod dial_fields;
 mod dns;
+mod dns_spec;
 mod document;
 mod duration;
 mod naive_windows;
@@ -12,6 +13,7 @@ mod quic;
 mod singbox;
 mod ss_plugin;
 mod xhttp;
+pub use dns_spec::{DnsServerSpec, normalize_direct_dns, normalize_remote_dns, parse_dns_server};
 pub use document::{normalize_json, normalize_value};
 pub use outbound::{convert_outbound, server_port};
 use serde_json::{Map, Value};

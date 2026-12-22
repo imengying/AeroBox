@@ -25,29 +25,63 @@ pub fn validate_subscription_outbound(node: &serde_json::Value) -> anyhow::Resul
     );
     let name = node["tag"].as_str().unwrap_or("未命名节点");
     let value = aerobox_config::convert_outbound(node.clone(), &format!("节点「{name}」"))?;
-    let config: shoes::config::Config = serde_json::from_value(value)
-        .map_err(|error| anyhow::anyhow!("节点「{name}」参数无效：{error}"))?;
-    let shoes::config::Config::ClientConfigGroup(group) = config else {
-        anyhow::bail!("节点「{name}」未转换成客户端配置");
-    };
-    let mut members = group.client_chains.into_vec().into_iter();
-    let Some(shoes::config::ClientGroupMember::Client(shoes::config::ConfigSelection::Config(
-        client,
-    ))) = members.next()
-    else {
-        anyhow::bail!("节点「{name}」必须转换成一个独立客户端");
-    };
-    anyhow::ensure!(members.next().is_none(), "节点「{name}」包含多个客户端");
-    shoes::config::validate_client_config(client)
+    shoes::config::validate_single_client_group(value)
         .map_err(|error| anyhow::anyhow!("节点「{name}」参数无效：{error}"))?;
     Ok(())
 }
 
 /// Parse any supported subscription format (Clash YAML, sing-box JSON, SIP008,
 /// Base64, or share URIs) into validated canonical sing-box outbounds.
-pub fn parse_subscription(content: &str) -> io::Result<aerobox_subscription::ParseOutcome> {
-    aerobox_subscription::parse_tolerant(content, validate_subscription_outbound)
-        .map_err(io::Error::other)
+pub fn parse_subscription(
+    content: &str,
+    strip_local_paths: bool,
+) -> io::Result<aerobox_subscription::ParseOutcome> {
+    let mut outcome = aerobox_subscription::parse_tolerant(content, validate_subscription_outbound)
+        .map_err(io::Error::other)?;
+    if strip_local_paths {
+        for node in &mut outcome.nodes {
+            aerobox_subscription::strip_untrusted_local_paths(node);
+        }
+    }
+    Ok(outcome)
+}
+
+/// Parse subscription response/comment metadata via the shared Rust parser.
+pub fn parse_subscription_metadata(
+    source: &str,
+    source_url: Option<&str>,
+    headers_json: Option<&str>,
+) -> io::Result<aerobox_subscription::metadata::ImportMetadata> {
+    let headers: Vec<(String, String)> = match headers_json {
+        Some(json) if !json.trim().is_empty() => serde_json::from_str(json)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+        _ => Vec::new(),
+    };
+    Ok(aerobox_subscription::metadata::parse_metadata(
+        source, source_url, &headers,
+    ))
+}
+
+/// Parse and optionally normalize a DNS server endpoint via `aerobox-config`.
+pub fn parse_dns_server(address: &str, mode: &str) -> io::Result<serde_json::Value> {
+    let spec = match mode {
+        "raw" => aerobox_config::parse_dns_server(address),
+        "remote" => aerobox_config::normalize_remote_dns(address),
+        "direct" => aerobox_config::normalize_direct_dns(address),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid DNS parse mode",
+            ));
+        }
+    }
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+    Ok(serde_json::json!({
+        "type": spec.kind,
+        "server": spec.server,
+        "server_port": spec.port,
+        "path": spec.path,
+    }))
 }
 
 /// Owns the executor and the embedded service. Lifecycle transitions are

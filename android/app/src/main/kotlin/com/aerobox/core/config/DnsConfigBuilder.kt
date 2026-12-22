@@ -3,21 +3,17 @@ package com.aerobox.core.config
 import android.content.Context
 import com.aerobox.R
 import com.aerobox.core.errors.LocalizedException
+import com.aerobox.core.`native`.RustCoreNative
 import com.aerobox.data.model.IPv6Mode
 import com.aerobox.data.model.RoutingMode
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 
 /**
  * Builds the DNS section of the Android configuration document.
- *
- * Extracted from [ConfigGenerator] for readability — all methods are
- * package-private and called exclusively by the generator.
+ * Endpoint parsing and normalization delegate to the shared Rust `aerobox-config` crate.
  */
 internal object DnsConfigBuilder {
-    private val supportedDnsTypes = setOf("https", "h3", "tls", "tcp", "udp", "quic")
-
     internal data class DnsServerSpec(
         val type: String,
         val server: String,
@@ -33,14 +29,13 @@ internal object DnsConfigBuilder {
         ipv6Mode: IPv6Mode,
         serverDomainHint: String? = null
     ): JSONObject {
-        val localResolverServer = buildLocalPlatformDnsServer(
-            tag = ConfigGenerator.DNS_LOCAL_TAG
-        )
+        val localResolverServer = JSONObject()
+            .put("type", "local")
+            .put("tag", ConfigGenerator.DNS_LOCAL_TAG)
 
-        val normalizedDirectDns = normalizeDirectDnsAddress(directDns)
         val directServer = buildDnsServer(
             tag = ConfigGenerator.DNS_DIRECT_TAG,
-            dns = normalizedDirectDns,
+            spec = parseDnsServer(directDns, mode = "direct"),
             resolverTag = ConfigGenerator.DNS_LOCAL_TAG
         )
 
@@ -53,7 +48,7 @@ internal object DnsConfigBuilder {
 
         val remoteServer = buildDnsServer(
             tag = ConfigGenerator.DNS_REMOTE_TAG,
-            dns = normalizeRemoteDnsAddress(remoteDns),
+            spec = parseDnsServer(remoteDns, mode = "remote"),
             detour = "proxy",
             resolverTag = ConfigGenerator.DNS_DIRECT_TAG
         )
@@ -102,9 +97,8 @@ internal object DnsConfigBuilder {
         directDns: String
     ): String? {
         return runCatching {
-            // Normalization validates through the same parser used to build the config.
-            normalizeRemoteDnsAddress(remoteDns)
-            normalizeDirectDnsAddress(directDns)
+            parseDnsServer(remoteDns, mode = "remote")
+            parseDnsServer(directDns, mode = "direct")
             null
         }.getOrElse { error ->
             when (error) {
@@ -115,21 +109,26 @@ internal object DnsConfigBuilder {
         }
     }
 
-    // ── Private helpers ──────────────────────────────────────────────
-
-    private fun buildLocalPlatformDnsServer(tag: String): JSONObject {
-        return JSONObject()
-            .put("type", "local")
-            .put("tag", tag)
+    internal fun parseDnsServer(dns: String, mode: String = "raw"): DnsServerSpec {
+        val result = try {
+            RustCoreNative.parseDnsServer(dns, mode)
+        } catch (_: IllegalStateException) {
+            throw LocalizedException.of(R.string.error_dns_invalid_format_generic)
+        }
+        return DnsServerSpec(
+            type = result.getString("type"),
+            server = result.getString("server"),
+            serverPort = result.getInt("server_port"),
+            path = result.optString("path", "").takeIf { !result.isNull("path") && it.isNotEmpty() }
+        )
     }
 
     private fun buildDnsServer(
         tag: String,
-        dns: String,
+        spec: DnsServerSpec,
         detour: String? = null,
         resolverTag: String? = null
     ): JSONObject {
-        val spec = parseDnsServer(dns)
         return JSONObject()
             .put("type", spec.type)
             .put("tag", tag)
@@ -147,154 +146,5 @@ internal object DnsConfigBuilder {
                     )
                 }
             }
-    }
-
-    private fun isValidDnsHostOrIp(server: String): Boolean {
-        val normalized = server.trim().removePrefix("[").removeSuffix("]").substringBefore('%')
-        if (normalized.isBlank() || normalized.any { it.isWhitespace() }) return false
-        if (normalized.contains(':')) {
-            return runCatching { URI("dns://[$normalized]").host != null }.getOrDefault(false)
-        }
-        if (normalized.all { it.isDigit() || it == '.' }) return ConfigGenerator.isIpLiteral(normalized)
-        if (normalized.length > 253) return false
-        return normalized.split('.').all { label ->
-            label.isNotBlank() &&
-                label.length <= 63 &&
-                label.firstOrNull()?.let { it.isLetterOrDigit() } == true &&
-                label.lastOrNull()?.let { it.isLetterOrDigit() } == true &&
-                label.all { it.isLetterOrDigit() || it == '-' }
-        }
-    }
-
-    private fun normalizeRemoteDnsAddress(remoteDns: String): String {
-        val trimmed = remoteDns.trim().ifBlank { "https://cloudflare-dns.com/dns-query" }
-        parseDnsServer(trimmed) // Validate before normalizing a known encrypted DNS hostname.
-        return when {
-            trimmed.startsWith("https://") -> normalizeEncryptedDnsEndpoint(trimmed, "https")
-            trimmed.startsWith("h3://") -> normalizeEncryptedDnsEndpoint(trimmed, "h3")
-            trimmed.startsWith("tls://") -> normalizeEncryptedDnsEndpoint(trimmed, "tls")
-            trimmed.startsWith("quic://") -> normalizeEncryptedDnsEndpoint(trimmed, "quic")
-            else -> trimmed
-        }
-    }
-
-    private fun normalizeEncryptedDnsEndpoint(value: String, scheme: String): String {
-        return when (scheme) {
-            "https", "h3" -> {
-                val uri = URI(value)
-                val mappedHost = uri.host?.let { knownEncryptedDnsHost(it) }
-                if (mappedHost == null) {
-                    value
-                } else {
-                    val portPart = if (uri.port > 0 && uri.port != 443) ":${uri.port}" else ""
-                    val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/dns-query"
-                    "$scheme://$mappedHost$portPart$path"
-                }
-            }
-
-            "tls", "quic" -> {
-                val rawHost = value.removePrefix("$scheme://")
-                val (host, port) = parseHostAndPort(rawHost, 853)
-                val mappedHost = knownEncryptedDnsHost(host)
-                when {
-                    mappedHost != null -> {
-                        val portPart = if (port != 853) ":$port" else ""
-                        "$scheme://$mappedHost$portPart"
-                    }
-
-                    ConfigGenerator.isIpLiteral(host) -> {
-                        buildDnsEndpoint(host, port, 853, scheme, hasExplicitPort(rawHost))
-                    }
-                    else -> value
-                }
-            }
-
-            else -> value
-        }
-    }
-
-    private fun normalizeDirectDnsAddress(directDns: String): String {
-        val trimmed = directDns.trim()
-        return trimmed.ifBlank { "https://dns.alidns.com/dns-query" }.also { parseDnsServer(it) }
-    }
-
-    private fun buildDnsEndpoint(
-        host: String,
-        port: Int,
-        defaultPort: Int,
-        scheme: String,
-        hadExplicitPort: Boolean
-    ): String {
-        val formattedHost = if (host.contains(':')) "[$host]" else host
-        val authority = if (hadExplicitPort || port != defaultPort) "$formattedHost:$port" else formattedHost
-        return "$scheme://$authority"
-    }
-
-    private fun hasExplicitPort(value: String): Boolean {
-        val trimmed = value.trim()
-        if (trimmed.startsWith("[")) {
-            return trimmed.contains("]:")
-        }
-        return trimmed.count { it == ':' } == 1 && trimmed.substringAfterLast(':').toIntOrNull() != null
-    }
-
-    internal fun parseDnsServer(dns: String): DnsServerSpec {
-        val value = dns.trim()
-        val scheme = if (value.contains("://")) value.substringBefore("://").lowercase() else "udp"
-        requireDns(scheme in supportedDnsTypes)
-        val defaultPort = when (scheme) {
-            "https", "h3" -> 443
-            "tls", "quic" -> 853
-            else -> 53
-        }
-        val spec = if (scheme == "https" || scheme == "h3") {
-            val uri = parseDnsUri(value)
-            requireDns(uri.host != null && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
-            requireDns(uri.rawAuthority?.endsWith(":") == false)
-            DnsServerSpec(scheme, uri.host.removePrefix("[").removeSuffix("]"),
-                if (uri.port == -1) defaultPort else uri.port,
-                uri.rawPath?.takeIf { it.isNotBlank() } ?: "/dns-query")
-        } else {
-            val raw = if (value.contains("://")) value.substringAfter("://") else value
-            val (host, port) = parseHostAndPort(raw, defaultPort)
-            DnsServerSpec(scheme, host, port)
-        }
-        requireDns(spec.serverPort in 1..65535 && isValidDnsHostOrIp(spec.server))
-        return spec
-    }
-
-    private fun parseHostAndPort(raw: String, defaultPort: Int): Pair<String, Int> {
-        val value = raw.trim()
-        // An unbracketed IPv6 literal has no explicit port.
-        if (!value.startsWith("[") && value.count { it == ':' } >= 2) {
-            requireDns(isValidDnsHostOrIp(value))
-            return value to defaultPort
-        }
-        val uri = parseDnsUri("dns://$value")
-        requireDns(uri.host != null && uri.rawUserInfo == null && uri.rawQuery == null &&
-            uri.rawFragment == null && uri.rawPath.isNullOrEmpty() && !value.endsWith(":"))
-        return uri.host.removePrefix("[").removeSuffix("]") to
-            if (uri.port == -1) defaultPort else uri.port
-    }
-
-    private fun parseDnsUri(value: String): URI = try {
-        URI(value)
-    } catch (_: java.net.URISyntaxException) {
-        throw LocalizedException.of(R.string.error_dns_invalid_format_generic)
-    }
-
-    private fun requireDns(valid: Boolean) {
-        if (!valid) throw LocalizedException.of(R.string.error_dns_invalid_format_generic)
-    }
-
-    private fun knownEncryptedDnsHost(value: String): String? {
-        return when (value.removePrefix("[").removeSuffix("]").lowercase()) {
-            "8.8.8.8", "8.8.4.4", "dns.google" -> "dns.google"
-            "1.1.1.1", "1.0.0.1", "cloudflare-dns.com", "one.one.one.one" -> "cloudflare-dns.com"
-            "9.9.9.9", "149.112.112.112", "dns.quad9.net" -> "dns.quad9.net"
-            "223.5.5.5", "223.6.6.6", "dns.alidns.com" -> "dns.alidns.com"
-            "119.29.29.29", "182.254.116.116", "doh.pub" -> "doh.pub"
-            else -> null
-        }
     }
 }

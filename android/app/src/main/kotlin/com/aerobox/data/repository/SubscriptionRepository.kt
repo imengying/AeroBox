@@ -416,10 +416,13 @@ class SubscriptionRepository(
         nameHint: String = ""
     ): PreparedLocalImport = withContext(Dispatchers.Default) {
         val metadata = SubscriptionMetadataParser.parse(source, sourceUrl = null, headers = null)
-        val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
+        val parsed = SubscriptionParser.parseSubscriptionContent(
+            metadata.sanitizedContent,
+            stripLocalPaths = true
+        )
         if (parsed.nodes.isEmpty()) throw NoValidNodesException(parsed.diagnostics)
         PreparedLocalImport(
-            nodes = parsed.nodes.map(::stripUntrustedLocalPaths),
+            nodes = parsed.nodes,
             resolvedName = metadata.profileTitle ?: nameHint.takeIf { it.isNotBlank() },
             metadataFromHeader = metadata.userInfo != null,
             diagnostics = parsed.diagnostics
@@ -572,7 +575,10 @@ class SubscriptionRepository(
                 sourceUrl = trimmedUrl,
                 headers = fetchResult.headers
             )
-            val parsed = SubscriptionParser.parseSubscriptionContent(metadata.sanitizedContent)
+            val parsed = SubscriptionParser.parseSubscriptionContent(
+                metadata.sanitizedContent,
+                stripLocalPaths = true
+            )
             if (parsed.nodes.isEmpty()) {
                 throw NoValidNodesException(parsed.diagnostics)
             }
@@ -580,7 +586,7 @@ class SubscriptionRepository(
             val remainingBytes = userInfo?.remainingBytes()
             val expireTimestamp = userInfo?.expireTimestamp
             PreparedSubscriptionImport(
-                nodes = parsed.nodes.map(::stripUntrustedLocalPaths),
+                nodes = parsed.nodes,
                 trafficBytes = remainingBytes ?: parsed.trafficBytes,
                 expireTimestamp = expireTimestamp ?: parsed.expireTimestamp,
                 metadataFromHeader = remainingBytes != null || expireTimestamp != null,
@@ -690,47 +696,5 @@ class SubscriptionRepository(
 
     fun isValidRemoteSubscriptionUrl(url: String): Boolean =
         SubscriptionMetadataParser.isValidRemoteSubscriptionUrl(url)
-
-    /** Prevent untrusted subscriptions, QR codes, or deep links from pointing Rust to local files. */
-    private fun stripUntrustedLocalPaths(node: ProxyNode): ProxyNode {
-        val sanitizedPluginOpts = if (node.plugin.equals("v2ray-plugin", ignoreCase = true) && !node.pluginOpts.isNullOrBlank()) {
-            sanitizeV2rayPluginOpts(node.pluginOpts)
-        } else {
-            node.pluginOpts
-        }
-        return node.copy(
-            tlsCertificatePath = null,
-            tlsClientCertificatePath = null,
-            tlsClientKeyPath = null,
-            echConfigPath = null,
-            pluginOpts = sanitizedPluginOpts
-        )
-    }
-
-    private fun sanitizeV2rayPluginOpts(opts: String): String? {
-        val entries = mutableListOf<String>()
-        val current = StringBuilder()
-        var escaped = false
-        for (ch in opts) {
-            if (escaped) {
-                current.append('\\').append(ch)
-                escaped = false
-            } else if (ch == '\\') {
-                escaped = true
-            } else if (ch == ';') {
-                entries.add(current.toString())
-                current.setLength(0)
-            } else {
-                current.append(ch)
-            }
-        }
-        if (escaped) current.append('\\')
-        if (current.isNotEmpty()) entries.add(current.toString())
-        val filtered = entries.filter { entry ->
-            val key = entry.substringBefore('=').trim()
-            !key.equals("cert", ignoreCase = true)
-        }
-        return filtered.takeIf { it.isNotEmpty() }?.joinToString(";")
-    }
 
 }

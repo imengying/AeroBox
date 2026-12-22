@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod clash;
+pub mod metadata;
 mod quic;
 mod ss_plugin;
 mod tls;
@@ -84,6 +85,62 @@ impl SkippedNode {
 pub struct ParseOutcome {
     pub nodes: Vec<Value>,
     pub skipped: Vec<SkippedNode>,
+}
+
+/// Strip local filesystem paths from untrusted subscription nodes so remote
+/// subscriptions, QR codes, or deep links cannot point the core at local files.
+pub fn strip_untrusted_local_paths(node: &mut Value) {
+    let Some(obj) = node.as_object_mut() else {
+        return;
+    };
+    if let Some(tls) = obj.get_mut("tls").and_then(Value::as_object_mut) {
+        tls.remove("certificate_path");
+        tls.remove("client_certificate_path");
+        tls.remove("client_key_path");
+        if let Some(ech) = tls.get_mut("ech").and_then(Value::as_object_mut) {
+            ech.remove("config_path");
+        }
+    }
+    let is_v2ray_plugin = obj
+        .get("plugin")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p.eq_ignore_ascii_case("v2ray-plugin"));
+    if is_v2ray_plugin && let Some(opts) = obj.get("plugin_opts").and_then(Value::as_str) {
+        let mut entries = Vec::new();
+        let mut current = String::new();
+        let mut escaped = false;
+        for ch in opts.chars() {
+            if escaped {
+                current.push('\\');
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == ';' {
+                entries.push(std::mem::take(&mut current));
+            } else {
+                current.push(ch);
+            }
+        }
+        if escaped {
+            current.push('\\');
+        }
+        if !current.is_empty() {
+            entries.push(current);
+        }
+        let filtered: Vec<_> = entries
+            .into_iter()
+            .filter(|entry| {
+                let key = entry.split('=').next().unwrap_or("").trim();
+                !key.eq_ignore_ascii_case("cert")
+            })
+            .collect();
+        if filtered.is_empty() {
+            obj.remove("plugin_opts");
+        } else {
+            obj.insert("plugin_opts".into(), Value::String(filtered.join(";")));
+        }
+    }
 }
 
 /// Default structural validator using `aerobox-config` alone.

@@ -43,7 +43,9 @@ pub use resolved::*;
 pub use types::*;
 #[cfg(unix)]
 pub(crate) use validate::validate_rule_bootstrap;
-pub use validate::{ValidatedConfigs, create_server_configs, validate_client_config};
+pub use validate::{
+    ValidatedConfigs, create_server_configs, validate_client_config, validate_single_client_group,
+};
 pub(crate) use validate::{
     validate_resolved_client_vision_protocol, validate_resolved_server_vision,
 };
