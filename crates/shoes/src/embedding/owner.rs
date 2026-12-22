@@ -3,12 +3,10 @@
 use super::Platform;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use std::{
-    io,
-    net::SocketAddr,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{io, net::SocketAddr, sync::Arc};
+#[cfg(any(test, feature = "tun"))]
+use std::{sync::OnceLock, time::Duration};
+#[cfg(any(test, feature = "tun"))]
 use tokio::{sync::Semaphore, time::Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -94,6 +92,7 @@ pub(crate) struct FlowOwner {
     state: Arc<State>,
 }
 impl FlowOwner {
+    #[cfg(any(test, feature = "tun"))]
     pub(crate) fn start(query: ConnectionOwnerQuery) -> Self {
         let context = CURRENT.read().clone();
         match context {
@@ -101,6 +100,7 @@ impl FlowOwner {
             None => Self::default(),
         }
     }
+    #[cfg(any(test, feature = "tun"))]
     fn with_context(context: Arc<OwnerContext>, query: ConnectionOwnerQuery) -> Self {
         let this = Self::default();
         let state = Arc::downgrade(&this.state);
@@ -140,12 +140,16 @@ impl Drop for FlowOwner {
 }
 
 pub(crate) struct OwnerContext {
+    #[cfg_attr(not(any(test, feature = "tun")), allow(dead_code))]
     platform: Arc<dyn Platform>,
     cancelled: CancellationToken,
 }
 static CURRENT: RwLock<Option<Arc<OwnerContext>>> = RwLock::new(None);
+#[cfg(any(test, feature = "tun"))]
 static CAPACITY: OnceLock<Arc<Semaphore>> = OnceLock::new();
+#[cfg(any(test, feature = "tun"))]
 const MAX_PENDING: usize = 4;
+#[cfg(any(test, feature = "tun"))]
 const TIMEOUT: Duration = Duration::from_millis(50);
 impl OwnerContext {
     pub(crate) fn install(platform: Arc<dyn Platform>) -> Arc<Self> {
@@ -165,6 +169,7 @@ impl OwnerContext {
     }
 }
 
+#[cfg(any(test, feature = "tun"))]
 async fn lookup(
     context: Arc<OwnerContext>,
     query: ConnectionOwnerQuery,

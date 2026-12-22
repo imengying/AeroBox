@@ -43,17 +43,31 @@ pub fn import_input(input: &str) -> Result<crate::model::Subscription> {
         })
     } else {
         let (nodes, import_issues) = parse_with_skips(input)?;
-        let name = if nodes.len() == 1 {
-            nodes[0]["tag"].as_str().unwrap_or("本地订阅").to_owned()
+        let updated = crate::model::now();
+        let filtered = aerobox_subscription::info::filter_informational_nodes(
+            nodes,
+            (updated as i64).saturating_mul(1000),
+            0,
+        );
+        let name = if filtered.nodes.len() == 1 {
+            filtered.nodes[0]["tag"]
+                .as_str()
+                .unwrap_or("本地订阅")
+                .to_owned()
         } else {
             "本地订阅".into()
         };
         Ok(crate::model::Subscription {
             name,
-            nodes,
+            nodes: filtered.nodes,
             import_issues,
+            total: filtered.traffic_bytes.unwrap_or(0),
+            expires: filtered
+                .expire_timestamp_millis
+                .filter(|&ms| ms > 0)
+                .map_or(0, |ms| (ms / 1000) as u64),
             auto_update: false,
-            updated: crate::model::now(),
+            updated,
             ..Default::default()
         })
     }
@@ -79,6 +93,19 @@ mod tests {
         let local = import_input("\u{feff}{\"outbounds\":[{\"type\":\"socks\",\"tag\":\"本地\",\"server\":\"127.0.0.1\",\"server_port\":1080}]}").unwrap();
         assert!(local.source.is_empty() && !local.auto_update);
         assert_eq!(local.nodes.len(), 1);
+        let with_banners = import_input(
+            "{\"outbounds\":[\
+                {\"type\":\"socks\",\"tag\":\"剩余流量：120 GB\",\"server\":\"127.0.0.1\",\"server_port\":1080},\
+                {\"type\":\"socks\",\"tag\":\"套餐到期：2027-01-01\",\"server\":\"127.0.0.1\",\"server_port\":1080},\
+                {\"type\":\"socks\",\"tag\":\"官网：https://example.com\",\"server\":\"127.0.0.1\",\"server_port\":1080},\
+                {\"type\":\"socks\",\"tag\":\"东京 01\",\"server\":\"127.0.0.1\",\"server_port\":1081}\
+            ]}",
+        )
+        .unwrap();
+        assert_eq!(with_banners.name, "东京 01");
+        assert_eq!(with_banners.nodes.len(), 1);
+        assert_eq!(with_banners.total, 120 * 1024 * 1024 * 1024);
+        assert_eq!(with_banners.expires, 1_798_761_600);
         for invalid in [
             "",
             "[]",

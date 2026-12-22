@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod clash;
+pub mod info;
 pub mod metadata;
 mod quic;
 mod ss_plugin;

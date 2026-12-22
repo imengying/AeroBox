@@ -482,6 +482,21 @@ class SubscriptionFieldParsingTest {
         assertFalse(quicOut.has("tls"))
     }
 
+    @Test fun informationalNodesAreFilteredAndExtractTrafficAndExpiry() {
+        val parsed = parse(
+            """
+            ss://aes-128-gcm:fixture@1.1.1.1:443#%E5%89%A9%E4%BD%99%E6%B5%81%E9%87%8F%EF%BC%9A120%20GB
+            ss://aes-128-gcm:fixture@1.1.1.1:443#%E5%A5%97%E9%A4%90%E5%88%B0%E6%9C%9F%EF%BC%9A1800000000
+            ss://aes-128-gcm:fixture@1.1.1.1:443#%E5%AE%98%E7%BD%91%EF%BC%9Ahttps%3A%2F%2Fexample.com
+            ss://aes-128-gcm:fixture@proxy.test:443#Tokyo-01
+            """.trimIndent()
+        )
+        assertEquals(listOf("Tokyo-01"), parsed.nodes.map { it.name })
+        assertEquals(120L * 1024L * 1024L * 1024L, parsed.trafficBytes)
+        assertEquals(1_800_000_000_000L, parsed.expireTimestamp)
+        assertEquals(3, parsed.diagnostics.reasonCounts["informational_entry"])
+    }
+
     private fun parse(content: String): ParsedSubscription =
         runBlocking { SubscriptionParser.parseSubscriptionContent(content) }
 

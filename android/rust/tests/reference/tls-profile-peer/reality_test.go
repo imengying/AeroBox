@@ -74,7 +74,7 @@ func realityClient(socket net.Conn) (*utls.UConn, error) {
 	hello.SessionId = make([]byte, 32)
 	clear(hello.Raw[39:71])
 	plain := make([]byte, 16)
-	copy(plain, []byte{1, 8, 1, 0})
+	copy(plain, []byte{1, 8, 2, 0})
 	binary.BigEndian.PutUint32(plain[4:8], uint32(time.Now().Unix()))
 	copy(plain[8:], bytes.Repeat([]byte{1}, 8))
 	copy(hello.SessionId, aead.Seal(nil, hello.Random[20:], plain, hello.Raw))

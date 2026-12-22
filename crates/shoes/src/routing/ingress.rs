@@ -75,6 +75,7 @@ pub(crate) async fn connect_udp_packet(
 
 /// TUN provides a reliable original local/remote IP tuple; other inlets must
 /// not attribute their proxy sockets to the originating application.
+#[cfg(any(test, feature = "tun"))]
 pub(crate) async fn connect_tun_udp_packet(
     selector: &ClientProxySelector,
     destination: NetLocation,

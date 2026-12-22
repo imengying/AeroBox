@@ -300,6 +300,21 @@ impl Service {
                 aerobox_subscription::strip_untrusted_local_paths(node);
             }
         }
+        let filtered = aerobox_subscription::info::filter_informational_nodes(
+            nodes,
+            (now() as i64).saturating_mul(1000),
+            0,
+        );
+        if sub.total == 0
+            && let Some(bytes) = filtered.traffic_bytes
+        {
+            sub.total = bytes;
+        }
+        if sub.expires == 0
+            && let Some(millis) = filtered.expire_timestamp_millis.filter(|&ms| ms > 0)
+        {
+            sub.expires = (millis / 1000) as u64;
+        }
         if !skipped.is_empty() {
             self.log(format!(
                 "订阅「{}」{}",
@@ -307,7 +322,7 @@ impl Service {
                 subscription::skipped_summary(&skipped)
             ));
         }
-        sub.nodes = nodes;
+        sub.nodes = filtered.nodes;
         sub.import_issues = skipped;
         model::validate_nodes(&sub.nodes)
     }

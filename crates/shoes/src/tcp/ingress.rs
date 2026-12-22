@@ -99,6 +99,7 @@ impl PreparedTcp {
         self
     }
 
+    #[cfg(any(test, feature = "tun"))]
     pub(crate) fn with_owner_query(
         mut self,
         query: Option<crate::embedding::ConnectionOwnerQuery>,

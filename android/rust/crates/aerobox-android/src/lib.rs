@@ -30,12 +30,24 @@ pub fn validate_subscription_outbound(node: &serde_json::Value) -> anyhow::Resul
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ParsedSubscriptionResult {
+    pub nodes: Vec<serde_json::Value>,
+    pub skipped: Vec<aerobox_subscription::SkippedNode>,
+    pub informational: Vec<String>,
+    pub traffic_bytes: Option<u64>,
+    pub expire_timestamp_millis: Option<i64>,
+}
+
 /// Parse any supported subscription format (Clash YAML, sing-box JSON, SIP008,
-/// Base64, or share URIs) into validated canonical sing-box outbounds.
+/// Base64, or share URIs) into validated canonical sing-box outbounds with
+/// informational banner filtering and fallback quota/expiry extraction.
 pub fn parse_subscription(
     content: &str,
     strip_local_paths: bool,
-) -> io::Result<aerobox_subscription::ParseOutcome> {
+    now_millis: i64,
+    tz_offset_secs: i32,
+) -> io::Result<ParsedSubscriptionResult> {
     let mut outcome = aerobox_subscription::parse_tolerant(content, validate_subscription_outbound)
         .map_err(io::Error::other)?;
     if strip_local_paths {
@@ -43,7 +55,18 @@ pub fn parse_subscription(
             aerobox_subscription::strip_untrusted_local_paths(node);
         }
     }
-    Ok(outcome)
+    let filtered = aerobox_subscription::info::filter_informational_nodes(
+        outcome.nodes,
+        now_millis,
+        tz_offset_secs,
+    );
+    Ok(ParsedSubscriptionResult {
+        nodes: filtered.nodes,
+        skipped: outcome.skipped,
+        informational: filtered.informational_names,
+        traffic_bytes: filtered.traffic_bytes,
+        expire_timestamp_millis: filtered.expire_timestamp_millis,
+    })
 }
 
 /// Parse subscription response/comment metadata via the shared Rust parser.

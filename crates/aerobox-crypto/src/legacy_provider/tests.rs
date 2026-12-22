@@ -1,6 +1,6 @@
 use super::*;
 use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
-use rustls::{crypto::KeyProvider, pki_types::PrivateKeyDer};
+use rustls::pki_types::PrivateKeyDer;
 
 const MESSAGE: &[u8] = b"client random/server random/encoded ECDHE params";
 

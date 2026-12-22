@@ -253,6 +253,7 @@ pub fn set_state_directory(path: std::path::PathBuf) -> io::Result<()> {
     *STATE_DIRECTORY.write() = Some(path);
     Ok(())
 }
+#[cfg(any(test, all(target_os = "linux", feature = "tun")))]
 pub(crate) fn state_directory() -> std::path::PathBuf {
     STATE_DIRECTORY
         .read()

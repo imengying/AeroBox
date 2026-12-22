@@ -36,7 +36,12 @@ object RustCoreNative {
     @JvmStatic private external fun nativeCheck(config: String): String
     @JvmStatic private external fun nativeTunOptions(config: String): String
     @JvmStatic private external fun nativeValidateRuleSetFile(path: String): String
-    @JvmStatic private external fun nativeParseSubscription(content: String, stripLocalPaths: Boolean): String
+    @JvmStatic private external fun nativeParseSubscription(
+        content: String,
+        stripLocalPaths: Boolean,
+        nowMillis: Long,
+        tzOffsetSecs: Int
+    ): String
     @JvmStatic private external fun nativeParseSubscriptionMetadata(
         source: String,
         sourceUrl: String?,
@@ -74,8 +79,14 @@ object RustCoreNative {
     /** Fully parse and compile an SRS file; run on IO before installing it. */
     fun validateRuleSetFile(file: java.io.File) { value(nativeValidateRuleSetFile(file.absolutePath)) }
     /** Parse Clash YAML, sing-box JSON, SIP008, Base64, or share URIs via Rust. */
-    fun parseSubscription(content: String, stripLocalPaths: Boolean = false): JSONObject =
-        value(nativeParseSubscription(content, stripLocalPaths)) as JSONObject
+    fun parseSubscription(
+        content: String,
+        stripLocalPaths: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis(),
+        tzOffsetSecs: Int = java.time.ZoneId.systemDefault().rules
+            .getOffset(java.time.Instant.ofEpochMilli(nowMillis)).totalSeconds
+    ): JSONObject =
+        value(nativeParseSubscription(content, stripLocalPaths, nowMillis, tzOffsetSecs)) as JSONObject
     /** Parse subscription headers and leading comments via Rust. */
     fun parseSubscriptionMetadata(source: String, sourceUrl: String?, headersJson: String?): JSONObject =
         value(nativeParseSubscriptionMetadata(source, sourceUrl, headersJson)) as JSONObject

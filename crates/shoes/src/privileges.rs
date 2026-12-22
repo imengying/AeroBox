@@ -55,7 +55,7 @@ fn provider() -> Option<Arc<dyn Privileges>> {
     PROVIDER.read().clone()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tun"))]
 pub(crate) fn delegated() -> bool {
     provider().is_some_and(|p| p.delegated())
 }

@@ -23,7 +23,7 @@ NATIVES = {
     'nativeCheck': f'({STRING}){STRING}',
     'nativeTunOptions': f'({STRING}){STRING}',
     'nativeValidateRuleSetFile': f'({STRING}){STRING}',
-    'nativeParseSubscription': f'({STRING}Z){STRING}',
+    'nativeParseSubscription': f'({STRING}ZJI){STRING}',
     'nativeParseSubscriptionMetadata': f'({STRING}{STRING}{STRING}){STRING}',
     'nativeIsValidRemoteSubscriptionUrl': f'({STRING}){STRING}',
     'nativeDeriveSubscriptionName': f'({STRING}){STRING}',

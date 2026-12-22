@@ -76,7 +76,7 @@ func realityCredential(ch []byte, hello clientHello, mode string, browser bool) 
 	if mode == "bad-short-id" {
 		short = 2
 	}
-	if len(plain) != 16 || !bytes.Equal(plain[:4], []byte{1, 8, 1, 0}) || !bytes.Equal(plain[8:], bytes.Repeat([]byte{short}, 8)) {
+	if len(plain) != 16 || !bytes.Equal(plain[:4], []byte{1, 8, 2, 0}) || !bytes.Equal(plain[8:], bytes.Repeat([]byte{short}, 8)) {
 		return nil, nil, errors.New("invalid authenticated REALITY metadata")
 	}
 	age := time.Now().Unix() - int64(binary.BigEndian.Uint32(plain[4:8]))

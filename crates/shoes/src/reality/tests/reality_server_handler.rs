@@ -421,17 +421,6 @@ async fn authenticated_non_vision_oversized_preread_returns_error_without_panick
         .unwrap()
         .compute_public_key()
         .unwrap();
-    let mut client = RealityClientConfig {
-        mldsa65_verify: None,
-        public_key: public_key.as_ref().try_into().unwrap(),
-        short_id: [0; 8],
-        server_name: "localhost".try_into().unwrap(),
-        cipher_suites: Vec::new(),
-    }
-    .create_connection()
-    .unwrap();
-    let mut hello = Vec::new();
-    client.write_tls(&mut hello).unwrap();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -445,7 +434,7 @@ async fn authenticated_non_vision_oversized_preread_returns_error_without_panick
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    let decoy_config =
+    let decoy_config = Arc::new(
         rustls::ServerConfig::builder_with_provider(aerobox_crypto::shared_provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
@@ -455,12 +444,8 @@ async fn authenticated_non_vision_oversized_preread_returns_error_without_panick
                 rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der())
                     .into(),
             )
-            .unwrap();
-    let mut decoy =
-        TlsConnection::new(rustls::ServerConnection::new(Arc::new(decoy_config)).unwrap());
-    decoy.feed(&hello).unwrap();
-    let mut response = Vec::new();
-    decoy.write_tls(&mut response).unwrap();
+            .unwrap(),
+    );
     let selector = Arc::new(ClientProxySelector::new(Vec::new()));
     let target = RealityServerTarget {
         mldsa65_key: None,
@@ -489,8 +474,31 @@ async fn authenticated_non_vision_oversized_preread_returns_error_without_panick
     };
     let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
     // A ClientHello split across records authenticates like a single-record one, while
-    // dest still receives the client's records unchanged.
-    for wire_hello in [hello.clone(), crate::sniff::tests::records(&hello, 100)] {
+    // dest still receives the client's records unchanged. Use a fresh ClientHello per
+    // iteration so the REALITY replay cache does not reject the second flight.
+    for split in [false, true] {
+        let mut client = RealityClientConfig {
+            mldsa65_verify: None,
+            public_key: public_key.as_ref().try_into().unwrap(),
+            short_id: [0; 8],
+            server_name: "localhost".try_into().unwrap(),
+            cipher_suites: Vec::new(),
+        }
+        .create_connection()
+        .unwrap();
+        let mut hello = Vec::new();
+        client.write_tls(&mut hello).unwrap();
+        let mut decoy =
+            TlsConnection::new(rustls::ServerConnection::new(decoy_config.clone()).unwrap());
+        decoy.feed(&hello).unwrap();
+        let mut response = Vec::new();
+        decoy.write_tls(&mut response).unwrap();
+
+        let wire_hello = if split {
+            crate::sniff::tests::records(&hello, 100)
+        } else {
+            hello
+        };
         let (io, mut peer) = tokio::io::duplex(65540);
         let mut flight = wire_hello.clone();
         flight.extend_from_slice(&[0x17, 0x03, 0x03, 0, 1, 0].repeat(6000));

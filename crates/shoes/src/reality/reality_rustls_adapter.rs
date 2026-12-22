@@ -92,7 +92,9 @@ pub(super) fn client_authentication(
         ClientAuthentication {
             server_key: config.public_key,
             short_id: config.short_id,
-            client_version: [1, 8, 0],
+            // Match the current sing-box/mihomo third-party client identifier;
+            // Xray deployments commonly require minClientVer = 1.8.2.
+            client_version: [1, 8, 2],
             shared: None,
             context: context.clone(),
         },
@@ -104,15 +106,11 @@ pub(super) fn client_authentication(
     )
 }
 
-// Fixed sing-box v1.14.4 advertises REALITY 1.8.1 in its authenticated metadata.
-// Keep the existing native profile's version; browser compatibility opts in.
 pub(super) fn browser_client_authentication(
     config: &RealityClientConfig,
     schemes: Vec<SignatureScheme>,
 ) -> (ClientAuthentication, RealityVerifier) {
-    let (mut hooks, verifier) = client_authentication(config, schemes);
-    hooks.client_version = [1, 8, 1];
-    (hooks, verifier)
+    client_authentication(config, schemes)
 }
 
 struct ClientExchange {

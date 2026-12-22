@@ -457,10 +457,12 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSu
     _: JClass<'local>,
     content: JString<'local>,
     strip_local_paths: jboolean,
+    now_millis: jlong,
+    tz_offset_secs: jint,
 ) -> JString<'local> {
     let content = read_string(&mut env, &content);
     emit_serialized(&mut env, || {
-        super::parse_subscription(&content?, strip_local_paths)
+        super::parse_subscription(&content?, strip_local_paths, now_millis, tz_offset_secs)
     })
 }
 

@@ -18,10 +18,10 @@ use crate::rule_updater::CacheLease;
 
 mod requests;
 
-#[cfg(any(test, feature = "network-fixtures"))]
+#[cfg(feature = "network-fixtures")]
 #[path = "process/fixture.rs"]
 mod fixture;
-#[cfg(any(test, feature = "network-fixtures"))]
+#[cfg(feature = "network-fixtures")]
 pub(crate) use fixture::run_fixture;
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_secs(5);
@@ -1807,11 +1807,11 @@ pub(crate) struct ConfigSource {
     paths: Vec<String>,
     #[cfg(any(test, feature = "network-fixtures"))]
     watches: Option<std::sync::Arc<parking_lot::Mutex<ConfigWatches>>>,
-    #[cfg(any(test, feature = "network-fixtures"))]
+    #[cfg(feature = "network-fixtures")]
     events: Option<mpsc::UnboundedSender<ConfigEvent>>,
 }
 
-#[cfg(any(test, feature = "network-fixtures"))]
+#[cfg(feature = "network-fixtures")]
 enum ConfigEvent {
     Activated,
     Waiting,
@@ -1838,19 +1838,18 @@ impl ConfigSource {
 
     fn activated(&self, paths: &[PathBuf]) {
         #[cfg(any(test, feature = "network-fixtures"))]
-        {
-            if let Some(watches) = &self.watches {
-                watches.lock().activated(paths);
-            }
-            if let Some(events) = &self.events {
-                let _ = events.send(ConfigEvent::Activated);
-            }
+        if let Some(watches) = &self.watches {
+            watches.lock().activated(paths);
+        }
+        #[cfg(feature = "network-fixtures")]
+        if let Some(events) = &self.events {
+            let _ = events.send(ConfigEvent::Activated);
         }
         let _ = paths;
     }
 
     fn waiting(&self) {
-        #[cfg(any(test, feature = "network-fixtures"))]
+        #[cfg(feature = "network-fixtures")]
         if let Some(events) = &self.events {
             let _ = events.send(ConfigEvent::Waiting);
         }
@@ -1858,7 +1857,7 @@ impl ConfigSource {
 
     fn rejected(&self, error: &io::Error, status: &str) {
         log::warn!(target: "aerobox::network", "Reload rejected; {status}: {error}");
-        #[cfg(any(test, feature = "network-fixtures"))]
+        #[cfg(feature = "network-fixtures")]
         if let Some(events) = &self.events {
             let _ = events.send(ConfigEvent::Rejected(format!(
                 "Reload rejected; {status}: {error}"
@@ -1867,7 +1866,7 @@ impl ConfigSource {
     }
 
     fn recovered(&self) {
-        #[cfg(any(test, feature = "network-fixtures"))]
+        #[cfg(feature = "network-fixtures")]
         if let Some(events) = &self.events {
             let _ = events.send(ConfigEvent::Recovered);
         }
