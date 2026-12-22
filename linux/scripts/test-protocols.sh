@@ -14,12 +14,12 @@ export CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd)
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 
 if [ "$mode" = --crypto ]; then
-    cargo test --locked -p aerobox-crypto -- --test-threads=1
+    cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml -- --test-threads=1
     exit 0
 fi
 
 run_unit_tests() {
-    cargo test --locked -p aerobox-crypto -- --test-threads=1
+    cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml -- --test-threads=1
     cargo test --locked --manifest-path ../crates/shoes/Cargo.toml --lib -- \
         diagnostics:: control::flows:: copy_bidirectional:: network_tasks:: resolver::tests:: vless::vless_response_stream:: vmess:: packet_encoding:: xudp::client_stream:: tls_client_handler:: anytls:: ss_plugin:: \
         quic_client::tuic_uot_tests quic_client::hop:: quic_client::hysteria2:: quic_client::gecko:: \
@@ -62,7 +62,10 @@ export AEROBOX_CBC_PEER="$test_output/cbc-peer"
 (cd ../crates/shoes/tests/fixtures/tls-fragment-peer &&
     CGO_ENABLED=0 GOMAXPROCS=1 go build -trimpath -p 1 -o "$test_output/tls-fragment-peer" main.go)
 export AEROBOX_TLS_FRAGMENT_PEER="$test_output/tls-fragment-peer"
-cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml -- --ignored --test-threads=1
+cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml \
+    --test alps_interop --test cbc_interop --test chrome155_ech \
+    --test chrome155_layout --test chrome155_tls12 --test tls12_renegotiation \
+    -- --ignored --test-threads=1
 cargo test --locked --manifest-path ../crates/shoes/Cargo.toml --lib -- \
     vmess::interop_tests ss_plugin:: quic_client::tuic_uot_tests \
     quic_client::early_tests ech:: tls_fragment:: tcp::socket_connector_impl::early_tests rustls_config_util::browser:: \

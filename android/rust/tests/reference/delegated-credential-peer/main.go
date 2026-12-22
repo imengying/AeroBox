@@ -32,7 +32,7 @@ type result struct {
 }
 
 func main() {
-	path := flag.String("fixtures", "../../../crates/aerobox-crypto/src/delegated_credentials/fixtures.json", "public OpenSSL fixture JSON")
+	path := flag.String("fixtures", "../../../../../crates/aerobox-crypto/src/delegated_credentials/fixtures.json", "public OpenSSL fixture JSON")
 	curve := flag.String("curve", "P-256", "P-256, P-384, P-521, Ed25519")
 	mode := flag.String("mode", "valid", "credential/wire negative mode")
 	issuer := flag.String("issuer-case", "", "pre-signed independent issuer case name")

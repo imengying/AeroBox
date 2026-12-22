@@ -24,7 +24,7 @@ func testFixtures(t *testing.T) *fixtures {
 	t.Helper()
 	path := os.Getenv("AEROBOX_DC_FIXTURES")
 	if path == "" {
-		path = "../../../crates/aerobox-crypto/src/delegated_credentials/fixtures.json"
+		path = "../../../../../crates/aerobox-crypto/src/delegated_credentials/fixtures.json"
 	}
 	f, err := loadFixtures(path)
 	if err != nil {

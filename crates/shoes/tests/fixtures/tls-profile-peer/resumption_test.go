@@ -14,7 +14,7 @@ import (
 )
 
 func TestReferenceResumption(t *testing.T) {
-	cert, key := fixtureFiles("../../../../../crates/aerobox-crypto/tests/fixtures")
+	cert, key := fixtureFiles("../../../../aerobox-crypto/tests/fixtures")
 	root, err := x509.ParseCertificate(cert)
 	if err != nil {
 		t.Fatal(err)

@@ -17,7 +17,7 @@ const FULL_RECORDS: usize = (MAX_BLOCKS - FINISHED_BLOCKS) / FULL_BLOCKS;
 const TAIL: usize = (MAX_BLOCKS - FINISHED_BLOCKS - FULL_RECORDS * FULL_BLOCKS) * 8 - 21;
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../crates/aerobox-crypto/tests/fixtures"
+    "/../aerobox-crypto/tests/fixtures"
 );
 
 struct Peer(Child);
