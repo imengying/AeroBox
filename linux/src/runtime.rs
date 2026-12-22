@@ -123,6 +123,7 @@ fn same_network_settings(a: &Settings, b: &Settings) -> bool {
 }
 
 pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
+    crate::privileges::install_shoes_privileges();
     static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     EXECUTOR.get_or_init(|| {
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
@@ -329,6 +330,7 @@ pub(crate) fn prepare(
         Some(DnsRoutingConfig {
             final_server: "dns-remote".into(),
             ip_strategy: strategy(settings),
+            resolve_before_route: false,
             rules: dns_rules,
         }),
     ));

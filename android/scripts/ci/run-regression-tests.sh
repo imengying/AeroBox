@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+repo_root="$(cd -- "$project_dir/.." && pwd)"
 cd "$project_dir/rust"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_dir/rust/target}"
 if [[ "$CARGO_TARGET_DIR" != /* ]]; then
   export CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR"
 fi
-cargo fmt --all --check
+cargo fmt --manifest-path "$repo_root/crates/aerobox-config/Cargo.toml" --check
 cargo fmt --manifest-path crates/aerobox-android/Cargo.toml --check
-cargo clippy --locked -p aerobox-config --all-targets -- -D warnings
+cargo clippy --locked --manifest-path "$repo_root/crates/aerobox-config/Cargo.toml" --all-targets -- -D warnings
 cargo clippy --locked --manifest-path crates/aerobox-android/Cargo.toml --all-targets -- -D warnings
 # Default checks cover the App boundary. Run protocol-specific suites only
 # when changing that implementation; vendored library suites are not a gate.
-cargo test --locked -p aerobox-config
+cargo test --locked --manifest-path "$repo_root/crates/aerobox-config/Cargo.toml"
 bash scripts/test-android-platform.sh
 cargo build --locked --manifest-path crates/aerobox-android/Cargo.toml --example check-config
 export AEROBOX_CONFIG_CHECKER="$CARGO_TARGET_DIR/debug/examples/check-config"

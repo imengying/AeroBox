@@ -3,32 +3,32 @@
 #![allow(dead_code, private_interfaces)]
 use std::io;
 extern crate self as aerobox_primitives;
-#[path = "../../../vendor/shoes/src/quic_client/brutal.rs"]
+#[path = "../../../../../crates/shoes/src/quic_client/brutal.rs"]
 pub mod brutal;
-#[path = "../../../vendor/shoes/src/config/types/quic_client.rs"]
+#[path = "../../../../../crates/shoes/src/config/types/quic_client.rs"]
 pub mod quic_options;
 mod common {
     pub fn default_true() -> bool {
         true
     }
 }
-#[path = "../../../vendor/shoes/src/anytls/anytls_client_handler.rs"]
+#[path = "../../../../../crates/shoes/src/anytls/anytls_client_handler.rs"]
 pub mod anytls_client_handler;
-#[path = "../../../vendor/shoes/src/anytls/anytls_client_pool.rs"]
+#[path = "../../../../../crates/shoes/src/anytls/anytls_client_pool.rs"]
 pub mod anytls_client_pool;
-#[path = "../../../vendor/shoes/src/anytls/anytls_client_session.rs"]
+#[path = "../../../../../crates/shoes/src/anytls/anytls_client_session.rs"]
 pub mod anytls_client_session;
-#[path = "../../../vendor/shoes/src/anytls/anytls_padding.rs"]
+#[path = "../../../../../crates/shoes/src/anytls/anytls_padding.rs"]
 pub mod anytls_padding;
-#[path = "../../../vendor/shoes/src/anytls/anytls_stream.rs"]
+#[path = "../../../../../crates/shoes/src/anytls/anytls_stream.rs"]
 pub mod anytls_stream;
-#[path = "../../../vendor/shoes/src/anytls/anytls_types.rs"]
+#[path = "../../../../../crates/shoes/src/anytls/anytls_types.rs"]
 pub mod anytls_types;
 #[path = "../../../../../crates/aerobox-primitives/src/digest.rs"]
 pub mod digest;
-#[path = "../../../vendor/shoes/src/http_handler/client.rs"]
+#[path = "../../../../../crates/shoes/src/http_handler/client.rs"]
 pub mod http_proxy;
-#[path = "../../../vendor/shoes/src/stream_reader.rs"]
+#[path = "../../../../../crates/shoes/src/stream_reader.rs"]
 pub mod stream_reader;
 pub(crate) use anytls_client_session::validate_client_metadata;
 pub mod anytls {
@@ -39,24 +39,24 @@ pub mod anytls {
     };
 }
 
-#[path = "../../../vendor/shoes/src/http2/alpn.rs"]
+#[path = "../../../../../crates/shoes/src/http2/alpn.rs"]
 pub mod alpn;
-#[path = "../../../vendor/shoes/src/http2/client.rs"]
+#[path = "../../../../../crates/shoes/src/http2/client.rs"]
 pub mod client;
-#[path = "../../../vendor/shoes/src/naiveproxy/options.rs"]
+#[path = "../../../../../crates/shoes/src/naiveproxy/options.rs"]
 pub mod header_options;
 pub use header_options as options;
-#[path = "../../../vendor/shoes/src/naiveproxy/h2_multi_stream.rs"]
+#[path = "../../../../../crates/shoes/src/naiveproxy/h2_multi_stream.rs"]
 pub mod h2_multi_stream;
-#[path = "../../../vendor/shoes/src/naiveproxy/naive_client_session.rs"]
+#[path = "../../../../../crates/shoes/src/naiveproxy/naive_client_session.rs"]
 pub mod naive_client_session;
-#[path = "../../../vendor/shoes/src/naiveproxy/naive_padding_stream.rs"]
+#[path = "../../../../../crates/shoes/src/naiveproxy/naive_padding_stream.rs"]
 pub mod naive_padding_stream;
-#[path = "../../../vendor/shoes/src/naiveproxy/request.rs"]
+#[path = "../../../../../crates/shoes/src/naiveproxy/request.rs"]
 pub mod request;
-#[path = "../../../vendor/shoes/src/stream_transport/mod.rs"]
+#[path = "../../../../../crates/shoes/src/stream_transport/mod.rs"]
 pub mod stream_transport;
-#[path = "../../../vendor/shoes/src/websocket/early_data.rs"]
+#[path = "../../../../../crates/shoes/src/websocket/early_data.rs"]
 mod websocket_options;
 pub mod naiveproxy {
     pub use crate::{
@@ -68,9 +68,9 @@ mod uot {
     pub const UOT_V1_MAGIC_ADDRESS: &str = "sp.udp-over-tcp.arpa";
     pub const UOT_V2_MAGIC_ADDRESS: &str = "sp.v2.udp-over-tcp.arpa";
 }
-#[path = "../../../vendor/shoes/src/http2/stream.rs"]
+#[path = "../../../../../crates/shoes/src/http2/stream.rs"]
 pub mod stream;
-#[path = "../../../vendor/shoes/src/http2/transport.rs"]
+#[path = "../../../../../crates/shoes/src/http2/transport.rs"]
 pub mod transport;
 
 pub mod http2 {

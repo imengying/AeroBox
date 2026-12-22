@@ -190,7 +190,7 @@ fn answer(request: &[u8]) -> Vec<u8> {
     response
 }
 
-fn document(proxy: SocketAddr, dns_port: u16) -> String {
+fn document(proxy: SocketAddr, dns_port: u16, http_port: u16) -> String {
     serde_json::json!([
         {"dns_group":"platform", "dns_servers":[{"url":"system", "ip_strategy":"ipv4_only"}]},
         {"dns_group":"named-upstream", "dns_servers":[{
@@ -200,6 +200,12 @@ fn document(proxy: SocketAddr, dns_port: u16) -> String {
         {"client_group":"platform-direct", "type":"selector", "client_chain":{
             "name":"platform-leaf",
             "protocol":{"type":"direct"},
+            "domain_resolver":{"server":"platform", "ip_strategy":"ipv4_only"}
+        }},
+        {"client_group":"platform-proxy", "type":"selector", "client_chain":{
+            "name":"platform-proxy-leaf",
+            "address":format!("probe.aerobox-test.example:{http_port}"),
+            "protocol":{"type":"http", "http_version":"h1"},
             "domain_resolver":{"server":"platform", "ip_strategy":"ipv4_only"}
         }},
         {"client_group":"upstream-route", "client_chain":{
@@ -212,16 +218,34 @@ fn document(proxy: SocketAddr, dns_port: u16) -> String {
     ])
     .to_string()
 }
-fn probe_document() -> Vec<shoes::config::Config> {
+fn probe_document(http_port: u16) -> Vec<shoes::config::Config> {
     serde_json::from_value(serde_json::json!([
         {"dns_group":"platform", "dns_servers":[{"url":"system", "ip_strategy":"ipv4_only"}]},
         {"client_group":"platform-direct", "type":"selector", "client_chain":{
             "name":"platform-leaf",
             "protocol":{"type":"direct"},
             "domain_resolver":{"server":"platform", "ip_strategy":"ipv4_only"}
+        }},
+        {"client_group":"platform-proxy", "type":"selector", "client_chain":{
+            "name":"platform-proxy-leaf",
+            "address":format!("probe.aerobox-test.example:{http_port}"),
+            "protocol":{"type":"http", "http_version":"h1"},
+            "domain_resolver":{"server":"platform", "ip_strategy":"ipv4_only"}
         }}
     ]))
     .unwrap()
+}
+
+async fn read_http_headers(stream: &mut TcpStream) -> Option<Vec<u8>> {
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        if header.len() >= 8192 {
+            return None;
+        }
+        let byte = stream.read_u8().await.ok()?;
+        header.push(byte);
+    }
+    Some(header)
 }
 
 async fn http_fixture(listener: TcpListener) {
@@ -231,11 +255,14 @@ async fn http_fixture(listener: TcpListener) {
             accepted = listener.accept() => {
                 let (mut stream, _) = accepted.unwrap();
                 clients.spawn(async move {
-                    let mut header = Vec::new();
-                    while !header.ends_with(b"\r\n\r\n") {
-                        if header.len() >= 8192 { return; }
-                        let Ok(byte) = stream.read_u8().await else { return; };
-                        header.push(byte);
+                    let Some(header) = read_http_headers(&mut stream).await else { return; };
+                    if header.starts_with(b"CONNECT ") {
+                        if stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.is_err() {
+                            return;
+                        }
+                        if read_http_headers(&mut stream).await.is_none() {
+                            return;
+                        }
                     }
                     let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
                     let _ = stream.shutdown().await;
@@ -318,17 +345,17 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
         fixtures.spawn(dns_fixture(dns, observed.clone()));
 
         let platform = SystemDnsPlatform::new();
-        let config = document(proxy, dns_port);
+        let config = document(proxy, dns_port, http_port);
         let core = Arc::new(
             EmbeddedCore::start_json(&config, Some(platform.clone()))
                 .await
                 .unwrap(),
         );
+        routed_http(proxy, http_port).await;
         assert!(
             platform.count(1, "dns-platform.aerobox-test.example") > 0,
             "named DNS endpoint must bootstrap through Android system DNS"
         );
-        routed_http(proxy, http_port).await;
         assert!(observed.load(Ordering::SeqCst) > 0);
         assert_eq!(
             platform.count(1, "routed.aerobox-test.example"),
@@ -336,13 +363,13 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
             "explicit upstream queries must not be redirected to system DNS"
         );
 
-        let url = format!("http://probe.aerobox-test.example:{http_port}/");
-        core.urltest("platform-direct".into(), url.clone(), 3000)
+        let url = "http://192.0.2.1/".to_string();
+        core.urltest("platform-proxy".into(), url.clone(), 3000)
             .await
             .unwrap();
         let cached = platform.count(1, "probe.aerobox-test.example");
         assert!(cached > 0);
-        core.urltest("platform-direct".into(), url.clone(), 3000)
+        core.urltest("platform-proxy".into(), url.clone(), 3000)
             .await
             .unwrap();
         assert_eq!(platform.count(1, "probe.aerobox-test.example"), cached);
@@ -365,8 +392,7 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
         core.network_changed().await.unwrap();
         assert!(blocked.await.unwrap().is_err());
         assert_eq!(platform.active.load(Ordering::SeqCst), 0);
-        assert!(platform.count(2, "dns-platform.aerobox-test.example") > 0);
-        core.urltest("platform-direct".into(), url.clone(), 3000)
+        core.urltest("platform-proxy".into(), url.clone(), 3000)
             .await
             .unwrap();
         assert!(
@@ -374,6 +400,7 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
             "an old network's cache must not satisfy the replacement generation"
         );
         routed_http(proxy, http_port).await;
+        assert!(platform.count(2, "dns-platform.aerobox-test.example") > 0);
 
         let probe_core = core.clone();
         let blocked = tokio::spawn(async move {
@@ -398,8 +425,8 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
         let probes = Arc::new(StandaloneProbes::new(Some(platform.clone())).unwrap());
         probes
             .probe(
-                probe_document(),
-                "platform-direct".into(),
+                probe_document(http_port),
+                "platform-proxy".into(),
                 url.clone(),
                 3000,
             )
@@ -413,7 +440,7 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
         let blocked = tokio::spawn(async move {
             context
                 .probe(
-                    probe_document(),
+                    probe_document(http_port),
                     "platform-direct".into(),
                     "http://blocked-standalone.aerobox-test.example/".into(),
                     30000,
@@ -431,7 +458,12 @@ async fn system_dns_bootstrap_urltest_switch_shutdown_and_standalone_use_platfor
         let before = platform.count(2, "probe.aerobox-test.example");
         let replacement = StandaloneProbes::new(Some(platform.clone())).unwrap();
         replacement
-            .probe(probe_document(), "platform-direct".into(), url, 3000)
+            .probe(
+                probe_document(http_port),
+                "platform-proxy".into(),
+                url,
+                3000,
+            )
             .await
             .unwrap();
         assert!(platform.count(2, "probe.aerobox-test.example") > before);
@@ -449,18 +481,16 @@ async fn standalone_probes_share_cache_and_refresh_with_old_probes_still_pending
     let _gate = PLATFORM_GATE.lock().await;
     tokio::time::timeout(Duration::from_secs(10), async {
         let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!(
-            "http://probe.aerobox-test.example:{}/",
-            http.local_addr().unwrap().port()
-        );
+        let http_port = http.local_addr().unwrap().port();
+        let url = "http://192.0.2.1/".to_string();
         let mut fixtures = JoinSet::new();
         fixtures.spawn(http_fixture(http));
         let platform = SystemDnsPlatform::new();
         let probes = Arc::new(StandaloneProbes::new(Some(platform.clone())).unwrap());
         probes
             .probe(
-                probe_document(),
-                "platform-direct".into(),
+                probe_document(http_port),
+                "platform-proxy".into(),
                 url.clone(),
                 3000,
             )
@@ -478,7 +508,7 @@ async fn standalone_probes_share_cache_and_refresh_with_old_probes_still_pending
             pending.push(tokio::spawn(async move {
                 context
                     .probe(
-                        probe_document(),
+                        probe_document(http_port),
                         "platform-direct".into(),
                         format!("http://{name}/"),
                         30000,
@@ -489,8 +519,8 @@ async fn standalone_probes_share_cache_and_refresh_with_old_probes_still_pending
         }
         probes
             .probe(
-                probe_document(),
-                "platform-direct".into(),
+                probe_document(http_port),
+                "platform-proxy".into(),
                 url.clone(),
                 3000,
             )
@@ -504,8 +534,8 @@ async fn standalone_probes_share_cache_and_refresh_with_old_probes_still_pending
         platform.generation.store(2, Ordering::SeqCst);
         probes
             .probe(
-                probe_document(),
-                "platform-direct".into(),
+                probe_document(http_port),
+                "platform-proxy".into(),
                 url.clone(),
                 3000,
             )
@@ -518,7 +548,12 @@ async fn standalone_probes_share_cache_and_refresh_with_old_probes_still_pending
         let refreshed = platform.count(2, "probe.aerobox-test.example");
         assert!(refreshed > 0, "replacement epoch reused stale DNS");
         probes
-            .probe(probe_document(), "platform-direct".into(), url, 3000)
+            .probe(
+                probe_document(http_port),
+                "platform-proxy".into(),
+                url,
+                3000,
+            )
             .await
             .unwrap();
         assert_eq!(platform.count(2, "probe.aerobox-test.example"), refreshed);
@@ -541,7 +576,7 @@ async fn dropping_standalone_probe_cancels_its_pending_platform_query() {
         let pending = tokio::spawn(async move {
             context
                 .probe(
-                    probe_document(),
+                    probe_document(1),
                     "platform-direct".into(),
                     "http://blocked-abandoned.aerobox-test.example/".into(),
                     30000,
@@ -574,7 +609,7 @@ async fn shutdown_during_standalone_network_refresh_never_admits_replacement() {
         let old = tokio::spawn(async move {
             context
                 .probe(
-                    probe_document(),
+                    probe_document(1),
                     "platform-direct".into(),
                     "http://blocked-before-refresh.aerobox-test.example/".into(),
                     30000,
@@ -592,7 +627,7 @@ async fn shutdown_during_standalone_network_refresh_never_admits_replacement() {
         let replacement = tokio::spawn(async move {
             context
                 .probe(
-                    probe_document(),
+                    probe_document(1),
                     "platform-direct".into(),
                     "http://after-refresh.aerobox-test.example/".into(),
                     30000,
@@ -614,7 +649,7 @@ async fn shutdown_during_standalone_network_refresh_never_admits_replacement() {
         assert_eq!(platform.count(2, "after-refresh.aerobox-test.example"), 0);
         let error = probes
             .probe(
-                probe_document(),
+                probe_document(1),
                 "platform-direct".into(),
                 "http://after-shutdown.aerobox-test.example/".into(),
                 3000,

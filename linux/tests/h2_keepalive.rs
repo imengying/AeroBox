@@ -46,8 +46,8 @@ fn keepalive_parameters_survive_subscription_formats_and_validate_units() {
         assert_eq!(node["transport"], expected, "{body}");
         let native = protocol::convert_outbound(node, "fixture").unwrap();
         let options = h2_options(&native["client_chains"][0]["chain"][0]["protocol"]);
-        assert_eq!(options["idle_timeout_ms"], 1500);
-        assert_eq!(options["ping_timeout_ms"], 500);
+        assert_eq!(options["idle_timeout"], "1.5s");
+        assert_eq!(options["ping_timeout"], "500ms");
         assert_eq!(options["permit_without_stream"], true);
     }
     for network in ["h2", "http"] {
@@ -64,14 +64,14 @@ fn keepalive_parameters_survive_subscription_formats_and_validate_units() {
         let native = protocol::convert_outbound(node, "fixture").unwrap();
         let options = h2_options(&native["client_chains"][0]["chain"][0]["protocol"]);
         assert_eq!(options["kind"], "http2");
-        assert_eq!(options["idle_timeout_ms"], 0);
-        assert_eq!(options["ping_timeout_ms"], 0);
+        assert_eq!(options["idle_timeout"], "0");
+        assert_eq!(options["ping_timeout"], "0s");
     }
     let valid = json!({"type":"vless", "tag":"fixture", "server":"example.com", "server_port":443, "uuid":UUID, "transport":expected});
     for (field, value) in [
         ("idle_timeout", json!("-1s")),
-        ("idle_timeout", json!("0.1ms")),
-        ("ping_timeout", json!("4294967296ms")),
+        ("idle_timeout", json!("0.1ns")),
+        ("ping_timeout", json!("9223372036854775808ns")),
         ("ping_timeout", json!(15)),
         ("permit_without_stream", json!("false")),
     ] {

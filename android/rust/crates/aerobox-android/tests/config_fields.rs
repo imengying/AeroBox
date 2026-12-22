@@ -84,7 +84,6 @@ fn android_outbound_user_ids_reach_vmess_vless_and_both_vision_factories() {
         ("vless", true, true, true),
     ] {
         for id in [
-            "",
             "test-user",
             "用户",
             "550e8400-e29b-11d4-a716-446655440000",

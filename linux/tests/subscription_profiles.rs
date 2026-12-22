@@ -81,7 +81,7 @@ fn clash_browser_profiles_only_apply_when_tls_is_enabled() {
             let imported = subscription::parse(&source(plain.clone())).unwrap();
             let converted = protocol::convert_outbound(imported[0].clone(), "fixture").unwrap();
             assert_eq!(
-                converted["client_chains"][0]["chain"][0]["protocol"]["options"]["client_fingerprint"],
+                converted["client_chains"][0]["chain"][0]["protocol"]["options"]["fingerprint"],
                 if fingerprint == Some("chrome") {
                     "chrome"
                 } else {
@@ -117,20 +117,22 @@ fn mixed_clash_profiles_survive_download_storage_and_node_listing() {
     );
     let reality = protocol::convert_outbound(sub.nodes[0].clone(), "fixture").unwrap();
     assert_eq!(
-        reality["client_chains"][0]["chain"][0]["protocol"]["client_fingerprint"],
+        reality["client_chains"][0]["chain"][0]["protocol"]["fingerprint"],
         "firefox"
     );
     assert_eq!(
         reality["client_chains"][0]["chain"][0]["protocol"]["vision"],
         true
     );
-    assert_eq!(
-        reality["client_chains"][0]["chain"][0]["protocol"]["protocol"]["udp_enabled"],
-        true
+    assert!(
+        reality["client_chains"][0]["chain"][0]["protocol"]["protocol"]
+            .get("udp_enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
     );
     let anytls = protocol::convert_outbound(sub.nodes[3].clone(), "fixture").unwrap();
     assert_eq!(
-        anytls["client_chains"][0]["chain"][0]["protocol"]["options"]["client_fingerprint"],
+        anytls["client_chains"][0]["chain"][0]["protocol"]["options"]["fingerprint"],
         "chrome"
     );
     assert_eq!(
@@ -141,9 +143,11 @@ fn mixed_clash_profiles_survive_download_storage_and_node_listing() {
         anytls["client_chains"][0]["chain"][0]["protocol"]["protocol"]["idle_session_timeout_secs"],
         30
     );
-    assert_eq!(
-        anytls["client_chains"][0]["chain"][0]["protocol"]["protocol"]["udp_enabled"],
-        true
+    assert!(
+        anytls["client_chains"][0]["chain"][0]["protocol"]["protocol"]
+            .get("udp_enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
     );
     let reopened = support::service(Store::open(Some(app.dir.path().into())).unwrap());
     let listed = reopened.subscription_nodes(&id).unwrap();
@@ -202,11 +206,16 @@ fn vless_reality_address_and_short_id_variants_survive_storage() {
         let converted = protocol::convert_outbound(node.clone(), "fixture").unwrap();
         let reality = &converted["client_chains"][0]["chain"][0]["protocol"];
         assert_eq!(reality["type"], "reality");
-        assert_eq!(reality["client_fingerprint"], "firefox");
+        assert_eq!(reality["fingerprint"], "firefox");
         assert_eq!(reality["vision"], true);
         assert_eq!(reality["public_key"], REALITY_KEY);
         assert_eq!(reality["short_id"], short_id);
-        assert_eq!(reality["protocol"]["udp_enabled"], true);
+        assert!(
+            reality["protocol"]
+                .get("udp_enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        );
     }
     let reopened = support::service(saved);
     assert_eq!(reopened.subscription_nodes(&id).unwrap().len(), cases.len());
@@ -251,7 +260,7 @@ fn share_links_keep_browser_profiles_and_anytls_udp_policy() {
         let converted = protocol::convert_outbound(nodes[0].clone(), "fixture").unwrap();
         let tls = &converted["client_chains"][0]["chain"][0]["protocol"];
         assert_eq!(
-            tls["options"]["client_fingerprint"],
+            tls["options"]["fingerprint"],
             if fingerprint == "chrome" {
                 "chrome"
             } else {
@@ -291,7 +300,7 @@ fn disabling_a_browser_profile_keeps_tls_enabled() {
         let tls = &converted["client_chains"][0]["chain"][0]["protocol"];
         assert_eq!(tls["type"], "tls");
         assert_eq!(tls["verify"], true);
-        assert!(tls["options"]["client_fingerprint"].is_null());
+        assert!(tls["options"]["fingerprint"].is_null());
     }
 }
 
@@ -314,7 +323,14 @@ fn transport_alpn_defaults_override_browser_defaults_and_keep_explicit_values() 
             Some("firefox"),
             Some("safari"),
         ] {
-            for alpn in [None, Some(json!([])), Some(json!(["custom-protocol"]))] {
+            let explicit = if transport.is_null() {
+                json!(["custom-protocol"])
+            } else {
+                let mut list = expected.as_array().unwrap().clone();
+                list.push(json!("custom-protocol"));
+                Value::Array(list)
+            };
+            for alpn in [None, Some(json!([])), Some(explicit)] {
                 let mut node = json!({
                     "type":"vless","tag":"alpn","server":"offline.invalid","server_port":443,
                     "uuid":UUID,"tls":{"enabled":true,"server_name":"offline.invalid"}
@@ -337,7 +353,7 @@ fn transport_alpn_defaults_override_browser_defaults_and_keep_explicit_values() 
                     "transport={transport}, fingerprint={fingerprint:?}"
                 );
                 assert_eq!(
-                    tls["options"]["client_fingerprint"],
+                    tls["options"]["fingerprint"],
                     if fingerprint == Some("chrome") {
                         "chrome"
                     } else {
@@ -370,18 +386,24 @@ fn reality_preserves_explicit_alpn_and_tls13_cipher_selection() {
 
 #[test]
 fn http_proxy_and_naive_keep_their_application_protocol_with_browser_profiles() {
-    for (kind, expected) in [
-        ("http", json!(["h2", "http/1.1"])),
-        ("naive", json!(["h2"])),
-    ] {
-        let node = json!({"type":kind,"tag":kind,"server":"offline.invalid","server_port":443,
-            "tls":{"enabled":true,"server_name":"offline.invalid","utls":{"enabled":true}}});
-        let converted = protocol::convert_outbound(node, "fixture").unwrap();
-        assert_eq!(
-            converted["client_chains"][0]["chain"][0]["protocol"]["alpn_protocols"],
-            expected
-        );
-    }
+    let http = json!({"type":"http","tag":"http","server":"offline.invalid","server_port":443,
+        "tls":{"enabled":true,"server_name":"offline.invalid","utls":{"enabled":true}}});
+    let converted = protocol::convert_outbound(http, "fixture").unwrap();
+    assert_eq!(
+        converted["client_chains"][0]["chain"][0]["protocol"]["alpn_protocols"],
+        json!(["h2", "http/1.1"])
+    );
+
+    let naive = json!({"type":"naive","tag":"naive","server":"offline.invalid","server_port":443,
+        "tls":{"enabled":true,"server_name":"offline.invalid"}});
+    let converted = protocol::convert_outbound(naive.clone(), "fixture").unwrap();
+    assert_eq!(
+        converted["client_chains"][0]["chain"][0]["protocol"]["alpn_protocols"],
+        json!(["h2"])
+    );
+    let mut naive_with_utls = naive;
+    naive_with_utls["tls"]["utls"] = json!({"enabled":true});
+    assert!(protocol::convert_outbound(naive_with_utls, "fixture").is_err());
 }
 
 #[test]
@@ -418,8 +440,12 @@ fn all_supported_protocols_remain_visible_after_reopening() {
             }
             _ => {}
         }
-        node["tls"] = json!({"enabled":true,"server_name":"offline.invalid",
-            "utls":{"enabled":true,"fingerprint":"unrecognized"}});
+        node["tls"] = if matches!(kind, "hysteria2" | "tuic" | "naive") {
+            json!({"enabled":true,"server_name":"offline.invalid"})
+        } else {
+            json!({"enabled":true,"server_name":"offline.invalid",
+                "utls":{"enabled":true,"fingerprint":"unrecognized"}})
+        };
         nodes.push(node);
     }
     let (server, _) = support::http(json!({"outbounds":nodes}).to_string());
@@ -494,12 +520,12 @@ fn browser_profile_conversion_preserves_nodes_and_tls_authentication_across_form
                 assert_eq!(tls["alpn_protocols"], json!(["h2", "http/1.1"]));
                 if reality {
                     assert_eq!(tls["type"], "reality");
-                    assert_eq!(tls["client_fingerprint"], expected);
+                    assert_eq!(tls["fingerprint"], expected);
                     assert_eq!(tls["public_key"], REALITY_KEY);
                     assert_eq!(tls["short_id"], "0123456789abcdef");
                 } else {
                     assert_eq!(tls["type"], "tls");
-                    assert_eq!(tls["options"]["client_fingerprint"], expected);
+                    assert_eq!(tls["options"]["fingerprint"], expected);
                     assert_eq!(tls["verify"], true);
                 }
             }

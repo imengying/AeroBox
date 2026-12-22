@@ -6,7 +6,7 @@ use rustls::{
 };
 
 // Use the production hybrid primitive, with independent keys retained by rustls.
-#[path = "../../../android/rust/vendor/shoes/src/crypto/rustcrypto_kx.rs"]
+#[path = "../../shoes/src/crypto/rustcrypto_kx.rs"]
 mod production_hybrid;
 use std::{
     io::{BufRead, BufReader, Read, Write},

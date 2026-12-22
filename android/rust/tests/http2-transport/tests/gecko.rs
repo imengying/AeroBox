@@ -1,7 +1,7 @@
 //! Exercise Android's production obfuscation sockets without the TLS engine.
 #![allow(dead_code)]
 
-#[path = "../../../vendor/shoes/src/config/types/quic_client.rs"]
+#[path = "../../../../../crates/shoes/src/config/types/quic_client.rs"]
 mod quic_options;
 mod common {
     pub fn default_true() -> bool {
@@ -11,15 +11,15 @@ mod common {
 mod config {
     pub(crate) use crate::quic_options as quic_client;
 }
-#[path = "../../../vendor/shoes/src/quic_client/gecko.rs"]
+#[path = "../../../../../crates/shoes/src/quic_client/gecko.rs"]
 mod gecko;
-#[path = "../../../vendor/shoes/src/quic_client/hop.rs"]
+#[path = "../../../../../crates/shoes/src/quic_client/hop.rs"]
 mod hop;
-#[path = "../../../vendor/shoes/src/network_tasks.rs"]
+#[path = "../../../../../crates/shoes/src/network_tasks.rs"]
 mod network_tasks;
-#[path = "../../../vendor/shoes/src/quic_client/obfs.rs"]
+#[path = "../../../../../crates/shoes/src/quic_client/obfs.rs"]
 mod obfs;
-#[path = "../../../vendor/shoes/src/quic_client/salamander.rs"]
+#[path = "../../../../../crates/shoes/src/quic_client/salamander.rs"]
 mod salamander;
 
 use quic_options::{HoppingConfig, Obfuscation, Secret};

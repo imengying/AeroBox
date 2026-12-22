@@ -3,10 +3,24 @@
 //! are production modules. Only unused application services are stubbed below.
 #![allow(dead_code)]
 
-#[path = "../../../vendor/shoes/src/crypto/rustcrypto_kx.rs"]
+pub(crate) mod diagnostics {
+    #[derive(Debug)]
+    pub struct TlsTruncation(pub std::io::Error);
+    impl std::fmt::Display for TlsTruncation {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+    impl std::error::Error for TlsTruncation {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+}
+#[path = "../../../../../crates/shoes/src/crypto/rustcrypto_kx.rs"]
 pub mod rustcrypto_kx;
 include!(concat!(env!("OUT_DIR"), "/production.rs"));
-#[path = "../../../vendor/shoes/src/config/types/tls.rs"]
+#[path = "../../../../../crates/shoes/src/config/types/tls.rs"]
 pub mod tls;
 
 pub use rustls_config_util::{
@@ -110,7 +124,7 @@ mod production_transport {
     pub(crate) use transport::{CryptoTlsStream, TlsConnection, TlsReadMode};
 }
 use production_transport as transport;
-#[path = "../../../vendor/shoes/src/sync_adapter.rs"]
+#[path = "../../../../../crates/shoes/src/sync_adapter.rs"]
 mod sync_adapter;
 
 // Boundary adapters only; handshakes, deframing, record I/O and kTLS are actual
@@ -216,14 +230,9 @@ pub async fn kernel_tls(
     Ok(stream)
 }
 
-// Run the same retry-handshake scenarios against both production wrappers.
-#[path = "../../../vendor/shoes/src/tls_fragment.rs"]
-mod android_fragment;
-#[path = "../../../../../linux/src/net/tls_fragment.rs"]
-mod linux_fragment;
-mod net {
-    pub(crate) use crate::{async_stream, control, dial_options};
-}
+// Android and Linux share the unified production TLS fragment wrapper.
+#[path = "../../../../../crates/shoes/src/tls_fragment.rs"]
+mod tls_fragment;
 mod dial_options {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     pub struct DialDuration(pub std::time::Duration);
@@ -231,27 +240,16 @@ mod dial_options {
 
 pub fn fragmented(
     stream: Box<dyn async_stream::AsyncStream>,
-    linux: bool,
+    _linux: bool,
     packet: bool,
     record: bool,
 ) -> std::io::Result<Box<dyn async_stream::AsyncStream>> {
-    if linux {
-        linux_fragment::TlsFragmentOptions {
-            fragment: packet,
-            record_fragment: record,
-            fragment_fallback_delay: packet.then_some(dial_options::DialDuration(
-                std::time::Duration::from_millis(20),
-            )),
-        }
-        .wrap(stream)
-    } else {
-        android_fragment::TlsFragmentOptions {
-            fragment: packet,
-            record_fragment: record,
-            fragment_fallback_delay: packet.then_some(dial_options::DialDuration(
-                std::time::Duration::from_millis(20),
-            )),
-        }
-        .wrap(stream)
+    tls_fragment::TlsFragmentOptions {
+        fragment: packet,
+        record_fragment: record,
+        fragment_fallback_delay: packet.then_some(dial_options::DialDuration(
+            std::time::Duration::from_millis(20),
+        )),
     }
+    .wrap(stream)
 }

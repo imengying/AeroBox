@@ -80,7 +80,7 @@ fn invalid_nodes() -> Vec<(Value, &'static str)> {
     cases.push((invalid, "multiplex limits"));
     let mut invalid = node("hysteria2");
     invalid["obfs"] = json!({"type":"salamander","password":"x"});
-    cases.push((invalid, "4 bytes"));
+    cases.push((invalid, "4 utf-8 bytes"));
     let mut invalid = node("hysteria2");
     invalid["server_ports"] = json!(["100:90"]);
     cases.push((invalid, "hopping ports"));
@@ -88,8 +88,8 @@ fn invalid_nodes() -> Vec<(Value, &'static str)> {
     invalid["heartbeat"] = "31s".into();
     cases.push((invalid, "heartbeat"));
     let mut invalid = node("naive");
-    invalid["insecure_concurrency"] = 17.into();
-    cases.push((invalid, "concurrency"));
+    invalid["insecure_concurrency"] = (-1).into();
+    cases.push((invalid, "参数无效"));
     let mut invalid = node("http");
     invalid["headers"] = json!({"X-Bad":"line\nbreak"});
     cases.push((invalid, "header"));
@@ -128,11 +128,13 @@ fn offline_validation_keeps_all_protocols_and_defers_certificate_files() {
     for kind in ["trojan", "hysteria2", "naive"] {
         let mut with_files = node(kind);
         with_files["tls"]["certificate_path"] = json!(directory.path().join("missing-root.pem"));
-        with_files["tls"]["client_certificate_path"] =
-            json!(directory.path().join("missing-client.pem"));
-        with_files["tls"]["client_key_path"] = json!(directory.path().join("missing-client.key"));
         if kind == "naive" {
             with_files["quic"] = true.into();
+        } else {
+            with_files["tls"]["client_certificate_path"] =
+                json!(directory.path().join("missing-client.pem"));
+            with_files["tls"]["client_key_path"] =
+                json!(directory.path().join("missing-client.key"));
         }
         protocol::validate(&with_files).unwrap();
     }
@@ -163,7 +165,7 @@ fn offline_validation_keeps_all_protocols_and_defers_certificate_files() {
     lines["tls"]["max_version"] = "".into();
     protocol::validate(&lines).unwrap();
     lines["tls"]["curve_preferences"] = json!([]);
-    protocol::validate(&lines).unwrap();
+    assert!(protocol::validate(&lines).is_err());
     // A source edit must not reuse the prior successful validation result.
     inline["tls"]["client_key"] = "not a private key".into();
     assert!(protocol::validate(&inline).is_err());
@@ -253,8 +255,8 @@ fn links_apply_protocol_options_to_the_converted_client() {
     );
     assert_eq!(http["http_version"], "h2");
     assert_eq!(http["settings"]["alpn_fallback"], false);
-    assert_eq!(http["settings"]["idle_timeout_ms"], 90000);
-    assert_eq!(http["settings"]["ping_timeout_ms"], 1500);
+    assert_eq!(http["settings"]["idle_timeout"], "90s");
+    assert_eq!(http["settings"]["ping_timeout"], "1500ms");
     let socks = converted("socks5://offline.invalid:1080?udp-over-tcp=true&udp_over_tcp_version=1");
     assert_eq!(socks["type"], "udp_over_tcp");
     assert_eq!(socks["version"], 1);

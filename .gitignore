@@ -108,17 +108,20 @@
 /android/rust/vendor/rustls/bogo/**/bogo/
 /android/rust/vendor/rustls/bogo/**/config.json
 
-# android/rust/vendor/shoes
-/android/rust/vendor/shoes/target
-/android/rust/vendor/shoes/benches/results/
-/android/rust/vendor/shoes/.workstream-evidence/
-/android/rust/vendor/shoes/*.yaml
-/android/rust/vendor/shoes/**/*.pem
+# crates/shoes
+/crates/shoes/target
+/crates/shoes/benches/results/
+/crates/shoes/.workstream-evidence/
+/crates/shoes/*.yaml
+/crates/shoes/**/*.pem
 
-# android/rust/vendor/shoes/docs
-/android/rust/vendor/shoes/docs/**/node_modules/
-/android/rust/vendor/shoes/docs/**/dist/
-/android/rust/vendor/shoes/docs/**/.astro/
+# crates/shoes/docs
+/crates/shoes/docs/**/node_modules/
+/crates/shoes/docs/**/dist/
+/crates/shoes/docs/**/.astro/
+
+# crates/aerobox-config
+/crates/aerobox-config/target
 
 # linux/tools/xtask/fuzz
 /linux/tools/xtask/fuzz/artifacts/

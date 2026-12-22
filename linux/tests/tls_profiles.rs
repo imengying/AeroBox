@@ -125,7 +125,7 @@ fn chrome_template() -> ClientConfig {
         false,
         &Default::default(),
         &TlsClientOptions {
-            client_fingerprint: Some(ClientHelloProfile::Chrome),
+            fingerprint: Some(ClientHelloProfile::Chrome),
             ..Default::default()
         },
     )

@@ -416,7 +416,7 @@ async fn failed_activation_restores_control_generation_and_selection() {
     let mut process = fixture.start().await;
     let mut old = flow(fixture.entry, b'E').await;
     let generation = api(fixture.api, "GET", "/connections", Value::Null).await.1["connections"][0]
-        ["generation"]
+        ["shoesGeneration"]
         .clone();
     let live = fixture.config.clone();
     fixture.outbound_mut()["default"] = json!("west");
@@ -439,7 +439,7 @@ async fn failed_activation_restores_control_generation_and_selection() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|flow| flow["generation"] == generation)
+            .all(|flow| flow["shoesGeneration"] == generation)
     );
     drop(std::net::TcpListener::bind(partial).unwrap());
     fixture.select("west").await;
@@ -533,15 +533,18 @@ async fn selectors_change_real_traffic_and_restore_after_restart() {
         .iter()
         .find(|entry| entry["id"] == before_reload["id"])
         .unwrap();
-    assert_eq!(retained["generation"], before_reload["generation"]);
+    assert_eq!(
+        retained["shoesGeneration"],
+        before_reload["shoesGeneration"]
+    );
     let reopened_port = reopened.local_addr().unwrap().port().to_string();
     let after_reload = connections
         .iter()
         .find(|entry| entry["metadata"]["sourcePort"] == reopened_port)
         .unwrap();
     assert!(
-        after_reload["generation"].as_u64().unwrap()
-            > before_reload["generation"].as_u64().unwrap()
+        after_reload["shoesGeneration"].as_u64().unwrap()
+            > before_reload["shoesGeneration"].as_u64().unwrap()
     );
     let retained_id = before_reload["id"].as_str().unwrap();
     assert_eq!(
@@ -661,7 +664,7 @@ async fn chain_choices_route_probe_and_restore_as_whole_paths() {
         .iter()
         .find(|connection| connection["metadata"]["sourcePort"] == retained_port)
         .unwrap();
-    let generation = before["generation"].as_u64().unwrap();
+    let generation = before["shoesGeneration"].as_u64().unwrap();
     let live = fixture.config.clone();
     fixture.outbound_mut()["client_chains"][1]["name"] = json!("via-west-candidate");
     let partial = available_address();
@@ -687,7 +690,7 @@ async fn chain_choices_route_probe_and_restore_as_whole_paths() {
             .iter()
             .find(|connection| connection["metadata"]["sourcePort"] == port)
             .unwrap();
-        assert_eq!(connection["generation"].as_u64().unwrap(), generation);
+        assert_eq!(connection["shoesGeneration"].as_u64().unwrap(), generation);
         assert_eq!(
             connection["chains"],
             json!(["west", "prefix-client", "prefix", "outbound"])

@@ -714,7 +714,7 @@ impl Audit<'_> {
                     let name = self.name(&call.path);
                     if matches!(
                         name.as_str(),
-                        "crate::net::network_tasks::spawn" | "crate::net::network_tasks::spawn_in"
+                        "crate::network_tasks::spawn" | "crate::network_tasks::spawn_in"
                     ) {
                         return Kind::Tracked;
                     }
@@ -805,10 +805,13 @@ impl Audit<'_> {
             self.owner_type.as_deref(),
             signature.ident.to_string().as_str(),
         ) {
-            ("crate::net::session", Some("Session"), "start_with_source") => {
+            ("crate::session", Some("Session"), "start_with_source") => {
                 Some("Session owns the command channel; Process::run stops when all senders close")
             }
-            ("crate::net::certificates::runtime", Some("Registry"), "start")
+            ("crate::embedding", Some("EmbeddedCore"), "start_runtime") => Some(
+                "EmbeddedCore owns the command channel; EmbeddedProcess::run stops when all senders close",
+            ),
+            ("crate::certificates::runtime", Some("Registry"), "start")
                 if self
                     .dropped_fields
                     .get("Worker")
@@ -1063,7 +1066,7 @@ pub fn check(entry: &Path) -> Result<usize, String> {
 }
 
 pub fn check_network(entry: &Path) -> Result<usize, String> {
-    check_module(entry, "crate::net")
+    check_module(entry, "crate")
 }
 
 fn check_module(entry: &Path, name: &str) -> Result<usize, String> {
@@ -1094,7 +1097,7 @@ fn check_module(entry: &Path, name: &str) -> Result<usize, String> {
         // Protocol handlers cannot opt into this exception via an annotation or directory name.
         let boundary = matches!(
             module.name.as_str(),
-            "crate::net::network_tasks" | "crate::net::quic_endpoint"
+            "crate::network_tasks" | "crate::quic_endpoint"
         );
         let dropped_fields = dropped_fields(&module.items);
         let mut audit = Audit {

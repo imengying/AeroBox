@@ -3112,7 +3112,6 @@ dependencies = [
  "aerobox-tls-cert-policy",
  "aerobox-tsubasa",
  "aho-corasick",
- "anyhow",
  "async-trait",
  "base64",
  "blake2",

@@ -16,5 +16,5 @@ pub mod protocol;
 mod logs;
 mod runtime;
 
-/// Protocol and network services built as part of AeroBox.
-pub mod net;
+/// Unified AeroBox protocol and network core.
+pub use shoes as net;

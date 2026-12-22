@@ -43,18 +43,32 @@ impl Pacer {
     /// Pace an explicitly negotiated byte rate, without the default 1.25 gain.
     /// The burst allowance matches the Hysteria Brutal token bucket: the larger
     /// of ten packets and four milliseconds of traffic.
-    pub(super) fn delay_rate(&mut self, rate: u64, bytes_to_send: u64, mtu: u16, now: Instant) -> Option<Instant> {
-        let rate=rate.max(1);
-        self.capacity=(rate/250).max(10*u64::from(mtu));
-        let elapsed=now.saturating_duration_since(self.prev).as_nanos();
-        let numerator=u128::from(rate).saturating_mul(elapsed).saturating_add(self.rate_remainder);
-        let added=(numerator/1_000_000_000).min(u128::from(u64::MAX)) as u64;
-        self.rate_remainder=numerator%1_000_000_000;
-        self.tokens=self.tokens.saturating_add(added).min(self.capacity);
-        if now>=self.prev {self.prev=now;}
-        if self.tokens>=bytes_to_send {return None;}
-        let nanos=(u128::from(bytes_to_send-self.tokens)*1_000_000_000).div_ceil(u128::from(rate));
-        let wait=Duration::from_nanos(nanos.min(u128::from(u64::MAX)) as u64).max(Duration::from_millis(1));
+    pub(super) fn delay_rate(
+        &mut self,
+        rate: u64,
+        bytes_to_send: u64,
+        mtu: u16,
+        now: Instant,
+    ) -> Option<Instant> {
+        let rate = rate.max(1);
+        self.capacity = (rate / 250).max(10 * u64::from(mtu));
+        let elapsed = now.saturating_duration_since(self.prev).as_nanos();
+        let numerator = u128::from(rate)
+            .saturating_mul(elapsed)
+            .saturating_add(self.rate_remainder);
+        let added = (numerator / 1_000_000_000).min(u128::from(u64::MAX)) as u64;
+        self.rate_remainder = numerator % 1_000_000_000;
+        self.tokens = self.tokens.saturating_add(added).min(self.capacity);
+        if now >= self.prev {
+            self.prev = now;
+        }
+        if self.tokens >= bytes_to_send {
+            return None;
+        }
+        let nanos =
+            (u128::from(bytes_to_send - self.tokens) * 1_000_000_000).div_ceil(u128::from(rate));
+        let wait = Duration::from_nanos(nanos.min(u128::from(u64::MAX)) as u64)
+            .max(Duration::from_millis(1));
         now.checked_add(wait)
     }
 
@@ -176,21 +190,26 @@ mod tests {
 
     #[test]
     fn negotiated_pacing_rate_tracks_bytes_without_window_gain() {
-        let now=Instant::now();let mut pacer=Pacer::new(Duration::from_millis(100),12000,1200,now);
-        for _ in 0..10 {pacer.on_transmit(1200);}
-        let due=pacer.delay_rate(1_000_000,1200,1200,now).unwrap();
-        assert_eq!(due-now,Duration::from_micros(1200));
-        assert!(pacer.delay_rate(1_000_000,1200,1200,due).is_none());
+        let now = Instant::now();
+        let mut pacer = Pacer::new(Duration::from_millis(100), 12000, 1200, now);
+        for _ in 0..10 {
+            pacer.on_transmit(1200);
+        }
+        let due = pacer.delay_rate(1_000_000, 1200, 1200, now).unwrap();
+        assert_eq!(due - now, Duration::from_micros(1200));
+        assert!(pacer.delay_rate(1_000_000, 1200, 1200, due).is_none());
         pacer.on_transmit(1200);
-        assert!(pacer.delay_rate(1_000_000,1200,1200,due).is_some());
-        let future=now+Duration::from_secs(10);
-        assert!(pacer.delay_rate(1_000_000,1200,1200,future).is_none());
-        assert_eq!(pacer.tokens,12000);
+        assert!(pacer.delay_rate(1_000_000, 1200, 1200, due).is_some());
+        let future = now + Duration::from_secs(10);
+        assert!(pacer.delay_rate(1_000_000, 1200, 1200, future).is_none());
+        assert_eq!(pacer.tokens, 12000);
         // Fractional-byte increments cannot be lost under frequent polling.
-        let mut slow=Pacer::new(Duration::from_millis(100),12000,1200,now);
-        slow.tokens=0;
-        for n in 1..=10 {slow.delay_rate(100,1,1200,now+Duration::from_millis(n));}
-        assert_eq!(slow.tokens,1);
+        let mut slow = Pacer::new(Duration::from_millis(100), 12000, 1200, now);
+        slow.tokens = 0;
+        for n in 1..=10 {
+            slow.delay_rate(100, 1, 1200, now + Duration::from_millis(n));
+        }
+        assert_eq!(slow.tokens, 1);
     }
 
     #[test]

@@ -5,14 +5,12 @@ on:
     branches: [main]
     paths:
       - "server/**"
-      - "android/rust/vendor/shoes/**"
       - "crates/**"
       - "vendor/**"
       - ".github/workflows/server-ci.yml"
   pull_request:
     paths:
       - "server/**"
-      - "android/rust/vendor/shoes/**"
       - "crates/**"
       - "vendor/**"
       - ".github/workflows/server-ci.yml"

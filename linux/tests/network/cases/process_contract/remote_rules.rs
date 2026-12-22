@@ -315,7 +315,7 @@ async fn cache_save_failures_do_not_block_startup_refresh_or_reload() {
         let dir = directory();
         let path = dir.path().join("config.yaml");
         let cache = dir.path().join("cache/rules.json");
-        let stage = dir.path().join("cache/rules.json.aerobox-update.tmp");
+        let stage = dir.path().join("cache/rules.json.shoes-update.tmp");
         let trap = dir.path().join("untouched");
         std::fs::write(&trap, b"untouched").unwrap();
         std::os::unix::fs::symlink(&trap, &stage).unwrap();
@@ -414,7 +414,7 @@ async fn lost_cache_lease_does_not_block_memory_updates_or_touch_replacement_fil
         child.wait_for("Servers ready").await;
         blocked(address).await;
         assert_eq!(std::fs::read(&cache).unwrap(), b"replacement namespace");
-        assert!(!root.join("rules.json.aerobox-update.tmp").exists());
+        assert!(!root.join("rules.json.shoes-update.tmp").exists());
         child.signal(libc::SIGTERM);
         assert!(child.exit().await.success());
     }
@@ -727,7 +727,7 @@ async fn bootstrap_uses_inline_proxy_and_never_falls_back_to_direct() {
 
 #[tokio::test]
 async fn unsupported_bootstrap_routes_only_fail_when_caches_are_missing() {
-    for route in ["round-robin", "selector", "url-test", "named-dns", "quic"] {
+    for route in ["routing-dns", "fake-ip-dns"] {
         let dir = directory();
         let path = dir.path().join("config.yaml");
         let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -740,34 +740,28 @@ async fn unsupported_bootstrap_routes_only_fail_when_caches_are_missing() {
             "7d",
         );
         match route {
-            "named-dns" => {
-                value.as_array_mut().unwrap().push(
-                    serde_json::json!({"dns_group": "system", "dns_servers": "tcp://127.0.0.1:1"}),
-                );
+            "routing-dns" => {
+                value.as_array_mut().unwrap().extend([
+                    serde_json::json!({"dns_group": "physical", "dns_servers": "udp://127.0.0.1:1"}),
+                    serde_json::json!({"dns_group": "policy", "routing": {"final_server": "physical", "rules": []}}),
+                ]);
+                value[1]["rules"][0]["download"]["bootstrap_url"] = serde_json::json!("policy");
             }
-            "quic" => {
-                value[1]["rules"][0]["download"]["client_chain"] = serde_json::json!({"address": "127.0.0.1:1", "transport": "quic", "quic_settings": {"verify": false}, "protocol": {"type": "socks"}});
+            "fake-ip-dns" => {
+                value.as_array_mut().unwrap().push(serde_json::json!({
+                    "dns_group": "synthetic",
+                    "dns_servers": "udp://127.0.0.1:1",
+                    "fake_ip": true
+                }));
+                value[1]["rules"][0]["download"]["bootstrap_url"] = serde_json::json!("synthetic");
             }
-            _ => {
-                let mut group = serde_json::json!({"client_group": "outbound", "type": route, "client_chains": ["direct"]});
-                if route == "url-test" {
-                    group["url"] = serde_json::json!("http://probe.invalid/");
-                    group["lazy"] = serde_json::json!(true);
-                }
-                value.as_array_mut().unwrap().push(group);
-                value[1]["rules"][0]["download"]["client_chain"] = serde_json::json!("outbound");
-            }
+            _ => unreachable!(),
         }
         std::fs::write(&path, value.to_string()).unwrap();
         let output = command(&path, &[]).await;
         assert!(!output.status.success(), "{route}");
-        let expected = if route == "named-dns" {
-            "named DNS groups are not supported"
-        } else {
-            "missing-cache bootstrap supports only"
-        };
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains(expected),
+            String::from_utf8_lossy(&output.stderr).contains("depends on routing or synthetic DNS"),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -893,7 +887,7 @@ async fn refresh_owns_reload_and_retains_noops_failures_and_existing_flows() {
         drop(pending);
         assert!(
             !dir.path()
-                .join("cache/rules.json.aerobox-update.tmp")
+                .join("cache/rules.json.shoes-update.tmp")
                 .exists()
         );
         let mut restarted = Process::start(&path, &["--no-reload"]);
@@ -968,7 +962,7 @@ async fn config_edits_cancel_inflight_refresh_without_publishing() {
     assert_eq!(std::fs::read(&cache).unwrap(), MISS);
     assert!(
         !dir.path()
-            .join("cache/rules.json.aerobox-update.tmp")
+            .join("cache/rules.json.shoes-update.tmp")
             .exists()
     );
     blocked(address).await;
@@ -996,7 +990,7 @@ async fn cancelled_bootstrap_releases_lease_and_recovers_staging() {
         let _ = first.exit().await;
         drop(pending);
         assert!(!dir.path().join("cache/rules.json").exists());
-        let stage = dir.path().join("cache/rules.json.aerobox-update.tmp");
+        let stage = dir.path().join("cache/rules.json.shoes-update.tmp");
         cached(&stage, b"abandoned stage");
         assert!(stage.exists());
         let mut recovered = Process::start(&path, &["--no-reload"]);
@@ -1098,7 +1092,7 @@ async fn post_install_activation_failure_restores_traffic_and_retry_uses_cache()
         assert_eq!(std::fs::read(&cache).unwrap(), BLOCK);
         assert!(
             !dir.path()
-                .join("cache/rules.json.aerobox-update.tmp")
+                .join("cache/rules.json.shoes-update.tmp")
                 .exists()
         );
         let installed = std::fs::metadata(&cache).unwrap();
@@ -1173,7 +1167,7 @@ async fn public_https_bootstrap_and_refresh_use_verified_tls() {
         assert_eq!(std::fs::metadata(&cache).unwrap().mode() & 0o777, 0o600);
         assert!(
             !dir.path()
-                .join("cache/rules.json.aerobox-update.tmp")
+                .join("cache/rules.json.shoes-update.tmp")
                 .exists()
         );
         roundtrip(&mut TcpStream::connect(hit).await.unwrap()).await;

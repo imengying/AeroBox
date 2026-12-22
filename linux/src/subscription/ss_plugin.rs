@@ -1,13 +1,8 @@
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn assign(plugin: &str, options: &str, node: &mut Value) -> Result<()> {
-    let mut fields = crate::protocol::Fields::new(
-        json!({"plugin":plugin,"plugin_opts":options}),
-        "Shadowsocks",
-    )?;
-    crate::protocol::ss_plugin::convert(&mut fields)?;
-    fields.finish()?;
+    aerobox_config::validate_ss_plugin(plugin, options, "Shadowsocks")?;
     node["plugin"] = plugin.into();
     node["plugin_opts"] = options.into();
     Ok(())

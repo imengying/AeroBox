@@ -37,15 +37,17 @@ fn convert(node: Value) -> Value {
 #[test]
 fn optional_socket_and_tls_fields_survive_clash_and_json_import() {
     let (pem, encoded) = config();
-    let input = json!({"type":"trojan","tag":"optional","server":"secret.test","server_port":443,"password":"test",
+    // TLS ClientHello fragmentation and kernel TLS cannot be combined; verify
+    // each across native JSON, Clash YAML/JSON, and URI share links.
+    let frag_input = json!({"type":"trojan","tag":"optional","server":"secret.test","server_port":443,"password":"test",
         "tcp_fast_open":true,"tcp_multi_path":true,"udp_fragment":true,
         "tls":{"enabled":true,"server_name":"secret.test","ech":{"enabled":true,"config":pem},
-        "fragment":true,"record_fragment":true,"fragment_fallback_delay":"1ms","kernel_tx":true,"kernel_rx":true}});
-    let clash = json!({"proxies":[{"name":"optional","type":"trojan","server":"secret.test","port":443,"password":"test",
+        "fragment":true,"record_fragment":true,"fragment_fallback_delay":"1ms"}});
+    let frag_clash = json!({"proxies":[{"name":"optional","type":"trojan","server":"secret.test","port":443,"password":"test",
         "tfo":true,"mptcp":true,"udp-fragment":true,"servername":"secret.test",
-        "ech-opts":{"enable":true,"config":encoded},"tls-fragment":true,"tls-record-fragment":true,"tls-fragment-fallback-delay":"1ms","kernel-tx":true,"kernel-rx":true}]});
-    let mut uri = url::Url::parse("trojan://test@secret.test:443#optional").unwrap();
-    uri.query_pairs_mut().extend_pairs([
+        "ech-opts":{"enable":true,"config":encoded},"tls-fragment":true,"tls-record-fragment":true,"tls-fragment-fallback-delay":"1ms"}]});
+    let mut frag_uri = url::Url::parse("trojan://test@secret.test:443#optional").unwrap();
+    frag_uri.query_pairs_mut().extend_pairs([
         ("tcp_fast_open", "true"),
         ("tcp_multi_path", "true"),
         ("udp_fragment", "true"),
@@ -54,14 +56,12 @@ fn optional_socket_and_tls_fields_survive_clash_and_json_import() {
         ("fragment", "true"),
         ("record_fragment", "true"),
         ("fragment_fallback_delay", "1ms"),
-        ("kernel_tx", "true"),
-        ("kernel_rx", "true"),
     ]);
     let mut clients = Vec::new();
     for body in [
-        json!([input]).to_string(),
-        clash.to_string(),
-        uri.to_string(),
+        json!([frag_input]).to_string(),
+        frag_clash.to_string(),
+        frag_uri.to_string(),
     ] {
         let nodes = subscription::parse(&body).unwrap();
         assert_eq!(nodes.len(), 1);
@@ -71,16 +71,37 @@ fn optional_socket_and_tls_fields_survive_clash_and_json_import() {
             json!({"tcp_fast_open":true,"tcp_multi_path":true,"udp_fragment":true})
         );
         assert_eq!(client["protocol"]["options"]["ech"]["config"], pem);
-        assert_eq!(client["protocol"]["options"]["kernel_tx"], true);
-        assert_eq!(client["protocol"]["options"]["kernel_rx"], true);
-        assert_eq!(
-            client["protocol"]["options"]["fragmentation"]["record_fragment"],
-            true
-        );
+        assert_eq!(client["protocol"]["fragmentation"]["record_fragment"], true);
         clients.push(client);
     }
     assert_eq!(clients[0], clients[1]);
     assert_eq!(clients[0], clients[2]);
+
+    let ktls_input = json!({"type":"trojan","tag":"optional","server":"secret.test","server_port":443,"password":"test",
+        "tls":{"enabled":true,"server_name":"secret.test","kernel_tx":true,"kernel_rx":true}});
+    let ktls_clash = json!({"proxies":[{"name":"optional","type":"trojan","server":"secret.test","port":443,"password":"test",
+        "servername":"secret.test","kernel-tx":true,"kernel-rx":true}]});
+    let mut ktls_uri = url::Url::parse("trojan://test@secret.test:443#optional").unwrap();
+    ktls_uri.query_pairs_mut().extend_pairs([
+        ("sni", "secret.test"),
+        ("kernel_tx", "true"),
+        ("kernel_rx", "true"),
+    ]);
+    let mut ktls_clients = Vec::new();
+    for body in [
+        json!([ktls_input]).to_string(),
+        ktls_clash.to_string(),
+        ktls_uri.to_string(),
+    ] {
+        let nodes = subscription::parse(&body).unwrap();
+        assert_eq!(nodes.len(), 1);
+        let client = convert(nodes[0].clone());
+        assert_eq!(client["protocol"]["options"]["kernel_tx"], true);
+        assert_eq!(client["protocol"]["options"]["kernel_rx"], true);
+        ktls_clients.push(client);
+    }
+    assert_eq!(ktls_clients[0], ktls_clients[1]);
+    assert_eq!(ktls_clients[0], ktls_clients[2]);
 }
 
 #[test]
@@ -197,24 +218,29 @@ fn ech_inline_file_and_dns_settings_reach_tcp_and_quic() {
 #[test]
 fn vmess_tls_and_socket_options_survive_the_share_link() {
     let (pem, encoded) = config();
-    let source = json!({"v":"2","ps":"optional","add":"secret.test","port":443,
+    let frag_source = json!({"v":"2","ps":"optional","add":"secret.test","port":443,
         "id":UUID,"net":"tcp","tls":"tls","ech":encoded,
         "fragment":true,"record_fragment":true,"fragment_fallback_delay":"1ms",
-        "kernel_tx":true,"kernel_rx":false,"tcp_fast_open":true,"tcp_multi_path":true,"udp_fragment":false});
-    let uri = format!("vmess://{}", STANDARD.encode(source.to_string()));
+        "tcp_fast_open":true,"tcp_multi_path":true,"udp_fragment":false});
+    let uri = format!("vmess://{}", STANDARD.encode(frag_source.to_string()));
     let client = convert(subscription::parse(&uri).unwrap().remove(0));
     assert_eq!(client["protocol"]["options"]["ech"]["config"], pem);
     assert_eq!(
-        client["protocol"]["options"]["fragmentation"],
+        client["protocol"]["fragmentation"],
         json!({
             "fragment":true,"record_fragment":true,"fragment_fallback_delay":"1ms"
         })
     );
-    assert_eq!(client["protocol"]["options"]["kernel_tx"], true);
     assert_eq!(
         client["dial_options"],
         json!({"tcp_fast_open":true,"tcp_multi_path":true,"udp_fragment":false})
     );
+
+    let ktls_source = json!({"v":"2","ps":"optional","add":"secret.test","port":443,
+        "id":UUID,"net":"tcp","tls":"tls","kernel_tx":true,"kernel_rx":false});
+    let uri = format!("vmess://{}", STANDARD.encode(ktls_source.to_string()));
+    let client = convert(subscription::parse(&uri).unwrap().remove(0));
+    assert_eq!(client["protocol"]["options"]["kernel_tx"], true);
 }
 
 #[test]

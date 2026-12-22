@@ -18,8 +18,8 @@ name = "check-config"
 path = "validation/check-config.rs"
 
 [dependencies]
-aerobox-config = { path = "../aerobox-config" }
-shoes = { path = "../../vendor/shoes", features = ["embedded-platform"] }
+aerobox-config = { path = "../../../../crates/aerobox-config" }
+shoes = { path = "../../../../crates/shoes", features = ["embedded-platform"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ipnetwork = "0.21"

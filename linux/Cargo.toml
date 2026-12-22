@@ -27,7 +27,7 @@ path = "src/main.rs"
 # Headless Slint software rendering smoke tests, excluded from release packages.
 ui-smoke = []
 # Development-only protocol process fixtures; never enabled for release packages.
-network-fixtures = []
+network-fixtures = ["shoes/network-fixtures"]
 integration-tests = ["network-fixtures"]
 optional-peer-tests = ["integration-tests"]
 external-network-tests = ["integration-tests"]
@@ -35,10 +35,11 @@ privileged-tests = ["integration-tests"]
 stress-tests = ["integration-tests"]
 
 [dependencies]
-aerobox-net-common = { path = "../crates/net-common" }
-aerobox-tls-cert-policy = { path = "../crates/tls-cert-policy" }
-aerobox-tsubasa = { path = "../crates/tsubasa" }
+aerobox-config = { path = "../crates/aerobox-config" }
+shoes = { path = "../crates/shoes" }
+aerobox-crypto = { path = "../crates/aerobox-crypto" }
 anyhow = "1.0.104"
+async-trait = "*"
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "compat-1-18",
@@ -62,70 +63,18 @@ percent-encoding = "2.3.2"
 sha2 = "0.11.1"
 libc = "0.2.191"
 tempfile = "3.27.0"
-
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-log = { version = "0.4.32", features = ["std"] }
-thiserror = "2.0.21"
-
-aho-corasick = "1"
-async-trait = "*"
-aes = "0.8.4"
-aerobox-crypto = { path = "../crates/aerobox-crypto" }
-blake2 = "0.11"
-blake3 = { version = "*", features = ["pure"] }
-bytes = "*"
-chrono = "*"
-dashmap = "*"
-digest = "*"
-etherparse = "*"
-futures = "*"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-ruzstd = "0.9.1"
-prost = "0.14.4"
-yamux = "=0.14.1"
-yaml-rust2 = { version = "0.13", default-features = false }
-h2 = "*"
-h3 = { version = "*", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
-h3-quinn = "*"
-hickory-resolver = { version = "*", default-features = false, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto", "system-config"] }
-rtnetlink = "0.24"
-http = "*"
-http-body-util = "*"
-httparse = "*"
-hyper = { version = "*", features = ["client", "server", "http1", "http2"] }
-hyper-util = { version = "*", features = ["tokio", "server"] }
-hyper-tungstenite = "0.30.0"
-memory-stats = "1.2.0"
-indexmap = "*"
-ipnetwork = { version = "0.21", features = ["serde"] }
-lru = "*"
-md-5 = "*"
-memchr = "*"
-mime_guess = "*"
-ml-kem = { version = "0.3.4", features = ["zeroize"] }
-notify = "*"
-parking_lot = "0.12.5"
-quinn = { version = "*", default-features = false, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
-quinn-proto = { version = "0.11", default-features = false }
-rand = "0.10"
-rand_core = "0.10"
-rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem"] }
-rustc-hash = "*"
-regex = { version = "1", default-features = false, features = ["std", "perf"] }
-regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli-decompress"] }
-shake = "*"
-smoltcp = { version = "*", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
-socket2 = { version = "*", features = ["all"] }
-sntpc = { version = "=0.11.0", default-features = false }
-subtle = "*"
 tokio-util = { version = "*", features = ["time", "io", "rt", "compat"] }
-tracing = { version = "0.1", default-features = false }
-tun = { version = "*", features = ["async"] }
-webpki-roots = { version = "*" }
-x509-parser = { version = "*", default-features = false, features = [] }
-zeroize = "*"
-chacha20poly1305 = { version = "=0.10.1", default-features = false }
+log = { version = "0.4.32", features = ["std"] }
+chrono = "*"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+futures = "*"
+ipnetwork = { version = "0.21", features = ["serde"] }
+parking_lot = "0.12.5"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
+rtnetlink = "0.24"
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli-decompress"] }
+socket2 = { version = "*", features = ["all"] }
 
 
 [build-dependencies]
@@ -134,12 +83,30 @@ slint-build = "1.19.1"
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["socks"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
-nftables = "0.6.3"
 hickory-net = { version = "*", default-features = false, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }
+hickory-resolver = { version = "*", default-features = false, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto", "system-config"] }
 tokio = { version = "1.54.1", features = ["test-util"] }
 rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem", "x509-parser"] }
 tokio-rustls = { version = "*", default-features = false, features = ["tls12"] }
 aerobox-test-support = { path = "tests/network/support" }
+blake3 = { version = "*", features = ["pure"] }
+bytes = "*"
+etherparse = "*"
+h2 = "*"
+h3 = { version = "*", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+h3-quinn = "*"
+http = "*"
+http-body-util = "*"
+hyper = { version = "*", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "*", features = ["tokio", "server"] }
+hyper-tungstenite = "0.30.0"
+prost = "0.14.4"
+quinn = { version = "*", default-features = false, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
+rand = "0.10"
+ruzstd = "0.9.1"
+smoltcp = { version = "*", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
+tun = { version = "*", features = ["async"] }
+webpki-roots = { version = "*" }
 
 [lints.cargo]
 unused_dependencies = "deny"

@@ -7,7 +7,7 @@ peer_dir="$project_dir/target/interop"
 mkdir -p "$peer_dir"
 for protocol in naive mux vmess obfs ech tuic; do
   (
-    cd "$project_dir/vendor/shoes/tests/fixtures/$protocol-peer"
+    cd "$repo_root/crates/shoes/tests/fixtures/$protocol-peer"
     if [[ "$protocol" == mux ]]; then
       CGO_ENABLED=0 go build -tags debug -mod=readonly -trimpath -o "$peer_dir/$protocol-peer" .
     else
@@ -15,7 +15,7 @@ for protocol in naive mux vmess obfs ech tuic; do
     fi
   )
 done
-CGO_ENABLED=0 go build -trimpath -o "$peer_dir/tls-fragment-peer" "$project_dir/vendor/shoes/tests/fixtures/tls-fragment-peer/main.go"
+CGO_ENABLED=0 go build -trimpath -o "$peer_dir/tls-fragment-peer" "$repo_root/crates/shoes/tests/fixtures/tls-fragment-peer/main.go"
 CGO_ENABLED=0 go build -trimpath -o "$peer_dir/cbc-peer" "$repo_root/crates/aerobox-crypto/tests/fixtures/cbc-peer/main.go"
 export AEROBOX_CBC_PEER="$peer_dir/cbc-peer"
 cargo test --locked --manifest-path "$repo_root/crates/aerobox-crypto/Cargo.toml" --test cbc_interop -- --ignored --test-threads=1
@@ -26,7 +26,7 @@ export AEROBOX_OBFS_PEER="$peer_dir/obfs-peer"
 export AEROBOX_ECH_PEER="$peer_dir/ech-peer"
 export AEROBOX_TUIC_PEER="$peer_dir/tuic-peer"
 export AEROBOX_TLS_FRAGMENT_PEER="$peer_dir/tls-fragment-peer"
-cargo test --locked --manifest-path "$project_dir/vendor/shoes/Cargo.toml" --lib -- \
+cargo test --locked --manifest-path "$repo_root/crates/shoes/Cargo.toml" --lib -- \
   --ignored --test-threads=1 naive_http2_and_http3_with_independent_go_peer naive_http3_advertises_independent_windows_to_go_peer \
   all_mux_protocols_exchange_tcp_and_udp_with_go_sing_mux h2mux::brutal::interop_tests \
   vmess::interop_tests ss_plugin:: ech::tests::interop quic_client::tuic_uot_tests quic_client::early_tests \

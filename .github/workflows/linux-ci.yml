@@ -58,6 +58,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev dbus-daemon dconf-cli dconf-service libglib2.0-bin gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux desktop-file-utils
       - name: Check formatting and lint
         run: |
+          cargo fmt --manifest-path ../crates/aerobox-config/Cargo.toml --check
+          cargo clippy --manifest-path ../crates/aerobox-config/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path ../crates/aerobox-config/Cargo.toml --locked
           cargo fmt --manifest-path ../crates/net-common/Cargo.toml --check
           cargo clippy --manifest-path ../crates/net-common/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path ../crates/net-common/Cargo.toml --locked
@@ -80,8 +83,8 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           cargo test --features "$AEROBOX_TEST_FEATURES" --test desktop_privileges --locked -- --run
-          cargo test --lib --features "$AEROBOX_TEST_FEATURES" --locked net::desktop::linux::tests::dns_linklocal::scoped_dns_capture_preserves_replies_and_lan -- --ignored --exact --test-threads=1
-          cargo test --lib --features "$AEROBOX_TEST_FEATURES" --locked net::desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable -- --ignored --exact --test-threads=1
+          cargo test --manifest-path ../crates/shoes/Cargo.toml --lib --features network-fixtures --locked desktop::linux::tests::dns_linklocal::scoped_dns_capture_preserves_replies_and_lan -- --ignored --exact --test-threads=1
+          cargo test --manifest-path ../crates/shoes/Cargo.toml --lib --features network-fixtures --locked desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable -- --ignored --exact --test-threads=1
       - name: Build UI checks
         run: cargo build --bin AeroBox --features "$AEROBOX_TEST_FEATURES" --locked
       - name: Test Slint UI at 1x scale

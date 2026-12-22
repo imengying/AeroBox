@@ -1,4 +1,4 @@
-#[path = "../../../../src/net/crypto/rustcrypto_kx.rs"]
+#[path = "../../../../../crates/shoes/src/crypto/rustcrypto_kx.rs"]
 mod production_kx;
 
 use std::{

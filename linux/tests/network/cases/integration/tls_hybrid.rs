@@ -5,7 +5,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-#[path = "../../../../src/net/crypto/rustcrypto_kx.rs"]
+#[path = "../../../../../crates/shoes/src/crypto/rustcrypto_kx.rs"]
 mod production_kx;
 
 fn provider(name: &str) -> Arc<rustls::crypto::CryptoProvider> {

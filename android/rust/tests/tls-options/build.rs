@@ -15,7 +15,7 @@ fn copy_modules(source: &Path, destination: &Path) {
 
 fn main() {
     let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/shoes/src/rustls_config_util");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../crates/shoes/src/rustls_config_util");
     let out = std::path::PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed={}", root.display());
     println!(

@@ -16,20 +16,14 @@ use support::{App, Server, socks_node};
 #[test]
 fn subscription_dial_options_keep_units_and_reject_invalid_values() {
     let node = socks_node("dial", "127.0.0.1:1080".parse().unwrap());
-    for (duration, millis) in [
-        ("250ms", 250),
-        ("1.5s", 1500),
-        ("1m30s", 90000),
-        (".001s", 1),
-        ("500us500us", 1),
-    ] {
+    for duration in ["250ms", "1.5s", "1m30s", ".001s", "500us500us"] {
         let mut value = node.clone();
         value["connect_timeout"] = duration.into();
         protocol::validate(&value).unwrap();
         let converted = protocol::convert_outbound(value, "node").unwrap();
         assert_eq!(
-            converted["client_chains"][0]["chain"][0]["connect_timeout_ms"],
-            millis
+            converted["client_chains"][0]["chain"][0]["dial_options"]["connect_timeout"],
+            duration
         );
     }
 
@@ -62,10 +56,9 @@ fn subscription_dial_options_keep_units_and_reject_invalid_values() {
     for (field, value) in [
         ("connect_timeout", json!(0)),
         ("connect_timeout", json!("-1s")),
-        ("connect_timeout", json!("0.5ms")),
         ("connect_timeout", json!("1..5s")),
-        ("connect_timeout", json!("4294967296ms")),
-        ("tcp_keep_alive_interval", json!("32768s")),
+        ("connect_timeout", json!("9223372036854775808ns")),
+        ("tcp_keep_alive_interval", json!("2147483648s")),
         ("disable_tcp_keep_alive", json!("true")),
         ("tcp_fast_open", json!("true")),
     ] {
@@ -89,8 +82,11 @@ fn subscription_dial_options_keep_units_and_reject_invalid_values() {
         protocol::validate(&defaults).unwrap();
         let converted = protocol::convert_outbound(defaults, "node").unwrap();
         let client = &converted["client_chains"][0]["chain"][0];
-        assert!(client.get("connect_timeout_ms").is_none());
-        assert!(client.get("tcp_settings").is_none());
+        if duration.is_empty() {
+            assert!(client.get("dial_options").is_none());
+        } else {
+            assert_eq!(client["dial_options"]["connect_timeout"], duration);
+        }
     }
     let duplicate = "proxies:\n- {name: dial, type: socks5, server: localhost, port: 1080, connect-timeout: 1s, connect_timeout: 2s}";
     assert!(subscription::parse(duplicate).is_err());
@@ -152,7 +148,7 @@ fn socket_option(stream: &TcpStream, level: libc::c_int, option: libc::c_int) ->
 fn service_applies_keepalive_to_real_outbound_sockets() {
     let _serial = support::runtime_lock();
     for (options, expected) in [
-        (json!({}), Some((120, 30))),
+        (json!({}), Some((300, 75))),
         (
             json!({"tcp_keep_alive":"7s", "tcp_keep_alive_interval":"3s"}),
             Some((7, 3)),

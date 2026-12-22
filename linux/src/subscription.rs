@@ -78,12 +78,32 @@ fn single_transport_text<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
         .with_context(|| format!("{field} 须为文本或仅含一个文本的列表"))
 }
 
+fn http_host_strings(value: &Value, field: &str) -> Result<Vec<String>> {
+    match value {
+        Value::String(value) => Ok(if value.is_empty() {
+            vec![]
+        } else {
+            vec![value.clone()]
+        }),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .with_context(|| format!("{field} 须为文本或文本列表"))
+            })
+            .collect(),
+        _ => bail!("{field} 须为文本或文本列表"),
+    }
+}
+
 fn http_hosts(transport: &mut Value, value: &Value) -> Result<()> {
-    let hosts = crate::protocol::strings(value.clone(), "Clash HTTP host")?;
+    let hosts = http_host_strings(value, "Clash HTTP host")?;
     if !hosts.is_empty() {
         if let Some(existing) = transport.get("host") {
             ensure!(
-                crate::protocol::strings(existing.clone(), "Clash HTTP host")? == hosts,
+                http_host_strings(existing, "Clash HTTP host")? == hosts,
                 "Clash HTTP host 与 headers.Host 不能设置不同的服务器名"
             );
         }
@@ -1642,7 +1662,7 @@ mod protocol_tests {
         crate::protocol::validate(&node).unwrap();
         let converted = crate::protocol::convert_outbound(node, "fixture").unwrap();
         let reality = &converted["client_chains"][0]["chain"][0]["protocol"];
-        assert_eq!(reality["client_fingerprint"], "firefox");
+        assert_eq!(reality["fingerprint"], "firefox");
         assert_eq!(reality["short_id"], "ab");
     }
 

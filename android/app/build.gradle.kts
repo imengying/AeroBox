@@ -51,10 +51,19 @@ val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
         // Host tests and fixtures do not participate in the Android library.
         exclude("tests/**", "android/tests/**", "scripts/test-*.sh")
         exclude("crates/*/tests/**", "crates/*/validation/**")
-        exclude("vendor/shoes/tests/**", "vendor/shoes/benches/**", "vendor/shoes/examples/**", "vendor/shoes/scripts/**")
     })
     inputs.files(rootProject.fileTree("../crates") {
-        exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md", "*/tests/**")
+        exclude(
+            "**/target/**",
+            "**/.git/**",
+            "**/build/**",
+            "**/*.md",
+            "*/tests/**",
+            "*/validation/**",
+            "shoes/benches/**",
+            "shoes/examples/**",
+            "shoes/scripts/**",
+        )
     })
     inputs.property("abis", rustAbis)
     inputs.property("profile", rustProfile)
@@ -181,7 +190,7 @@ configurations.configureEach {
 tasks.withType<Test>().configureEach {
     systemProperty("aerobox.schemaDirectory", layout.projectDirectory.dir("schemas").asFile.absolutePath)
     systemProperty("aerobox.rustFixtures", rootProject.file("../crates/aerobox-crypto/tests/fixtures").absolutePath)
-    systemProperty("aerobox.ruleSetFixtures", rootProject.file("rust/vendor/shoes/tests/fixtures/rule_sets").absolutePath)
+    systemProperty("aerobox.ruleSetFixtures", rootProject.file("../crates/shoes/tests/fixtures/rule_sets").absolutePath)
     providers.environmentVariable("AEROBOX_CONFIG_CHECKER").orNull?.let { checker ->
         inputs.file(checker)
         systemProperty("aerobox.nativeConfigChecker", checker)

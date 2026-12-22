@@ -134,14 +134,60 @@ pub fn available() -> io::Result<bool> {
         || capabilities()?[0].effective & NETWORK == NETWORK)
 }
 
+struct LinuxPrivileges;
+
+#[async_trait::async_trait]
+impl shoes::privileges::Privileges for LinuxPrivileges {
+    fn delegated(&self) -> bool {
+        delegated()
+    }
+    fn mark(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
+        mark(socket, value)
+    }
+    async fn mark_async(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
+        mark_async(socket, value).await
+    }
+    fn dns_admission(&self, socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()> {
+        dns_admission(socket, blocked)
+    }
+    fn tun(&self, name: &str, offload: Option<bool>) -> io::Result<(OwnedFd, bool)> {
+        tun(name, offload)
+    }
+    async fn route(
+        &self,
+        handle: &rtnetlink::Handle,
+        message: RouteNetlinkMessage,
+    ) -> io::Result<()> {
+        route(handle, message).await
+    }
+    async fn nft(&self, lease: BorrowedFd<'_>, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {
+        nft(lease, args, input).await
+    }
+    async fn clear_dns(&self, mark: u32, mask: u32) -> io::Result<()> {
+        clear_dns(mark, mask).await
+    }
+    fn sysctl(&self, interface: &str, ipv6: bool) -> io::Result<()> {
+        sysctl(interface, ipv6)
+    }
+}
+
+pub(crate) fn install_shoes_privileges() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        shoes::privileges::install(Arc::new(LinuxPrivileges));
+    });
+}
+
 /// Called before the GUI event loop or any worker thread is created. Keeping
 /// permitted caps in the GUI would still fail the portal's /proc/PID/root check.
 pub fn initialize_desktop() -> io::Result<()> {
+    install_shoes_privileges();
     initialize(&std::env::current_exe()?)
 }
 
 #[cfg(any(test, feature = "network-fixtures"))]
 pub fn initialize_test_desktop() -> io::Result<()> {
+    install_shoes_privileges();
     // The namespace fixture starts privileged to prepare its disposable network,
     // then exercises attaching a helper after the GUI/runtime already exists.
     clear_desktop_capabilities()
@@ -250,11 +296,13 @@ fn install_helper(mut pending: PendingHelper) -> io::Result<()> {
 /// File capabilities apply to a newly executed helper. The existing GUI and its
 /// worker threads keep their empty capability sets and their current window.
 pub fn activate_desktop() -> io::Result<()> {
+    install_shoes_privileges();
     activate(&std::env::current_exe()?)
 }
 
 #[cfg(feature = "network-fixtures")]
 pub fn activate_test_desktop(executable: &std::path::Path) -> io::Result<()> {
+    install_shoes_privileges();
     activate(executable)
 }
 

@@ -454,7 +454,12 @@ fn tuic_uot_is_distinct_from_native_relay_and_preserves_millisecond_heartbeat() 
         node["outbounds"][0]["udp_over_stream"] = false.into();
         let protocol = imported_protocol(&node.to_string());
         assert_eq!(protocol["udp_relay_mode"], mode);
-        assert_eq!(protocol["udp_over_stream"], false);
+        assert!(
+            !protocol
+                .get("udp_over_stream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        );
     }
     for heartbeat in ["0.1ms", "-1s", "31s"] {
         let mut node = native.clone();

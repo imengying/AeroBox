@@ -33,8 +33,8 @@ fn network() -> Result<()> {
         "tools/xtask/fuzz/Cargo.toml",
         "--check",
     ])?;
-    let files =
-        task_owner::check_network(&root().join("src/net/mod.rs")).map_err(anyhow::Error::msg)?;
+    let files = task_owner::check_network(&root().join("../crates/shoes/src/lib.rs"))
+        .map_err(anyhow::Error::msg)?;
     println!("Task ownership: {files} production modules checked");
     Ok(())
 }
@@ -70,6 +70,7 @@ fn run() -> Result<()> {
         Some("test") => {
             network()?;
             for shared in [
+                "../crates/aerobox-config/Cargo.toml",
                 "../crates/net-common/Cargo.toml",
                 "../crates/tsubasa/Cargo.toml",
             ] {

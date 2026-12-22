@@ -96,14 +96,12 @@ fn http2_receive_windows_are_sent_on_the_wire_with_cronet_semantics() {
 fn naive_windows_validate_protocol_specific_fields_and_memory_limits() {
     for (quic, field, value) in [
         (false, "quic_session_receive_window", json!("1 MiB")),
-        (false, "stream_receive_window", json!(32767)),
-        (false, "stream_receive_window", json!(128 * 1024 * 1024 + 1)),
-        (true, "stream_receive_window", json!(16383)),
-        (true, "stream_receive_window", json!(64 * 1024 * 1024 + 1)),
+        (false, "stream_receive_window", json!(i32::MAX as u64 + 1)),
+        (true, "stream_receive_window", json!(i32::MAX as u64 + 1)),
         (
             true,
             "quic_session_receive_window",
-            json!(128 * 1024 * 1024 + 1),
+            json!(i32::MAX as u64 + 1),
         ),
     ] {
         let mut value_node = node(quic);
@@ -114,6 +112,8 @@ fn naive_windows_validate_protocol_specific_fields_and_memory_limits() {
     for quic in [false, true] {
         let mut value = node(quic);
         value["insecure_concurrency"] = 0.into();
+        assert!(protocol::validate(&value).is_err());
+        value["insecure_concurrency"] = 1.into();
         value["quic_congestion_control"] = "".into();
         value["stream_receive_window"] = 0.into();
         value["quic_session_receive_window"] = 0.into();

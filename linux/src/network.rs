@@ -12,6 +12,7 @@ use std::{
 /// Install AeroBox's pure-RustCrypto provider once so `reqwest` shares the same
 /// TLS backend as the proxy core without linking a duplicate `aws-lc-sys` stack.
 pub fn ensure_tls_provider() {
+    crate::privileges::install_shoes_privileges();
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         let _ = rustls::crypto::CryptoProvider::install_default(aerobox_crypto::provider());

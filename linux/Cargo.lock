@@ -35,6 +35,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aerobox-config"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aerobox-crypto"
 version = "0.1.0"
 dependencies = [
@@ -71,23 +79,15 @@ dependencies = [
 name = "aerobox-for-linux"
 version = "0.1.0"
 dependencies = [
+ "aerobox-config",
  "aerobox-crypto",
- "aerobox-net-common",
  "aerobox-test-support",
- "aerobox-tls-cert-policy",
- "aerobox-tsubasa",
- "aes",
- "aho-corasick",
  "anyhow",
  "async-trait",
  "base64",
- "blake2",
  "blake3",
  "bytes",
- "chacha20poly1305",
  "chrono",
- "dashmap",
- "digest 0.11.3",
  "etherparse",
  "flate2",
  "futures",
@@ -98,65 +98,43 @@ dependencies = [
  "hickory-resolver",
  "http",
  "http-body-util",
- "httparse",
  "hyper",
  "hyper-tungstenite",
  "hyper-util",
  "i-slint-backend-winit",
  "i-slint-core",
- "indexmap",
  "ipnetwork",
  "libc",
  "log",
- "lru",
- "md-5 0.11.0",
- "memchr",
- "memory-stats",
- "mime_guess",
- "ml-kem",
- "nftables",
- "notify",
  "parking_lot",
  "percent-encoding",
  "prost",
  "quinn",
- "quinn-proto",
  "rand 0.10.4",
- "rand_core 0.10.1",
  "rcgen",
  "regex",
- "regex-automata",
  "reqwest",
  "rfd",
  "rtnetlink",
- "rustc-hash 2.1.3",
  "rustls",
  "ruzstd",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.11.1",
- "shake",
+ "shoes",
  "slint",
  "slint-build",
  "smoltcp",
- "sntpc",
  "socket2",
- "subtle",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "tracing",
  "tun",
  "url",
  "uuid",
  "webpki-roots",
- "x509-parser",
- "yaml-rust2",
- "yamux",
- "zeroize",
 ]
 
 [[package]]
@@ -1604,12 +1582,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dyn-clone"
-version = "1.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
-
-[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2699,7 +2671,7 @@ dependencies = [
  "scopeguard",
  "smithay-clipboard",
  "softbuffer",
- "strum 0.28.0",
+ "strum",
  "vtable",
  "wasm-bindgen",
  "web-sys",
@@ -2759,7 +2731,7 @@ dependencies = [
  "serde_json",
  "skrifa",
  "smol_str 0.3.7",
- "strum 0.28.0",
+ "strum",
  "swash",
  "syn 3.0.10",
  "typed-index-collections",
@@ -2804,7 +2776,7 @@ dependencies = [
  "scopeguard",
  "skrifa",
  "slab",
- "strum 0.28.0",
+ "strum",
  "swash",
  "sys-locale",
  "taffy",
@@ -3861,21 +3833,6 @@ dependencies = [
  "libc",
  "log",
  "tokio",
-]
-
-[[package]]
-name = "nftables"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c57e7343eed9e9330e084eef12651b15be3c8ed7825915a0ffa33736b852bed"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "strum 0.27.2",
- "strum_macros 0.27.2",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5189,26 +5146,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ref-cast"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
-dependencies = [
- "ref-cast-impl",
-]
-
-[[package]]
-name = "ref-cast-impl"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5505,6 +5442,7 @@ dependencies = [
  "rustls-webpki 0.103.17",
  "subtle",
  "zeroize",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -5648,31 +5586,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "schemars"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
-dependencies = [
- "dyn-clone",
- "ref-cast",
- "schemars_derive",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "schemars_derive"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_derive_internals",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5777,17 +5690,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_derive_internals"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "serde_json"
 version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5800,17 +5702,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "serde_path_to_error"
-version = "0.1.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
-dependencies = [
- "itoa",
- "serde",
- "serde_core",
 ]
 
 [[package]]
@@ -5831,6 +5722,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_yaml"
+version = "0.9.34+deprecated"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -5927,6 +5831,85 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "shoes"
+version = "0.3.8"
+dependencies = [
+ "aerobox-crypto",
+ "aerobox-net-common",
+ "aerobox-primitives",
+ "aerobox-tls-cert-policy",
+ "aerobox-tsubasa",
+ "aho-corasick",
+ "async-trait",
+ "base64",
+ "blake2",
+ "blake3",
+ "bytes",
+ "chacha20poly1305",
+ "chrono",
+ "dashmap",
+ "digest 0.11.3",
+ "etherparse",
+ "flate2",
+ "futures",
+ "h2",
+ "h3",
+ "h3-quinn",
+ "hickory-resolver",
+ "http",
+ "http-body-util",
+ "httparse",
+ "httpdate",
+ "hyper",
+ "hyper-tungstenite",
+ "hyper-util",
+ "indexmap",
+ "ipnetwork",
+ "libc",
+ "log",
+ "lru",
+ "md-5 0.11.0",
+ "memchr",
+ "memory-stats",
+ "mime_guess",
+ "ml-kem",
+ "notify",
+ "parking_lot",
+ "percent-encoding",
+ "prost",
+ "quinn",
+ "quinn-proto",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
+ "rcgen",
+ "regex",
+ "regex-automata",
+ "rtnetlink",
+ "rustc-hash 2.1.3",
+ "rustls",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "shake",
+ "smoltcp",
+ "sntpc",
+ "socket2",
+ "subtle",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tun",
+ "url",
+ "uuid",
+ "webpki-roots",
+ "x509-parser",
+ "yaml-rust2",
+ "yamux",
+ "zeroize",
+]
 
 [[package]]
 name = "signal-hook-registry"
@@ -6318,29 +6301,11 @@ dependencies = [
 
 [[package]]
 name = "strum"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
-
-[[package]]
-name = "strum"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
 dependencies = [
- "strum_macros 0.28.0",
-]
-
-[[package]]
-name = "strum_macros"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "strum_macros",
 ]
 
 [[package]]
