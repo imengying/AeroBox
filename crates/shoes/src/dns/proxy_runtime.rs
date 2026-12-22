@@ -309,6 +309,7 @@ pub enum DnsUdpSocket {
         writable: parking_lot::Mutex<super::datagram::Writable>,
     },
 }
+#[cfg(test)]
 impl DnsUdpSocket {
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         match self {

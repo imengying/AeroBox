@@ -49,7 +49,7 @@ impl Kind {
         match self {
             Self::Shoes => std::env::var_os("SHOES_TEST_SHOES_BIN")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| env!("CARGO_BIN_EXE_shoes").into()),
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_shoes-fixture").into()),
             Self::Xray => std::env::var_os("XRAY_BINARY")
                 .expect("XRAY_BINARY must name the pinned Xray binary; no silent skips")
                 .into(),
@@ -761,7 +761,11 @@ enum Transport {
     Tls,
     Websocket,
     Wss,
-
+    Xhttp,
+    XhttpMode {
+        version: &'static str,
+        mode: &'static str,
+    },
     Quic,
     Reality,
 }
@@ -835,7 +839,17 @@ fn wrap(
                 stream["wsSettings"] = ws["wsSettings"].clone();
             }
         }
-
+        (_, Transport::XhttpMode { version, mode }) => {
+            return composition::wrap_xhttp(
+                kind,
+                config,
+                server,
+                (version, mode),
+                cert,
+                key,
+                cover_port,
+            );
+        }
         (Kind::Shoes, Transport::Quic) => {
             let endpoint = if server {
                 &mut config[0]
@@ -915,7 +929,15 @@ fn wrap(
                 config["proxies"][0]["ws-opts"] = json!({"path": "/native"});
             }
         }
-
+        (Kind::Shoes, Transport::Xhttp) => {
+            let field = shoes_protocol_mut(&mut config, server);
+            let inner = field.take();
+            *field = json!({"type": "xhttp", "path": "/native", "host": "localhost", "mode": "packet-up", "http_version": "h1", "protocol": inner});
+        }
+        (Kind::Xray, Transport::Xhttp) => {
+            let field = xray_endpoint_mut(&mut config, server);
+            field["streamSettings"] = json!({"network": "xhttp", "security": "none", "xhttpSettings": {"path": "/native", "host": "localhost", "mode": "packet-up"}});
+        }
         (Kind::Shoes | Kind::Xray, Transport::Reality) => {
             let (private, public) = reality_keys();
             if kind == Kind::Shoes {
@@ -937,7 +959,17 @@ fn wrap(
                     json!({"network": "raw", "security": "reality", "realitySettings": reality});
             }
         }
-
+        (Kind::Mihomo, Transport::Xhttp) => {
+            return composition::wrap_xhttp(
+                kind,
+                config,
+                server,
+                ("plain", "packet-up"),
+                cert,
+                key,
+                cover_port,
+            );
+        }
         (Kind::Mihomo, Transport::Reality) => {
             let (private, public) = reality_keys();
             if server {
@@ -1061,6 +1093,17 @@ async fn native_vision_direct_preserves_outer_transports() {
                 }
             }
             direct_case(peer, client, Transport::Raw, "native", true).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_vision_direct_preserves_xhttp_and_reality() {
+    for client in [false, true] {
+        for transport in [Transport::Xhttp, Transport::Reality] {
+            for mode in ["native", "random"] {
+                direct_case(Kind::Xray, client, transport, mode, false).await;
+            }
         }
     }
 }

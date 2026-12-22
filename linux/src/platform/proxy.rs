@@ -721,7 +721,7 @@ mod tests {
                 stdout: fs::read(output_file).unwrap(),
                 stderr: fs::read(error_file).unwrap(),
             };
-            aerobox_test_support::isolated::assert_one_test_passed(&output);
+            shoes_test_support::isolated::assert_one_test_passed(&output);
             return;
         }
         let backend = GSettingsBackend::open().unwrap();

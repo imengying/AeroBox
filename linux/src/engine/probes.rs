@@ -318,7 +318,7 @@ mod tests {
     fn probe_selection_respects_group_and_request_order_and_rejects_duplicates() {
         const CHILD: &str = "AEROBOX_PROBE_SELECTION_TEST";
         if std::env::var_os(CHILD).is_none() {
-            aerobox_test_support::isolated::run_isolated(
+            shoes_test_support::isolated::run_isolated(
                 "engine::probes::tests::probe_selection_respects_group_and_request_order_and_rejects_duplicates",
                 CHILD,
                 "1",

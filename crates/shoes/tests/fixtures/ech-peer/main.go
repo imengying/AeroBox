@@ -398,6 +398,9 @@ func listen(transport string, config *tls.Config, observer *observer) (net.Addr,
 					_ = wire.SetDeadline(time.Now().Add(30 * time.Second))
 					connection := tls.Server(wire, config)
 					if err := connection.Handshake(); err != nil {
+						if os.Getenv("AEROBOX_ECH_DEBUG") != "" {
+							fmt.Fprintln(os.Stderr, err)
+						}
 						observer.update(func(state *statistics) { state.HandshakeErrors++ })
 						return
 					}

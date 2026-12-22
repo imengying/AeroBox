@@ -75,6 +75,11 @@ jobs:
       - name: Test workspace and process recovery contracts
         run: |
           cargo test --workspace --features "$AEROBOX_TEST_FEATURES" --locked -- --test-threads=1 --skip package::tests::
+          cargo test --manifest-path ../crates/shoes/Cargo.toml -p shoes-test-support --locked
+          cargo test --manifest-path ../crates/shoes/Cargo.toml --features network-fixtures --locked \
+            --test process_contract --test quinn_pacing --test rule_allocation \
+            --test retention_allocation --test matcher_invariants --test rule_properties \
+            -- --test-threads=1
       - name: Test network privileges and scoped DNS in private namespaces
         run: |
           # Ubuntu's runner AppArmor setting otherwise prevents unshare from

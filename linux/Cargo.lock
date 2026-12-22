@@ -81,26 +81,15 @@ version = "0.1.0"
 dependencies = [
  "aerobox-config",
  "aerobox-crypto",
- "aerobox-test-support",
  "anyhow",
  "async-trait",
  "base64",
  "blake3",
- "bytes",
  "chrono",
- "etherparse",
  "flate2",
  "futures",
- "h2",
- "h3",
- "h3-quinn",
  "hickory-net",
  "hickory-resolver",
- "http",
- "http-body-util",
- "hyper",
- "hyper-tungstenite",
- "hyper-util",
  "i-slint-backend-winit",
  "i-slint-core",
  "ipnetwork",
@@ -108,33 +97,28 @@ dependencies = [
  "log",
  "parking_lot",
  "percent-encoding",
- "prost",
  "quinn",
- "rand 0.10.4",
  "rcgen",
  "regex",
  "reqwest",
  "rfd",
  "rtnetlink",
  "rustls",
- "ruzstd",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.11.1",
  "shoes",
+ "shoes-test-support",
  "slint",
  "slint-build",
- "smoltcp",
  "socket2",
  "tempfile",
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "tun",
  "url",
  "uuid",
- "webpki-roots",
 ]
 
 [[package]]
@@ -166,27 +150,6 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
-]
-
-[[package]]
-name = "aerobox-test-support"
-version = "0.1.0"
-dependencies = [
- "aerobox-crypto",
- "base64",
- "bytes",
- "futures",
- "http-body-util",
- "hyper",
- "hyper-util",
- "libc",
- "rand 0.10.4",
- "rcgen",
- "rustls",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-rustls",
 ]
 
 [[package]]
@@ -5909,6 +5872,28 @@ dependencies = [
  "yaml-rust2",
  "yamux",
  "zeroize",
+]
+
+[[package]]
+name = "shoes-test-support"
+version = "0.0.0"
+dependencies = [
+ "aerobox-crypto",
+ "aerobox-primitives",
+ "base64",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "rand 0.10.4",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

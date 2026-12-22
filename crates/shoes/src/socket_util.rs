@@ -241,33 +241,6 @@ pub fn new_tcp_socket_with_options(
     new_tcp_socket_on_network(bind_interface, is_ipv6, options, None)
 }
 
-pub(crate) async fn new_tcp_socket_on_network_async(
-    bind_interface: Option<String>,
-    is_ipv6: bool,
-    options: &crate::dial_options::DialOptions,
-    network: Option<&crate::network_dial::NetworkBinding>,
-) -> std::io::Result<tokio::net::TcpSocket> {
-    let socket = options.tcp_socket(is_ipv6)?;
-    let tcp_socket = tokio::net::TcpSocket::from_std_stream(socket.into());
-    crate::socket_policy::apply_async(
-        socket2::SockRef::from(&tcp_socket),
-        bind_interface.as_deref(),
-    )
-    .await?;
-    if let Some(network) = network {
-        network.protect(tcp_socket.as_raw_fd())?;
-    } else {
-        #[cfg(any(target_os = "android", feature = "embedded-platform"))]
-        crate::tun::protect_socket(tcp_socket.as_raw_fd())?;
-    }
-
-    if let Some(interface) = bind_interface {
-        tcp_socket.bind_device(Some(interface.as_bytes()))?;
-    }
-
-    Ok(tcp_socket)
-}
-
 pub(crate) fn new_tcp_socket_on_network(
     bind_interface: Option<String>,
     is_ipv6: bool,

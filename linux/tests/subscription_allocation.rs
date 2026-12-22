@@ -2,8 +2,8 @@ use aerobox_for_linux::{
     engine::Service,
     model::{Store, Subscription, now},
 };
-use aerobox_test_support::measure::CountingAllocator;
 use serde_json::json;
+use shoes_test_support::measure::CountingAllocator;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator::new();

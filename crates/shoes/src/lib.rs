@@ -107,10 +107,6 @@ mod xudp;
 /// Command-line entry point of the `shoes` binary.
 pub mod cli;
 
-/// Development-only process driver for protocol fixtures.
-#[cfg(feature = "network-fixtures")]
-pub mod fixture;
-
 /// Configuration types.
 pub mod config;
 

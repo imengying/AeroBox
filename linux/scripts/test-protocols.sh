@@ -45,7 +45,7 @@ mkdir -p "$test_output"
 test_output=$(cd "$test_output" && pwd)
 
 for peer in vmess obfs tuic ech tls-profile naive; do
-    (cd "tests/network/fixtures/$peer-peer" &&
+    (cd "../crates/shoes/tests/fixtures/$peer-peer" &&
         CGO_ENABLED=0 GOMAXPROCS=1 go build -mod=readonly -p 1 -o "$test_output/$peer-peer" .)
 done
 export AEROBOX_VMESS_PEER="$test_output/vmess-peer"
@@ -59,7 +59,7 @@ export AEROBOX_TLS12_RENEGOTIATION_PEER="$test_output/tls12-renegotiation-peer"
 (cd ../crates/aerobox-crypto/tests/fixtures/cbc-peer &&
     CGO_ENABLED=0 GOMAXPROCS=1 go build -p 1 -o "$test_output/cbc-peer" main.go)
 export AEROBOX_CBC_PEER="$test_output/cbc-peer"
-(cd tests/network/fixtures/tls-fragment-peer &&
+(cd ../crates/shoes/tests/fixtures/tls-fragment-peer &&
     CGO_ENABLED=0 GOMAXPROCS=1 go build -trimpath -p 1 -o "$test_output/tls-fragment-peer" main.go)
 export AEROBOX_TLS_FRAGMENT_PEER="$test_output/tls-fragment-peer"
 cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml -- --ignored --test-threads=1
@@ -80,7 +80,7 @@ fi
 cargo test --locked --test ss_plugin_interop -- --ignored --nocapture
 cargo test --locked --test naive_interop -- --ignored --nocapture
 if [ -n "${AEROBOX_TEST_PEER:-}" ]; then
-    AEROBOX_TEST_SING_BOX_BIN="$AEROBOX_TEST_PEER" \
+    SHOES_TEST_SING_BOX_BIN="$AEROBOX_TEST_PEER" \
     cargo test --locked --manifest-path ../crates/shoes/Cargo.toml --features optional-peer-tests --lib \
         quic_client::interop:: -- --nocapture --test-threads=1
     cargo test --locked --manifest-path ../crates/shoes/Cargo.toml --lib \

@@ -231,6 +231,7 @@ fn crypto_provider_with_groups(
     Arc::new(provider)
 }
 
+#[cfg(test)]
 fn get_disabled_verifier() -> Arc<DisabledVerifier> {
     static INSTANCE: OnceLock<Arc<DisabledVerifier>> = OnceLock::new();
     INSTANCE
@@ -293,6 +294,7 @@ pub fn create_dns_client_config() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
+#[allow(dead_code, reason = "Used by crate tests and tls-options harness")]
 pub fn try_create_server_config(
     cert_bytes: &[u8],
     key_bytes: &[u8],

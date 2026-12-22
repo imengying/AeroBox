@@ -54,6 +54,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+#[allow(dead_code)]
 pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, Counts) {
     struct Reset;
     impl Drop for Reset {

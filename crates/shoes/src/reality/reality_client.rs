@@ -17,10 +17,18 @@ pub struct RealityClientConfig {
 }
 
 impl RealityClientConfig {
+    #[allow(
+        dead_code,
+        reason = "Used by crate tests and crypto validation harnesses"
+    )]
     pub fn create_connection(self) -> io::Result<TlsConnection> {
         self.create_connection_with_alpn(Vec::new(), false)
     }
 
+    #[allow(
+        dead_code,
+        reason = "Used by crate tests and crypto validation harnesses"
+    )]
     pub fn create_connection_with_alpn(
         self,
         alpn: Vec<String>,
@@ -53,6 +61,10 @@ impl RealityClientConfig {
         )
     }
 
+    #[allow(
+        dead_code,
+        reason = "Used by crate tests and crypto validation harnesses"
+    )]
     pub(super) fn create_connection_with_options(
         self,
         crypto: rustls::crypto::CryptoProvider,

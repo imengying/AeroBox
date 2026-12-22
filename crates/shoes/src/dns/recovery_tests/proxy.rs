@@ -2,6 +2,7 @@ use super::*;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[allow(dead_code)]
 struct Relay {
     address: SocketAddr,
     blackhole: Arc<AtomicBool>,

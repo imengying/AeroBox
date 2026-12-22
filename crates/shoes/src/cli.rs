@@ -62,8 +62,20 @@ fn print_usage_and_exit(arg0: String) -> ! {
     std::process::exit(1);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Standalone,
+    #[cfg(feature = "network-fixtures")]
+    Fixture,
+}
+
 pub fn main() {
-    std::process::exit(run());
+    std::process::exit(run(Mode::Standalone));
+}
+
+#[cfg(feature = "network-fixtures")]
+pub fn main_fixture() {
+    std::process::exit(run(Mode::Fixture));
 }
 
 struct FileLogShutdownGuard {
@@ -79,7 +91,7 @@ impl Drop for FileLogShutdownGuard {
     }
 }
 
-fn run() -> i32 {
+fn run(mode: Mode) -> i32 {
     let mut args: Vec<String> = std::env::args().collect();
     let arg0 = args.remove(0);
     if args.first().is_some_and(|arg| arg == "check") {
@@ -117,11 +129,19 @@ fn run() -> i32 {
             "--dry-run" | "-d" => dry_run = true,
             "--no-reload" => no_reload = true,
             "-V" => {
-                println!("shoes {}", env!("SHOES_VERSION"));
+                match mode {
+                    Mode::Standalone => println!("shoes {}", env!("SHOES_VERSION")),
+                    #[cfg(feature = "network-fixtures")]
+                    Mode::Fixture => println!("AeroBox network fixture {}", env!("SHOES_VERSION")),
+                }
                 return 0;
             }
             "--version" => {
-                println!("shoes {}", env!("SHOES_VERSION"));
+                match mode {
+                    Mode::Standalone => println!("shoes {}", env!("SHOES_VERSION")),
+                    #[cfg(feature = "network-fixtures")]
+                    Mode::Fixture => println!("AeroBox network fixture {}", env!("SHOES_VERSION")),
+                }
                 println!("target: {}", env!("SHOES_TARGET"));
                 println!("compiler: {}", env!("SHOES_COMPILER"));
                 return 0;
@@ -279,8 +299,17 @@ fn run() -> i32 {
     }
 
     if args.is_empty() {
-        println!("No config specified, assuming loading from file config.shoes.yaml");
-        args.push("config.shoes.yaml".to_string())
+        match mode {
+            Mode::Standalone => {
+                println!("No config specified, assuming loading from file config.shoes.yaml");
+                args.push("config.shoes.yaml".to_string());
+            }
+            #[cfg(feature = "network-fixtures")]
+            Mode::Fixture => {
+                eprintln!("A fixture configuration path is required");
+                return 1;
+            }
+        }
     }
 
     if dry_run {
@@ -322,12 +351,20 @@ fn run() -> i32 {
         if !dry_run && args.len() == 1 && args[0] == "cleanup-tun" {
             return crate::desktop::cleanup().await;
         }
-        process::run(args, dry_run, no_reload).await
+        match mode {
+            Mode::Standalone => process::run(args, dry_run, no_reload).await,
+            #[cfg(feature = "network-fixtures")]
+            Mode::Fixture => process::run_fixture(args, dry_run, no_reload).await,
+        }
     });
     let code = match result {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("shoes: {error}");
+            match mode {
+                Mode::Standalone => eprintln!("shoes: {error}"),
+                #[cfg(feature = "network-fixtures")]
+                Mode::Fixture => eprintln!("AeroBox network fixture: {error}"),
+            }
             1
         }
     };

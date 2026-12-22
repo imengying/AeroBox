@@ -108,6 +108,36 @@ fn run() -> Result<()> {
                 "--",
                 "--test-threads=1",
             ])?;
+            cargo(&[
+                "test",
+                "--manifest-path",
+                "../crates/shoes/Cargo.toml",
+                "-p",
+                "shoes-test-support",
+                "--locked",
+            ])?;
+            cargo(&[
+                "test",
+                "--manifest-path",
+                "../crates/shoes/Cargo.toml",
+                "--features",
+                "network-fixtures",
+                "--locked",
+                "--test",
+                "process_contract",
+                "--test",
+                "quinn_pacing",
+                "--test",
+                "rule_allocation",
+                "--test",
+                "retention_allocation",
+                "--test",
+                "matcher_invariants",
+                "--test",
+                "rule_properties",
+                "--",
+                "--test-threads=1",
+            ])?;
         }
         Some("ui") => {
             cargo(&[

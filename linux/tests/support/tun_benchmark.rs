@@ -195,7 +195,7 @@ pub fn client_main() {
 
 struct Usage {
     raw: libc::rusage,
-    process: aerobox_test_support::measure::ProcessUsage,
+    process: shoes_test_support::measure::ProcessUsage,
 }
 
 impl Usage {
@@ -208,7 +208,7 @@ impl Usage {
         );
         Self {
             raw: unsafe { raw.assume_init() },
-            process: aerobox_test_support::measure::process_usage(std::process::id()).unwrap(),
+            process: shoes_test_support::measure::process_usage(std::process::id()).unwrap(),
         }
     }
 }

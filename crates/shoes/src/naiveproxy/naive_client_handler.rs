@@ -53,6 +53,7 @@ impl std::fmt::Debug for NaiveProxyTcpClientHandler {
 }
 
 impl NaiveProxyTcpClientHandler {
+    #[cfg(test)]
     pub fn new(username: &str, password: &str, padding_enabled: bool) -> Self {
         Self::with_options(
             username,

@@ -926,7 +926,7 @@ mod state_tests {
     fn concurrent_save_cannot_overwrite_a_newer_snapshot() {
         const CHILD: &str = "AEROBOX_SNAPSHOT_SAVE_TEST";
         if std::env::var_os(CHILD).is_none() {
-            aerobox_test_support::isolated::run_isolated(
+            shoes_test_support::isolated::run_isolated(
                 "engine::state_tests::concurrent_save_cannot_overwrite_a_newer_snapshot",
                 CHILD,
                 "1",
@@ -964,7 +964,7 @@ mod tun_activation_tests {
     fn closing_cancels_and_reaps_pending_authorization() {
         const CHILD: &str = "AEROBOX_AUTHORIZATION_CLOSE_TEST";
         if std::env::var_os(CHILD).is_none() {
-            aerobox_test_support::isolated::run_isolated(
+            shoes_test_support::isolated::run_isolated(
                 "engine::tun_activation_tests::closing_cancels_and_reaps_pending_authorization",
                 CHILD,
                 "1",
@@ -1006,7 +1006,7 @@ mod tun_activation_tests {
     fn authorization_cancellation_and_activation_failure_keep_live_connection() {
         const CHILD: &str = "AEROBOX_AUTHORIZATION_LIFECYCLE_TEST";
         if std::env::var_os(CHILD).is_none() {
-            aerobox_test_support::isolated::run_isolated(
+            shoes_test_support::isolated::run_isolated(
                 "engine::tun_activation_tests::authorization_cancellation_and_activation_failure_keep_live_connection",
                 CHILD,
                 "1",

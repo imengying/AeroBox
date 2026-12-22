@@ -55,7 +55,7 @@ jobs:
         with:
           go-version: "1.27.3"
           cache-dependency-path: |
-            linux/tests/network/fixtures/**/go.sum
+            crates/shoes/tests/fixtures/**/go.sum
             crates/aerobox-crypto/tests/fixtures/**/go.sum
       - uses: Swatinem/rust-cache@v2
         with:

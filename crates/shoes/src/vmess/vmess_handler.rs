@@ -763,6 +763,7 @@ impl VmessTcpClientHandler {
         self
     }
 
+    #[cfg(test)]
     pub fn new(cipher_name: &str, user_id: &str, udp_enabled: bool) -> std::io::Result<Self> {
         Self::with_options(cipher_name, user_id, udp_enabled, false, false)
     }

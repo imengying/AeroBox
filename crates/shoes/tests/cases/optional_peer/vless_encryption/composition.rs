@@ -3,6 +3,92 @@ use shoes_test_support::{
     socks5::Socks5UdpAssociation, test_servers::start_udp_echo_server_with_suffix,
 };
 
+pub(super) fn wrap_xhttp(
+    kind: Kind,
+    mut config: Value,
+    server: bool,
+    (version, mode): (&str, &str),
+    cert: &str,
+    key: &str,
+    cover: u16,
+) -> Value {
+    let carrier = match (version, kind) {
+        ("reality", _) => Some(Transport::Reality),
+        ("plain" | "h2c", _) => None,
+        ("h3", Kind::Shoes) => Some(Transport::Quic),
+        _ => Some(Transport::Tls),
+    };
+    if let Some(carrier) = carrier {
+        config = wrap(kind, config, server, carrier, cert, key, cover);
+    }
+    let alpn = match version {
+        "plain" | "h1" => "http/1.1",
+        "h3" => "h3",
+        _ => "h2",
+    };
+    match kind {
+        Kind::SingBox => unreachable!("sing-box does not implement XHTTP"),
+        Kind::Shoes => {
+            let mut protocol = shoes_protocol_mut(&mut config, server);
+            if protocol["type"] == "tls" {
+                protocol = if !server {
+                    &mut protocol["protocol"]
+                } else if version == "reality" {
+                    &mut protocol["reality_targets"]["localhost"]["protocol"]
+                } else {
+                    &mut protocol["default_target"]["protocol"]
+                };
+            } else if protocol["type"] == "reality" {
+                protocol = &mut protocol["protocol"];
+            }
+            let inner = protocol.take();
+            let http_version = match version {
+                "plain" => "h1",
+                "h2c" => "h2",
+                "reality" => "auto",
+                other => other,
+            };
+            *protocol = json!({"type":"xhttp", "path":"/native", "host":"localhost", "mode":mode,
+                "http_version":http_version,
+                "sc_max_each_post_bytes":1024, "protocol":inner});
+        }
+        Kind::Xray => {
+            let stream = &mut xray_endpoint_mut(&mut config, server)["streamSettings"];
+            if stream.is_null() {
+                *stream = json!({"security":"none"});
+            }
+            stream["network"] = json!("xhttp");
+            stream["xhttpSettings"] = json!({"path":"/native", "host":"localhost", "mode":mode,
+                "extra":{"scMaxEachPostBytes":1024, "scMinPostsIntervalMs":0}});
+            if stream["security"] == "tls" {
+                stream["tlsSettings"]["alpn"] = json!([alpn]);
+            }
+            if server && version == "h3" {
+                let port = config["inbounds"][0]["port"].clone();
+                config["inbounds"].as_array_mut().unwrap().push(json!({
+                    "listen":"0.0.0.0","port":port,"protocol":"socks","settings":{"auth":"noauth"}
+                }));
+            }
+        }
+        Kind::Mihomo => {
+            let options = json!({"path":"/native", "host":"localhost", "mode":mode,
+                "sc-max-each-post-bytes":"1024", "sc-min-posts-interval-ms":"1"});
+            if server {
+                assert_ne!(version, "h3", "Mihomo does not serve XHTTP over QUIC");
+                config["listeners"][0]["xhttp-config"] = options;
+                if matches!(version, "plain" | "h2c") {
+                    config["listeners"][0]["allow-insecure"] = json!(true);
+                }
+            } else {
+                config["proxies"][0]["network"] = json!("xhttp");
+                config["proxies"][0]["alpn"] = json!([alpn]);
+                config["proxies"][0]["xhttp-opts"] = options;
+            }
+        }
+    }
+    config
+}
+
 async fn wrapped_case(
     peer: Kind,
     peer_client: bool,
@@ -137,6 +223,53 @@ async fn wrapped_case(
     drop((client, server));
     cover_task.stop().await;
     target_task.stop().await;
+}
+
+#[tokio::test]
+async fn encrypted_xhttp_xray_client_resumes_and_carries_tcp_udp_and_vision() {
+    xhttp_matrix(Kind::Xray, true).await;
+}
+
+#[tokio::test]
+async fn encrypted_xhttp_xray_server_resumes_and_carries_tcp_udp_and_vision() {
+    xhttp_matrix(Kind::Xray, false).await;
+}
+
+#[tokio::test]
+async fn encrypted_xhttp_mihomo_client_resumes_and_carries_tcp_udp_and_vision() {
+    xhttp_matrix(Kind::Mihomo, true).await;
+}
+
+#[tokio::test]
+async fn encrypted_xhttp_mihomo_server_resumes_and_carries_tcp_udp_and_vision() {
+    xhttp_matrix(Kind::Mihomo, false).await;
+}
+
+async fn xhttp_matrix(peer: Kind, peer_client: bool) {
+    for version in ["plain", "h1", "h2c", "h2", "h3", "reality"] {
+        // Xray's client selects HTTP/1.1 without TLS; its server accepts h2c.
+        if peer == Kind::Xray && peer_client && version == "h2c" {
+            continue;
+        }
+        if peer == Kind::Mihomo && !peer_client && version == "h3" {
+            continue;
+        }
+        for mode in ["packet-up", "stream-up", "stream-one", "auto"] {
+            if mode == "auto" && !matches!(version, "h2" | "reality") {
+                continue;
+            }
+            for vision in [false, true] {
+                wrapped_case(
+                    peer,
+                    peer_client,
+                    Transport::XhttpMode { version, mode },
+                    true,
+                    vision,
+                )
+                .await;
+            }
+        }
+    }
 }
 
 #[tokio::test]
