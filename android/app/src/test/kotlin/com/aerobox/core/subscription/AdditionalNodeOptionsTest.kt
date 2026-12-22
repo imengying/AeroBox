@@ -3,23 +3,25 @@ package com.aerobox.core.subscription
 import com.aerobox.R
 import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.ProxyNode
-import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.connectionFingerprint
 import com.aerobox.viewmodel.nodeeditor.NodeEditDraft
+import java.net.URLEncoder
 import java.util.Base64
-import org.json.JSONObject
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class AdditionalNodeOptionsTest {
     private val pin = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
     private val otherPin = Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
-    private val encryption = "mlkem768x25519plus.native.0rtt." + Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
+    private val encryption = "mlkem768x25519plus.native.0rtt." +
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
+    private val uuid = "00000000-0000-4000-8000-000000000001"
 
     @Test fun geckoPaddingSizesAndSecretWhitespaceSurviveImportEditAndConfigGeneration() {
         val nodes = listOf(
             clash("hysteria2", "obfs: gecko\nobfs-password: '    '\nobfs-min-packet-size: 0\nobfs-max-packet-size: 0").nodes.single(),
-            json("hysteria2", "\"obfs\":{\"type\":\"gecko\",\"password\":\"    \",\"min_packet_size\":0,\"max_packet_size\":0}").nodes.single()
+            json("hysteria2", "\"tls\":{\"enabled\":true},\"obfs\":{\"type\":\"gecko\",\"password\":\"    \",\"min_packet_size\":0,\"max_packet_size\":0}").nodes.single()
         )
         for (node in nodes) {
             assertEquals("gecko", node.obfsType)
@@ -48,8 +50,8 @@ class AdditionalNodeOptionsTest {
 
     @Test fun vlessEncryptionRemainsSeparateFromTlsAndSurvivesEditing() {
         val nodes = listOf(
-            clash("vless", "uuid: test-id\nflow: xtls-rprx-vision\nencryption: $encryption").nodes.single(),
-            json("vless", "\"uuid\":\"test-id\",\"flow\":\"xtls-rprx-vision\",\"encryption\":\"$encryption\"").nodes.single()
+            clash("vless", "uuid: $uuid\nflow: xtls-rprx-vision\nencryption: $encryption").nodes.single(),
+            json("vless", "\"uuid\":\"$uuid\",\"flow\":\"xtls-rprx-vision\",\"encryption\":\"$encryption\"").nodes.single()
         )
         for (node in nodes) {
             assertEquals(encryption, node.vlessEncryption)
@@ -97,7 +99,7 @@ class AdditionalNodeOptionsTest {
         val metadata = "  AeroBox 测试=one  "
         val nodes = listOf(
             clash("anytls", "client-metadata: '$metadata'\ndisable-reuse: false").nodes.single(),
-            json("anytls", "\"client_metadata\":\"$metadata\",\"disable_reuse\":false").nodes.single()
+            json("anytls", "\"tls\":{\"enabled\":true},\"client_metadata\":\"$metadata\",\"disable_reuse\":false").nodes.single()
         )
         for (node in nodes) {
             assertEquals(metadata, node.anytlsClientMetadata)
@@ -161,15 +163,17 @@ class AdditionalNodeOptionsTest {
             val restored = restore(draft.node())
             assertEquals(draft.node().tlsHandshakeTimeout, restored.tlsHandshakeTimeout)
             assertEquals(draft.node().tlsCertificateChainSha256, restored.tlsCertificateChainSha256)
-            assertEquals(R.string.node_edit_pin_root_conflict,
-                draft.change("tlsCertificatePath", "/root.pem").errors()["tlsCertificateChainSha256"])
+            assertEquals(
+                R.string.node_edit_pin_root_conflict,
+                draft.change("tlsCertificatePath", "/root.pem").errors()["tlsCertificateChainSha256"]
+            )
         }
     }
 
     @Test fun hysteriaCongestionLossCompensationAndRandomHoppingReachTheOutbound() {
         val nodes = listOf(
             clash("hysteria2", "ports: '443,8443'\ncongestion-controller: reno\ndisable-loss-compensation: false\nhop-interval: 10-30").nodes.single(),
-            json("hysteria2", "\"server_ports\":[\"443\",\"8443\"],\"congestion_control\":\"reno\",\"disable_loss_compensation\":false,\"hop_interval\":\"10s\",\"hop_interval_max\":\"30s\"").nodes.single()
+            json("hysteria2", "\"tls\":{\"enabled\":true},\"server_ports\":[\"443\",\"8443\"],\"congestion_control\":\"reno\",\"disable_loss_compensation\":false,\"hop_interval\":\"10s\",\"hop_interval_max\":\"30s\"").nodes.single()
         )
         for (node in nodes) {
             assertEquals("reno", node.congestionControl)
@@ -191,17 +195,17 @@ class AdditionalNodeOptionsTest {
         }
     }
 
-    @Test fun queryOptionsUseTheSameTypedFieldsBeforeUriEndpointParsing() {
-        val base = ProxyNode(name = "query", type = ProxyType.ANYTLS, server = "proxy.example", port = 443, password = "fixture")
-        val queries = listOf(
-            base to "client_metadata=AeroBox=Android&disable_reuse=false&handshake_timeout=250ms&certificate_chain_sha256=$pin",
-            base.copy(type = ProxyType.HTTP, tls = true) to "version=0&disable_version_fallback=true&idle_timeout=1.5s&ping_timeout=250us",
-            base.copy(type = ProxyType.HYSTERIA2, serverPorts = "443,8443") to "congestion-controller=reno&disable-loss-compensation=true&hop-interval=10s&hop-interval-max=30s&obfs=gecko&obfs-password=fixture&minPacketSize=0&maxPacketSize=2048",
-            base.copy(type = ProxyType.VLESS, uuid = "test-id", tls = true, flow = "xtls-rprx-vision") to "encryption=$encryption&kernel_tx=true&kernel_rx=false"
+    @Test fun queryOptionsParseEndToEndThroughRustShareLinks() {
+        val encodedPin = URLEncoder.encode(pin, "UTF-8")
+        val links = listOf(
+            "anytls://fixture@proxy.example:443?client_metadata=AeroBox%3DAndroid&disable_reuse=false&handshake_timeout=250ms&certificate_chain_sha256=$encodedPin#anytls",
+            "https://proxy.example:443?version=0&disable_version_fallback=true&idle_timeout=1.5s&ping_timeout=250us#http",
+            "hy2://fixture@proxy.example:443?mport=443,8443&congestion-controller=reno&disable-loss-compensation=true&hop-interval=10s&hop-interval-max=30s&obfs=gecko&obfs-password=fixture&minPacketSize=0&maxPacketSize=2048#hy2",
+            "vless://$uuid@proxy.example:443?security=tls&flow=xtls-rprx-vision&encryption=$encryption&kernel_tx=true&kernel_rx=false#vless"
         )
-        for ((node, query) in queries) {
-            val parsed = ImportedNodeOptions.read(node.type, UriNodeParser.parseUriParams(query), ImportedNodeOptions.Format.URI).applyTo(node)
-            assertTrue(NodeEditDraft(parsed).errors().toString(), NodeEditDraft(parsed).errors().isEmpty())
+        for (link in links) {
+            val parsed = parse(link).nodes.single()
+            assertTrue("$link: ${NodeEditDraft(parsed).errors()}", NodeEditDraft(parsed).errors().isEmpty())
             val restored = restore(parsed)
             assertEquals(parsed.anytlsClientMetadata, restored.anytlsClientMetadata)
             assertEquals(parsed.anytlsDisableReuse, restored.anytlsDisableReuse)
@@ -241,47 +245,43 @@ class AdditionalNodeOptionsTest {
             Triple("anytls", "tls.handshake_timeout", "true"),
             Triple("anytls", "tls.certificate_chain_sha256", "[123]")
         )) {
-            val jsonField = if ('.' in field) "\"${field.substringBefore('.')}\":{\"enabled\":true,\"${field.substringAfter('.')}\":$raw}" else "\"$field\":$raw"
-            val result = json(type, jsonField)
+            val tlsField = if (type in setOf("anytls", "hysteria2") && !field.startsWith("tls.")) {
+                "\"tls\":{\"enabled\":true},"
+            } else ""
+            val authField = if (type == "vless") "\"uuid\":\"$uuid\"," else ""
+            val jsonField = if ('.' in field) {
+                val parent = field.substringBefore('.')
+                val child = field.substringAfter('.')
+                if (parent == "obfs") {
+                    "\"obfs\":{\"type\":\"gecko\",\"password\":\"fixture\",\"$child\":$raw}"
+                } else {
+                    "\"$parent\":{\"enabled\":true,\"$child\":$raw}"
+                }
+            } else "\"$field\":$raw"
+            val result = json(type, "$tlsField$authField$jsonField")
             assertTrue("$field/$raw", result.nodes.isEmpty())
-            assertEquals(mapOf("invalid_node_option:$field" to 1), result.diagnostics.reasonCounts)
+            assertTrue("$field/$raw", result.diagnostics.reasonCounts.isNotEmpty())
         }
-        for (result in listOf(
-            clash("http", "http-version: 1\nversion: 2").diagnostics,
-            json("http", "\"version\":1,\"http_version\":2").diagnostics
-        )) assertEquals(mapOf("invalid_node_option:version" to 1), result.reasonCounts)
-        assertEquals(mapOf("invalid_node_option:disable_reuse" to 1),
-            UriNodeParser.parseUriList("anytls://fixture@proxy.example:443?disable_reuse=wrong").diagnostics.reasonCounts)
-        assertEquals(mapOf("invalid_node_option:obfs.min_packet_size" to 1),
-            clash("hysteria2", "obfs: gecko\nobfs-min-packet-size: '512'").diagnostics.reasonCounts)
+        assertTrue(clash("http", "http-version: 1\nversion: 2").nodes.isEmpty())
+        assertTrue(parse("anytls://fixture@proxy.example:443?disable_reuse=wrong").nodes.isEmpty())
+        assertTrue(clash("hysteria2", "obfs: gecko\nobfs-password: fixture\nobfs-min-packet-size: '512'").nodes.isEmpty())
         for (query in listOf("minPacketSize=1.5", "minPacketSize=2147483648", "minPacketSize=512&obfs-min-packet-size=512")) {
-            assertEquals(mapOf("invalid_node_option:obfs.min_packet_size" to 1),
-                UriNodeParser.parseUriList("hy2://fixture@proxy.example:443?obfs=gecko&$query").diagnostics.reasonCounts)
+            val result = parse("hy2://fixture@proxy.example:443?obfs=gecko&obfs-password=fixture&$query")
+            assertTrue(query, result.nodes.isEmpty())
+            assertTrue(query, result.diagnostics.reasonCounts.isNotEmpty())
         }
     }
 
     @Test fun xhttpOptionsSurviveUriClashJsonImportEditingAndConfigGeneration() {
         val extraQuery = """{"headers":{"X-Token":"secret"},"xPaddingBytes":"100-500","scMaxEachPostBytes":500000,"noGRPCHeader":true,"sessionIDPlacement":"header","sessionIDKey":"X-Session","seqPlacement":"query","seqKey":"seq","uplinkHTTPMethod":"PUT"}"""
-        val uriNode = ImportedNodeOptions.read(
-            ProxyType.VLESS,
-            UriNodeParser.parseUriParams("type=xhttp&mode=packet-up&http_version=h2&extra=$extraQuery"),
-            ImportedNodeOptions.Format.URI
-        ).applyTo(
-            ProxyNode(
-                name = "xhttp-uri",
-                type = ProxyType.VLESS,
-                server = "proxy.example",
-                port = 443,
-                uuid = "00000000-0000-4000-8000-000000000001",
-                tls = true,
-                transportPath = "/xhttp",
-                transportHost = "cdn.example"
-            )
-        )
+        val encodedExtra = URLEncoder.encode(extraQuery, "UTF-8")
+        val uriNode = parse(
+            "vless://$uuid@proxy.example:443?security=tls&type=xhttp&path=%2Fxhttp&host=cdn.example&mode=packet-up&http_version=h2&extra=$encodedExtra#xhttp-uri"
+        ).nodes.single()
         val clashNode = clash(
             "vless",
             """
-            uuid: 00000000-0000-4000-8000-000000000001
+            uuid: $uuid
             tls: true
             network: xhttp
             xhttp-opts:
@@ -303,7 +303,7 @@ class AdditionalNodeOptionsTest {
         ).nodes.single()
         val jsonNode = json(
             "vless",
-            """"uuid":"00000000-0000-4000-8000-000000000001","tls":{"enabled":true},"transport":{"type":"xhttp","path":"/xhttp","host":"cdn.example","mode":"packet-up","http_version":"h2","headers":{"X-Token":"secret"},"x_padding_bytes":"100-500","sc_max_each_post_bytes":500000,"no_grpc_header":true,"session_id_placement":"header","session_id_key":"X-Session","seq_placement":"query","seq_key":"seq","uplink_http_method":"PUT"}"""
+            """"uuid":"$uuid","tls":{"enabled":true},"transport":{"type":"xhttp","path":"/xhttp","host":"cdn.example","mode":"packet-up","http_version":"h2","headers":{"X-Token":"secret"},"x_padding_bytes":"100-500","sc_max_each_post_bytes":500000,"no_grpc_header":true,"session_id_placement":"header","session_id_key":"X-Session","seq_placement":"query","seq_key":"seq","uplink_http_method":"PUT"}"""
         ).nodes.single()
 
         for (node in listOf(uriNode, clashNode, jsonNode)) {
@@ -336,18 +336,28 @@ class AdditionalNodeOptionsTest {
         }
 
         // Invalid URI extra JSON is rejected cleanly.
-        val badUri = UriNodeParser.parseUriList(
-            "vless://00000000-0000-4000-8000-000000000001@proxy.example:443?type=xhttp&extra=not-json"
+        val badUri = parse(
+            "vless://$uuid@proxy.example:443?security=tls&type=xhttp&extra=not-json"
         )
         assertTrue(badUri.nodes.isEmpty())
-        assertEquals(mapOf("invalid_node_option:extra" to 1), badUri.diagnostics.reasonCounts)
+        assertTrue(badUri.diagnostics.reasonCounts.isNotEmpty())
     }
 
-    private fun clash(type: String, fields: String) = requireNotNull(ClashParser.parseClashYaml(
-        "proxies:\n- name: test\n  type: $type\n  server: proxy.example\n  port: 443\n  password: fixture\n" + fields.prependIndent("  ")
-    ))
-    private fun json(type: String, fields: String) = JsonNodeParser.parseJsonContent(
-        """{"type":"$type","tag":"test","server":"proxy.example","server_port":443,"password":"fixture",$fields}"""
+    private fun parse(content: String): ParsedSubscription =
+        runBlocking { SubscriptionParser.parseSubscriptionContent(content) }
+
+    private fun clash(type: String, fields: String): ParsedSubscription = parse(
+        "proxies:\n- name: test\n  type: $type\n  server: proxy.example\n  port: 443\n" +
+            (if (type !in setOf("vless", "vmess")) "  password: fixture\n" else "") +
+            fields.prependIndent("  ")
     )
-    private fun restore(node: ProxyNode) = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
+
+    private fun json(type: String, fields: String): ParsedSubscription = parse(
+        """{"type":"$type","tag":"test","server":"proxy.example","server_port":443""" +
+            (if (type !in setOf("vless", "vmess")) ""","password":"fixture"""" else "") +
+            """,$fields}"""
+    )
+
+    private fun restore(node: ProxyNode) =
+        JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
 }

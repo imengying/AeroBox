@@ -71,6 +71,7 @@ fn run() -> Result<()> {
             network()?;
             for shared in [
                 "../crates/aerobox-config/Cargo.toml",
+                "../crates/aerobox-subscription/Cargo.toml",
                 "../crates/net-common/Cargo.toml",
                 "../crates/tsubasa/Cargo.toml",
             ] {

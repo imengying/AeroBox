@@ -129,7 +129,6 @@
     <string name="diag_unsupported_type_or_scheme">订阅里包含当前不支持的节点类型或链接协议</string>
     <string name="diag_missing_endpoint">部分节点缺少服务器地址或端口</string>
     <string name="diag_invalid_item">订阅里的部分节点条目格式不正确</string>
-    <string name="diag_invalid_uri">节点链接格式不正确，或包含当前不支持的参数</string>
 
     <!-- Settings failure prefixes + composed messages -->
     <string name="perapp_setting_failed">应用分应用代理设置失败</string>

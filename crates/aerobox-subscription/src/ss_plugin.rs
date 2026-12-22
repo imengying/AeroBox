@@ -1,14 +1,14 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
-fn assign(plugin: &str, options: &str, node: &mut Value) -> Result<()> {
+pub(crate) fn assign(plugin: &str, options: &str, node: &mut Value) -> Result<()> {
     aerobox_config::validate_ss_plugin(plugin, options, "Shadowsocks")?;
     node["plugin"] = plugin.into();
     node["plugin_opts"] = options.into();
     Ok(())
 }
 
-pub(super) fn link(value: &str, node: &mut Value) -> Result<()> {
+pub(crate) fn link(value: &str, node: &mut Value) -> Result<()> {
     let (plugin, options) = value.split_once(';').unwrap_or((value, ""));
     assign(plugin, options, node)
 }
@@ -20,7 +20,34 @@ fn escaped(value: &str) -> String {
         .replace('=', "\\=")
 }
 
-pub(super) fn clash(source: &Value, node: &mut Value) -> Result<()> {
+pub(crate) fn encode_object(plugin: &str, options: &Value) -> Result<String> {
+    let options = options.as_object().context("plugin-opts 须为对象或文本")?;
+    let mut fields = Vec::new();
+    for (name, value) in options {
+        let key = match (plugin, name.as_str()) {
+            ("obfs-local" | "obfs", "mode") => "obfs",
+            ("obfs-local" | "obfs", "host") => "obfs-host",
+            _ => name,
+        };
+        if key == "tls" {
+            let enabled = value.as_bool().context("plugin-opts.tls 须为开关")?;
+            if enabled {
+                fields.push("tls".into());
+            }
+            continue;
+        }
+        let value = match value {
+            Value::String(value) => value.clone(),
+            Value::Number(value) if key == "mux" => value.to_string(),
+            Value::Bool(value) if key == "mux" => u8::from(*value).to_string(),
+            _ => bail!("plugin-opts.{name} 参数类型无效"),
+        };
+        fields.push(format!("{}={}", escaped(key), escaped(&value)));
+    }
+    Ok(fields.join(";"))
+}
+
+pub(crate) fn clash(source: &Value, node: &mut Value) -> Result<()> {
     ensure!(
         source.get("plugin-opts").is_none() || source.get("plugin_opts").is_none(),
         "Clash 节点重复设置 plugin-opts"
@@ -52,30 +79,6 @@ pub(super) fn clash(source: &Value, node: &mut Value) -> Result<()> {
     if let Some(options) = options.as_str() {
         return assign(plugin, options, node);
     }
-    let options = options
-        .as_object()
-        .context("Clash plugin-opts 须为对象或文本")?;
-    let mut fields = Vec::new();
-    for (name, value) in options {
-        let key = match (plugin, name.as_str()) {
-            ("obfs-local", "mode") => "obfs",
-            ("obfs-local", "host") => "obfs-host",
-            _ => name,
-        };
-        if key == "tls" {
-            let enabled = value.as_bool().context("Clash plugin-opts.tls 须为开关")?;
-            if enabled {
-                fields.push("tls".into());
-            }
-            continue;
-        }
-        let value = match value {
-            Value::String(value) => value.clone(),
-            Value::Number(value) if key == "mux" => value.to_string(),
-            Value::Bool(value) if key == "mux" => u8::from(*value).to_string(),
-            _ => bail!("Clash plugin-opts.{name} 参数类型无效"),
-        };
-        fields.push(format!("{}={}", escaped(key), escaped(&value)));
-    }
-    assign(plugin, &fields.join(";"), node)
+    let encoded = encode_object(plugin, options)?;
+    assign(plugin, &encoded, node)
 }

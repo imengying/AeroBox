@@ -19,6 +19,9 @@ path = "validation/check-config.rs"
 
 [dependencies]
 aerobox-config = { path = "../../../../crates/aerobox-config" }
+aerobox-subscription = { path = "../../../../crates/aerobox-subscription" }
+anyhow = "1"
+jni = "0.22"
 shoes = { path = "../../../../crates/shoes", features = ["embedded-platform"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,11 +29,7 @@ ipnetwork = "0.21"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 log = { version = "0.4", features = ["std"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22"
-
 [dev-dependencies]
-jni = "0.22"
 tokio = { version = "1", features = ["io-util", "net"] }
 
 [patch.crates-io]

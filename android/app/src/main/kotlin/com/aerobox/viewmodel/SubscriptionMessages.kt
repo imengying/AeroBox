@@ -105,9 +105,6 @@ internal class SubscriptionMessages(private val context: Context) {
     }
 
     private fun diagnosticsHint(reason: String): String? {
-        if (reason.startsWith("invalid_multiplex_number:")) {
-            return appString(R.string.diag_invalid_node_number, "multiplex.${reason.substringAfter(':')}")
-        }
         if (reason.startsWith("invalid_node_option:")) {
             return appString(R.string.diag_invalid_node_option, reason.substringAfter(':'))
         }
@@ -115,35 +112,17 @@ internal class SubscriptionMessages(private val context: Context) {
             "unsupported_subscription_content",
             "invalid_json_content" -> R.string.diag_unsupported_subscription_content
 
-            "unsupported_json_type",
-            "unsupported_clash_type",
-            "unsupported_uri_scheme" -> R.string.diag_unsupported_type_or_scheme
+            "unsupported_json_type" -> R.string.diag_unsupported_type_or_scheme
 
-            "missing_json_endpoint",
-            "missing_clash_endpoint" -> R.string.diag_missing_endpoint
+            "missing_json_endpoint" -> R.string.diag_missing_endpoint
 
             "invalid_json_item",
-            "invalid_clash_proxy_item",
-            "invalid_clash_certificate_pins",
-            "conflicting_clash_certificate_pins",
-            "invalid_clash_udp",
-            "invalid_clash_heartbeat_interval" -> R.string.diag_invalid_item
-
-            "invalid_or_unsupported_shadowsocks_uri",
-            "invalid_or_unsupported_vmess_uri",
-            "invalid_or_unsupported_vless_uri",
-            "invalid_or_unsupported_trojan_uri",
-            "invalid_or_unsupported_anytls_uri",
-            "invalid_or_unsupported_hysteria2_uri",
-            "invalid_or_unsupported_tuic_uri",
-            "invalid_or_unsupported_naive_uri",
-            "invalid_or_unsupported_socks_uri",
-            "invalid_or_unsupported_http_uri" -> R.string.diag_invalid_uri
+            "unrepresentable_bandwidth" -> R.string.diag_invalid_item
 
             "informational_entry",
             "duplicate_entry" -> return null
 
-            else -> return null
+            else -> return reason.takeIf { it.isNotBlank() }
         }
         return appString(resId)
     }

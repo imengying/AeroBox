@@ -31,6 +31,7 @@ network-fixtures = ["shoes/network-fixtures"]
 
 [dependencies]
 aerobox-config = { path = "../crates/aerobox-config" }
+aerobox-subscription = { path = "../crates/aerobox-subscription" }
 shoes = { path = "../crates/shoes" }
 aerobox-crypto = { path = "../crates/aerobox-crypto" }
 anyhow = "1.0.104"
@@ -49,12 +50,10 @@ i-slint-backend-winit = { version = "1.19.1", default-features = false, features
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 serde = { version = "1.0.229", features = ["derive", "std"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 base64 = "0.23.1"
 url = "2.5.8"
-percent-encoding = "2.3.2"
 sha2 = "0.11.1"
 libc = "0.2.191"
 tempfile = "3.27.0"
@@ -76,6 +75,7 @@ socket2 = { version = "*", features = ["all"] }
 slint-build = "1.19.1"
 
 [dev-dependencies]
+serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
 reqwest = { version = "0.13.5", default-features = false, features = ["socks"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
 hickory-net = { version = "*", default-features = false, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }

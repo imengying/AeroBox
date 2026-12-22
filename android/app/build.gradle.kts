@@ -187,6 +187,38 @@ configurations.configureEach {
     exclude(group = "androidx.core", module = "core-ktx")
 }
 
+val buildHostRustNative = tasks.register<Exec>("buildHostRustNative") {
+    group = "build"
+    description = "Build the host Rust JNI library for JVM unit tests"
+    workingDir(rootProject.file("rust"))
+    inputs.files(rootProject.fileTree("rust/crates/aerobox-android") {
+        exclude("**/target/**", "**/tests/**", "**/validation/**")
+    })
+    inputs.files(rootProject.fileTree("../crates") {
+        exclude(
+            "**/target/**",
+            "**/.git/**",
+            "**/build/**",
+            "**/*.md",
+            "*/tests/**",
+            "*/validation/**",
+            "shoes/benches/**",
+            "shoes/examples/**",
+            "shoes/scripts/**",
+        )
+    })
+    outputs.file(rootProject.file("rust/target/debug/libaerobox.so"))
+    environment("CARGO_TARGET_DIR", rootProject.file("rust/target").absolutePath)
+    commandLine(
+        "cargo",
+        "build",
+        "--locked",
+        "--manifest-path",
+        "crates/aerobox-android/Cargo.toml",
+        "--lib",
+    )
+}
+
 tasks.withType<Test>().configureEach {
     systemProperty("aerobox.schemaDirectory", layout.projectDirectory.dir("schemas").asFile.absolutePath)
     systemProperty("aerobox.rustFixtures", rootProject.file("../crates/aerobox-crypto/tests/fixtures").absolutePath)
@@ -195,9 +227,17 @@ tasks.withType<Test>().configureEach {
         inputs.file(checker)
         systemProperty("aerobox.nativeConfigChecker", checker)
     }
+    val hostJniDir = providers.environmentVariable("AEROBOX_HOST_JNI_DIR").orNull
+    if (hostJniDir != null) {
+        inputs.file(file("$hostJniDir/libaerobox.so"))
+        systemProperty("java.library.path", hostJniDir)
+    } else {
+        dependsOn(buildHostRustNative)
+        systemProperty("java.library.path", rootProject.file("rust/target/debug").absolutePath)
+    }
     maxHeapSize = "512m"
     maxParallelForks = 1
-    jvmArgs("-XX:ActiveProcessorCount=3")
+    jvmArgs("-XX:ActiveProcessorCount=3", "--enable-native-access=ALL-UNNAMED")
 }
 
 ksp {
@@ -232,7 +272,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("org.yaml:snakeyaml:2.7")
     implementation("org.tukaani:xz:1.12")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 

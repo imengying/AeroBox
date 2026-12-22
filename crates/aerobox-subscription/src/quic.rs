@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-pub(super) fn ports(text: &str) -> Result<Value> {
+pub(crate) fn ports(text: &str) -> Result<Value> {
     let mut ranges = Vec::new();
     for part in text.split(',') {
         let part = part.trim();
@@ -18,9 +18,10 @@ pub(super) fn ports(text: &str) -> Result<Value> {
     Ok(json!(ranges))
 }
 
-pub(super) fn bandwidth(value: &Value) -> Result<f64> {
-    // Clash uses decimal bit rates; an omitted unit means Mbps. Preserve
-    // fractional rates rather than rounding a kbit/s limit to whole Mbit/s.
+pub(crate) fn bandwidth(value: &Value) -> Result<f64> {
+    // Clash/Mihomo uses decimal rates: lowercase 'b' = bits/s, uppercase 'B' =
+    // bytes/s (8x bits/s); an omitted unit means Mbps. Preserve fractional
+    // rates rather than rounding a kbit/s limit to whole Mbit/s.
     let result = if let Some(number) = value.as_f64() {
         number
     } else {
@@ -29,13 +30,20 @@ pub(super) fn bandwidth(value: &Value) -> Result<f64> {
             .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
             .unwrap_or(text.len());
         let number: f64 = text[..end].parse().context("带宽数值无效")?;
-        let scale = match text[end..].trim().to_ascii_lowercase().as_str() {
-            "" | "mbps" => 1.0,
+        let unit = text[end..].trim();
+        let scale = match unit {
+            "" => 1.0,
             "bps" => 0.000_001,
-            "kbps" => 0.001,
-            "gbps" => 1000.0,
-            "tbps" => 1_000_000.0,
-            _ => anyhow::bail!("带宽单位须为 bps、Kbps、Mbps、Gbps 或 Tbps"),
+            "Bps" => 0.000_008,
+            "Kbps" | "kbps" => 0.001,
+            "KBps" => 0.008,
+            "Mbps" | "mbps" => 1.0,
+            "MBps" => 8.0,
+            "Gbps" | "gbps" => 1000.0,
+            "GBps" => 8000.0,
+            "Tbps" | "tbps" => 1_000_000.0,
+            "TBps" => 8_000_000.0,
+            _ => anyhow::bail!("带宽单位须为 bps、Kbps、Mbps、Gbps、Tbps 或对应字节单位"),
         };
         number * scale
     };
@@ -46,7 +54,7 @@ pub(super) fn bandwidth(value: &Value) -> Result<f64> {
     Ok(result)
 }
 
-pub(super) fn clash(value: &Value, kind: &str, node: &mut Value) -> Result<()> {
+pub(crate) fn clash(value: &Value, kind: &str, node: &mut Value) -> Result<()> {
     match kind {
         "hysteria2" => {
             if let Some(value) = value.get("ports") {
@@ -59,11 +67,11 @@ pub(super) fn clash(value: &Value, kind: &str, node: &mut Value) -> Result<()> {
                 // Hopping ports supersede the single port in Clash.
                 node.as_object_mut().unwrap().remove("server_port");
             }
-            if let Some(value) = value.get("hop-interval") {
-                let text = value
+            if let Some(interval) = value.get("hop-interval") {
+                let text = interval
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| value.to_string());
+                    .unwrap_or_else(|| interval.to_string());
                 let (first, last) = text.split_once('-').unwrap_or((&text, &text));
                 let first: u64 = first
                     .trim()
@@ -76,8 +84,23 @@ pub(super) fn clash(value: &Value, kind: &str, node: &mut Value) -> Result<()> {
                 ensure!(first <= last, "跳跃间隔范围须递增");
                 node["hop_interval"] = format!("{first}s").into();
                 if first != last {
+                    ensure!(
+                        value.get("hop-interval-max").is_none(),
+                        "Clash 节点重复设置 hop_interval_max"
+                    );
                     node["hop_interval_max"] = format!("{last}s").into();
                 }
+            }
+            if let Some(max) = value.get("hop-interval-max") {
+                ensure!(
+                    node.get("hop_interval_max").is_none(),
+                    "Clash 节点重复设置 hop_interval_max"
+                );
+                node["hop_interval_max"] = if let Some(seconds) = max.as_u64() {
+                    format!("{seconds}s").into()
+                } else {
+                    max.clone()
+                };
             }
             for (source, target) in [("up", "up_mbps"), ("down", "down_mbps")] {
                 if let Some(value) = value.get(source) {

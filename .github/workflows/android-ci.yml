@@ -85,7 +85,7 @@ jobs:
         with:
           workspaces: android/rust/crates/aerobox-android -> ../../target
           shared-key: android-host
-          key: ${{ hashFiles('android/rust/crates/aerobox-android/Cargo.lock', 'crates/aerobox-config/Cargo.lock') }}
+          key: ${{ hashFiles('android/rust/crates/aerobox-android/Cargo.lock', 'crates/aerobox-config/Cargo.lock', 'crates/aerobox-subscription/Cargo.lock') }}
           cache-on-failure: true
 
       - name: Download verified JNI libraries

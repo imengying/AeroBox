@@ -1,6 +1,7 @@
 package com.aerobox.core.subscription
 
 import android.util.Log
+import com.aerobox.core.`native`.RustCoreNative
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.connectionFingerprint
 import kotlinx.coroutines.Dispatchers
@@ -177,41 +178,25 @@ object SubscriptionParser {
                 return@runCatching ParsedSubscription(emptyList())
             }
 
-            parseClashSubscription(normalized)?.let { return@runCatching it }
-
-            val base64Decoded = UriNodeParser.tryBase64Decode(normalized)
-
-            if (base64Decoded != normalized) {
-                parseClashSubscription(base64Decoded)?.let { return@runCatching it }
+            val outcome = RustCoreNative.parseSubscription(normalized)
+            val batch = JsonNodeParser.parseJsonArray(outcome.getJSONArray("nodes"))
+            var diagnostics = batch.diagnostics
+            val skipped = outcome.optJSONArray("skipped")
+            if (skipped != null) {
+                for (index in 0 until skipped.length()) {
+                    val entry = skipped.optJSONObject(index) ?: continue
+                    val reason = entry.optString("reason", "").trim()
+                    if (reason.isNotEmpty()) {
+                        diagnostics = diagnostics.withIgnored(reason)
+                    }
+                }
             }
 
-            val targetContent = when {
-                normalized.startsWith("{") || normalized.startsWith("[") -> normalized
-                normalized.contains("://") -> normalized
-                base64Decoded.startsWith("{") || base64Decoded.startsWith("[") -> base64Decoded
-                base64Decoded.contains("://") -> base64Decoded
-                else -> normalized
-            }
-            val batch = when {
-                targetContent.startsWith("{") || targetContent.startsWith("[") ->
-                    JsonNodeParser.parseJsonContent(targetContent)
-                targetContent.contains("://") -> UriNodeParser.parseUriList(targetContent)
-                else -> NodeParseBatch(
-                    nodes = emptyList(),
-                    diagnostics = ParseDiagnostics().withIgnored("unsupported_subscription_content")
-                )
-            }
-
-            sanitizeParsedNodes(batch.nodes, batch.diagnostics)
+            sanitizeParsedNodes(batch.nodes, diagnostics)
         }.getOrElse { error ->
-            Log.e(TAG, "Failed to parse subscription content", error)
+            runCatching { Log.e(TAG, "Failed to parse subscription content", error) }
             ParsedSubscription(emptyList())
         }
-    }
-
-    private fun parseClashSubscription(content: String): ParsedSubscription? {
-        val result = ClashParser.parseClashYaml(content) ?: return null
-        return sanitizeParsedNodes(result.nodes, result.diagnostics)
     }
 
     private fun sanitizeParsedNodes(
@@ -220,7 +205,9 @@ object SubscriptionParser {
     ): ParsedSubscription {
         val (infoNodes, validNodes) = nodes.partition(::isInformationalNode)
         if (infoNodes.isNotEmpty()) {
-            Log.i(TAG, "Filtered ${infoNodes.size} informational nodes: ${infoNodes.joinToString { it.name }}")
+            runCatching {
+                Log.i(TAG, "Filtered ${infoNodes.size} informational nodes: ${infoNodes.joinToString { it.name }}")
+            }
         }
         val dedupedNodes = validNodes.distinctBy { it.connectionFingerprint() }
         val duplicateCount = (validNodes.size - dedupedNodes.size).coerceAtLeast(0)

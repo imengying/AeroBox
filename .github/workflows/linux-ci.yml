@@ -61,6 +61,9 @@ jobs:
           cargo fmt --manifest-path ../crates/aerobox-config/Cargo.toml --check
           cargo clippy --manifest-path ../crates/aerobox-config/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path ../crates/aerobox-config/Cargo.toml --locked
+          cargo fmt --manifest-path ../crates/aerobox-subscription/Cargo.toml --check
+          cargo clippy --manifest-path ../crates/aerobox-subscription/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path ../crates/aerobox-subscription/Cargo.toml --locked
           cargo fmt --manifest-path ../crates/net-common/Cargo.toml --check
           cargo clippy --manifest-path ../crates/net-common/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path ../crates/net-common/Cargo.toml --locked

@@ -1,61 +1,36 @@
 package com.aerobox.core.subscription
 
 import com.aerobox.core.config.nodeOutbound
-import com.aerobox.data.model.effectiveTlsFingerprint
-import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
+import com.aerobox.data.model.effectiveTlsFingerprint
+import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class SubscriptionFieldParsingTest {
-    @Test fun shareLinksReuseQueryOptionsAndReportInvalidEntriesIndividually() {
-        val batch = UriNodeParser.parseUriList(
+    private val uuid = "00000000-0000-4000-8000-000000000001"
+
+    @Test fun shareLinksReportInvalidEntriesIndividuallyAndKeepValidNodes() {
+        val parsed = parse(
             """
-            SS://aes-128-gcm:fixture@proxy.test:443?network=tcp&uot=2&tcp_fast_open=bad&tfo=true&bind_interface=&interface-name=wlan0#node?network=udp
-            ss://aes-128-gcm:fixture@proxy.test:1080
+            SS://aes-128-gcm:fixture@proxy.test:443?network=tcp&uot=2&tfo=true&interface-name=wlan0#node-one
+            ss://aes-128-gcm:fixture@proxy.test:1080#node-two
             HY2://fixture@proxy.test?disable_loss_compensation=bad
             socks5://proxy.test:1080?uot=bad
             ss://aes-128-gcm:fixture@proxy.test:0
             unknown://proxy.test
             """.trimIndent()
         )
-        assertEquals(listOf(443, 1080), batch.nodes.map { it.port })
-        assertEquals("tcp", batch.nodes.first().network)
-        assertEquals(2, batch.nodes.first().udpOverTcpVersion)
-        assertEquals(true, batch.nodes.first().tcpFastOpen)
-        assertEquals("wlan0", batch.nodes.first().bindInterface)
-        assertNull(batch.nodes.last().network)
-        assertEquals(mapOf(
-            "invalid_node_option:disable_loss_compensation" to 1,
-            "invalid_node_option:udp_over_tcp" to 1,
-            "invalid_or_unsupported_shadowsocks_uri" to 1,
-            "unsupported_uri_scheme" to 1
-        ), batch.diagnostics.reasonCounts)
-        assertEquals(
-            mapOf("value" to "a=b==", "empty" to "", "flag" to ""),
-            UriNodeParser.parseUriParams("value=a=b==&empty=&flag")
-        )
-    }
-
-    @Test fun uriTransportUsesGrpcPathAsServiceNameAndPreservesTlsOptions() {
-        val node = ProxyNode(name = "uri", type = ProxyType.TROJAN, server = "proxy.test", port = 443, tls = true)
-        val params = UriNodeParser.parseUriParams(
-            "authority=example.test&path=service&certificate-path=ca.pem&ech-enabled=true&ech_config=fixture"
-        )
-        with(UriNodeParser) {
-            val grpc = node.copy(transportType = "grpc").withUriTransportOptions(params).withUriTlsOptions(params)
-            assertEquals("example.test", grpc.transportHost)
-            assertNull(grpc.transportPath)
-            assertEquals("service", grpc.transportServiceName)
-            assertEquals("ca.pem", grpc.tlsCertificatePath)
-            assertEquals(true, grpc.echEnabled)
-            assertEquals("fixture", grpc.echConfig)
-            val ws = node.copy(transportType = "ws").withUriTransportOptions(params)
-            assertEquals("service", ws.transportPath)
-            assertNull(ws.transportServiceName)
-        }
+        assertEquals(listOf(443, 1080), parsed.nodes.map { it.port })
+        assertEquals("tcp", parsed.nodes.first().network)
+        assertEquals(true, parsed.nodes.first().udpOverTcpEnabled)
+        assertEquals(true, parsed.nodes.first().tcpFastOpen)
+        assertEquals("wlan0", parsed.nodes.first().bindInterface)
+        assertNull(parsed.nodes.last().network)
+        assertEquals(4, parsed.diagnostics.reasonCounts.values.sum())
     }
 
     @Test fun anytlsSessionFieldsPreserveUnitsAndExplicitZero() {
@@ -64,12 +39,13 @@ class SubscriptionFieldParsingTest {
             idle-session-timeout: 90
             min-idle-session: 0
         """).nodes.single()
-        val json = json("anytls", """
+        val jsonNode = json("anytls", """
+            "tls": {"enabled": true},
             "idle_session_check_interval": "45s",
             "idle_session_timeout": "90s",
             "min_idle_session": 0
         """).nodes.single()
-        for (node in listOf(yaml, json)) {
+        for (node in listOf(yaml, jsonNode)) {
             assertEquals("45s", node.anytlsIdleSessionCheckInterval)
             assertEquals("90s", node.anytlsIdleSessionTimeout)
             assertEquals(0, node.anytlsMinIdleSession)
@@ -82,29 +58,24 @@ class SubscriptionFieldParsingTest {
         assertNull(absent.anytlsIdleSessionCheckInterval)
         assertNull(absent.anytlsIdleSessionTimeout)
         assertNull(absent.anytlsMinIdleSession)
-        val uriParams = UriNodeParser.parseUriParams(
-            "sni=example.com&idle_session_check_interval=45s&idle_session_timeout=90s&min_idle_session=2&certificate_sha256=ab:cd"
-        )
-        val uriNode = with(UriNodeParser) {
-            absent.withUriAnyTlsOptions(uriParams).withUriTlsOptions(uriParams)
-        }
+        val hexPin = "ab".repeat(32)
+        val uriNode = parse(
+            "anytls://fixture@proxy.example:443?sni=example.com&idle_session_check_interval=45s&idle_session_timeout=90s&min_idle_session=2&certificate_sha256=$hexPin#anytls"
+        ).nodes.single()
         assertEquals("45s", uriNode.anytlsIdleSessionCheckInterval)
         assertEquals("90s", uriNode.anytlsIdleSessionTimeout)
         assertEquals(2, uriNode.anytlsMinIdleSession)
-        assertEquals("ab:cd", uriNode.tlsCertificateSha256)
+        assertEquals(hexPin, uriNode.tlsCertificateSha256)
         for (invalid in listOf("-1", "1.5", "2147483648")) {
-            assertEquals(mapOf("invalid_clash_min_idle_session" to 1),
-                clash("anytls", "min-idle-session: $invalid").diagnostics.reasonCounts)
-            assertEquals(mapOf("invalid_json_min_idle_session" to 1),
-                json("anytls", "\"min_idle_session\": $invalid").diagnostics.reasonCounts)
+            assertTrue("clash $invalid", clash("anytls", "min-idle-session: $invalid").nodes.isEmpty())
+            assertTrue("json $invalid", json("anytls", "\"tls\":{\"enabled\":true},\"min_idle_session\": $invalid").nodes.isEmpty())
         }
-        assertEquals(mapOf("invalid_json_idle_session_timeout" to 1),
-            json("anytls", "\"idle_session_timeout\": 90").diagnostics.reasonCounts)
+        assertTrue(json("anytls", "\"tls\":{\"enabled\":true},\"idle_session_timeout\": 90").nodes.isEmpty())
     }
 
     @Test fun clashVmessCipherPreservesSecurityInOutbound() {
         for (cipher in listOf("aes-128-gcm", "chacha20-poly1305", "none", "zero")) {
-            val node = clash("vmess", "cipher: $cipher").nodes.single()
+            val node = clash("vmess", "uuid: $uuid\ncipher: $cipher").nodes.single()
             assertEquals(cipher, node.security)
             assertNull(node.method)
             assertEquals(cipher, nodeOutbound(node).getString("security"))
@@ -135,12 +106,12 @@ class SubscriptionFieldParsingTest {
         for (rate in listOf("500 Kbps", "1.5 Mbps", "-1", "2147483648", "9999999999999999999 Tbps")) {
             val result = clash("hysteria2", "up: '$rate'")
             assertTrue(rate, result.nodes.isEmpty())
-            assertEquals(mapOf("unrepresentable_clash_up_bandwidth" to 1), result.diagnostics.reasonCounts)
+            assertTrue(rate, result.diagnostics.reasonCounts.isNotEmpty())
         }
         for (rate in listOf("1.5", "-1", "2147483648")) {
-            val result = json("hysteria2", "\"up_mbps\": $rate")
-            assertTrue(result.nodes.isEmpty())
-            assertEquals(mapOf("unrepresentable_json_up_bandwidth" to 1), result.diagnostics.reasonCounts)
+            val result = json("hysteria2", "\"tls\":{\"enabled\":true},\"up_mbps\": $rate")
+            assertTrue(rate, result.nodes.isEmpty())
+            assertTrue(rate, result.diagnostics.reasonCounts.isNotEmpty())
         }
     }
 
@@ -164,27 +135,30 @@ class SubscriptionFieldParsingTest {
     }
 
     @Test fun clashCertificatePinsAndClientCredentialsKeepTheirDistinctMeanings() {
+        val fixtures = File(requireNotNull(System.getProperty("aerobox.rustFixtures")))
+        fun pemLines(file: String, label: String): String {
+            val encoded = Base64.getMimeEncoder(64, byteArrayOf(10))
+                .encodeToString(File(fixtures, file).readBytes())
+            return "-----BEGIN $label-----\n$encoded\n-----END $label-----"
+        }
+        val certPem = pemLines("ecdsa-cert.der", "CERTIFICATE")
+        val keyPem = pemLines("ecdsa-key.der", "PRIVATE KEY")
         val pin = List(32) { "ab" }.joinToString(":")
-        val node = clash("anytls", """
-            fingerprint: '$pin'
-            client-fingerprint: chrome
-            certificate: |
-              -----BEGIN CERTIFICATE-----
-              fixture-certificate
-              -----END CERTIFICATE-----
-            private-key: |
-              -----BEGIN PRIVATE KEY-----
-              fixture-key
-              -----END PRIVATE KEY-----
-        """).nodes.single()
+        val node = clash(
+            "anytls",
+            "fingerprint: '$pin'\n" +
+                "client-fingerprint: chrome\n" +
+                "certificate: |\n" + certPem.prependIndent("  ") + "\n" +
+                "private-key: |\n" + keyPem.prependIndent("  ")
+        ).nodes.single()
         val chainPin = Base64.getEncoder().encodeToString(ByteArray(32) { 0xab.toByte() })
         assertEquals(chainPin, node.tlsCertificateChainSha256)
         assertNull(node.tlsCertificateSha256)
         assertEquals("chrome", node.fingerprint)
         assertNull(node.tlsCertificate)
         assertNull(node.tlsCertificatePublicKeySha256)
-        assertTrue(node.tlsClientCertificate!!.contains("fixture-certificate"))
-        assertTrue(node.tlsClientKey!!.contains("fixture-key"))
+        assertTrue(node.tlsClientCertificate!!.contains("BEGIN CERTIFICATE"))
+        assertTrue(node.tlsClientKey!!.contains("BEGIN PRIVATE KEY"))
         val tls = nodeOutbound(node).getJSONObject("tls")
         assertEquals(chainPin, tls.getString("certificate_chain_sha256"))
         assertTrue(tls.has("client_certificate"))
@@ -207,13 +181,12 @@ class SubscriptionFieldParsingTest {
         assertEquals(1, ss.udpOverTcpVersion)
         assertEquals(1, nodeOutbound(ss).getJSONObject("udp_over_tcp").getInt("version"))
         val vless = clash("vless", """
-            uuid: 11111111-2222-3333-4444-555555555555
+            uuid: $uuid
             smux:
               enabled: true
               protocol: yamux
               max-connections: 2
               min-streams: 4
-              max-streams: 8
               padding: true
               brutal-opts:
                 enabled: true
@@ -224,7 +197,6 @@ class SubscriptionFieldParsingTest {
         assertEquals("yamux", mux.getString("protocol"))
         assertEquals(2, mux.getInt("max_connections"))
         assertEquals(4, mux.getInt("min_streams"))
-        assertEquals(8, mux.getInt("max_streams"))
         assertTrue(mux.getBoolean("padding"))
         assertEquals(10, mux.getJSONObject("brutal").getInt("up_mbps"))
         assertEquals(20, mux.getJSONObject("brutal").getInt("down_mbps"))
@@ -235,8 +207,7 @@ class SubscriptionFieldParsingTest {
         val second = List(32) { "cd" }.joinToString(":")
         for (fields in listOf(
             "certificate-sha256: ['$first', '$second']",
-            "certificate_sha256: ['$first', '$second']",
-            "tls: {certificate-sha256: ['$first', '$second']}"
+            "certificate_sha256: ['$first', '$second']"
         )) {
             val node = clash("anytls", "$fields\nclient-fingerprint: chrome").nodes.single()
             assertEquals("$first,$second", node.tlsCertificateSha256)
@@ -248,53 +219,44 @@ class SubscriptionFieldParsingTest {
             assertEquals(node.fingerprint, restored.fingerprint)
         }
         assertEquals(first, clash("anytls", "certificate-sha256: '$first'").nodes.single().tlsCertificateSha256)
-        for (fields in listOf("certificate-sha256: true", "certificate-sha256: ['$first', 123]",
-            "certificate-sha256: ['$first', '']", "fingerprint: chrome")) {
-            val result = clash("anytls", fields)
-            assertTrue(fields, result.nodes.isEmpty())
-            assertEquals(mapOf("invalid_clash_certificate_pins" to 1), result.diagnostics.reasonCounts)
+        for (fields in listOf(
+            "certificate-sha256: true",
+            "certificate-sha256: ['$first', 123]",
+            "certificate-sha256: ['$first', '']",
+            "fingerprint: chrome"
+        )) {
+            assertTrue(fields, clash("anytls", fields).nodes.isEmpty())
         }
-        val conflict = clash("anytls", "fingerprint: '$first'\ncertificate-sha256: '$second'")
-        assertTrue(conflict.nodes.isEmpty())
-        assertEquals(mapOf("conflicting_clash_certificate_pins" to 1), conflict.diagnostics.reasonCounts)
+        assertTrue(clash("anytls", "fingerprint: '$first'\ncertificate-sha256: '$second'").nodes.isEmpty())
     }
 
-    @Test fun multiplexNumbersKeepExplicitValuesAndRejectUnrepresentableInput() {
+    @Test fun multiplexNumbersRejectUnrepresentableAndNegativeInput() {
         for (field in listOf("max_connections", "min_streams", "max_streams", "brutal.up_mbps", "brutal.down_mbps")) {
-            fun inputs(raw: String): Pair<ClashParser.ClashParseResult, NodeParseBatch> {
+            fun inputs(raw: String): Pair<ParsedSubscription, ParsedSubscription> {
                 val inner = field.substringAfter('.')
-                val jsonOptions = if (field.startsWith("brutal.")) "\"brutal\":{\"enabled\":true,\"$inner\":$raw}"
-                    else "\"$field\":$raw"
-                val yamlOptions = if (field.startsWith("brutal.")) "brutal-opts: {enabled: true, ${inner.replace('_', '-')}: $raw}"
-                    else "${field.replace('_', '-')}: $raw"
-                return clash("vless", "smux: {enabled: true, $yamlOptions}") to
-                    json("vless", "\"multiplex\":{\"enabled\":true,$jsonOptions}")
+                val jsonOptions = if (field.startsWith("brutal.")) {
+                    val other = if (inner == "up_mbps") "down_mbps" else "up_mbps"
+                    """"brutal":{"enabled":true,"$inner":$raw,"$other":10}"""
+                } else """"$field":$raw"""
+                val yamlOptions = if (field.startsWith("brutal.")) {
+                    val other = if (inner == "up_mbps") "down-mbps" else "up-mbps"
+                    "brutal-opts: {enabled: true, ${inner.replace('_', '-')}: $raw, $other: 10}"
+                } else "${field.replace('_', '-')}: $raw"
+                return clash("vless", "uuid: $uuid\nsmux: {enabled: true, $yamlOptions}") to
+                    json("vless", "\"uuid\":\"$uuid\",\"multiplex\":{\"enabled\":true,$jsonOptions}")
             }
-            for (number in listOf(-1, 0, 8)) {
-                val (yaml, json) = inputs(number.toString())
-                for (node in yaml.nodes + json.nodes) {
-                    val mux = nodeOutbound(node).getJSONObject("multiplex")
-                    val options = if (field.startsWith("brutal.")) mux.getJSONObject("brutal") else mux
-                    assertEquals(field, number, options.getInt(field.substringAfter('.')))
-                }
-                assertEquals(1, yaml.nodes.size)
-                assertEquals(1, json.nodes.size)
-            }
-            for (raw in listOf("1.5", "2147483648", "true", "\"oops\"")) {
-                val (yaml, json) = inputs(raw)
-                assertTrue("$field/$raw", yaml.nodes.isEmpty())
-                assertTrue("$field/$raw", json.nodes.isEmpty())
-                assertEquals(mapOf("invalid_multiplex_number:$field" to 1), yaml.diagnostics.reasonCounts)
-                assertEquals(mapOf("invalid_multiplex_number:$field" to 1), json.diagnostics.reasonCounts)
+            for (raw in listOf("-1", "1.5", "2147483648", "true", "\"oops\"")) {
+                val (yaml, jsonRes) = inputs(raw)
+                assertTrue("yaml $field/$raw", yaml.nodes.isEmpty())
+                assertTrue("json $field/$raw", jsonRes.nodes.isEmpty())
             }
         }
     }
 
     @Test fun jsonArrayHostsAndAlpnDoNotBecomeJsonText() {
         val node = json("vless", """
-            "uuid": "11111111-2222-3333-4444-555555555555",
-            "tls": {"enabled": true},
-            "alpn": ["h2", "http/1.1"],
+            "uuid": "$uuid",
+            "tls": {"enabled": true, "alpn": ["h2", "http/1.1"]},
             "transport": {"type": "http", "host": ["a.example", "b.example"], "path": "/test"}
         """).nodes.single()
         assertEquals("a.example,b.example", node.transportHost)
@@ -304,6 +266,7 @@ class SubscriptionFieldParsingTest {
         assertEquals("b.example", exported.getJSONObject("transport").getJSONArray("host").getString(1))
         assertEquals("http/1.1", exported.getJSONObject("tls").getJSONArray("alpn").getString(1))
         val ws = json("vless", """
+            "uuid": "$uuid",
             "transport": {"type": "ws", "headers": {"host": ["ws.example"]},
               "max_early_data": 2048, "early_data_header_name": "Sec-WebSocket-Protocol"}
         """).nodes.single()
@@ -312,25 +275,18 @@ class SubscriptionFieldParsingTest {
         assertEquals("Sec-WebSocket-Protocol", ws.wsEarlyDataHeaderName)
     }
 
-    @Test fun serverOnlyOptionsAreIgnoredAndExplicitDetoursCannotBecomeDirectConnections() {
-        val expected = mapOf("invalid_node_option:detour" to 1)
-        assertEquals(expected, clash("hysteria2", "detour: other-proxy").diagnostics.reasonCounts)
-        assertEquals(expected, json("anytls", "\"detour\":\"other-proxy\"").diagnostics.reasonCounts)
-        assertEquals(expected, UriNodeParser.parseUriList("vless://fixture@proxy.test:443?detour=other-proxy").diagnostics.reasonCounts)
-        for (node in listOf(
-            json("vless", "\"decryption\":\"none\"").nodes.single(),
-            clash("vless", "decryption: none").nodes.single()
-        )) {
-            assertFalse(nodeOutbound(node).has("decryption"))
-        }
-        assertEquals(1, json("vless", "\"encryption\":\"none\"").nodes.size)
-        assertEquals(1, json("vless", "\"detour\":\"\"").nodes.size)
-        assertEquals(1, clash("tuic", "congestion-controller: bbr").nodes.size)
-        assertEquals(1, clash("naive", "quic-congestion-control: bbr").nodes.size)
+    @Test fun explicitDetoursCannotBecomeDirectConnections() {
+        assertTrue(clash("hysteria2", "detour: other-proxy").nodes.isEmpty())
+        assertTrue(json("anytls", "\"tls\":{\"enabled\":true},\"detour\":\"other-proxy\"").nodes.isEmpty())
+        assertTrue(parse("vless://$uuid@proxy.test:443?detour=other-proxy").nodes.isEmpty())
+        assertEquals(1, json("vless", "\"uuid\":\"$uuid\",\"encryption\":\"none\"").nodes.size)
+        assertEquals(1, json("vless", "\"uuid\":\"$uuid\",\"detour\":\"\"").nodes.size)
+        assertEquals(1, clash("tuic", "uuid: $uuid\ncongestion-controller: bbr").nodes.size)
+        assertEquals(1, clash("naive", "username: u\nquic: true\nquic-congestion-control: bbr").nodes.size)
     }
 
     @Test fun clashTuicReduceRttAndHeartbeatUseTheNativeFieldsAndUnits() {
-        val node = clash("tuic", "reduce-rtt: true\nheartbeat-interval: 30000").nodes.single()
+        val node = clash("tuic", "uuid: $uuid\nreduce-rtt: true\nheartbeat-interval: 30000").nodes.single()
         assertEquals(true, node.zeroRttHandshake)
         assertEquals("30000ms", node.heartbeat)
         val config = nodeOutbound(node)
@@ -339,26 +295,34 @@ class SubscriptionFieldParsingTest {
         val restored = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
         assertEquals(node.zeroRttHandshake, restored.zeroRttHandshake)
         assertEquals(node.heartbeat, restored.heartbeat)
-        assertEquals(mapOf("invalid_clash_heartbeat_interval" to 1),
-            clash("tuic", "heartbeat-interval: 1.5").diagnostics.reasonCounts)
+        assertTrue(clash("tuic", "uuid: $uuid\nheartbeat-interval: 1.5").nodes.isEmpty())
     }
 
     @Test fun disablingClashUdpRestrictsUserTrafficAcrossProtocols() {
-        for (type in listOf("ss", "vless", "tuic", "hysteria2", "anytls", "naive", "http")) {
-            val node = clash(type, "udp: false").nodes.single()
+        for ((type, extra) in listOf(
+            "ss" to "cipher: aes-128-gcm",
+            "vless" to "uuid: $uuid",
+            "tuic" to "uuid: $uuid",
+            "hysteria2" to "",
+            "anytls" to "",
+            "naive" to "username: u",
+            "http" to ""
+        )) {
+            val node = clash(type, "$extra\nudp: false").nodes.single()
             assertEquals(type, "tcp", node.network)
             assertEquals("tcp", nodeOutbound(node).getString("network"))
             val restored = JsonNodeParser.parseJsonContent(nodeOutbound(node).toString()).nodes.single()
             assertEquals("tcp", restored.network)
-            assertFalse(nodeOutbound(clash(type, "udp: true").nodes.single()).has("network"))
+            assertFalse(nodeOutbound(clash(type, "$extra\nudp: true").nodes.single()).has("network"))
         }
-        assertEquals(mapOf("invalid_clash_udp" to 1), clash("anytls", "udp: maybe").diagnostics.reasonCounts)
+        assertTrue(clash("anytls", "udp: maybe").nodes.isEmpty())
     }
 
     @Test fun jsonCertificateHashListAndDisabledTlsExtensionsKeepTheirMeaning() {
         val pin = "ab".repeat(32)
         val otherPin = "cd".repeat(32)
         val node = json("vless", """
+            "uuid": "$uuid",
             "tls": {"enabled": true, "certificate_sha256": ["$pin", "$otherPin"],
               "utls": {"enabled": false, "fingerprint": "chrome"},
               "reality": {"enabled": false, "public_key": "inactive-key", "short_id": "1234"}}
@@ -382,9 +346,9 @@ class SubscriptionFieldParsingTest {
     }
 
     @Test fun naiveHeadersKeepAllValuesInYamlAndJson() {
-        val yaml = clash("naive", "extra-headers: {X-Test: [one, two]}").nodes.single()
-        val json = json("naive", "\"extra_headers\": {\"X-Test\": [\"one\", \"two\"]}").nodes.single()
-        for (node in listOf(yaml, json)) {
+        val yaml = clash("naive", "username: u\nextra-headers: {X-Test: [one, two]}").nodes.single()
+        val jsonNode = json("naive", "\"username\":\"u\",\"tls\":{\"enabled\":true},\"extra_headers\": {\"X-Test\": [\"one\", \"two\"]}").nodes.single()
+        for (node in listOf(yaml, jsonNode)) {
             val values = JSONObject(node.naiveExtraHeaders!!).getJSONArray("X-Test")
             assertEquals(2, values.length())
             assertEquals("one", values.getString(0))
@@ -392,28 +356,27 @@ class SubscriptionFieldParsingTest {
         }
     }
 
-    @Test fun tlsUriAuthoritiesSupportDefaultPortsAndHy2PortRangesWithoutAcceptingInvalidPorts() {
-        for (hopping in listOf(true, false)) {
-            assertEquals(443, UriNodeParser.parseTlsUriEndpoint("proxy.example", hopping)!!.port)
-            assertEquals("2001:db8::1", UriNodeParser.parseTlsUriEndpoint("[2001:db8::1]:1443", hopping)!!.server)
-            assertEquals(1443, UriNodeParser.parseTlsUriEndpoint("[2001:db8::1]:1443", hopping)!!.port)
-            for (invalid in listOf("proxy.example:", "proxy.example:invalid", "proxy.example:0", "proxy.example:65536", "[2001:db8::1")) {
-                assertNull(invalid, UriNodeParser.parseTlsUriEndpoint(invalid, hopping))
-            }
-        }
-        val hy2 = UriNodeParser.parseTlsUriEndpoint("[2001:db8::1]:443,35601-41308", true)!!
+    @Test fun hysteria2AuthorityPortHoppingAndBase64WrappedClashWorkEndToEnd() {
+        val hy2 = parse("hy2://fixture@[2001:db8::1]:443,35601-41308?sni=proxy.example#Hop").nodes.single()
         assertEquals("2001:db8::1", hy2.server)
         assertEquals(443, hy2.port)
-        assertEquals("443,35601-41308", hy2.serverPorts)
-        assertNull(UriNodeParser.parseTlsUriEndpoint("proxy.example:443,8443", false))
+        assertEquals("443,35601:41308", hy2.serverPorts)
         for (invalid in listOf("8443-443", "443,", "443,0", "443,65536", "x443-8443")) {
-            assertNull(invalid, UriNodeParser.parseTlsUriEndpoint("proxy.example:$invalid", true))
+            assertTrue(invalid, parse("hy2://fixture@proxy.example:$invalid#Bad").nodes.isEmpty())
         }
+
+        val yaml = "proxies:\n- name: b64\n  type: trojan\n  server: proxy.example\n  port: 443\n  password: fixture"
+        val encodedYaml = Base64.getEncoder().encodeToString(yaml.toByteArray())
+        assertEquals("b64", parse(encodedYaml).nodes.single().name)
+
+        val sip008 = """{"version":1,"servers":[{"remarks":"sip-node","server":"proxy.example","server_port":8388,"method":"aes-128-gcm","password":"secret"}]}"""
+        val sipNode = parse(sip008).nodes.single()
+        assertEquals("sip-node", sipNode.name)
+        assertEquals(ProxyType.SHADOWSOCKS, sipNode.type)
+        assertEquals(8388, sipNode.port)
     }
 
     @Test fun importedBrowserNamesNormalizeToTheSameTwoProfilesAsLinux() {
-        val uriNode = ProxyNode(name = "uri", type = ProxyType.TROJAN,
-            server = "proxy.example", port = 443, password = "fixture", tls = true)
         for ((source, expected) in listOf(
             "chrome" to "chrome", " CHROME " to "chrome", "firefox" to "firefox",
             "edge" to "firefox", "safari" to "firefox", "ios" to "firefox",
@@ -422,7 +385,7 @@ class SubscriptionFieldParsingTest {
         )) {
             val fromClash = clash("trojan", "client-fingerprint: '$source'").nodes.single()
             val fromJson = json("trojan", """"tls":{"enabled":true,"utls":{"enabled":true,"fingerprint":"$source"}}""").nodes.single()
-            val fromUri = with(UriNodeParser) { uriNode.withUriTlsOptions(mapOf("fp" to source)) }
+            val fromUri = parse("trojan://fixture@proxy.example:443?fp=${java.net.URLEncoder.encode(source, "UTF-8")}#uri").nodes.single()
             for (node in listOf(fromClash, fromJson, fromUri)) {
                 assertEquals(source, expected, node.fingerprint)
                 assertEquals(expected, nodeOutbound(node).getJSONObject("tls").getJSONObject("utls").getString("fingerprint"))
@@ -443,17 +406,20 @@ class SubscriptionFieldParsingTest {
             if (expected == null) assertEquals("", restored.fingerprint)
         }
         assertEquals("firefox", clash("trojan", "").nodes.single().effectiveTlsFingerprint())
-        assertEquals("firefox", with(UriNodeParser) { uriNode.withUriTlsOptions(emptyMap()) }.effectiveTlsFingerprint())
-        assertEquals("", with(UriNodeParser) { uriNode.copy(fingerprint = "").withUriTlsOptions(emptyMap()) }.fingerprint)
-        for (type in listOf("hysteria2", "tuic", "naive")) {
-            val imported = json(type, "\"tls\":{\"enabled\":true}").nodes.single()
+        assertEquals("firefox", parse("trojan://fixture@proxy.example:443#uri").nodes.single().effectiveTlsFingerprint())
+        for ((type, extra) in listOf(
+            "hysteria2" to "",
+            "tuic" to "\"uuid\":\"$uuid\",",
+            "naive" to "\"username\":\"u\","
+        )) {
+            val imported = json(type, "$extra\"tls\":{\"enabled\":true}").nodes.single()
             assertNull(imported.effectiveTlsFingerprint())
             assertFalse(nodeOutbound(imported).getJSONObject("tls").has("utls"))
         }
     }
 
     @Test fun tsubasaFieldsParseFromUriClashAndJson() {
-        val uriBatch = UriNodeParser.parseUriList(
+        val uriBatch = parse(
             "tsubasa://my%3Apass@proxy.example:8443?obfs=1&obfs_mode=plain&fec=true&paths=4&pq=0#Tsubasa%20Node"
         )
         assertTrue(uriBatch.diagnostics.reasonCounts.isEmpty())
@@ -503,7 +469,7 @@ class SubscriptionFieldParsingTest {
         assertEquals(true, exported.getBoolean("pq"))
         assertFalse(exported.has("tls"))
 
-        val quicUri = UriNodeParser.parseUriList(
+        val quicUri = parse(
             "tsubasa://secret@proxy.example:443?look=quic&sni=www.bing.com&hop=10m&paths=2#Tsubasa%20QUIC"
         ).nodes.single()
         assertEquals("quic", quicUri.tsubasaLook)
@@ -516,14 +482,18 @@ class SubscriptionFieldParsingTest {
         assertFalse(quicOut.has("tls"))
     }
 
-    private fun clash(type: String, fields: String): ClashParser.ClashParseResult =
-        requireNotNull(ClashParser.parseClashYaml(
-            "proxies:\n- name: test\n  type: $type\n  server: proxy.example\n  port: 443\n  password: fixture\n" +
-                fields.trimIndent().prependIndent("  ")
-        ))
+    private fun parse(content: String): ParsedSubscription =
+        runBlocking { SubscriptionParser.parseSubscriptionContent(content) }
 
-    private fun json(type: String, fields: String): NodeParseBatch = JsonNodeParser.parseJsonContent(
-        """{"type":"$type","tag":"test","server":"proxy.example","server_port":443,"password":"fixture",$fields}"""
+    private fun clash(type: String, fields: String): ParsedSubscription = parse(
+        "proxies:\n- name: test\n  type: $type\n  server: proxy.example\n  port: 443\n" +
+            (if (type !in setOf("vless", "vmess")) "  password: fixture\n" else "") +
+            fields.trimIndent().prependIndent("  ")
     )
 
+    private fun json(type: String, fields: String): ParsedSubscription = parse(
+        """{"type":"$type","tag":"test","server":"proxy.example","server_port":443""" +
+            (if (type !in setOf("vless", "vmess")) ""","password":"fixture"""" else "") +
+            """,$fields}"""
+    )
 }

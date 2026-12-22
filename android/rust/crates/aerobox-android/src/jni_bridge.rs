@@ -439,6 +439,18 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeValidat
     })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSubscription<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    content: JString<'local>,
+) -> JString<'local> {
+    let content = read_string(&mut env, &content);
+    emit_serialized(&mut env, || super::parse_subscription(&content?))
+}
+
 macro_rules! no_args {
     ($name:ident, $action:expr) => {
         #[unsafe(no_mangle)]

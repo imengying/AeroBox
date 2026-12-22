@@ -1,10 +1,10 @@
-use super::query_bool;
+use crate::query_bool;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
-// Android share-link names and the corresponding Clash spellings. Aliases
-// identify the same setting; two spellings must never overwrite one another.
+// Share-link names and the corresponding Clash spellings. Aliases identify the
+// same setting; two spellings must never overwrite one another.
 const OPTIONAL_FIELDS: &[(&str, &str, bool)] = &[
     ("fragment", "fragment", true),
     ("tls_fragment", "fragment", true),
@@ -36,19 +36,27 @@ const ECH_FIELDS: &[(&str, &str)] = &[
     ("ech-query-server-name", "query_server_name"),
 ];
 
-pub(super) fn clash(source: &Value, tls: &mut Value) -> Result<()> {
+pub(crate) fn clash(source: &Value, tls: &mut Value) -> Result<()> {
     for (from, to) in [
         ("min-version", "min_version"),
         ("max-version", "max_version"),
         ("cipher-suites", "cipher_suites"),
         ("curve-preferences", "curve_preferences"),
         ("certificate-sha256", "certificate_sha256"),
+        ("certificate_sha256", "certificate_sha256"),
+        ("certificate-chain-sha256", "certificate_chain_sha256"),
+        ("certificate_chain_sha256", "certificate_chain_sha256"),
         (
             "certificate-public-key-sha256",
             "certificate_public_key_sha256",
         ),
+        (
+            "certificate_public_key_sha256",
+            "certificate_public_key_sha256",
+        ),
     ] {
         if let Some(value) = source.get(from) {
+            ensure!(tls.get(to).is_none(), "Clash 重复设置 {to}");
             tls[to] = value.clone();
         }
     }
@@ -81,6 +89,7 @@ pub(super) fn clash(source: &Value, tls: &mut Value) -> Result<()> {
         if !fingerprint.is_empty() {
             ensure!(
                 tls.get("certificate_sha256").is_none()
+                    && tls.get("certificate_chain_sha256").is_none()
                     && tls.get("certificate_public_key_sha256").is_none(),
                 "Clash 重复设置证书指纹"
             );
@@ -102,7 +111,7 @@ pub(super) fn clash(source: &Value, tls: &mut Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn link_fields() -> impl Iterator<Item = &'static str> {
+pub(crate) fn link_fields() -> impl Iterator<Item = &'static str> {
     OPTIONAL_FIELDS
         .iter()
         .map(|(alias, _, _)| *alias)
@@ -121,7 +130,7 @@ fn boolean(value: &Value, query: bool, field: &str) -> Result<Value> {
     .into())
 }
 
-pub(super) fn copy_optional(
+pub(crate) fn copy_optional(
     source: &Value,
     tls: &mut Value,
     query: bool,
@@ -143,7 +152,7 @@ pub(super) fn copy_optional(
     Ok(())
 }
 
-pub(super) fn link(source: &Value, tls: &mut Value, query: bool) -> Result<()> {
+pub(crate) fn link(source: &Value, tls: &mut Value, query: bool) -> Result<()> {
     copy_optional(source, tls, query, "节点链接")?;
     let mut ech = json!({});
     for &(alias, field) in ECH_FIELDS {
@@ -195,12 +204,16 @@ pub(super) fn link(source: &Value, tls: &mut Value, query: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn config_pem(text: &str, context: &str) -> Result<String> {
-    if text.is_empty() {
+pub(crate) fn config_pem(text: &str, context: &str) -> Result<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
         return Ok(String::new());
     }
+    if trimmed.starts_with("-----BEGIN ") {
+        return Ok(trimmed.to_owned());
+    }
     let decoded = STANDARD
-        .decode(text)
+        .decode(trimmed)
         .with_context(|| format!("{context} Base64 无效"))?;
     Ok(format!(
         "-----BEGIN ECH CONFIGS-----\n{}\n-----END ECH CONFIGS-----\n",

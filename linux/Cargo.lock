@@ -81,6 +81,7 @@ version = "0.1.0"
 dependencies = [
  "aerobox-config",
  "aerobox-crypto",
+ "aerobox-subscription",
  "anyhow",
  "async-trait",
  "base64",
@@ -96,7 +97,6 @@ dependencies = [
  "libc",
  "log",
  "parking_lot",
- "percent-encoding",
  "quinn",
  "rcgen",
  "regex",
@@ -150,6 +150,20 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "aerobox-subscription"
+version = "0.1.0"
+dependencies = [
+ "aerobox-config",
+ "anyhow",
+ "base64",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "url",
 ]
 
 [[package]]

@@ -6,7 +6,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aerobox.R
-import com.aerobox.core.subscription.insecureOptionKeys
 import com.aerobox.data.model.Subscription
 import com.aerobox.data.model.isLocalGroup
 import com.aerobox.data.repository.ImportGroupTarget
@@ -44,7 +43,14 @@ data class PendingSubscriptionLink(
 
 class SubscriptionViewModel(application: Application, private val repository: SubscriptionRepository) : AndroidViewModel(application) {
     private companion object {
-        private val HTTP_PROXY_QUERY_KEYS = insecureOptionKeys + setOf(
+        private val HTTP_PROXY_QUERY_KEYS = setOf(
+            "skip-cert-verify",
+            "skip_cert_verify",
+            "skipCertVerify",
+            "allow-insecure",
+            "allow_insecure",
+            "allowInsecure",
+            "insecure",
             "uot",
             "udp_over_tcp",
             "udp-over-tcp",

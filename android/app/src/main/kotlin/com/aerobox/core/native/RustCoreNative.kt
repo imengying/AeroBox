@@ -36,6 +36,7 @@ object RustCoreNative {
     @JvmStatic private external fun nativeCheck(config: String): String
     @JvmStatic private external fun nativeTunOptions(config: String): String
     @JvmStatic private external fun nativeValidateRuleSetFile(path: String): String
+    @JvmStatic private external fun nativeParseSubscription(content: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
@@ -64,6 +65,9 @@ object RustCoreNative {
         RustTunOptions.fromJson(value(nativeTunOptions(configJson)) as JSONObject)
     /** Fully parse and compile an SRS file; run on IO before installing it. */
     fun validateRuleSetFile(file: java.io.File) { value(nativeValidateRuleSetFile(file.absolutePath)) }
+    /** Parse Clash YAML, sing-box JSON, SIP008, Base64, or share URIs via Rust. */
+    fun parseSubscription(content: String): JSONObject =
+        value(nativeParseSubscription(content)) as JSONObject
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
         value(nativeStart(configJson, tunFd, platform))

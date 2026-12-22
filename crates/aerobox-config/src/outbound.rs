@@ -627,10 +627,10 @@ pub fn convert_outbound(value: Value, path: &str) -> Result<Value> {
     }
     let mut quic_transport = native_quic || plugin_quic;
     if let Some(v) = f.take("transport") {
-        if kind == "tsubasa" {
+        if matches!(kind.as_str(), "tsubasa" | "socks") {
             return Err(error(
                 format!("{path}.transport"),
-                "Tsubasa uses its own UDP transport",
+                "this protocol does not support stream transports",
             ));
         }
         if vision && !vless_encrypted {
@@ -1097,6 +1097,9 @@ fn tls_config(
             out["type"] = "reality".into();
             out["public_key"] = r.required("public_key")?;
             r.copy("short_id", &mut out, "short_id");
+        } else {
+            r.string("public_key")?;
+            r.string("short_id")?;
         }
         r.finish()?;
     }

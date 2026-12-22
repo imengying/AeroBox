@@ -10,13 +10,45 @@ use std::{
 
 mod configuration;
 mod connections;
-#[cfg(any(target_os = "android", test))]
 mod jni_bridge;
-#[cfg(any(target_os = "android", test))]
 mod system_dns;
 mod tun;
 pub use connections::TrackedConnection;
 pub use tun::TunOptions;
+
+/// Validate a canonical sing-box outbound against `aerobox-config` and `shoes`.
+/// Keeps Android import validation identical to Linux.
+pub fn validate_subscription_outbound(node: &serde_json::Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        node.get("domain_resolver").is_none(),
+        "节点域名解析由设置中的直连 DNS 控制，不支持单节点 domain_resolver"
+    );
+    let name = node["tag"].as_str().unwrap_or("未命名节点");
+    let value = aerobox_config::convert_outbound(node.clone(), &format!("节点「{name}」"))?;
+    let config: shoes::config::Config = serde_json::from_value(value)
+        .map_err(|error| anyhow::anyhow!("节点「{name}」参数无效：{error}"))?;
+    let shoes::config::Config::ClientConfigGroup(group) = config else {
+        anyhow::bail!("节点「{name}」未转换成客户端配置");
+    };
+    let mut members = group.client_chains.into_vec().into_iter();
+    let Some(shoes::config::ClientGroupMember::Client(shoes::config::ConfigSelection::Config(
+        client,
+    ))) = members.next()
+    else {
+        anyhow::bail!("节点「{name}」必须转换成一个独立客户端");
+    };
+    anyhow::ensure!(members.next().is_none(), "节点「{name}」包含多个客户端");
+    shoes::config::validate_client_config(client)
+        .map_err(|error| anyhow::anyhow!("节点「{name}」参数无效：{error}"))?;
+    Ok(())
+}
+
+/// Parse any supported subscription format (Clash YAML, sing-box JSON, SIP008,
+/// Base64, or share URIs) into validated canonical sing-box outbounds.
+pub fn parse_subscription(content: &str) -> io::Result<aerobox_subscription::ParseOutcome> {
+    aerobox_subscription::parse_tolerant(content, validate_subscription_outbound)
+        .map_err(io::Error::other)
+}
 
 /// Owns the executor and the embedded service. Lifecycle transitions are
 /// serialized; statistics and probes can run concurrently with shutdown.
