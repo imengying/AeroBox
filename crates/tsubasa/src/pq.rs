@@ -382,8 +382,9 @@ impl PqState {
                 self.done.store(true, Ordering::Release);
                 drop(st);
 
-                // Immediately send a KEEPALIVE under phase-1 keys to confirm upgrade.
-                vec![sess.seal(&frame::build_keepalive(1))]
+                // Immediately send a TypeNone packet under phase-1 keys to confirm upgrade
+                // without implying an active keepalive session (matches upstream v310).
+                vec![sess.seal(&frame::build_none(1))]
             }
             _ => Vec::new(),
         }
@@ -471,9 +472,6 @@ mod tests {
         // Confirm packet must decrypt under phase-1 keys on server.
         let (pt, hdr) = srv.open_packet(&confirm_pkts[0]).unwrap();
         assert!(hdr.upgraded);
-        assert!(matches!(
-            frame::parse(&pt).unwrap(),
-            frame::Frame::Keepalive(_)
-        ));
+        assert!(matches!(frame::parse(&pt).unwrap(), frame::Frame::None));
     }
 }

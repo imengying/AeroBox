@@ -1,11 +1,12 @@
 //! Multi-user, multi-port Tsubasa UDP server engine (`TsubasaServer`).
 //!
-//! Accepts Tsubasa sessions on 1..=64 UDP ports (preserving port flow affinity via `PortSet`),
+//! Accepts Tsubasa v2 sessions on 1..=64 UDP ports (preserving port flow affinity via `PortSet`),
 //! supports both Section 7 AES-256-CTR obfuscation and Section 8 QUIC look (with non-blocking
 //! HTTP/3 active-probe fallback and RFC 9000 §8.1 3x anti-amplification), in-session or 1-RTT
-//! hybrid ML-KEM-768 PQ upgrade, `PORTS` discovery, `ACK` reports, `PROBEREQ`, stream stripe
-//! FEC, `KeepInPlace` migration, optional `max_rate` stream pacing, and delegates outbound
-//! TCP/UDP connections through a host-supplied [`OutboundDialer`].
+//! hybrid ML-KEM-768 PQ upgrade, v2 trailing-field declarations (`FIELD_CARRY`, `FIELD_PORTS`,
+//! `FIELD_PLACE`, `FIELD_EVERY`, `FIELD_REPORT`), `PROBEREQ`, stream stripe FEC, optional
+//! `max_rate` stream pacing, and delegates outbound TCP/UDP connections through a host-supplied
+//! [`OutboundDialer`].
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -359,10 +360,6 @@ impl StreamTransport for ServerStreamTransport {
     fn max_packet(&self) -> usize {
         self.cur_sess.read().link.max_stream_payload()
     }
-
-    fn arrived(&self) -> (u64, u64) {
-        self.cur_sess.read().link.arrived()
-    }
 }
 
 // ---- Non-blocking Active-Probe HTTP/3 Fallback Relay (`PROTOCOL.md` §8.5) ----
@@ -681,7 +678,7 @@ impl TsubasaServer {
         tokio::pin!(shutdown);
 
         loop {
-            let any_acks = sessions.values().any(|ss| ss.link.acks_enabled());
+            let any_due = sessions.values().any(|ss| ss.link.due());
             tokio::select! {
                 _ = &mut shutdown => break,
                 maybe = rx_rx.recv() => {
@@ -799,15 +796,15 @@ impl TsubasaServer {
                     )
                     .await;
                 }
-                _ = ack_tick.tick(), if any_acks => {
+                _ = ack_tick.tick(), if any_due => {
                     for ss in sessions.values() {
-                        if !ss.link.acks_enabled() {
+                        if !ss.link.due() {
                             continue;
                         }
                         let w = &self.wire_per_user[ss.key_idx];
-                        for (path, ack) in ss.link.encode_acks() {
+                        for (path, pkt) in ss.link.tell() {
                             let dst = ss.peer_for(path);
-                            if let Ok(out) = w.wrap(&ack) {
+                            if let Ok(out) = w.wrap(&pkt) {
                                 let _ = self.ports.send_to(&out, dst).await;
                             }
                         }
@@ -873,10 +870,8 @@ impl TsubasaServer {
                         }
                     }
                 }
-                LinkEvent::Keepalive { in_place_of, .. } => {
-                    if let Some(old_dgram) = in_place_of
-                        && old_dgram.len() >= 4
-                    {
+                LinkEvent::Place(old_dgram) => {
+                    if old_dgram.len() >= 4 {
                         let old_sid = u32::from_be_bytes([
                             old_dgram[0],
                             old_dgram[1],
@@ -890,20 +885,21 @@ impl TsubasaServer {
                             sessions.remove(&old_sid);
                         }
                     }
-                    let ka = ss.link.keepalive_on(path);
-                    if let Ok(out) = user_wire.wrap(&ka) {
-                        let _ = self.ports.send_to(&out, peer).await;
-                    }
                 }
-                LinkEvent::PortsAsk { carry } => {
+                LinkEvent::Carry(carry) => {
                     if carry > 1 {
-                        ss.link.enable_acks();
+                        ss.link.want_reports(ACK_INTERVAL);
                     }
-                    let resp = ss.link.encode_ports_on(path, &self.ports.ports);
-                    if let Ok(out) = user_wire.wrap(&resp) {
-                        let _ = self.ports.send_to(&out, peer).await;
+                    ss.link.say_ports(&self.ports.ports);
+                }
+                LinkEvent::Answer(ans_path) => {
+                    if let Some(pkt) = ss.link.tell_on(ans_path)
+                        && let Ok(out) = user_wire.wrap(&pkt)
+                    {
+                        let _ = self.ports.send_to(&out, ss.peer_for(ans_path)).await;
                     }
                 }
+                LinkEvent::Keepalive { .. } | LinkEvent::Ports(_) => {}
                 LinkEvent::ProbeReq { gen_id, specs } => {
                     for s in specs {
                         for _ in 0..s.count {
@@ -992,7 +988,6 @@ impl TsubasaServer {
                         entry.conn.receive(data);
                     }
                 }
-                LinkEvent::Ports(_) => {}
             }
         }
     }

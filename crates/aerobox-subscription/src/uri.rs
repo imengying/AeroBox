@@ -467,10 +467,39 @@ pub fn uri(input: &str) -> Result<Value> {
             } else {
                 format!("{user}:{pass}")
             });
-            if query.contains_key("obfs") {
-                node["obfs"] = query_bool(q("obfs"), "obfs")?.into();
+            if let Some(transport) = query.get("transport").filter(|v| !v.is_empty()) {
+                ensure!(
+                    transport.eq_ignore_ascii_case("udp"),
+                    "Tsubasa 仅支持 UDP 传输方式，不支持 transport={transport}"
+                );
             }
-            if let Some(mode) = query.get("obfs_mode").filter(|v| !v.is_empty()) {
+            if let Some(via) = query.get("via").filter(|v| !v.is_empty()) {
+                bail!("Tsubasa 暂不支持多跳中继链参数 via={via}");
+            }
+            let explicit_mode = query.get("obfs_mode").filter(|v| !v.is_empty());
+            if let Some(obfs_raw) = query.get("obfs") {
+                match obfs_raw.to_ascii_lowercase().as_str() {
+                    "tls" => {
+                        node["obfs"] = json!(true);
+                        if explicit_mode.is_none() {
+                            node["obfs_mode"] = json!("tls");
+                        }
+                    }
+                    "plain" => {
+                        node["obfs"] = json!(true);
+                        if explicit_mode.is_none() {
+                            node["obfs_mode"] = json!("plain");
+                        }
+                    }
+                    "none" => {
+                        node["obfs"] = json!(false);
+                    }
+                    _ => {
+                        node["obfs"] = query_bool(obfs_raw, "obfs")?.into();
+                    }
+                }
+            }
+            if let Some(mode) = explicit_mode {
                 node["obfs_mode"] = mode.as_str().into();
             }
             if let Some(look) = query.get("look").filter(|v| !v.is_empty()) {

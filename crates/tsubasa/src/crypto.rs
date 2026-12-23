@@ -37,13 +37,17 @@ const HS_RESP_HEAD: usize = PUB_SIZE + NONCE_SIZE; // 44
 const HS_INIT_MIN: usize = HS_INIT_HEAD + 8 + TAG_SIZE; // 72
 const HS_RESP_MIN: usize = HS_RESP_HEAD + 8 + 4 + TAG_SIZE; // 72
 
-pub const VERSION: u8 = 1;
-pub const MIN_VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
+pub const MIN_VERSION: u8 = 2;
 
 /// Capability flags bitmask (encoded as LE64 on the wire).
 pub const CAP_PQ: u64 = 1 << 0;
 pub const CAP_STREAM: u64 = 1 << 3;
 pub const CAP_DATAGRAM: u64 = 1 << 4;
+#[allow(dead_code)]
+pub const CAP_CARRY: u64 = 1 << 5;
+#[allow(dead_code)]
+pub const CAP_HOPS: u64 = 1 << 6;
 /// Default capabilities announced by AeroBox client & server (`0x19`).
 #[cfg(test)]
 pub const CAPABILITIES_DEFAULT: u64 = CAP_PQ | CAP_STREAM | CAP_DATAGRAM;
@@ -401,22 +405,6 @@ impl Session {
 
     pub fn upgraded(&self) -> bool {
         self.state.lock().upgraded
-    }
-
-    /// Returns `(admitted_packets, total_sequence_span)` across all paths & phases.
-    pub fn arrived(&self) -> (u64, u64) {
-        let st = self.state.lock();
-        let mut got = 0u64;
-        let mut of = 0u64;
-        for ph in &st.windows {
-            for w in ph.iter().flatten() {
-                if w.init {
-                    got += w.got;
-                    of += w.last + 1;
-                }
-            }
-        }
-        (got, of)
     }
 
     /// Upgrades the session to phase-1 post-quantum keys using `shared` (32B ML-KEM
@@ -1251,5 +1239,25 @@ mod tests {
         let mut forged = pkt.clone();
         forged[4] &= 0x7f;
         assert!(srv_sess.open_packet(&forged).is_err());
+    }
+
+    #[test]
+    fn v2_responder_rejects_v1_initiator_with_version_mismatch() {
+        let psk = [0x42u8; 32];
+        let mut v1_init = Initiator::new(psk, CAPABILITIES_DEFAULT).unwrap();
+        v1_init.min_version = 1;
+        v1_init.max_version = 1;
+        let v1_hello = v1_init.hello().unwrap();
+
+        let v2_resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
+        assert!(matches!(
+            v2_resp.accept_key(&v1_hello, None),
+            Err(Error::VersionMismatch {
+                peer_min: 1,
+                peer_max: 1,
+                local_min: 2,
+                local_max: 2,
+            })
+        ));
     }
 }

@@ -252,8 +252,41 @@ fn tsubasa_uri_clash_and_json_roundtrip_and_validate() {
     assert_eq!(from_quic[0]["sni"], "www.bing.com");
     assert_eq!(from_quic[0]["hop"], "10m");
 
+    // Official `tsubasa -link HOST` v310 share-link syntax (`?obfs=tls`, `?obfs=none`, `?transport=udp`).
+    let official_tls = parse_default("tsubasa://secret@example.com:443?obfs=tls#Main").unwrap();
+    assert_eq!(official_tls[0]["tag"], "Main");
+    assert_eq!(official_tls[0]["obfs"], true);
+    assert_eq!(official_tls[0]["obfs_mode"], "tls");
+
+    let official_none =
+        parse_default("tsubasa://secret@example.com:443?transport=udp&obfs=none#Plain").unwrap();
+    assert_eq!(official_none[0]["obfs"], false);
+
+    let official_quic = parse_default(
+        "tsubasa://secret@example.com:443?transport=udp&look=quic&sni=www.bing.com#QUIC",
+    )
+    .unwrap();
+    assert_eq!(official_quic[0]["look"], "quic");
+    assert_eq!(official_quic[0]["sni"], "www.bing.com");
+
     assert!(parse_default("tsubasa://secret@example.com:443?paths=17#BadPaths").is_err());
     assert!(parse_default("tsubasa://secret@example.com:443?look=quic&obfs=1#BadCombo").is_err());
+    assert!(
+        parse_default(
+            "tsubasa://secret@example.com:443?look=quic&obfs=tls&sni=www.bing.com#BadCombo2"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_default("tsubasa://secret@example.com:443?transport=tcp#UnsupportedTcp").is_err()
+    );
+    assert!(
+        parse_default("tsubasa://secret@example.com:443?transport=faketcp#UnsupportedFakeTcp")
+            .is_err()
+    );
+    assert!(
+        parse_default("tsubasa://secret@example.com:443?via=relaypass#UnsupportedVia").is_err()
+    );
     assert!(parse_default("tsubasa://secret@example.com:443?security=tls#BadTls").is_err());
 }
 

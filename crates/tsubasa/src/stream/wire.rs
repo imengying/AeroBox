@@ -14,7 +14,6 @@ pub const F_REPAIR: u8 = 0x07;
 pub const F_ACK_FREQ: u8 = 0x09;
 pub const F_DATAGRAM: u8 = 0x0A;
 pub const F_MEMBER: u8 = 0x0B;
-pub const F_SEEN: u8 = 0x0C;
 pub const F_TALLY: u8 = 0x0D;
 pub const F_WINDOWS: u8 = 0x0E;
 pub const F_GONE: u8 = 0x0F;
@@ -24,8 +23,7 @@ pub const FLAG_FIN: u8 = 0x01;
 pub const STREAM_FRAME_OVERHEAD: usize = 1 + 1 + 10 + 10 + 10;
 pub const MEMBER_ROOM: usize = 1 + 2 + 3;
 pub const REPAIR_HEADER: usize = 1 + 10 + 2 + 2 + 4 + 3;
-pub const SEEN_ROOM: usize = 5;
-/// Inline frame capacity avoiding heap allocations for common stream packets (`v301.01`).
+/// Inline frame capacity avoiding heap allocations for common stream packets.
 pub const INLINE_FRAMES: usize = 4;
 
 /// Stack-backed frame list holding up to [`INLINE_FRAMES`] frames without heap allocation,
@@ -214,10 +212,6 @@ pub enum StreamFrame<'a> {
     Ping,
     Gone,
     Tally(Tally),
-    Seen {
-        lost: u64,
-        of: u64,
-    },
     AckFreq {
         seq: u64,
         every: u64,
@@ -241,7 +235,7 @@ pub enum StreamFrame<'a> {
 }
 
 pub fn is_report_type(typ: u8) -> bool {
-    matches!(typ, F_TALLY | F_SEEN | F_GONE)
+    matches!(typ, F_TALLY | F_GONE)
 }
 
 pub fn append_stream_header(b: &mut Vec<u8>, id: u64, off: u64, len: u64, fin: bool) {
@@ -260,12 +254,6 @@ pub fn append_repair(b: &mut Vec<u8>, first: u64, span: u64, k: usize, seed: u32
     b.extend_from_slice(&seed.to_be_bytes());
     put_uv(b, coded.len() as u64);
     b.extend_from_slice(coded);
-}
-
-pub fn append_seen(b: &mut Vec<u8>, lost: u64, of: u64) {
-    b.push(F_SEEN);
-    put_uv(b, lost);
-    put_uv(b, of);
 }
 
 pub fn append_member(b: &mut Vec<u8>, index: usize, off: u64) {
@@ -431,14 +419,6 @@ fn parse_frames<'a>(
             F_PING => StreamFrame::Ping,
             F_GONE => StreamFrame::Gone,
             F_TALLY => StreamFrame::Tally(read_tally(r)?),
-            F_SEEN => {
-                let lost = r.uv()?;
-                let of = r.uv()?;
-                if lost > of {
-                    return Err(Error::StreamFrame);
-                }
-                StreamFrame::Seen { lost, of }
-            }
             F_ACK_FREQ => {
                 let seq = r.uv()?;
                 let every = r.uv()?;
@@ -496,7 +476,16 @@ mod tests {
             assert!(p.frames.is_inline());
         }
         let mut rep = Vec::new();
-        append_seen(&mut rep, 1, 2);
+        crate::stream::tally::append_tally(
+            &mut rep,
+            &Tally {
+                largest: 5,
+                settled: 4,
+                next: 6,
+                stripes: Vec::new(),
+                more: false,
+            },
+        );
         for count in 1..=12usize {
             let mut pkt = Vec::new();
             append_report_part(&mut pkt, &rep);

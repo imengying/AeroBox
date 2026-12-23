@@ -1,17 +1,24 @@
-//! Tsubasa Link layer binding [`Session`], sizing, inner framing, PQ upgrade,
-//! multipath path tracking, and ACK delivery reports.
+//! Tsubasa wire protocol v2 Link layer binding [`Session`], sizing, inner framing,
+//! trailing control fields (`PROTOCOL.md` §5.2–5.9), PQ upgrade, and multipath tracking.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 
 use crate::crypto::{CAP_PQ, CRYPTO_OVERHEAD, MAX_PATHS, Session};
-use crate::frame::{self, AckFrame, Frame, KeepaliveBody, ProbeSpec, STREAM_HDR};
+use crate::frame::{
+    self, ACK_LEN, AckReport, FIELD_CARRY, FIELD_DECL_HI, FIELD_DECL_LO, FIELD_EVERY, FIELD_PLACE,
+    FIELD_PORTS, FIELD_REPORT, FIELD_SEEN, FIELD_SHAPE, FLAG_WANT, Frame, KeepaliveBody, MAX_PORTS,
+    NUM_DECLS, ProbeSpec, STREAM_HDR, TYPE_NONE,
+};
 use crate::pq::PqState;
 use crate::sizing::{SizingParams, Window};
 use crate::{Error, Result};
+
+const DUE_SEEN: u32 = 1 << 0;
+const DUE_DECL: u32 = 1 << 1;
 
 /// Decoded event returned by [`Link::decode_on`].
 #[derive(Debug, Clone)]
@@ -25,7 +32,6 @@ pub enum LinkEvent {
         max_wire: usize,
     },
     Keepalive {
-        in_place_of: Option<Vec<u8>>,
         moved_sid: Option<u32>,
     },
     Reply(Vec<Vec<u8>>),
@@ -33,10 +39,14 @@ pub enum LinkEvent {
         token: u32,
         data: Vec<u8>,
     },
-    PortsAsk {
-        carry: u8,
-    },
+    /// Peer declared `FIELD_CARRY` (most active paths; client -> server).
+    Carry(u8),
+    /// Peer declared `FIELD_PORTS` (server listening ports; server -> client).
     Ports(Vec<u16>),
+    /// Peer declared `FIELD_PLACE` (sealed `KeepMoved` datagram from an older session).
+    Place(Vec<u8>),
+    /// Immediate control reply requested on `path` (`FLAG_WANT`, fresh declaration, or standalone repeat).
+    Answer(u8),
 }
 
 struct PathRx {
@@ -44,7 +54,7 @@ struct PathRx {
     high_at: Instant,
     pkts: u64,
     bytes: u64,
-    owed: bool,
+    told_at: Option<Instant>,
     min_rtt_us: u64,
     sent_pkts: u64,
     last_ack_pkts: u64,
@@ -62,7 +72,7 @@ impl PathRx {
             high_at: epoch,
             pkts: 0,
             bytes: 0,
-            owed: false,
+            told_at: None,
             min_rtt_us: 0,
             sent_pkts: 0,
             last_ack_pkts: 0,
@@ -75,22 +85,62 @@ impl PathRx {
     }
 }
 
+#[derive(Default)]
+struct Declaration {
+    val: Vec<u8>,
+    ver: u16,
+    said: bool,
+    seen: bool,
+    first: Option<Instant>,
+    again: Option<Instant>,
+    tries: u32,
+}
+
+#[derive(Default, Clone, Copy)]
+struct PeerDecl {
+    ver: u16,
+    have: bool,
+}
+
+struct ControlState {
+    mine: [Declaration; NUM_DECLS],
+    theirs: [PeerDecl; NUM_DECLS],
+    seen: Vec<u8>,
+    want_us: u32,
+}
+
+impl Default for ControlState {
+    fn default() -> Self {
+        Self {
+            mine: std::array::from_fn(|_| Declaration::default()),
+            theirs: [PeerDecl::default(); NUM_DECLS],
+            seen: Vec::new(),
+            want_us: 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct LinkParams {
     p: SizingParams,
     obfs_overhead: usize,
 }
 
-/// Keyed, size-shaping, PQ/multipath channel over a [`Session`].
+/// Keyed, size-shaping, PQ/multipath channel over a v2 [`Session`].
 pub struct Link {
     sess: Session,
     params: RwLock<LinkParams>,
     pq: Option<PqState>,
     epoch: Instant,
     paths: Mutex<Vec<PathRx>>,
+    ctl: Mutex<ControlState>,
+    owed: AtomicU32,
+    due: AtomicU32,
+    every_us: AtomicU64,
+    round_ns: AtomicU64,
+    timed: AtomicBool,
     active_paths: AtomicUsize,
     rr_cursor: AtomicUsize,
-    acks_on: AtomicBool,
     hs_rtt_us: AtomicU64,
 }
 
@@ -116,9 +166,14 @@ impl Link {
             pq,
             epoch,
             paths: Mutex::new(paths),
+            ctl: Mutex::new(ControlState::default()),
+            owed: AtomicU32::new(0),
+            due: AtomicU32::new(0),
+            every_us: AtomicU64::new(0),
+            round_ns: AtomicU64::new(0),
+            timed: AtomicBool::new(false),
             active_paths: AtomicUsize::new(1),
             rr_cursor: AtomicUsize::new(0),
-            acks_on: AtomicBool::new(false),
             hs_rtt_us: AtomicU64::new(0),
         })
     }
@@ -153,19 +208,24 @@ impl Link {
         pq.tick(&self.sess)
     }
 
-    pub fn enable_acks(&self) {
-        self.acks_on.store(true, Ordering::Relaxed);
-    }
-
-    pub fn acks_enabled(&self) -> bool {
-        self.acks_on.load(Ordering::Relaxed)
+    /// Declares `FIELD_EVERY` so the peer sends periodic `FIELD_REPORT`s on active paths,
+    /// and enables sender-side RTT/loss tracking (`PROTOCOL.md` §5.3).
+    pub fn want_reports(&self, interval: Duration) {
+        let us = interval.as_micros().clamp(1, u32::MAX as u128) as u32;
+        let mut ctl = self.ctl.lock();
+        if ctl.want_us == 0 || us < ctl.want_us {
+            ctl.want_us = us;
+            self.declare_locked(&mut ctl, FIELD_EVERY, &us.to_be_bytes());
+        }
+        drop(ctl);
+        self.timed.store(true, Ordering::Relaxed);
     }
 
     pub fn set_active_paths(&self, count: usize) {
         let count = count.clamp(1, MAX_PATHS);
         self.active_paths.store(count, Ordering::Relaxed);
         if count > 1 {
-            self.acks_on.store(true, Ordering::Relaxed);
+            self.want_reports(Duration::from_millis(50));
         }
     }
 
@@ -198,8 +258,8 @@ impl Link {
         }
     }
 
-    pub fn arrived(&self) -> (u64, u64) {
-        self.sess.arrived()
+    pub fn due(&self) -> bool {
+        self.owed.load(Ordering::Relaxed) != 0 || self.due.load(Ordering::Relaxed) != 0
     }
 
     pub fn set_window(&self, win: Window, max_wire: usize) -> Result<()> {
@@ -221,6 +281,109 @@ impl Link {
             top = lp.p.win.lo.saturating_sub(1);
         }
         top.saturating_sub(CRYPTO_OVERHEAD + lp.obfs_overhead + STREAM_HDR)
+    }
+
+    fn declare(&self, tag: u8, val: &[u8]) -> bool {
+        let mut ctl = self.ctl.lock();
+        self.declare_locked(&mut ctl, tag, val)
+    }
+
+    fn declare_locked(&self, ctl: &mut ControlState, tag: u8, val: &[u8]) -> bool {
+        if !(FIELD_DECL_LO..=FIELD_DECL_HI).contains(&tag) || val.len() > 253 {
+            return false;
+        }
+        let d = &mut ctl.mine[(tag - FIELD_DECL_LO) as usize];
+        if d.said && d.val == val {
+            return false;
+        }
+        d.val.clear();
+        d.val.extend_from_slice(val);
+        d.ver = d.ver.wrapping_add(1);
+        d.said = true;
+        d.seen = false;
+        d.tries = 0;
+        d.again = None;
+        self.due.fetch_or(DUE_DECL, Ordering::Relaxed);
+        true
+    }
+
+    fn retell(&self, tries: u32) -> Duration {
+        let mut base_ns = self.round_ns.load(Ordering::Relaxed);
+        if base_ns == 0 {
+            base_ns = self.hs_rtt_us.load(Ordering::Relaxed).saturating_mul(1000);
+        }
+        let base = Duration::from_nanos(base_ns.saturating_mul(2)).max(Duration::from_millis(20));
+        let shift = tries.saturating_sub(1).min(6);
+        base.saturating_mul(1u32 << shift)
+    }
+
+    fn room_behind(&self, body_len: usize) -> usize {
+        let lp = *self.params.read();
+        let ov = CRYPTO_OVERHEAD + lp.obfs_overhead;
+        let mut room = lp.p.max_wire.saturating_sub(ov + body_len + 2);
+        if lp.p.win.active() && ov + body_len < lp.p.win.lo {
+            room = room.min(lp.p.win.lo.saturating_sub(1 + ov + body_len + 2));
+        }
+        room
+    }
+
+    fn gather(&self, path: u8, now: Instant, room: usize, alone: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut ctl = self.ctl.lock();
+            if !ctl.seen.is_empty() && out.len() + 2 + ctl.seen.len() <= room {
+                frame::append_field(&mut out, FIELD_SEEN, &ctl.seen);
+                ctl.seen.clear();
+                self.due.fetch_and(!DUE_SEEN, Ordering::Relaxed);
+            }
+            for (i, d) in ctl.mine.iter_mut().enumerate() {
+                if !d.said || d.seen || out.len() + 4 + d.val.len() > room {
+                    continue;
+                }
+                out.push(FIELD_DECL_LO + i as u8);
+                out.push((2 + d.val.len()) as u8);
+                out.extend_from_slice(&d.ver.to_be_bytes());
+                out.extend_from_slice(&d.val);
+                if d.tries == 0 || (alone && d.again.is_none_or(|a| now >= a)) {
+                    d.tries = d.tries.saturating_add(1);
+                    if d.tries == 1 {
+                        d.first = Some(now);
+                    }
+                    d.again = Some(now + self.retell(d.tries));
+                }
+            }
+        }
+        let bit = 1u32 << path;
+        if (self.owed.load(Ordering::Relaxed) & bit) != 0 && out.len() + 2 + ACK_LEN <= room {
+            let mut paths = self.paths.lock();
+            if (self.owed.fetch_and(!bit, Ordering::Relaxed) & bit) != 0 {
+                let p = &mut paths[path as usize];
+                if p.pkts > 0 {
+                    let report_now = Instant::now();
+                    p.told_at = Some(report_now);
+                    let recv_at =
+                        p.high_at.saturating_duration_since(self.epoch).as_micros() as u64;
+                    let hold = report_now
+                        .saturating_duration_since(p.high_at)
+                        .as_micros()
+                        .min(u32::MAX as u128) as u32;
+                    out.push(FIELD_REPORT);
+                    out.push(ACK_LEN as u8);
+                    frame::append_ack(
+                        &mut out,
+                        AckReport {
+                            path,
+                            ctr: p.high,
+                            packets: p.pkts,
+                            bytes: p.bytes,
+                            recv_at,
+                            hold,
+                        },
+                    );
+                }
+            }
+        }
+        out
     }
 
     fn pick_path(&self) -> u8 {
@@ -275,25 +438,121 @@ impl Link {
         tied[rr] as u8
     }
 
-    fn seal_on(&self, path: u8, pl: &[u8]) -> Vec<u8> {
-        let wire = self.sess.seal_path(path, pl);
-        if self.acks_on.load(Ordering::Relaxed) && wire.len() >= 12 {
+    fn seal_with(&self, path: u8, pl: &[u8], flags: u8, traffic: bool) -> Vec<u8> {
+        let mut buf: Vec<u8>;
+        let payload: &[u8] = if traffic
+            && !self.pq_pending()
+            && ((self.owed.load(Ordering::Relaxed) & (1u32 << path)) != 0
+                || self.due.load(Ordering::Relaxed) != 0)
+        {
+            let room = self.room_behind(pl.len());
+            if room > 0 {
+                let fields = self.gather(path, Instant::now(), room, false);
+                if !fields.is_empty() {
+                    buf = frame::join(pl, &fields);
+                    buf[0] |= flags;
+                    &buf
+                } else if flags != 0 {
+                    buf = pl.to_vec();
+                    buf[0] |= flags;
+                    &buf
+                } else {
+                    pl
+                }
+            } else if flags != 0 {
+                buf = pl.to_vec();
+                buf[0] |= flags;
+                &buf
+            } else {
+                pl
+            }
+        } else if flags != 0 {
+            buf = pl.to_vec();
+            buf[0] |= flags;
+            &buf
+        } else {
+            pl
+        };
+
+        let wire = self.sess.seal_path(path, payload);
+        if self.timed.load(Ordering::Relaxed) && wire.len() >= 12 {
             let ctr = u64::from_be_bytes(wire[4..12].try_into().unwrap());
+            let now = Instant::now();
             let mut paths = self.paths.lock();
             let st = &mut paths[path as usize];
             st.sent_pkts = st.sent_pkts.saturating_add(1);
             if st.sent_times.len() > 2048 {
-                let cutoff = Instant::now()
+                let cutoff = now
                     .checked_sub(Duration::from_secs(5))
                     .unwrap_or(self.epoch);
                 st.sent_times.retain(|_, t| *t >= cutoff);
             }
-            st.sent_times.insert(ctr, Instant::now());
+            st.sent_times.insert(ctr, now);
         }
         wire
     }
 
-    /// Encodes a stream-layer packet (`0x0F STREAM`), returning `(path, sealed_wire)`.
+    /// Emits a standalone `TypeNone` datagram carrying pending fields on `path`, if any.
+    pub fn tell_on(&self, path: u8) -> Option<Vec<u8>> {
+        if self.pq_pending() {
+            return None;
+        }
+        let lp = *self.params.read();
+        let ov = CRYPTO_OVERHEAD + lp.obfs_overhead;
+        let room = lp.p.max_wire.saturating_sub(ov + 1 + 2);
+        let fields = self.gather(path, Instant::now(), room, true);
+        if fields.is_empty() {
+            return None;
+        }
+        let n = ov + 1 + fields.len() + 2;
+        let pad_len = if lp.p.win.active() && n >= lp.p.win.lo && n <= lp.p.win.hi {
+            1 + (lp.p.win.hi + 1 - n)
+        } else {
+            1
+        };
+        let body = frame::build_none(pad_len);
+        Some(self.seal_with(path, &frame::join(&body, &fields), 0, false))
+    }
+
+    /// Emits standalone `TypeNone` datagrams for every owed path report or due declaration.
+    pub fn tell(&self) -> Vec<(u8, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut owed = self.owed.load(Ordering::Relaxed);
+        let mut path = 0u8;
+        while owed != 0 && (path as usize) < MAX_PATHS {
+            if (owed & 1) != 0
+                && let Some(wire) = self.tell_on(path)
+            {
+                out.push((path, wire));
+            }
+            owed >>= 1;
+            path += 1;
+        }
+        if !out.is_empty() {
+            return out;
+        }
+        let due_bits = self.due.load(Ordering::Relaxed);
+        let mut send_now = (due_bits & DUE_SEEN) != 0;
+        if !send_now && (due_bits & DUE_DECL) != 0 {
+            let now = Instant::now();
+            let ctl = self.ctl.lock();
+            for d in &ctl.mine {
+                if d.said && !d.seen && d.again.is_none_or(|a| now >= a) {
+                    send_now = true;
+                    break;
+                }
+            }
+        }
+        if send_now {
+            let p = self.pick_path();
+            if let Some(wire) = self.tell_on(p) {
+                out.push((p, wire));
+            }
+        }
+        out
+    }
+
+    /// Encodes a stream-layer packet (`0x0F STREAM`), piggybacking due fields when room allows.
     pub fn encode_stream(&self, token: u32, pkt: &[u8]) -> Result<(u8, Vec<u8>)> {
         if self.pq_pending() {
             return Err(Error::NotReady);
@@ -301,7 +560,7 @@ impl Link {
         let pad_to = self.params.read().p.pad_to(pkt.len())?;
         let inner = frame::build_stream(token, pkt, pad_to)?;
         let path = self.pick_path();
-        Ok((path, self.seal_on(path, &inner)))
+        Ok((path, self.seal_with(path, &inner, 0, true)))
     }
 
     pub fn encode_probe(&self, gen_id: u32, target_wire: usize) -> Result<Vec<u8>> {
@@ -312,28 +571,47 @@ impl Link {
             return Err(Error::FrameBounds);
         }
         let f = frame::build_probe(gen_id, target as u16, target - ovh);
-        Ok(self.seal_on(0, &f))
+        Ok(self.seal_with(0, &f, 0, false))
     }
 
-    pub fn encode_ports_ask(&self, carry: u8) -> Vec<u8> {
-        self.seal_on(0, &frame::build_ports_ask(carry))
+    /// Declares `FIELD_CARRY` (client -> server: most active paths; triggers server `FIELD_PORTS`).
+    pub fn say_carry(&self, carry: u8) -> bool {
+        self.declare(FIELD_CARRY, &[carry])
     }
 
-    pub fn encode_ports_on(&self, path: u8, ports: &[u16]) -> Vec<u8> {
-        self.seal_on(path, &frame::build_ports(ports))
+    /// Declares `FIELD_PORTS` (server -> client: listening ports).
+    pub fn say_ports(&self, ports: &[u16]) -> bool {
+        let n = ports.len().min(MAX_PORTS);
+        let mut buf = Vec::with_capacity(2 * n);
+        for &p in &ports[..n] {
+            buf.extend_from_slice(&p.to_be_bytes());
+        }
+        self.declare(FIELD_PORTS, &buf)
     }
 
+    /// Declares `FIELD_PLACE` proving this session replaces `old` (`PROTOCOL.md` §5.8).
+    pub fn say_in_place_of(&self, old: &Link) -> bool {
+        let moved = old.seal_with(
+            old.pick_path(),
+            &frame::build_keep_moved(self.id()),
+            0,
+            false,
+        );
+        self.declare(FIELD_PLACE, &moved)
+    }
+
+    /// Sends a v2 keepalive with `FLAG_WANT` (`0x40`), requesting an immediate `FIELD_REPORT`.
     pub fn keepalive_on(&self, path: u8) -> Vec<u8> {
-        self.seal_on(path, &frame::build_keepalive(1))
+        self.seal_with(path, &frame::build_keepalive(1), FLAG_WANT, true)
     }
 
-    /// Seals a `KeepInPlace` keepalive proving this link replaces `old`.
+    /// Declares `FIELD_PLACE` and returns a `KEEPALIVE | FLAG_WANT` carrying it.
     pub fn keepalive_in_place_of(&self, old: &Link) -> Vec<u8> {
-        let moved = old.seal_on(0, &frame::build_keep_moved(self.id()));
-        self.seal_on(0, &frame::build_keep_in_place(&moved))
+        self.say_in_place_of(old);
+        self.keepalive_on(0)
     }
 
-    /// Verifies a `KeepInPlace` payload against an older session.
+    /// Verifies a `FIELD_PLACE` proof datagram against this older session.
     pub fn moved_to(&self, datagram: &[u8], expected_sid: u32) -> bool {
         if expected_sid == 0 {
             return false;
@@ -345,55 +623,18 @@ impl Link {
             matches!(
                 ev,
                 LinkEvent::Keepalive {
-                    in_place_of: None,
                     moved_sid: Some(sid),
                 } if sid == expected_sid
             )
         })
     }
 
-    /// Generates per-path `ACK` delivery reports for paths that received traffic.
-    pub fn encode_acks(&self) -> Vec<(u8, Vec<u8>)> {
-        if !self.acks_on.load(Ordering::Relaxed) {
-            return Vec::new();
-        }
-        let mut acks = Vec::new();
-        {
-            let mut paths = self.paths.lock();
-            let now = Instant::now();
-            for (i, p) in paths.iter_mut().enumerate() {
-                if !p.owed {
-                    continue;
-                }
-                p.owed = false;
-                let recv_at = p.high_at.saturating_duration_since(self.epoch).as_micros() as u64;
-                let hold = now
-                    .saturating_duration_since(p.high_at)
-                    .as_micros()
-                    .min(u32::MAX as u128) as u32;
-                acks.push(AckFrame {
-                    path: i as u8,
-                    ctr: p.high,
-                    packets: p.pkts,
-                    bytes: p.bytes,
-                    recv_at,
-                    hold,
-                });
-            }
-        }
-        acks.into_iter()
-            .map(|a| {
-                let p = a.path;
-                (p, self.seal_on(p, &frame::build_ack(a, 0)))
-            })
-            .collect()
-    }
-
-    /// Opens, validates, and routes one wire datagram.
+    /// Opens, validates, and routes one v2 wire datagram.
     /// Returns `(events, path, is_newest_on_path)`.
     pub fn decode_on(&self, wire: &[u8]) -> Result<(Vec<LinkEvent>, u8, bool)> {
         let (pt, hdr) = self.sess.open_packet(wire)?;
-        let parsed = frame::parse(&pt);
+        let sp = frame::split(&pt)?;
+        let parsed = frame::parse(sp.body);
 
         if let Some(pq) = &self.pq {
             let is_kem = matches!(parsed, Ok(Frame::Kem { .. }));
@@ -418,7 +659,6 @@ impl Link {
         }
 
         let now = Instant::now();
-        let is_ack = matches!(parsed, Ok(Frame::Ack(_)));
         let mut newest = false;
         {
             let mut paths = self.paths.lock();
@@ -430,85 +670,281 @@ impl Link {
             }
             p.pkts += 1;
             p.bytes += wire.len() as u64;
-            if !is_ack {
-                p.owed = true;
+            let every_us = self.every_us.load(Ordering::Relaxed);
+            let periodic_due = every_us > 0
+                && sp.frame_type != TYPE_NONE
+                && p.told_at.is_none_or(|t| {
+                    now.saturating_duration_since(t) >= Duration::from_micros(every_us)
+                });
+            if sp.want || periodic_due {
+                self.owed.fetch_or(1u32 << hdr.path, Ordering::Relaxed);
             }
         }
 
         let f = parsed?;
-        let evs = self.route(f, now);
+        let mut evs = self.route(f);
+        if !sp.fields.is_empty() || sp.want {
+            let (more, fresh, repeat) = self.told(sp.fields, now);
+            evs.extend(more);
+            if sp.want || fresh || (repeat && sp.frame_type == TYPE_NONE) {
+                evs.push(LinkEvent::Answer(hdr.path));
+            }
+        }
         Ok((evs, hdr.path, newest))
     }
 
-    fn route(&self, f: Frame<'_>, now: Instant) -> Vec<LinkEvent> {
-        match f {
-            Frame::ProbeReq { gen_id, specs } => vec![LinkEvent::ProbeReq { gen_id, specs }],
-            Frame::ShapeCfg {
-                win_lo,
-                win_hi,
-                max_wire,
-            } => vec![LinkEvent::ShapeCfg {
-                win: Window {
-                    lo: win_lo as usize,
-                    hi: win_hi as usize,
-                },
-                max_wire: max_wire as usize,
-            }],
-            Frame::Ack(ack) => {
-                if (ack.path as usize) < MAX_PATHS {
-                    self.acks_on.store(true, Ordering::Relaxed);
-                    let mut paths = self.paths.lock();
-                    let p = &mut paths[ack.path as usize];
-                    p.last_ack_at = Some(now);
-                    if let Some(sent_at) = p.sent_times.remove(&ack.ctr) {
-                        let sample = now.saturating_duration_since(sent_at);
-                        let hold = Duration::from_micros(ack.hold as u64);
-                        let rtt = sample.saturating_sub(hold).max(Duration::from_micros(1));
-                        let rtt_us = rtt.as_micros() as u64;
-                        if p.min_rtt_us == 0 || rtt_us < p.min_rtt_us {
-                            p.min_rtt_us = rtt_us;
-                        }
-                    }
-                    if ack.packets >= p.last_ack_pkts {
-                        let d_sent = p.sent_pkts.saturating_sub(p.last_sent_at_ack);
-                        let d_got = ack.packets - p.last_ack_pkts;
-                        if d_sent >= 4 {
-                            let sample_loss =
-                                (d_sent.saturating_sub(d_got) as f64) / (d_sent as f64);
-                            p.loss_ewma = if p.loss_samples == 0 {
-                                sample_loss
-                            } else {
-                                p.loss_ewma * 0.75 + sample_loss * 0.25
-                            };
-                            p.loss_samples = p.loss_samples.saturating_add(1);
-                            p.last_ack_pkts = ack.packets;
-                            p.last_sent_at_ack = p.sent_pkts;
-                        }
+    fn told(&self, mut fields: &[u8], now: Instant) -> (Vec<LinkEvent>, bool, bool) {
+        let mut evs = Vec::new();
+        let mut fresh = false;
+        let mut repeat = false;
+
+        while let Some((tag, v, rest)) = frame::next_field(fields) {
+            fields = rest;
+            match tag {
+                FIELD_REPORT => {
+                    if let Some(ack) = frame::parse_ack(v) {
+                        self.reported(ack, now);
                     }
                 }
-                Vec::new()
+                FIELD_SEEN => {
+                    let mut ctl = self.ctl.lock();
+                    let mut rem = v;
+                    while rem.len() >= 3 {
+                        let dtag = rem[0];
+                        let ver = u16::from_be_bytes([rem[1], rem[2]]);
+                        rem = &rem[3..];
+                        if !(FIELD_DECL_LO..=FIELD_DECL_HI).contains(&dtag) {
+                            continue;
+                        }
+                        let d = &mut ctl.mine[(dtag - FIELD_DECL_LO) as usize];
+                        if d.said && !d.seen && d.ver == ver {
+                            d.seen = true;
+                            if d.tries == 1
+                                && let Some(first) = d.first
+                            {
+                                self.round_ns.store(
+                                    now.saturating_duration_since(first)
+                                        .as_nanos()
+                                        .min(u64::MAX as u128)
+                                        as u64,
+                                    Ordering::Relaxed,
+                                );
+                            }
+                        }
+                    }
+                    let unseen = ctl.mine.iter().any(|d| d.said && !d.seen);
+                    if !unseen {
+                        self.due.fetch_and(!DUE_DECL, Ordering::Relaxed);
+                    }
+                }
+                t if (FIELD_DECL_LO..=FIELD_DECL_HI).contains(&t) && v.len() >= 2 => {
+                    let ver = u16::from_be_bytes([v[0], v[1]]);
+                    let is_new = {
+                        let mut ctl = self.ctl.lock();
+                        let peer = &mut ctl.theirs[(t - FIELD_DECL_LO) as usize];
+                        let is_new = !peer.have || (ver.wrapping_sub(peer.ver) as i16) > 0;
+                        if is_new {
+                            peer.ver = ver;
+                            peer.have = true;
+                        }
+                        let ack_ver = peer.ver;
+                        let mut named = false;
+                        let mut i = 0;
+                        while i + 3 <= ctl.seen.len() {
+                            if ctl.seen[i] == t {
+                                ctl.seen[i + 1] = (ack_ver >> 8) as u8;
+                                ctl.seen[i + 2] = ack_ver as u8;
+                                named = true;
+                                break;
+                            }
+                            i += 3;
+                        }
+                        if !named {
+                            ctl.seen.push(t);
+                            ctl.seen.push((ack_ver >> 8) as u8);
+                            ctl.seen.push(ack_ver as u8);
+                        }
+                        self.due.fetch_or(DUE_SEEN, Ordering::Relaxed);
+                        is_new
+                    };
+                    if is_new {
+                        fresh = true;
+                        if let Some(ev) = self.declared(t, &v[2..]) {
+                            evs.push(ev);
+                        }
+                    } else {
+                        repeat = true;
+                    }
+                }
+                _ => {} // unknown field skipped per PROTOCOL.md §5.2
             }
+        }
+
+        (evs, fresh, repeat)
+    }
+
+    fn declared(&self, tag: u8, v: &[u8]) -> Option<LinkEvent> {
+        match tag {
+            FIELD_SHAPE if v.len() >= 6 => Some(LinkEvent::ShapeCfg {
+                win: Window {
+                    lo: u16::from_be_bytes([v[0], v[1]]) as usize,
+                    hi: u16::from_be_bytes([v[2], v[3]]) as usize,
+                },
+                max_wire: u16::from_be_bytes([v[4], v[5]]) as usize,
+            }),
+            FIELD_CARRY if !v.is_empty() => Some(LinkEvent::Carry(v[0])),
+            FIELD_PORTS => {
+                let mut ports = Vec::with_capacity((v.len() / 2).min(MAX_PORTS));
+                let mut rem = v;
+                while rem.len() >= 2 && ports.len() < MAX_PORTS {
+                    ports.push(u16::from_be_bytes([rem[0], rem[1]]));
+                    rem = &rem[2..];
+                }
+                Some(LinkEvent::Ports(ports))
+            }
+            FIELD_PLACE => Some(LinkEvent::Place(v.to_vec())),
+            FIELD_EVERY if v.len() >= 4 => {
+                let us = u32::from_be_bytes([v[0], v[1], v[2], v[3]]) as u64;
+                self.every_us.store(us, Ordering::Relaxed);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn reported(&self, ack: AckReport, now: Instant) {
+        if (ack.path as usize) >= MAX_PATHS {
+            return;
+        }
+        let mut paths = self.paths.lock();
+        let p = &mut paths[ack.path as usize];
+        p.last_ack_at = Some(now);
+        if let Some(sent_at) = p.sent_times.remove(&ack.ctr) {
+            let sample = now.saturating_duration_since(sent_at);
+            let hold = Duration::from_micros(ack.hold as u64);
+            let rtt = sample.saturating_sub(hold).max(Duration::from_micros(1));
+            let rtt_us = rtt.as_micros() as u64;
+            if p.min_rtt_us == 0 || rtt_us < p.min_rtt_us {
+                p.min_rtt_us = rtt_us;
+            }
+        }
+        if ack.packets >= p.last_ack_pkts {
+            let d_sent = p.sent_pkts.saturating_sub(p.last_sent_at_ack);
+            let d_got = ack.packets - p.last_ack_pkts;
+            if d_sent >= 4 {
+                let sample_loss = (d_sent.saturating_sub(d_got) as f64) / (d_sent as f64);
+                p.loss_ewma = if p.loss_samples == 0 {
+                    sample_loss
+                } else {
+                    p.loss_ewma * 0.75 + sample_loss * 0.25
+                };
+                p.loss_samples = p.loss_samples.saturating_add(1);
+                p.last_ack_pkts = ack.packets;
+                p.last_sent_at_ack = p.sent_pkts;
+            }
+        }
+    }
+
+    fn route(&self, f: Frame<'_>) -> Vec<LinkEvent> {
+        match f {
+            Frame::ProbeReq { gen_id, specs } => vec![LinkEvent::ProbeReq { gen_id, specs }],
             Frame::Keepalive(body) => match body {
-                KeepaliveBody::Plain => vec![LinkEvent::Keepalive {
-                    in_place_of: None,
-                    moved_sid: None,
-                }],
+                KeepaliveBody::Plain => vec![LinkEvent::Keepalive { moved_sid: None }],
                 KeepaliveBody::Moved { new_sid } => vec![LinkEvent::Keepalive {
-                    in_place_of: None,
                     moved_sid: Some(new_sid),
                 }],
-                KeepaliveBody::InPlace { sealed_old } => vec![LinkEvent::Keepalive {
-                    in_place_of: Some(sealed_old.to_vec()),
-                    moved_sid: None,
-                }],
             },
-            Frame::PortsAsk { carry } => vec![LinkEvent::PortsAsk { carry }],
-            Frame::Ports(ports) => vec![LinkEvent::Ports(ports)],
             Frame::Stream { token, data } => vec![LinkEvent::Stream {
                 token,
                 data: data.to_vec(),
             }],
-            Frame::Kem { .. } | Frame::Ignored => Vec::new(),
+            Frame::None | Frame::Kem { .. } | Frame::Ignored => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::{CAP_STREAM, Initiator, Responder};
+    use crate::sizing::DEFAULT_MAX_WIRE;
+
+    fn pair() -> (Link, Link) {
+        let psk = [0x99u8; 32];
+        let init = Initiator::new(psk, CAP_STREAM).unwrap();
+        let resp = Responder::new(vec![psk], CAP_STREAM);
+        let hello = init.hello().unwrap();
+        let (resp_wire, srv_sess, _) = resp.accept_key(&hello, None).unwrap();
+        let cli_sess = init.finish(&resp_wire).unwrap();
+        (
+            Link::new(cli_sess, Window::default(), DEFAULT_MAX_WIRE, 0).unwrap(),
+            Link::new(srv_sess, Window::default(), DEFAULT_MAX_WIRE, 0).unwrap(),
+        )
+    }
+
+    #[test]
+    fn declarations_ride_behind_stream_and_stop_once_seen() {
+        let (cli, srv) = pair();
+        assert!(cli.say_carry(3));
+        assert!(!cli.say_carry(3)); // unchanged
+
+        // Declaration rides behind the next outgoing STREAM packet.
+        let (path, wire) = cli.encode_stream(7, b"payload").unwrap();
+        assert_eq!(path, 0);
+        let (evs, rx_path, newest) = srv.decode_on(&wire).unwrap();
+        assert_eq!(rx_path, 0);
+        assert!(newest);
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, LinkEvent::Stream { token: 7, data } if data == b"payload"))
+        );
+        assert!(evs.iter().any(|e| matches!(e, LinkEvent::Carry(3))));
+        assert!(evs.iter().any(|e| matches!(e, LinkEvent::Answer(0))));
+
+        // Server declares its ports and answers immediately via TypeNone.
+        assert!(srv.say_ports(&[443, 8443]));
+        let reply = srv
+            .tell_on(0)
+            .expect("answer carrying FieldSeen + FieldPorts");
+        let (cli_evs, _, _) = cli.decode_on(&reply).unwrap();
+        assert!(
+            cli_evs
+                .iter()
+                .any(|e| matches!(e, LinkEvent::Ports(p) if p == &[443, 8443]))
+        );
+        assert!(cli_evs.iter().any(|e| matches!(e, LinkEvent::Answer(0))));
+
+        // Client acknowledges FieldPorts, and its own Carry declaration is now seen.
+        let ack = cli.tell_on(0).expect("FieldSeen for ports");
+        let (srv_evs, _, _) = srv.decode_on(&ack).unwrap();
+        assert!(srv_evs.is_empty());
+        assert!(!cli.due());
+        assert!(!srv.due());
+    }
+
+    #[test]
+    fn keepalive_want_triggers_report_and_in_place_proves_migration() {
+        let (old_cli, old_srv) = pair();
+        let (new_cli, new_srv) = pair();
+
+        let ka = new_cli.keepalive_in_place_of(&old_cli);
+        let (evs, path, _) = new_srv.decode_on(&ka).unwrap();
+        assert_eq!(path, 0);
+        let proof = evs
+            .iter()
+            .find_map(|e| match e {
+                LinkEvent::Place(b) => Some(b.clone()),
+                _ => None,
+            })
+            .expect("FieldPlace decoded");
+        assert!(old_srv.moved_to(&proof, new_srv.id()));
+        assert!(!old_srv.moved_to(&proof, new_srv.id().wrapping_add(1)));
+        assert!(evs.iter().any(|e| matches!(e, LinkEvent::Answer(0))));
+
+        // Server answers with FieldReport + FieldSeen; client does NOT ping-pong back.
+        let report = new_srv.tell_on(0).expect("report + seen reply");
+        let (cli_evs, _, _) = new_cli.decode_on(&report).unwrap();
+        assert!(cli_evs.is_empty());
+        assert!(!new_cli.due());
     }
 }

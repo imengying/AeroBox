@@ -480,6 +480,17 @@ class SubscriptionFieldParsingTest {
         assertEquals("www.bing.com", quicOut.getString("sni"))
         assertEquals("10m", quicOut.getString("hop"))
         assertFalse(quicOut.has("tls"))
+
+        val officialTls = parse(
+            "tsubasa://secret@proxy.example:443?obfs=tls#Main"
+        ).nodes.single()
+        assertEquals(true, officialTls.tsubasaObfs)
+        assertEquals("tls", officialTls.tsubasaObfsMode)
+
+        val officialNone = parse(
+            "tsubasa://secret@proxy.example:443?transport=udp&obfs=none#Plain"
+        ).nodes.single()
+        assertEquals(false, officialNone.tsubasaObfs)
     }
 
     @Test fun informationalNodesAreFilteredAndExtractTrafficAndExpiry() {

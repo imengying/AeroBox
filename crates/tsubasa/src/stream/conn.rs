@@ -27,10 +27,10 @@ use crate::stream::tally::{
 };
 use crate::stream::wire::{
     F_ACK_FREQ, F_DATAGRAM, F_GONE, F_MAX_DATA, F_OPEN, F_PING, F_REPAIR, F_RESET, F_STREAM,
-    F_WINDOWS, MEMBER_ROOM, REPAIR_HEADER, SEEN_ROOM, STREAM_FRAME_OVERHEAD, StreamFrame,
-    append_ack_freq, append_datagram, append_max_data, append_member, append_open, append_repair,
-    append_report_part, append_reset, append_seen, append_stream_header, append_windows, own_part,
-    parse_packet, put_uv, uv_len,
+    F_WINDOWS, MEMBER_ROOM, REPAIR_HEADER, STREAM_FRAME_OVERHEAD, StreamFrame, append_ack_freq,
+    append_datagram, append_max_data, append_member, append_open, append_repair,
+    append_report_part, append_reset, append_stream_header, append_windows, own_part, parse_packet,
+    put_uv, uv_len,
 };
 use crate::{Error, Result};
 
@@ -60,10 +60,6 @@ const MAX_DATAGRAMS_OUT: usize = 64;
 const MAX_DATAGRAMS_IN: usize = 64;
 const DATAGRAM_MAX_AGE: Duration = Duration::from_millis(50);
 const DATAGRAM_OVERHEAD: usize = 64;
-const SEEN_EVERY: usize = 16;
-const LOSS_SPAN: u64 = 512;
-const LOSS_RECENT: u64 = 64;
-const LOSS_HINT: usize = 64;
 
 /// Underlying packet transport supplied by the tunnel session (`Client` or `Server`).
 pub trait StreamTransport: Send + Sync + 'static {
@@ -72,7 +68,6 @@ pub trait StreamTransport: Send + Sync + 'static {
         pkt: Vec<u8>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
     fn max_packet(&self) -> usize;
-    fn arrived(&self) -> (u64, u64);
 }
 
 #[derive(Debug, Clone)]
@@ -670,6 +665,7 @@ impl StreamConn {
             unacked: VecDeque::new(),
             listed: 0,
             settled: 0,
+            settled_delivered: 0,
             inflight: 0,
             srtt: None,
             rttvar: Duration::ZERO,
@@ -705,10 +701,6 @@ impl StreamConn {
             last_send_at: now,
             ping_due: false,
             loss: LossShare::default(),
-            seen_said: 0,
-            seen_once: false,
-            told: LossShare::default(),
-            tunnel: [(0, 0); 2],
             backlog: 0,
             burst_left: 0,
             burst_rate: 0.0,
@@ -811,6 +803,7 @@ struct SentPacket {
     app_limited: bool,
     phase: u8,
     mark: u64,
+    stripe_first: Option<u64>,
     acked_in: bool,
 }
 
@@ -824,6 +817,7 @@ pub struct StreamConnDriver {
     unacked: VecDeque<SentPacket>,
     listed: usize,
     settled: u64,
+    settled_delivered: u64,
     inflight: usize,
 
     srtt: Option<Duration>,
@@ -864,10 +858,6 @@ pub struct StreamConnDriver {
     ping_due: bool,
 
     loss: LossShare,
-    seen_said: usize,
-    seen_once: bool,
-    told: LossShare,
-    tunnel: [(u64, u64); 2],
     backlog: u64,
     burst_left: usize,
     burst_rate: f64,
@@ -965,7 +955,7 @@ impl StreamConnDriver {
         let mut member_of: Option<(u64, usize)> = None;
         for f in &parsed.frames {
             match f {
-                StreamFrame::Tally(_) | StreamFrame::Seen { .. } => {}
+                StreamFrame::Tally(_) => {}
                 StreamFrame::Member { index, off } => {
                     if *off < pn && (*index as usize) < STRIPE_MAX {
                         member_of = Some((pn - *off, *index as usize));
@@ -1009,8 +999,7 @@ impl StreamConnDriver {
 
         let prev_top = self.arr.top;
         let prev_settled = self.arr.settled;
-        self.arr.add(pn, p.len(), now, !dup);
-        self.seen_said += 1;
+        self.arr.add(pn, now, !dup);
         if pn > prev_top {
             if self.arr.settle(now) {
                 self.ack_now = true;
@@ -1054,13 +1043,6 @@ impl StreamConnDriver {
                 StreamFrame::Gone => {
                     log::debug!("tsubasa stream: peer sent GONE, closing stream connection");
                     self.shared.close_all();
-                }
-                StreamFrame::Seen { lost, of } => {
-                    if *of > 0 {
-                        self.told = LossShare::default();
-                        self.told.share = (*lost as f64) / (*of as f64);
-                        self.told.seen = (*of).min(LOSS_SPAN) as usize;
-                    }
                 }
                 StreamFrame::Repair {
                     first,
@@ -1217,42 +1199,44 @@ impl StreamConnDriver {
                 - self.shared.cfg.stream_window;
             if end > st.recv_max.saturating_add(slack) {
                 do_reset = Some(RESET_FLOW_CONTROL);
-            } else if st.read_closed && end > st.recv_next && !data.is_empty() {
-                do_reset = Some(RESET_STOPPED);
             } else {
-                if fin {
-                    st.fin_recv = true;
-                    st.recv_fin_off = end;
-                }
                 if end > st.recv_high {
                     self.conn_recvd += end - st.recv_high;
                     st.recv_high = end;
                 }
-                if end > st.recv_next && !data.is_empty() {
-                    if off > st.recv_next {
-                        match st.segs.get(&off) {
-                            Some(existing) if existing.len() >= data.len() => {}
-                            _ => {
-                                st.segs.insert(off, data.to_vec());
+                if st.read_closed && end > st.recv_next && !data.is_empty() {
+                    do_reset = Some(RESET_STOPPED);
+                } else {
+                    if fin {
+                        st.fin_recv = true;
+                        st.recv_fin_off = end;
+                    }
+                    if end > st.recv_next && !data.is_empty() {
+                        if off > st.recv_next {
+                            match st.segs.get(&off) {
+                                Some(existing) if existing.len() >= data.len() => {}
+                                _ => {
+                                    st.segs.insert(off, data.to_vec());
+                                }
                             }
-                        }
-                    } else {
-                        let skip = (st.recv_next - off) as usize;
-                        st.deliver(&data[skip..]);
-                        while let Some((&seg_off, _)) = st.segs.first_key_value() {
-                            if seg_off > st.recv_next {
-                                break;
-                            }
-                            let (_, seg_b) = st.segs.pop_first().unwrap();
-                            let seg_end = seg_off + seg_b.len() as u64;
-                            if seg_end > st.recv_next {
-                                let sskip = (st.recv_next - seg_off) as usize;
-                                st.deliver(&seg_b[sskip..]);
+                        } else {
+                            let skip = (st.recv_next - off) as usize;
+                            st.deliver(&data[skip..]);
+                            while let Some((&seg_off, _)) = st.segs.first_key_value() {
+                                if seg_off > st.recv_next {
+                                    break;
+                                }
+                                let (_, seg_b) = st.segs.pop_first().unwrap();
+                                let seg_end = seg_off + seg_b.len() as u64;
+                                if seg_end > st.recv_next {
+                                    let sskip = (st.recv_next - seg_off) as usize;
+                                    st.deliver(&seg_b[sskip..]);
+                                }
                             }
                         }
                     }
+                    st.wake_all();
                 }
-                st.wake_all();
             }
         }
         if fin {
@@ -1420,43 +1404,63 @@ impl StreamConnDriver {
             return;
         }
         let was = self.far;
-        if t.bytes < was.bytes
-            || t.settled < was.settled
-            || t.next < was.next
-            || t.largest < was.largest
-        {
+        if t.settled < was.settled || t.next < was.next || t.largest < was.largest {
             return;
         }
         self.far = FarState {
             largest: t.largest,
             settled: t.settled,
             next: t.next,
-            bytes: t.bytes,
-            ahead: t.ahead,
-            missing: t.missing,
         };
-        if t.bytes > was.bytes {
-            self.delivered = t.bytes;
+
+        let mut rtt_pkt = None;
+        if t.largest > was.largest
+            && let Some(p) = self.sent_packet(t.largest)
+        {
+            let p_mark = p.mark;
+            rtt_pkt = Some((
+                p.at,
+                p.first_sent_at,
+                p.delivered_at,
+                p.delivered,
+                p.app_limited,
+            ));
+            self.peer_mark = self.peer_mark.max(p_mark);
+        }
+
+        // Update stripe state and mark newly delivered member packets before
+        // draining settled packets from `unacked`.
+        self.stripes_apply(t);
+        self.settle_unacked(t);
+        self.review_stripes(now);
+        if t.more
+            && let Some(first_named) = t.stripes.first()
+            && first_named.first < self.watermark(self.pn + 1)
+        {
+            self.ping_due = true;
+        }
+
+        let ahead_acked: usize = self
+            .unacked
+            .iter()
+            .filter(|p| p.pn < t.next || p.acked_in || p.pn == t.largest)
+            .map(|p| p.size)
+            .sum::<usize>()
+            .min(self.listed);
+        let prev_delivered = self.delivered;
+        let new_delivered = self.settled_delivered.saturating_add(ahead_acked as u64);
+        if new_delivered > self.delivered {
+            self.delivered = new_delivered;
             self.delivered_at = now;
             self.pto_count = 0;
         }
 
         let mut rs = RateSample::default();
-        if t.largest > was.largest
-            && let Some(p) = self.sent_packet(t.largest)
-        {
-            let p_mark = p.mark;
-            let p_at = p.at;
-            let p_first_sent = p.first_sent_at;
-            let p_deliv_at = p.delivered_at;
-            let p_deliv = p.delivered;
-            let p_app_lim = p.app_limited;
-
-            self.peer_mark = self.peer_mark.max(p_mark);
+        if let Some((p_at, p_first_sent, p_deliv_at, p_deliv, p_app_lim)) = rtt_pkt {
             let sample = now
                 .saturating_duration_since(p_at)
                 .max(Duration::from_micros(1));
-            self.update_rtt(sample, Duration::from_micros(t.delay_us));
+            self.update_rtt(sample, Duration::ZERO);
             rs.rtt = self.latest_rtt;
             self.first_sent_at = p_at;
             let send_iv = p_at.saturating_duration_since(p_first_sent);
@@ -1473,10 +1477,8 @@ impl StreamConnDriver {
         if self.app_limited_until > 0 && self.delivered > self.app_limited_until {
             self.app_limited_until = 0;
         }
-        self.settle_unacked(t, &was);
-        self.inflight = self.listed.saturating_sub(t.ahead as usize);
-        self.stripes_held(t, now);
-        if t.bytes > was.bytes || t.settled > was.settled {
+        self.inflight = self.listed.saturating_sub(ahead_acked);
+        if self.delivered > prev_delivered || t.settled > was.settled || t.largest > was.largest {
             self.cc.on_ack(now, self.delivered, rs, self.inflight);
         }
     }
@@ -1508,38 +1510,47 @@ impl StreamConnDriver {
         }
     }
 
-    fn settle_unacked(&mut self, t: &Tally, was: &FarState) {
+    fn settle_unacked(&mut self, t: &Tally) {
         let mut n = 0usize;
         let mut sent = 0usize;
-        for p in &self.unacked {
-            if p.pn < t.settled {
-                sent += p.size;
-                n += 1;
+        let mut est_lost = 0.0f64;
+        while self.unacked.front().is_some_and(|p| p.pn < t.settled) {
+            let p = self.unacked.pop_front().unwrap();
+            let share = if p.pn < t.next || p.acked_in || p.pn == t.largest {
+                1.0
+            } else if let Some(first) = p.stripe_first {
+                match self.stripes.iter().find(|s| s.first == first) {
+                    None => 1.0,
+                    Some(s) if s.done || s.got >= s.k => 1.0,
+                    Some(s) => {
+                        let settled_tot =
+                            s.k.saturating_sub(s.fly)
+                                .saturating_add(s.rep_pns.len().saturating_sub(s.rep_fly));
+                        let got_tot = s.got.saturating_add(s.rep_got);
+                        ((got_tot as f64) / (settled_tot.max(1) as f64)).clamp(0.0, 1.0)
+                    }
+                }
             } else {
-                break;
-            }
+                0.0
+            };
+            let got = (p.size as f64) * share;
+            let lost = (p.size as f64) - got;
+            self.cc.fate_of(p.phase, got, lost);
+            self.settled_delivered = self.settled_delivered.saturating_add(got.round() as u64);
+            est_lost += 1.0 - share;
+            sent += p.size;
+            n += 1;
         }
-        let missing = t.missing.saturating_sub(was.missing) as usize;
         if n == 0 {
             return;
         }
-        let arrived = t
-            .bytes
-            .saturating_sub(t.ahead)
-            .saturating_sub(was.bytes.saturating_sub(was.ahead)) as f64;
-        let share = (arrived / sent.max(1) as f64).clamp(0.0, 1.0);
-        for _ in 0..n {
-            if let Some(p) = self.unacked.pop_front() {
-                let got = (p.size as f64) * share;
-                self.cc.fate_of(p.phase, got, (p.size as f64) - got);
-            }
-        }
-        self.loss.fates(n, missing.min(n));
+        let lost_pkts = (est_lost.round() as usize).min(n);
+        self.loss.fates(n, lost_pkts);
         self.listed = self.listed.saturating_sub(sent);
         self.settled += sent as u64;
     }
 
-    fn stripes_held(&mut self, t: &Tally, now: Instant) {
+    fn stripes_apply(&mut self, t: &Tally) {
         let mut named = t.stripes.as_slice();
         let last = named.last().map_or(0, |s| s.first);
         let max_mark = t.settled.max(t.next);
@@ -1597,13 +1608,6 @@ impl StreamConnDriver {
         for pn in ack_pns {
             self.mark_packet_in(pn);
         }
-        self.review_stripes(now);
-        if t.more
-            && let Some(first_named) = t.stripes.first()
-            && first_named.first < self.watermark(self.pn + 1)
-        {
-            self.ping_due = true;
-        }
     }
 
     fn mark_packet_in(&mut self, pn: u64) {
@@ -1654,18 +1658,6 @@ impl StreamConnDriver {
     }
 
     fn sizing_loss(&self) -> LossShare {
-        if self.told.seen > self.loss.seen {
-            return self.told;
-        }
-        if self.loss.seen == 0 {
-            let (got, n) = self.shared.transport.arrived();
-            if n >= LOSS_RECENT && got < n {
-                let mut l = LossShare::default();
-                l.share = ((n - got) as f64) / (n as f64);
-                l.seen = LOSS_HINT;
-                return l;
-            }
-        }
         self.loss
     }
 
@@ -2183,10 +2175,6 @@ impl StreamConnDriver {
     fn append_report(&mut self, b: &mut Vec<u8>, now: Instant) {
         self.arr.settle(now);
         let next = self.recv_next();
-        let delay_us = self
-            .arr
-            .top_at
-            .map_or(0, |t| now.saturating_duration_since(t).as_micros() as u64);
         self.sets_below(next);
         let n = self.sets.len().min(MAX_STRIPES_NAMED);
         let stripes: Vec<HeldStripe> = self.sets[..n]
@@ -2200,34 +2188,12 @@ impl StreamConnDriver {
             .collect();
         let t = Tally {
             largest: self.arr.top,
-            delay_us,
             settled: self.arr.settled,
             next: next.min(self.arr.top + 1),
-            missing: self.arr.missing,
-            bytes: self.arr.bytes,
-            ahead: self.arr.ahead,
             stripes,
             more: n < self.sets.len(),
         };
         append_tally(b, &t);
-    }
-
-    fn append_seen_report(&mut self, b: &mut Vec<u8>) {
-        let (got, n) = self.shared.transport.arrived();
-        if n < self.tunnel[1].1 || got < self.tunnel[1].0 {
-            self.tunnel = [(0, 0); 2];
-        } else if n - self.tunnel[1].1 >= LOSS_SPAN {
-            self.tunnel[0] = self.tunnel[1];
-            self.tunnel[1] = (got, n);
-        }
-        let dn = n.saturating_sub(self.tunnel[0].1);
-        let dg = got.saturating_sub(self.tunnel[0].0);
-        if dn == 0 || dg > dn {
-            return;
-        }
-        let m = dn.min(LOSS_SPAN);
-        let lost = (((dn - dg) as f64) / (dn as f64) * (m as f64) + 0.5) as u64;
-        append_seen(b, lost.min(m), m);
     }
 
     fn build_and_queue_packet(
@@ -2273,7 +2239,6 @@ impl StreamConnDriver {
         if (self.ack_now || (self.ack_due.is_some() && with_data)) && self.arr.top_at.is_some() {
             let mut ack = Vec::new();
             self.append_report(&mut ack, now);
-            self.append_seen_report(&mut ack);
             let n = before(ack.len());
             let too_big = (rep_idx.is_some() && n + REPAIR_HEADER + rep_sym.len() > max_packet)
                 || (need_dg > 0 && n + need_dg > max_packet.saturating_sub(MEMBER_ROOM));
@@ -2288,18 +2253,6 @@ impl StreamConnDriver {
                 reports = ack;
                 has_ack = true;
             }
-        }
-
-        let mut saw = has_ack;
-        if !has_ack
-            && (self.seen_said >= SEEN_EVERY || !self.seen_once)
-            && (rep_idx.is_none()
-                || before(SEEN_ROOM) + REPAIR_HEADER + rep_sym.len() <= max_packet)
-            && (need_dg == 0
-                || before(SEEN_ROOM) + need_dg <= max_packet.saturating_sub(MEMBER_ROOM))
-        {
-            self.append_seen_report(&mut reports);
-            saw = !reports.is_empty();
         }
 
         let mut b = Vec::with_capacity(max_packet);
@@ -2374,10 +2327,6 @@ impl StreamConnDriver {
             self.elicited_no_ack = 0;
             self.reports_sent(now);
         }
-        if saw {
-            self.seen_said = 0;
-            self.seen_once = true;
-        }
         if frames.is_empty() {
             self.pn -= 1;
             b.truncate(own_start);
@@ -2402,13 +2351,16 @@ impl StreamConnDriver {
         let limited = self.app_limited_until > 0 || !carries || self.cc.mode == BbrMode::ProbeRtt;
         let phase = self.cc.phase(limited);
 
+        let mut pkt_stripe_first = None;
         if let Some(idx) = rep_idx {
             let s = &mut self.stripes[idx];
+            pkt_stripe_first = Some(s.first);
             s.rep_pns.push(pn);
             s.poke = s.poke.saturating_sub(1);
             s.rep_fly += 1;
         } else if is_member {
             let first = member_stripe_first.unwrap();
+            pkt_stripe_first = Some(first);
             let s = if let Some(existing) = self.stripes.iter_mut().find(|s| s.first == first) {
                 existing
             } else {
@@ -2445,6 +2397,7 @@ impl StreamConnDriver {
             app_limited: limited,
             phase,
             mark,
+            stripe_first: pkt_stripe_first,
             acked_in: false,
         });
         self.listed += pkt_len;
@@ -2697,5 +2650,70 @@ impl StreamConnDriver {
             let cut = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
             tbl.forgotten.retain(|_, (at, _)| *at >= cut);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DummyTransport;
+
+    impl StreamTransport for DummyTransport {
+        fn send_packet<'a>(
+            &'a self,
+            _pkt: Vec<u8>,
+        ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn max_packet(&self) -> usize {
+            1200
+        }
+    }
+
+    /// Mirrors upstream PR #26 (`TestTrailingDataAfterCloseCreditsConnectionWindow`):
+    /// trailing data arriving after a stream is closed locally triggers a reset
+    /// and must still credit `recv_high`, `conn_recvd`, and `consumed` so the
+    /// peer's connection window is not leaked.
+    #[test]
+    fn trailing_data_after_close_credits_connection_window() {
+        let now = Instant::now();
+        let (_conn, mut drv, _accept_rx) = StreamConn::new(
+            StreamConfig::server(Duration::from_millis(50), false),
+            Arc::new(DummyTransport),
+        );
+        let s = drv.peer_stream(1).expect("peer_stream(1)");
+        {
+            let mut st = s.state.lock();
+            st.read_closed = true;
+            st.write_closed = true;
+            st.write_off();
+        }
+
+        let seg = vec![0xABu8; 1200];
+        drv.on_stream_data(&s, 0, &seg, true);
+        drv.queue_window_updates(now);
+
+        let check = |drv: &StreamConnDriver, s: &Arc<StreamInner>, stage: &str| {
+            let st = s.state.lock();
+            assert_eq!(st.recv_high, 1200, "{stage}: recv_high");
+            assert_eq!(drv.conn_recvd, 1200, "{stage}: conn_recvd");
+            assert_eq!(st.consumed, 1200, "{stage}: consumed");
+            assert!(st.read_q.is_empty(), "{stage}: read_q empty");
+            assert!(st.reset_sent, "{stage}: reset_sent");
+            let resets = drv
+                .ctrl
+                .iter()
+                .filter(|f| matches!(f, CtrlFrame::Reset { id: 1, code } if *code == RESET_STOPPED))
+                .count();
+            assert_eq!(resets, 1, "{stage}: queued RESET_STOPPED count");
+        };
+        check(&drv, &s, "after trailing segment");
+
+        // Duplicate delivery must not double-count or emit another reset.
+        drv.on_stream_data(&s, 0, &seg, true);
+        drv.queue_window_updates(now);
+        check(&drv, &s, "after duplicate trailing segment");
     }
 }

@@ -1,4 +1,4 @@
-//! `TALLY` report wire codec and receiver arrival account.
+//! `TALLY` report wire codec (wire v2) and receiver arrival account.
 
 use std::time::{Duration, Instant};
 
@@ -18,15 +18,13 @@ pub struct HeldStripe {
     pub repairs: usize,
 }
 
+/// Wire v2 stream `TALLY` report (`0x0D`):
+/// `0x0D | largest uv | largest+1-settled uv | largest+1-next uv | 2n+more uv | n stripes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tally {
     pub largest: u64,
-    pub delay_us: u64,
     pub settled: u64,
     pub next: u64,
-    pub missing: u64,
-    pub bytes: u64,
-    pub ahead: u64,
     pub stripes: Vec<HeldStripe>,
     pub more: bool,
 }
@@ -34,12 +32,8 @@ pub struct Tally {
 pub fn append_tally(b: &mut Vec<u8>, t: &Tally) {
     b.push(F_TALLY);
     put_uv(b, t.largest);
-    put_uv(b, t.delay_us);
     put_uv(b, t.largest + 1 - t.settled);
     put_uv(b, t.largest + 1 - t.next);
-    put_uv(b, t.missing);
-    put_uv(b, t.bytes);
-    put_uv(b, t.ahead);
     let n = ((t.stripes.len() as u64) << 1) | u64::from(t.more);
     put_uv(b, n);
     let mut prev = t.largest;
@@ -61,12 +55,8 @@ pub fn append_tally(b: &mut Vec<u8>, t: &Tally) {
 
 pub fn read_tally(r: &mut WireReader<'_>) -> Result<Tally> {
     let largest = r.uv()?;
-    let delay_us = r.uv()?;
     let settled_delta = r.uv()?;
     let next_delta = r.uv()?;
-    let missing = r.uv()?;
-    let bytes = r.uv()?;
-    let ahead = r.uv()?;
     let n = r.uv()?;
     if settled_delta > largest + 1
         || next_delta > largest + 1
@@ -121,12 +111,8 @@ pub fn read_tally(r: &mut WireReader<'_>) -> Result<Tally> {
     }
     Ok(Tally {
         largest,
-        delay_us,
         settled,
         next,
-        missing,
-        bytes,
-        ahead,
         stripes,
         more,
     })
@@ -144,11 +130,10 @@ pub struct Arrivals {
     pub top_at: Option<Instant>,
     pub settled: u64,
     pub next: u64,
-    sizes: Vec<u16>,
+    here: Vec<bool>,
     open: usize,
-    pub missing: u64,
-    pub bytes: u64,
-    pub ahead: u64,
+    pub passed: u64,
+    pub gone: u64,
     tops: Vec<TopMark>,
     past: usize,
     late: Duration,
@@ -169,11 +154,10 @@ impl Arrivals {
             top_at: None,
             settled: 0,
             next: 1,
-            sizes: Vec::new(),
+            here: Vec::new(),
             open: 0,
-            missing: 0,
-            bytes: 0,
-            ahead: 0,
+            passed: 0,
+            gone: 0,
             tops: Vec::new(),
             past: 0,
             late: Duration::ZERO,
@@ -186,7 +170,7 @@ impl Arrivals {
         self.late.max(self.late_was)
     }
 
-    pub fn add(&mut self, pn: u64, size: usize, now: Instant, fresh: bool) {
+    pub fn add(&mut self, pn: u64, now: Instant, fresh: bool) {
         if self.settled == 0 {
             self.settled = 1;
         }
@@ -195,22 +179,16 @@ impl Arrivals {
                 self.settle_to(pn - ARRIVAL_SPAN as u64);
             }
             let i = (pn - self.settled) as usize;
-            while self.sizes.len() <= i {
-                self.sizes.push(0);
+            while self.here.len() <= i {
+                self.here.push(false);
                 self.open += 1;
             }
-            if self.sizes[i] != 0 {
+            if self.here[i] {
                 return;
             }
-            let sz = size.clamp(1, u16::MAX as usize) as u16;
-            self.sizes[i] = sz;
+            self.here[i] = true;
             self.open -= 1;
-            self.ahead += sz as u64;
-            self.bytes += sz as u64;
-        } else if fresh {
-            self.bytes += size as u64;
-            self.missing = self.missing.saturating_sub(1);
-        } else {
+        } else if !fresh {
             return;
         }
 
@@ -265,23 +243,22 @@ impl Arrivals {
             return false;
         }
         let n = (w - self.settled) as usize;
+        self.passed += n as u64;
         let mut lost = false;
-        let take = n.min(self.sizes.len());
-        for &s in &self.sizes[..take] {
-            if s != 0 {
-                self.ahead = self.ahead.saturating_sub(s as u64);
-            } else {
+        let take = n.min(self.here.len());
+        for &arrived in &self.here[..take] {
+            if !arrived {
                 self.open = self.open.saturating_sub(1);
-                self.missing += 1;
+                self.gone += 1;
                 lost = true;
             }
         }
-        if n > self.sizes.len() {
-            self.missing += (n - self.sizes.len()) as u64;
+        if n > self.here.len() {
+            self.gone += (n - self.here.len()) as u64;
             lost = true;
-            self.sizes.clear();
+            self.here.clear();
         } else {
-            self.sizes.drain(..n);
+            self.here.drain(..n);
         }
         self.settled = w;
         while self.past < self.tops.len() && self.tops[self.past].n < w {
@@ -304,9 +281,6 @@ pub struct FarState {
     pub largest: u64,
     pub settled: u64,
     pub next: u64,
-    pub bytes: u64,
-    pub ahead: u64,
-    pub missing: u64,
 }
 
 #[cfg(test)]
@@ -317,12 +291,8 @@ mod tests {
     fn tally_roundtrip_with_stripes() {
         let t = Tally {
             largest: 500,
-            delay_us: 1234,
             settled: 480,
             next: 450,
-            missing: 7,
-            bytes: 400_000,
-            ahead: 18_000,
             stripes: vec![
                 HeldStripe {
                     first: 450,
@@ -341,6 +311,9 @@ mod tests {
         };
         let mut buf = Vec::new();
         append_tally(&mut buf, &t);
+        // Wire v2 TALLY has no delay/missing/bytes/ahead varints:
+        // 0x0D | largest(500) | 501-480(21) | 501-450(51) | (2<<1)|1(5) | stripes...
+        assert_eq!(&buf[..6], &[F_TALLY, 0xF4, 0x03, 21, 51, 5]);
         let mut r = WireReader::new(&buf);
         assert_eq!(r.byte().unwrap(), F_TALLY);
         let decoded = read_tally(&mut r).unwrap();

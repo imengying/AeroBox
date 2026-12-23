@@ -211,10 +211,6 @@ impl StreamTransport for ClientStreamTransport {
     fn max_packet(&self) -> usize {
         self.shared.current_link().max_stream_payload()
     }
-
-    fn arrived(&self) -> (u64, u64) {
-        self.shared.current_link().arrived()
-    }
 }
 
 /// Cloneable client handle for opening multiplexed TCP streams and UDP datagram flows.
@@ -361,10 +357,12 @@ impl TsubasaClientDriver {
         if want_paths > 1 || shared.cfg.hop_secs > 0 {
             let link = shared.current_link();
             if want_paths > 1 {
-                link.enable_acks();
+                link.want_reports(ACK_INTERVAL);
             }
-            let ask = link.encode_ports_ask(want_paths as u8);
-            let _ = shared.send_raw_on(0, ask).await;
+            link.say_carry(want_paths as u8);
+            for (path, pkt) in link.tell() {
+                let _ = shared.send_raw_on(path, pkt).await;
+            }
         }
 
         let udp_loop = drive_client_udp(Arc::clone(&shared), streams.clone());
@@ -416,7 +414,7 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
         {
             wake_at = hop_at;
         }
-        let acks_enabled = shared.current_link().acks_enabled();
+        let link_due = shared.current_link().due();
         tokio::select! {
             maybe = rx_rx.recv() => {
                 let Some((_sock_idx, raw)) = maybe else { break };
@@ -442,6 +440,11 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                                 let _ = shared.send_raw_on(0, p).await;
                             }
                         }
+                        LinkEvent::Answer(path) => {
+                            if let Some(p) = link.tell_on(path) {
+                                let _ = shared.send_raw_on(path, p).await;
+                            }
+                        }
                         LinkEvent::ProbeReq { gen_id, specs } => {
                             for s in specs {
                                 for _ in 0..s.count {
@@ -464,7 +467,7 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                                 open_extra_paths(&shared, &known_ports, want, &rx_tx, &mut readers).await;
                             }
                         }
-                        LinkEvent::Keepalive { .. } | LinkEvent::PortsAsk { .. } => {}
+                        LinkEvent::Keepalive { .. } | LinkEvent::Carry(_) | LinkEvent::Place(_) => {}
                     }
                 }
             }
@@ -472,6 +475,13 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                 if let Ok(Some((new_link, new_sock, next_cursor))) = joined {
                     port_cursor = next_cursor;
                     let old_link = shared.current_link();
+                    if shared.cfg.effective_paths() > 1 || shared.cfg.hop_secs > 0 {
+                        ports_opened = false;
+                        if shared.cfg.effective_paths() > 1 {
+                            new_link.want_reports(ACK_INTERVAL);
+                        }
+                        new_link.say_carry(shared.cfg.effective_paths() as u8);
+                    }
                     let in_place = new_link.keepalive_in_place_of(&old_link);
                     {
                         let mut act = shared.active.write();
@@ -481,14 +491,6 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                     readers.abort_all();
                     spawn_socket_readers(&shared, &rx_tx, &mut readers);
                     let _ = shared.send_raw_on(0, in_place).await;
-                    if shared.cfg.effective_paths() > 1 || shared.cfg.hop_secs > 0 {
-                        ports_opened = false;
-                        if shared.cfg.effective_paths() > 1 {
-                            new_link.enable_acks();
-                        }
-                        let ask = new_link.encode_ports_ask(shared.cfg.effective_paths() as u8);
-                        let _ = shared.send_raw_on(0, ask).await;
-                    }
                     streams.ping();
                     last_rx = Instant::now();
                     probe_started = None;
@@ -512,7 +514,7 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                         let ka = link.keepalive_on(path as u8);
                         let _ = shared.send_raw_on(path as u8, ka).await;
                     }
-                    // Idle dead-session check (`v300.04`): if unanswered, probe every 1s
+                    // Idle dead-session check: if unanswered, probe every 1s
                     // until `IDLE_PROBE_DEAD`, then establish a fresh session.
                     if last_rx.elapsed() >= KEEPALIVE_INTERVAL {
                         match probe_started {
@@ -546,10 +548,10 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
             _ = shared.rekey_notify.notified(), if rekey_jobs.is_empty() => {
                 spawn_rekey_job(&shared, &known_ports, port_cursor, &mut rekey_jobs);
             }
-            _ = ack_tick.tick(), if acks_enabled => {
+            _ = ack_tick.tick(), if link_due => {
                 let link = shared.current_link();
-                for (path, ack) in link.encode_acks() {
-                    let _ = shared.send_raw_on(path, ack).await;
+                for (path, pkt) in link.tell() {
+                    let _ = shared.send_raw_on(path, pkt).await;
                 }
             }
         }
