@@ -30,6 +30,8 @@ NATIVES = {
     'nativeParseDnsServer': f'({STRING}{STRING}){STRING}',
     'nativeParseXhttpExtra': f'({STRING}Z){STRING}',
     'nativeParseDuration': f'({STRING}{STRING}){STRING}',
+    'nativeValidateVlessEncryption': f'({STRING}){STRING}',
+    'nativeParseSip003Option': f'({STRING}{STRING}){STRING}',
     'nativeStart': f'({STRING}I{CALLBACK}){STRING}',
     'nativeStop': f'(){STRING}',
     'nativeNetworkChanged': f'(){STRING}',

@@ -238,33 +238,9 @@ internal object NodeEditValidation {
         bytes.size == 32 && Base64.getEncoder().encodeToString(bytes) == value
     }.getOrDefault(false)
 
-    // Only syntax is checked here; native validation also checks the public keys cryptographically.
-    private fun validVlessEncryption(value: String): Boolean {
-        if (value.isEmpty() || value == "none") return true
-        val tokens = value.split('.')
-        if (tokens.size < 4 || tokens[0] != "mlkem768x25519plus" ||
-            tokens[1] !in setOf("native", "xorpub", "random") || tokens[2] !in setOf("0rtt", "1rtt")) return false
-        var keyStart = 3
-        while (keyStart < tokens.size && tokens[keyStart].length < 20) keyStart++
-        if (keyStart == tokens.size) return false
-        var maxLength = 0L
-        var maxGap = 0L
-        for ((index, token) in tokens.subList(3, keyStart).withIndex()) {
-            val parts = token.split('-')
-            if (parts.size != 3 || parts.any { it.isEmpty() || it.any { char -> char !in '0'..'9' } }) return false
-            val (probability, minimum, maximum) = parts.map { it.toLongOrNull() ?: return false }
-            if (probability > 100 || minimum > maximum || maximum > 0xffffffffL ||
-                index == 0 && (probability != 100L || minimum < 35)) return false
-            if (index % 2 == 0) maxLength += maximum else maxGap += maximum
-            if (maxLength > 65553 || maxGap > 30000) return false
-        }
-        return tokens.drop(keyStart).all { token ->
-            token.length in setOf(43, 1579) && runCatching {
-                val decoded = Base64.getUrlDecoder().decode(token)
-                decoded.size in setOf(32, 1184) && Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == token
-            }.getOrDefault(false)
-        }
-    }
+    // Delegate directly to `shoes`'s authoritative syntax and cryptographic validator.
+    private fun validVlessEncryption(value: String): Boolean =
+        RustCoreNative.validateVlessEncryption(value)
 
     // Delegate directly to `aerobox-config`'s exact Go-style duration parser.
     private fun goDurationNanos(raw: String): Long? =

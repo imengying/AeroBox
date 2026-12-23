@@ -52,6 +52,8 @@ object RustCoreNative {
     @JvmStatic private external fun nativeParseDnsServer(address: String, mode: String): String
     @JvmStatic private external fun nativeParseXhttpExtra(raw: String, strict: Boolean): String
     @JvmStatic private external fun nativeParseDuration(raw: String, mode: String): String
+    @JvmStatic private external fun nativeValidateVlessEncryption(raw: String): String
+    @JvmStatic private external fun nativeParseSip003Option(raw: String, name: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
@@ -105,6 +107,12 @@ object RustCoreNative {
     /** Parse a duration string ("nanos", "seconds", or "seconds_bare") via Rust. */
     fun parseDuration(raw: String, mode: String): Long =
         (value(nativeParseDuration(raw, mode)) as Number).toLong()
+    /** Validate a client-side VLESS encryption string via Rust (`shoes`). */
+    fun validateVlessEncryption(raw: String): Boolean =
+        runCatching { value(nativeValidateVlessEncryption(raw)) == true }.getOrDefault(false)
+    /** Extract a single SIP003 plugin option via Rust (`aerobox-config`). */
+    fun parseSip003Option(raw: String, name: String): String? =
+        value(nativeParseSip003Option(raw, name)) as? String
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
         value(nativeStart(configJson, tunFd, platform))

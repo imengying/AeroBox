@@ -118,6 +118,11 @@ pub fn validate(plugin: &str, plugin_opts: &str, path: &str) -> Result<()> {
     fields.finish()
 }
 
+/// Extract a single SIP003 option value (first occurrence wins; flags yield `"1"`).
+pub fn parse_option(plugin_opts: &str, name: &str) -> Result<Option<String>> {
+    Ok(options(plugin_opts, "plugin_opts")?.remove(name))
+}
+
 pub(crate) fn uses_quic(protocol: &Value) -> bool {
     protocol.get("plugin").is_some_and(|p| p["mode"] == "quic")
         || protocol.get("protocol").is_some_and(uses_quic)
@@ -133,6 +138,18 @@ mod tests {
         assert_eq!(parsed["tls"], "1");
         assert_eq!(parsed["empty"], "");
         assert_eq!(parsed["eq"], "x=y");
+        assert_eq!(
+            parse_option(r"mode=quic;tls;mode=websocket", "mode")
+                .unwrap()
+                .as_deref(),
+            Some("quic")
+        );
+        assert_eq!(
+            parse_option(r"m\ode=quic;tls", "mode").unwrap().as_deref(),
+            Some("quic")
+        );
+        assert_eq!(parse_option(r"tls", "tls").unwrap().as_deref(), Some("1"));
+        assert_eq!(parse_option(r"tls", "mode").unwrap(), None);
         for invalid in [";x=y", "x=1;;y=2", "=1", "key\\"] {
             assert!(options(invalid, "opts").is_err(), "{invalid}");
         }

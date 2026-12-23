@@ -18,7 +18,7 @@ pub use document::{normalize_json, normalize_value};
 pub use duration::parse_duration_nanos;
 pub use outbound::{convert_outbound, server_port};
 use serde_json::{Map, Value};
-pub use ss_plugin::validate as validate_ss_plugin;
+pub use ss_plugin::{parse_option as parse_ss_plugin_option, validate as validate_ss_plugin};
 #[derive(Debug, thiserror::Error)]
 #[error("{path}: {message}")]
 pub struct Error {

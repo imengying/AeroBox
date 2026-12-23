@@ -36,10 +36,10 @@ impl DialDuration {
             let mut fractional_digits = 0;
             if let Some(after_dot) = remaining.strip_prefix('.') {
                 fractional_digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
-                if fractional_digits == 0 {
-                    return Err(invalid("missing digits after decimal point"));
+                if fractional_digits == 0 || fractional_digits > 18 {
+                    return Err(invalid("invalid fractional duration digits"));
                 }
-                for digit in after_dot.bytes().take(fractional_digits.min(18)) {
+                for digit in after_dot.bytes().take(fractional_digits) {
                     fraction = fraction * 10 + u128::from(digit - b'0');
                     scale *= 10;
                 }
@@ -62,9 +62,15 @@ impl DialDuration {
             .find(|(unit, _)| remaining.starts_with(unit))
             .ok_or_else(|| invalid("expected ns/us/µs/ms/s/m/h duration unit"))?;
             remaining = &remaining[unit.len()..];
+            let fractional_product = fraction
+                .checked_mul(multiplier)
+                .ok_or_else(|| invalid("duration overflow"))?;
+            if !fractional_product.is_multiple_of(scale) {
+                return Err(invalid("duration requires whole nanoseconds"));
+            }
             let component = whole
                 .checked_mul(multiplier)
-                .and_then(|value| value.checked_add(fraction * multiplier / scale))
+                .and_then(|value| value.checked_add(fractional_product / scale))
                 .ok_or_else(|| invalid("duration overflow"))?;
             total = total
                 .checked_add(component)
@@ -393,6 +399,8 @@ mod tests {
             "-1s",
             "1",
             "1.s",
+            "0.5ns",
+            "1.0000000000000000001s",
             "1s garbage",
             "NaNs",
             "1d",

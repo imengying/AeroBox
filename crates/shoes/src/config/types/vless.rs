@@ -34,6 +34,15 @@ impl VlessEncryptionSetting {
     }
 }
 
+/// Validate a client-side VLESS `encryption` string (disabled `""`/`"none"` or
+/// full `mlkem768x25519plus` syntax and cryptographic public-key validation).
+pub fn validate_client_encryption(value: &str) -> io::Result<()> {
+    if matches!(value, "" | "none") {
+        return Ok(());
+    }
+    crate::vless::encryption::ClientEncryption::new(value).map(|_| ())
+}
+
 impl From<String> for VlessEncryptionSetting {
     fn from(value: String) -> Self {
         Self(value)

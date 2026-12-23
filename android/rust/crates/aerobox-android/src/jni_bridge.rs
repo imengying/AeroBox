@@ -559,6 +559,37 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseDu
     })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeValidateVlessEncryption<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    raw: JString<'local>,
+) -> JString<'local> {
+    let raw = read_string(&mut env, &raw);
+    emit(&mut env, || {
+        super::validate_vless_encryption(&raw?)?;
+        Ok(json!(true))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSip003Option<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    raw: JString<'local>,
+    name: JString<'local>,
+) -> JString<'local> {
+    let raw = read_string(&mut env, &raw);
+    let name = read_string(&mut env, &name);
+    emit(&mut env, || {
+        Ok(json!(super::parse_sip003_option(&raw?, &name?)?))
+    })
+}
+
 macro_rules! no_args {
     ($name:ident, $action:expr) => {
         #[unsafe(no_mangle)]

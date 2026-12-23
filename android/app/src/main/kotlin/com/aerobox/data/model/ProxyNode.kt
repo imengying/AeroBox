@@ -3,6 +3,7 @@ package com.aerobox.data.model
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.aerobox.core.`native`.RustCoreNative
 import java.util.Locale
 
 enum class ProxyType {
@@ -238,27 +239,8 @@ fun ProxyNode.usesQuicTransport(): Boolean = when (type) {
 fun ProxyNode.usesUdpOnlyTransport(): Boolean =
     usesQuicTransport() || type == ProxyType.TSUBASA
 
-/** SIP003 escapes delimiters; the first occurrence of an option wins. */
+/** Delegate SIP003 option lookup to `aerobox-config`'s exact parser. */
 private fun pluginOption(raw: String?, name: String): String? {
-    val key = StringBuilder()
-    val value = StringBuilder()
-    var inValue = false
-    var escaped = false
-    for (character in raw.orEmpty() + ";") {
-        if (escaped) {
-            (if (inValue) value else key).append(character)
-            escaped = false
-        } else when (character) {
-            '\\' -> escaped = true
-            ';' -> {
-                if (key.toString() == name) return if (inValue) value.toString() else "1"
-                key.clear()
-                value.clear()
-                inValue = false
-            }
-            '=' -> if (inValue) value.append(character) else inValue = true
-            else -> (if (inValue) value else key).append(character)
-        }
-    }
-    return null
+    val text = raw?.takeIf(String::isNotEmpty) ?: return null
+    return runCatching { RustCoreNative.parseSip003Option(text, name) }.getOrNull()
 }

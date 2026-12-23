@@ -134,6 +134,17 @@ pub fn parse_duration(raw: &str, mode: &str) -> io::Result<i64> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "duration exceeds signed range"))
 }
 
+/// Validate a client-side VLESS `encryption` credential string via `shoes`.
+pub fn validate_vless_encryption(raw: &str) -> io::Result<()> {
+    shoes::config::vless::validate_client_encryption(raw)
+}
+
+/// Look up a single SIP003 option from a Shadowsocks `plugin_opts` string via `aerobox-config`.
+pub fn parse_sip003_option(raw: &str, name: &str) -> io::Result<Option<String>> {
+    aerobox_config::parse_ss_plugin_option(raw, name)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
+}
+
 /// Owns the executor and the embedded service. Lifecycle transitions are
 /// serialized; statistics and probes can run concurrently with shutdown.
 pub struct AndroidRuntime {
