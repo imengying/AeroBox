@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::ExpandedDnsSpec;
-use crate::dns::parsed::{IpStrategy, ParsedDnsServer};
+use crate::dns::parsed::{IpStrategy, ParsedDnsServer, ParsedDnsServerEntry};
 use crate::resolver::NativeResolver;
 use crate::tcp::chain_builder::build_direct_chain_group;
 
