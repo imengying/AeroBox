@@ -22,7 +22,7 @@ shadowsocks-service = { version = "=1.25.0", default-features = false }
 uuid = { version = "1", features = ["serde", "v4"] }
 
 [patch.crates-io]
-shadowsocks-service = { path = "vendor/shadowsocks-service" }
+shadowsocks-service = { path = "../vendor/shadowsocks-service" }
 h2 = { path = "../vendor/h2" }
 rustls = { path = "../vendor/rustls/rustls" }
 blake3 = { path = "../vendor/blake3" }
