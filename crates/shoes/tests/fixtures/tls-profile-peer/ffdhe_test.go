@@ -13,7 +13,7 @@ import (
 func TestFFDHEMatchesIndependentPythonVectors(t *testing.T) {
 	fixtures := os.Getenv("AEROBOX_TLS_FIXTURES")
 	if fixtures == "" {
-		fixtures = "../../../../../crates/aerobox-crypto/tests/fixtures"
+		fixtures = "../../../../aerobox-crypto/tests/fixtures"
 	}
 	encoded, err := os.ReadFile(filepath.Join(fixtures, "..", "..", "src", "ffdhe", "vectors.json"))
 	if err != nil {

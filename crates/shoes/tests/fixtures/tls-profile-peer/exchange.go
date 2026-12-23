@@ -18,6 +18,9 @@ type clientHello struct {
 }
 
 func parseHello(message []byte) (hello clientHello, err error) {
+	return parseHelloWithCipherRequirement(message, true)
+}
+func parseHelloWithCipherRequirement(message []byte, requireAES128 bool) (hello clientHello, err error) {
 	if len(message) < 4 || message[0] != 1 {
 		return hello, errors.New("expected ClientHello")
 	}
@@ -28,7 +31,7 @@ func parseHello(message []byte) (hello clientHello, err error) {
 	hello.random = r.take(32)
 	hello.session = r.vector(1)
 	hello.ciphers = r.vector(2)
-	if !has16(hello.ciphers, 0x1301) || !bytes.Equal(r.vector(1), []byte{0}) {
+	if (requireAES128 && !has16(hello.ciphers, 0x1301)) || !bytes.Equal(r.vector(1), []byte{0}) {
 		return hello, errors.New("AES128GCM TLS13 not offered")
 	}
 	hello.extensions, err = extensions(r.p)
@@ -84,12 +87,16 @@ func exchange(group uint16, public []byte) (server, shared []byte, err error) {
 	var curve ecdh.Curve
 	var pqKey *mlkem.EncapsulationKey768
 	switch group {
+	case 256, 257:
+		return ffdheExchange(group, public)
 	case 29:
 		curve = ecdh.X25519()
 	case 23:
 		curve = ecdh.P256()
 	case 24:
 		curve = ecdh.P384()
+	case 25:
+		curve = ecdh.P521()
 	case 0x11ec:
 		curve = ecdh.X25519()
 		if len(public) != 1216 {

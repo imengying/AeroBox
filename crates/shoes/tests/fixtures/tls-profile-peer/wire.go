@@ -4,13 +4,16 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
@@ -118,9 +121,10 @@ func has16(values []byte, wanted uint16) bool {
 }
 
 type protection struct {
-	aead     cipher.AEAD
-	iv       []byte
-	sequence uint64
+	aead       cipher.AEAD
+	iv         []byte
+	sequence   uint64
+	recordSize *recordSizeProtection
 }
 
 func protect(secret []byte) *protection {
@@ -195,6 +199,9 @@ func (p *protection) read(r io.Reader) (byte, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if err = p.observeRecordSize(inner); err != nil {
+			return 0, nil, err
+		}
 		for len(inner) > 0 && inner[len(inner)-1] == 0 {
 			inner = inner[:len(inner)-1]
 		}
@@ -235,14 +242,28 @@ func (m *messages) next(read func() (byte, []byte, error)) ([]byte, error) {
 }
 
 type peerOptions struct {
+	RecordSize             *recordSizeOptions
 	UnadvertisedSignature  bool
 	Reality                string
 	RealityBrowser         bool
+	RealityDelegated       bool
 	UnadvertisedGroup      bool
 	SCT                    string
+	UnsolicitedSCT         bool
+	OCSP                   bool
+	UnsolicitedOCSP        bool
+	AllowNoALPN            bool
+	UnsolicitedALPN        bool
 	Group                  uint16
 	ALPS                   uint16
 	Compress               bool
+	CompressionAlgorithm   uint16
+	SkipCompressionOffer   bool
+	CorruptCompressedData  bool
+	TruncateCompressedData bool
+	SHA1Signature          string
+	BrowserExchange        bool
+	ClientCertificate      []byte
 	BadCertificateLength   bool
 	BadFinished            bool
 	ServerSettings         []byte
@@ -257,6 +278,7 @@ type peerOptions struct {
 	AnyClientSettings      bool
 	OversizedEE            bool
 	CertificateLength      int
+	CertificateInflateSize int
 	TrailingCompressedData bool
 	Mutual                 bool
 	RotateServerSettings   bool
@@ -265,21 +287,37 @@ type peerOptions struct {
 	ForceRetry             bool
 }
 type peerResult struct {
-	RealityAuthenticated bool   `json:"reality_authenticated"`
-	Group                uint16 `json:"group"`
-	HelloRetry           bool   `json:"hello_retry"`
-	ALPS                 uint16 `json:"alps"`
-	Compressed           bool   `json:"compressed"`
-	ClientSettings       []byte `json:"client_settings"`
-	Bytes                int    `json:"bytes"`
-	Resumed              bool   `json:"resumed"`
-	EarlyOffered         bool   `json:"early_offered"`
-	EarlyAccepted        bool   `json:"early_accepted"`
+	RecordSize           *recordSizeStats `json:"record_size,omitempty"`
+	Suite                uint16           `json:"suite,omitempty"`
+	RealityAuthenticated bool             `json:"reality_authenticated"`
+	Group                uint16           `json:"group"`
+	HelloRetry           bool             `json:"hello_retry"`
+	ALPS                 uint16           `json:"alps"`
+	Compressed           bool             `json:"compressed"`
+	ClientSettings       []byte           `json:"client_settings"`
+	Bytes                int              `json:"bytes"`
+	Resumed              bool             `json:"resumed"`
+	EarlyOffered         bool             `json:"early_offered"`
+	EarlyAccepted        bool             `json:"early_accepted"`
+	CompressionAlgorithm uint16           `json:"compression_algorithm,omitempty"`
+	Exporter             string           `json:"exporter,omitempty"`
+	ClientSHA256         string           `json:"client_sha256,omitempty"`
+	ServerSHA256         string           `json:"server_sha256,omitempty"`
+	ClientVerifiedChain  bool             `json:"client_verified_chain,omitempty"`
+	CloseNotify          bool             `json:"close_notify,omitempty"`
 }
 
 func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (result peerResult, err error) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if err = options.validateCertificateExtensionOptions(); err != nil {
+		return result, err
+	}
+	if options.RecordSize != nil {
+		if err = options.RecordSize.validateOptions(options); err != nil {
+			return result, err
+		}
+	}
 	keyAny, err := x509.ParsePKCS8PrivateKey(keyDER)
 	if err != nil {
 		return result, err
@@ -287,6 +325,17 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 	private, ok := keyAny.(*rsa.PrivateKey)
 	if !ok {
 		return result, errors.New("reference requires RSA fixture")
+	}
+	if options.BrowserExchange {
+		_ = conn.SetDeadline(time.Now().Add(45 * time.Second))
+		if options.Tickets != nil || options.EarlyMode != "" || options.Reality != "" || options.UnadvertisedSignature {
+			return result, errors.New("browser exchange requires a fresh ordinary TLS handshake")
+		}
+		if options.Mutual {
+			if err := validateBrowserClientCertificate(options.ClientCertificate, certDER); err != nil {
+				return result, err
+			}
+		}
 	}
 	var stream messages
 	readPlain := func() (byte, []byte, error) {
@@ -306,7 +355,27 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 	if err != nil {
 		return result, err
 	}
+	var rslStats *recordSizeStats
+	if options.RecordSize != nil {
+		if err = options.RecordSize.validateHello(hello); err != nil {
+			return result, err
+		}
+		rslStats = &recordSizeStats{Offered: 16385, Selected: options.RecordSize.Limit, Mode: options.RecordSize.Mode}
+		if options.RecordSize.Mode == "unsolicited" {
+			rslStats.Offered = 0
+		}
+		result.RecordSize = rslStats
+	}
 	var realityPrivate ed25519.PrivateKey
+	var sha1Private *ecdsa.PrivateKey
+	if options.SHA1Signature == "ecdsa" {
+		certDER, sha1Private, err = sha1Certificate(certDER, private)
+		if err != nil {
+			return result, err
+		}
+	} else if options.SHA1Signature != "" && options.SHA1Signature != "rsa" {
+		return result, errors.New("unknown SHA1 signature mode")
+	}
 	if options.Reality != "" {
 		certDER, realityPrivate, err = realityCredential(ch, hello, options.Reality, options.RealityBrowser)
 		if err != nil {
@@ -369,6 +438,9 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 			return result, errors.New("requested group not supported")
 		}
 		hrr := helloRetry(hello.session, group, options.CookieRetry)
+		if options.RecordSize != nil && options.RecordSize.Mode == "hrr" {
+			hrr = appendServerHelloExtension(hrr, extension(28, options.RecordSize.encoding()))
+		}
 		transcript = append(handshakeMessage(254, digest(ch)), hrr...)
 		if err = writePlain(conn, 22, hrr); err != nil {
 			return result, err
@@ -391,6 +463,11 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		} else if len(next.shares) != 1 {
 			return result, errors.New("HRR response needs exactly one share")
 		}
+		if options.RecordSize != nil {
+			if err = options.RecordSize.validateHello(next); err != nil {
+				return result, err
+			}
+		}
 		hello = next
 		result.HelloRetry = true
 	}
@@ -410,17 +487,10 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		previous.alps == options.ALPS && bytes.Equal(previous.serverSettings, options.ServerSettings) &&
 		(options.AnyClientSettings || bytes.Equal(previous.clientSettings, options.ExpectedClientSettings))
 	exts := hello.extensions
-	alpnList := reader{p: exts[16]}
-	alpn := reader{p: alpnList.vector(2)}
-	h2 := false
-	for len(alpn.p) > 0 && alpn.err == nil {
-		if bytes.Equal(alpn.vector(1), []byte("h2")) {
-			h2 = true
-		}
+	if err = checkPeerALPN(hello, options); err != nil {
+		return result, err
 	}
-	if !h2 {
-		return result, errors.New("h2 not offered")
-	}
+
 	if options.ALPS != 0 && !options.SkipALPSOfferCheck {
 		list := reader{p: exts[options.ALPS]}
 		names := reader{p: list.vector(2)}
@@ -434,10 +504,17 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 			return result, errors.New("requested ALPS h2 not offered")
 		}
 	}
-	if options.Compress {
+	compressionAlgorithm := options.CompressionAlgorithm
+	if compressionAlgorithm == 0 {
+		compressionAlgorithm = 2 // Preserve existing Brotli default.
+	}
+	if options.Compress && compressionAlgorithm != 1 && compressionAlgorithm != 2 {
+		return result, errors.New("unsupported certificate compression")
+	}
+	if options.Compress && !options.SkipCompressionOffer {
 		list := reader{p: exts[27]}
-		if !has16(list.vector(1), 2) {
-			return result, errors.New("Brotli not offered")
+		if !has16(list.vector(1), compressionAlgorithm) || list.done() != nil {
+			return result, errors.New("requested certificate compression not offered")
 		}
 	}
 	random := make([]byte, 32)
@@ -449,6 +526,9 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		// ServerHello extensions are its final vector. Add selected_identity=0.
 		pos := 4 + 2 + 32 + 1 + len(hello.session) + 2 + 1
 		sh = handshakeMessage(2, append(append([]byte(nil), sh[4:pos]...), vector16(append(append([]byte(nil), sh[pos+2:]...), extension(41, []byte{0, 0})...))...))
+	}
+	if options.RecordSize != nil && options.RecordSize.Mode == "serverhello" {
+		sh = appendServerHelloExtension(sh, extension(28, options.RecordSize.encoding()))
 	}
 	transcript = append(transcript, ch...)
 	transcript = append(transcript, sh...)
@@ -468,6 +548,9 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 	clientHS := derive(hs, "c hs traffic", transcript)
 	serverHS := derive(hs, "s hs traffic", transcript)
 	serverKeys, clientKeys := protect(serverHS), protect(clientHS)
+	if options.RecordSize != nil {
+		options.RecordSize.attach(clientKeys, nil, rslStats, "handshake")
+	}
 	writeHandshake := func(message []byte) error {
 		for remaining := message; len(remaining) > 0; {
 			n := min(len(remaining), 16384)
@@ -500,6 +583,9 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 	if options.UnsolicitedEarlyData || result.EarlyAccepted {
 		ee = append(ee, extension(42, nil)...)
 	}
+	if options.RecordSize != nil {
+		ee = options.RecordSize.appendEE(ee)
+	}
 	eeMessage := handshakeMessage(8, vector16(ee))
 	if options.OversizedEE {
 		eeMessage[1], eeMessage[2], eeMessage[3] = 1, 0, 2
@@ -515,30 +601,46 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 			}
 		}
 		var certificateExtensions []byte
-		if options.SCT != "" {
-			if _, ok := hello.extensions[18]; !ok {
-				return result, errors.New("SCT not offered")
+		if options.RealityDelegated {
+			if options.Reality == "" {
+				return result, errors.New("REALITY DC fault requires authenticated REALITY")
 			}
-			var timestamps []byte
-			switch options.SCT {
-			case "valid":
-				timestamps = vector16(append(vector16([]byte("opaque timestamp one")), vector16([]byte("opaque timestamp two"))...))
-			case "empty":
-				timestamps = []byte{0, 0}
-			case "empty-entry":
-				timestamps = []byte{0, 2, 0, 0}
-			case "trailing":
-				timestamps = append(vector16(vector16([]byte("opaque timestamp"))), 0)
-			default:
-				return result, errors.New("unknown SCT mode")
+			// Well-framed DC with a real DER SPKI. REALITY must reject a DC
+			// before treating it as a substitute for its authenticated leaf key.
+			leaf, err := x509.ParseCertificate(certDER)
+			if err != nil {
+				return result, err
 			}
-			certificateExtensions = extension(18, timestamps)
+			dc := append([]byte{0, 0, 0, 1, 8, 7}, vector24(leaf.RawSubjectPublicKeyInfo)...)
+			dc = append(dc, 8, 7)
+			dc = append(dc, vector16(bytes.Repeat([]byte{1}, 64))...)
+			certificateExtensions = append(certificateExtensions, extension(34, dc)...)
 		}
+		fixtureExtensions, err := certificateExtensionFixture(hello, options, certDER, private)
+		if err != nil {
+			return result, err
+		}
+		certificateExtensions = append(certificateExtensions, fixtureExtensions...)
+
 		certificate := append([]byte{0}, vector24(append(vector24(certDER), vector16(certificateExtensions)...))...)
+		if options.CertificateInflateSize != 0 {
+			if !options.Compress || options.CertificateInflateSize < len(certificate) || options.CertificateInflateSize > 1048576 {
+				return result, errors.New("invalid test certificate expansion size")
+			}
+			certificate = append(certificate, make([]byte, options.CertificateInflateSize-len(certificate))...)
+		}
 		certMessage := handshakeMessage(11, certificate)
 		if options.Compress {
 			var compressed bytes.Buffer
-			writer := brotli.NewWriterLevel(&compressed, 5)
+			var writer io.WriteCloser
+			if compressionAlgorithm == 1 {
+				writer, err = zlib.NewWriterLevel(&compressed, 6)
+				if err != nil {
+					return result, err
+				}
+			} else {
+				writer = brotli.NewWriterLevel(&compressed, 5)
+			}
 			if _, err = writer.Write(certificate); err != nil {
 				return result, err
 			}
@@ -555,7 +657,13 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 			if options.TrailingCompressedData {
 				compressed.WriteByte(0)
 			}
-			body := []byte{0, 2, byte(length >> 16), byte(length >> 8), byte(length)}
+			if options.CorruptCompressedData && compressed.Len() > 0 {
+				compressed.Bytes()[compressed.Len()-1] ^= 1
+			}
+			if options.TruncateCompressedData && compressed.Len() > 0 {
+				compressed.Truncate(compressed.Len() - 1)
+			}
+			body := []byte{byte(compressionAlgorithm >> 8), byte(compressionAlgorithm), byte(length >> 16), byte(length >> 8), byte(length)}
 			certMessage = handshakeMessage(25, append(body, vector24(compressed.Bytes())...))
 		}
 		if err = writeHandshake(certMessage); err != nil {
@@ -566,7 +674,19 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		verifyInput = append(verifyInput, digest(transcript)...)
 		var signature []byte
 		scheme := []byte{8, 4}
-		if realityPrivate != nil {
+		if options.SHA1Signature != "" {
+			hash := sha1.Sum(verifyInput)
+			if sha1Private != nil {
+				signature, err = ecdsa.SignASN1(rand.Reader, sha1Private, hash[:])
+				scheme = []byte{2, 3}
+			} else {
+				signature, err = rsa.SignPKCS1v15(rand.Reader, private, crypto.SHA1, hash[:])
+				scheme = []byte{2, 1}
+			}
+			if err != nil {
+				return result, err
+			}
+		} else if realityPrivate != nil {
 			signature = ed25519.Sign(realityPrivate, verifyInput)
 			scheme = []byte{8, 7}
 			if options.Reality == "bad-signature" {
@@ -590,7 +710,12 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		return result, err
 	}
 	master := hkdf.Extract(sha256.New, make([]byte, 32), derive(hs, "derived", nil))
+	exporterMaster := derive(master, "exp master", transcript)
 	serverApp, clientApp := protect(derive(master, "s ap traffic", transcript)), protect(derive(master, "c ap traffic", transcript))
+	if options.RecordSize != nil {
+		options.RecordSize.attach(clientApp, derive(master, "c ap traffic", transcript), rslStats, "application")
+		serverApp.recordSize = &recordSizeProtection{Secret: derive(master, "s ap traffic", transcript)}
+	}
 	var earlyBytes []byte
 	earlyRecords := 0
 	readClientHandshake := func() (byte, []byte, error) {
@@ -668,10 +793,15 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 		transcript = append(transcript, message...)
 	}
 	if options.Mutual && !result.Resumed {
-		transcript, err = authenticateClient(readHandshake, transcript, certDER)
+		clientCertificate := certDER
+		if options.BrowserExchange {
+			clientCertificate = options.ClientCertificate
+		}
+		transcript, err = authenticateClient(readHandshake, transcript, clientCertificate)
 		if err != nil {
 			return result, err
 		}
+		result.ClientVerifiedChain = options.BrowserExchange
 	}
 	clientFinished, err := readHandshake()
 	if err != nil {
@@ -693,6 +823,15 @@ func serveWire(conn net.Conn, certDER, keyDER []byte, options peerOptions) (resu
 	}
 	result.ALPS = options.ALPS
 	result.Compressed = options.Compress && !result.Resumed
+	if result.Compressed {
+		result.CompressionAlgorithm = compressionAlgorithm
+	}
+	if options.BrowserExchange {
+		if options.RecordSize != nil {
+			return recordSizeExchange(conn, clientApp, serverApp, exporterMaster, result, *options.RecordSize)
+		}
+		return browserExchange(conn, clientApp, serverApp, exporterMaster, result)
+	}
 	if len(earlyBytes) > 0 {
 		result.Bytes += len(earlyBytes)
 		if err = serverApp.write(conn, 23, earlyBytes); err != nil {

@@ -28,6 +28,8 @@ NATIVES = {
     'nativeIsValidRemoteSubscriptionUrl': f'({STRING}){STRING}',
     'nativeDeriveSubscriptionName': f'({STRING}){STRING}',
     'nativeParseDnsServer': f'({STRING}{STRING}){STRING}',
+    'nativeParseXhttpExtra': f'({STRING}Z){STRING}',
+    'nativeParseDuration': f'({STRING}{STRING}){STRING}',
     'nativeStart': f'({STRING}I{CALLBACK}){STRING}',
     'nativeStop': f'(){STRING}',
     'nativeNetworkChanged': f'(){STRING}',

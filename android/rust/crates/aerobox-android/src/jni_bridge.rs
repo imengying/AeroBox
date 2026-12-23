@@ -532,6 +532,33 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseDn
     emit(&mut env, || super::parse_dns_server(&address?, &mode?))
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseXhttpExtra<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    raw: JString<'local>,
+    strict: jboolean,
+) -> JString<'local> {
+    let raw = read_string(&mut env, &raw);
+    emit(&mut env, || {
+        Ok(json!(super::parse_xhttp_extra(&raw?, strict)?))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseDuration<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    raw: JString<'local>,
+    mode: JString<'local>,
+) -> JString<'local> {
+    let raw = read_string(&mut env, &raw);
+    let mode = read_string(&mut env, &mode);
+    emit(&mut env, || {
+        Ok(json!(super::parse_duration(&raw?, &mode?)?))
+    })
+}
+
 macro_rules! no_args {
     ($name:ident, $action:expr) => {
         #[unsafe(no_mangle)]

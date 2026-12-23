@@ -50,6 +50,8 @@ object RustCoreNative {
     @JvmStatic private external fun nativeIsValidRemoteSubscriptionUrl(url: String): String
     @JvmStatic private external fun nativeDeriveSubscriptionName(url: String): String
     @JvmStatic private external fun nativeParseDnsServer(address: String, mode: String): String
+    @JvmStatic private external fun nativeParseXhttpExtra(raw: String, strict: Boolean): String
+    @JvmStatic private external fun nativeParseDuration(raw: String, mode: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
@@ -97,6 +99,12 @@ object RustCoreNative {
     /** Parse/normalize a DNS endpoint ("raw", "remote", or "direct") via Rust. */
     fun parseDnsServer(address: String, mode: String): JSONObject =
         value(nativeParseDnsServer(address, mode)) as JSONObject
+    /** Canonicalize XHTTP extra JSON via Rust (`aerobox-config`). */
+    fun parseXhttpExtra(raw: String, strict: Boolean): String? =
+        value(nativeParseXhttpExtra(raw, strict)) as? String
+    /** Parse a duration string ("nanos", "seconds", or "seconds_bare") via Rust. */
+    fun parseDuration(raw: String, mode: String): Long =
+        (value(nativeParseDuration(raw, mode)) as Number).toLong()
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
         value(nativeStart(configJson, tunFd, platform))

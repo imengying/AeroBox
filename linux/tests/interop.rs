@@ -6,7 +6,6 @@ mod support;
 #[path = "support/udp_policy.rs"]
 mod udp_policy;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -453,8 +452,11 @@ fn android_protocols_exchange_payload_with_an_independent_server() {
                 node["max_concurrent_streams"] = 8.into();
                 if kind == "hysteria2" {
                     node["tls"].as_object_mut().unwrap().remove("certificate");
-                    node["tls"]["certificate_sha256"] =
-                        STANDARD.encode(Sha256::digest(certified.cert.der())).into();
+                    node["tls"]["certificate_sha256"] = Sha256::digest(certified.cert.der())
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                        .into();
                 }
             }
         }
@@ -918,11 +920,11 @@ fn xhttp_subscriptions_reach_xray_through_application_start_and_selection() {
     let public_key = key_value("Password (PublicKey):");
     let (origin, _) = support::http(vec![b'x'; 65537]);
     for (version, alpn, fingerprint) in [
-        ("h1", "http/1.1", "firefox"),
-        ("h2", "h2", "firefox"),
-        ("h3", "h3", "firefox"),
-        ("reality", "h2", "firefox"),
-        ("reality", "h2", "chrome"),
+        ("h1", "http/1.1", Some("firefox")),
+        ("h2", "h2", Some("firefox")),
+        ("h3", "h3", None),
+        ("reality", "h2", Some("firefox")),
+        ("reality", "h2", Some("chrome")),
     ] {
         for mode in ["packet-up", "stream-up", "stream-one", "auto"] {
             for (session, sequence, method) in [
@@ -938,7 +940,10 @@ fn xhttp_subscriptions_reach_xray_through_application_start_and_selection() {
                 "xhttpSettings":{"path":"/aerobox","mode":mode,"extra":{"scMaxEachPostBytes":32768}}});
                 let extra = json!({"sessionIDPlacement":session,"seqPlacement":sequence,"uplinkHTTPMethod":method,"sessionIDKey":"x-test-session","seqKey":"x-test-seq","scMaxEachPostBytes":32768});
                 stream["xhttpSettings"]["extra"] = extra.clone();
-                eprintln!("XHTTP {version}/{mode}/{fingerprint}: {session}/{sequence}/{method}");
+                eprintln!(
+                    "XHTTP {version}/{mode}/{}: {session}/{sequence}/{method}",
+                    fingerprint.unwrap_or("quic")
+                );
                 let mut uri =
                     url::Url::parse(&format!("vless://{UUID}@127.0.0.1:{port}#XHTTP")).unwrap();
                 uri.query_pairs_mut().extend_pairs([
@@ -947,8 +952,10 @@ fn xhttp_subscriptions_reach_xray_through_application_start_and_selection() {
                     ("mode", mode),
                     ("sni", "localhost"),
                     ("alpn", alpn),
-                    ("fp", fingerprint),
                 ]);
+                if let Some(fingerprint) = fingerprint {
+                    uri.query_pairs_mut().append_pair("fp", fingerprint);
+                }
                 uri.query_pairs_mut()
                     .append_pair("extra", &extra.to_string());
                 if version == "reality" {
@@ -1002,7 +1009,8 @@ fn xhttp_subscriptions_reach_xray_through_application_start_and_selection() {
                         .and_then(|r| r.bytes())
                         .unwrap_or_else(|error| {
                             panic!(
-                                "{version}/{mode}/{fingerprint}: {error:?}\n{}\n{}",
+                                "{version}/{mode}/{}: {error:?}\n{}\n{}",
+                                fingerprint.unwrap_or("quic"),
                                 app.service.logs(),
                                 peer.logs()
                             )

@@ -14,7 +14,7 @@ import (
 )
 
 func TestCertificateExtensionFixturesRequireActualOffer(t *testing.T) {
-	cert, key := fixtureFiles("../../../../../crates/aerobox-crypto/tests/fixtures")
+	cert, key := fixtureFiles("../../../../aerobox-crypto/tests/fixtures")
 	parsed, err := x509.ParsePKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestCertificateExtensionFixturesRequireActualOffer(t *testing.T) {
 }
 
 func TestReferenceNormalOCSPAndSCTCompleteAuthenticatedTLS(t *testing.T) {
-	cert, key := fixtureFiles("../../../../../crates/aerobox-crypto/tests/fixtures")
+	cert, key := fixtureFiles("../../../../aerobox-crypto/tests/fixtures")
 	issuer, err := x509.ParseCertificate(cert)
 	if err != nil {
 		t.Fatal(err)

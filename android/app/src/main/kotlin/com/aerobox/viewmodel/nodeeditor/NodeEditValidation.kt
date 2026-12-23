@@ -3,11 +3,11 @@ package com.aerobox.viewmodel.nodeeditor
 import com.aerobox.R
 import com.aerobox.core.config.ConfigGenerator
 import com.aerobox.core.config.XhttpOptions
+import com.aerobox.core.`native`.RustCoreNative
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.effectiveTransportType
 import com.aerobox.data.model.usesXhttpQuic
-import java.math.BigInteger
 import java.util.Base64
 
 /** Form feedback for representable fields; the native config check remains authoritative. */
@@ -266,51 +266,13 @@ internal object NodeEditValidation {
         }
     }
 
-    // Match the converter's exact Go-style nanosecond parser before applying field-specific bounds.
-    private fun goDurationNanos(raw: String): Long? {
-        val value = raw.removePrefix("+")
-        if (value == "0") return 0
-        if (value.isEmpty() || value.toByteArray(Charsets.UTF_8).size > 256) return null
-        val component = Regex("([0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h)")
-        var offset = 0
-        var total = BigInteger.ZERO
-        while (offset < value.length) {
-            val part = component.find(value, offset)?.takeIf { it.range.first == offset } ?: return null
-            val number = part.groupValues[1]
-            val multiplier = when (part.groupValues[2]) {
-                "ns" -> 1L
-                "us", "µs", "μs" -> 1_000L
-                "ms" -> 1_000_000L
-                "s" -> 1_000_000_000L
-                "m" -> 60_000_000_000L
-                else -> 3_600_000_000_000L
-            }.toBigInteger()
-            val whole = number.substringBefore('.').ifEmpty { "0" }.toBigInteger()
-            val fraction = number.substringAfter('.', "")
-            if (fraction.length > 18) return null
-            total += whole * multiplier
-            if (fraction.isNotEmpty()) {
-                val scaled = fraction.toBigInteger() * multiplier
-                val divisor = BigInteger.TEN.pow(fraction.length)
-                if (scaled % divisor != BigInteger.ZERO) return null
-                total += scaled / divisor
-            }
-            if (total > Long.MAX_VALUE.toBigInteger()) return null
-            offset = part.range.last + 1
-        }
-        return total.toLong()
-    }
+    // Delegate directly to `aerobox-config`'s exact Go-style duration parser.
+    private fun goDurationNanos(raw: String): Long? =
+        runCatching { RustCoreNative.parseDuration(raw, "nanos") }.getOrNull()
 
-    // These protocol fields use outbound.rs seconds(), not the dialer's fractional duration parser.
-    private fun wholeSeconds(value: String, allowBare: Boolean = false): Long? {
-        val unit = listOf("ms", "s", "m", "h").firstOrNull(value::endsWith)
-        val count = (if (unit == null) value else value.removeSuffix(unit)).toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        return when (unit) {
-            "ms" -> if (count % 1000 == 0L) count / 1000 else null
-            "s" -> count
-            "m" -> count.takeIf { it <= Long.MAX_VALUE / 60 }?.times(60)
-            "h" -> count.takeIf { it <= Long.MAX_VALUE / 3600 }?.times(3600)
-            else -> count.takeIf { allowBare }
-        }
-    }
+    // Delegate directly to `aerobox-config`'s exact whole-second parser.
+    private fun wholeSeconds(value: String, allowBare: Boolean = false): Long? =
+        runCatching {
+            RustCoreNative.parseDuration(value, if (allowBare) "seconds_bare" else "seconds")
+        }.getOrNull()
 }

@@ -107,6 +107,33 @@ pub fn parse_dns_server(address: &str, mode: &str) -> io::Result<serde_json::Val
     }))
 }
 
+/// Parse and canonicalize XHTTP extra options JSON via `aerobox-config`.
+pub fn parse_xhttp_extra(raw: &str, strict: bool) -> io::Result<Option<String>> {
+    let parsed = aerobox_config::xhttp::parse_extra_json(raw, strict)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+    parsed
+        .map(|value| serde_json::to_string(&value).map_err(io::Error::other))
+        .transpose()
+}
+
+/// Parse a Go-style or whole-second duration string via `aerobox-config`.
+pub fn parse_duration(raw: &str, mode: &str) -> io::Result<i64> {
+    let value = match mode {
+        "nanos" => aerobox_config::parse_duration_nanos(raw),
+        "seconds" => aerobox_config::parse_whole_seconds(raw, false),
+        "seconds_bare" => aerobox_config::parse_whole_seconds(raw, true),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid duration parse mode",
+            ));
+        }
+    }
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+    i64::try_from(value)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "duration exceeds signed range"))
+}
+
 /// Owns the executor and the embedded service. Lifecycle transitions are
 /// serialized; statistics and probes can run concurrently with shutdown.
 pub struct AndroidRuntime {

@@ -162,7 +162,7 @@ internal object JsonNodeParser {
         }
 
         val xhttpExtra = if (transportType == "xhttp" && transport != null) {
-            runCatching { XhttpOptions.extract(transport, extractHeaders = false).extra }
+            runCatching { XhttpOptions.extractExtra(transport) }
                 .getOrElse { return MapResult.Ignored("invalid_node_option:transport") }
         } else null
 

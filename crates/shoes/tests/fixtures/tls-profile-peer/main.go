@@ -170,8 +170,14 @@ func main() {
 	directory := flag.String("fixtures", "../../../../aerobox-crypto/tests/fixtures", "public test certificate/key directory")
 	self := flag.Bool("selftest", false, "validate against standard Go TLS and pinned uTLS Chrome155")
 	alps := flag.Uint("alps", 17613, "ALPS codepoint: 0, 17513 or 17613")
-	group := flag.Uint("group", 29, "key exchange: 29 X25519, 23 P256, 24 P384, 4588 X25519MLKEM768")
+	group := flag.Uint("group", 29, "key exchange: 29 X25519, 23 P256, 24 P384, 25 P521, 256 FFDHE2048, 257 FFDHE3072, 4588 X25519MLKEM768")
 	compressed := flag.Bool("brotli", true, "send compressed server Certificate")
+	zlibCertificate := flag.Bool("zlib", false, "use zlib Certificate compression instead of Brotli")
+	skipCompressionOffer := flag.Bool("skip-compression-check", false, "send compression not advertised by the client")
+	corruptCompressed := flag.Bool("corrupt-compressed-data", false, "damage compressed Certificate checksum")
+	truncateCompressed := flag.Bool("truncate-compressed-data", false, "truncate compressed Certificate stream")
+	sha1Signature := flag.String("sha1-certificate-verify", "", "invalid TLS1.3 signature mode: rsa or ecdsa")
+	browserExchange := flag.Bool("android-browser-exchange", false, "one connection with authenticated exporter and duplex data evidence")
 	badLength := flag.Bool("bad-certificate-length", false, "deliberately mismatch the decompressed length")
 	badFinished := flag.Bool("bad-finished", false, "deliberately send invalid Finished")
 	serverSettings := flag.String("server-settings", "", "hex encoded opaque server settings")
@@ -186,6 +192,7 @@ func main() {
 	anyClientSettings := flag.Bool("any-client-settings", false, "allow changed client settings across test sessions")
 	oversizedEE := flag.Bool("oversized-ee", false, "declare an impossible EncryptedExtensions length")
 	certificateLength := flag.Int("certificate-length", 0, "override advertised decompressed certificate length")
+	certificateInflateSize := flag.Int("certificate-inflate-size", 0, "pad decompressed certificate for bounded expansion rejection, at most 1 MiB")
 	trailingCompressed := flag.Bool("trailing-compressed-data", false, "append garbage after the compressed certificate")
 	mutual := flag.Bool("mutual", false, "require client CertificateVerify and the pinned fixture certificate")
 	rotateSettings := flag.Bool("rotate-server-settings", false, "change server settings each resumed connection and reject early data")
@@ -193,10 +200,20 @@ func main() {
 	cookieRetry := flag.Bool("cookie-retry", false, "issue a cookie-only HelloRetryRequest preserving all original shares")
 	forceRetry := flag.Bool("force-retry", false, "request the selected group even if already offered (malformed HRR)")
 	sct := flag.String("sct", "", "timestamp framing: valid, empty, empty-entry, trailing")
+	unsolicitedSCT := flag.Bool("unsolicited-sct", false, "send a well-framed unadvertised Certificate SCT extension")
+	normalOCSP := flag.Bool("ocsp", false, "send a signed fixture OCSP response; requires status_request")
+	unsolicitedOCSP := flag.Bool("unsolicited-ocsp", false, "send a well-framed unadvertised Certificate OCSP extension")
+	allowNoALPN := flag.Bool("allow-no-alpn", false, "allow absent client ALPN only with -omit-alpn -alps=0")
+	unsolicitedALPN := flag.Bool("unsolicited-alpn", false, "send valid h2 without a client ALPN offer; requires ALPS=0")
 	unadvertised := flag.Bool("unadvertised-group", false, "send an invalid P521 HRR")
-	realityBrowser := flag.Bool("reality-browser", false, "require Chrome155 REALITY hybrid and independent X25519 shares")
+	realityBrowser := flag.Bool("reality-browser", false, "require the Chrome155 REALITY share and group layout")
+	realityDelegated := flag.Bool("reality-delegated", false, "send a forbidden DC with the authenticated REALITY certificate")
 	reality := flag.String("reality", "", "test REALITY: valid, bad-hmac, bad-signature, bad-short-id")
 	unadvertisedSignature := flag.Bool("unadvertised-signature", false, "send a valid unadvertised Ed25519 CertificateVerify")
+	rslLimit := flag.Int("record-size-limit", -1, "opt-in RSL peer limit, including TLS13 inner type and padding; -1 disables mode")
+	rslMode := flag.String("record-size-mode", "normal", "normal, omit, unsolicited, duplicate, serverhello, hrr, malformed, oversize-content, oversize-padding")
+	rslUpdate := flag.Bool("record-size-key-update", false, "require client KeyUpdate and also send an independent server KeyUpdate")
+	rslPadding := flag.Int("record-size-padding", 0, "server application record padding, 0..1024")
 	flag.Parse()
 	if *mldsa != 0 {
 		serveMLDSA(*mldsa)
@@ -212,22 +229,38 @@ func main() {
 	if *alps != 0 && *alps != 17513 && *alps != 17613 {
 		panic("unsupported ALPS codepoint")
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		panic(err)
 	}
-	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{"port": listener.Addr().(*net.TCPAddr).Port}); err != nil {
-		panic(err)
-	}
-	if *group != 29 && *group != 23 && *group != 24 && *group != 0x11ec {
+	if *group != 29 && *group != 23 && *group != 24 && *group != 25 && *group != 256 && *group != 257 && *group != 0x11ec {
 		panic("unsupported key exchange group")
 	}
 	options := peerOptions{Group: uint16(*group), ALPS: uint16(*alps), Compress: *compressed, BadCertificateLength: *badLength, BadFinished: *badFinished}
+	if *zlibCertificate {
+		options.Compress, options.CompressionAlgorithm = true, 1
+	}
+	options.SkipCompressionOffer = *skipCompressionOffer
+	options.CorruptCompressedData, options.TruncateCompressedData = *corruptCompressed, *truncateCompressed
+	options.SHA1Signature = *sha1Signature
+	options.BrowserExchange = *browserExchange
+	if *rslLimit >= 0 {
+		options.RecordSize = &recordSizeOptions{Limit: *rslLimit, Mode: *rslMode, KeyUpdate: *rslUpdate, Padding: *rslPadding}
+		if err := options.RecordSize.validateOptions(options); err != nil {
+			panic(err)
+		}
+	} else if *rslLimit != -1 || *rslMode != "normal" || *rslUpdate || *rslPadding != 0 {
+		panic("record-size options require -record-size-limit")
+	}
 	options.UnadvertisedGroup = *unadvertised
 	options.UnadvertisedSignature = *unadvertisedSignature
 	options.SCT = *sct
+	options.UnsolicitedSCT, options.OCSP, options.UnsolicitedOCSP = *unsolicitedSCT, *normalOCSP, *unsolicitedOCSP
+	options.AllowNoALPN = *allowNoALPN
+	options.UnsolicitedALPN = *unsolicitedALPN
 	options.Reality = *reality
 	options.RealityBrowser = *realityBrowser
+	options.RealityDelegated = *realityDelegated
 	options.SelectedALPN, options.OmitALPN = *selectedALPN, *omitALPN
 	options.SkipALPSOfferCheck, options.BothALPS = *skipALPSCheck, *bothALPS
 	options.UnsolicitedEarlyData = *earlyData
@@ -237,6 +270,7 @@ func main() {
 	options.EarlyMode = *earlyMode
 	options.AnyClientSettings = *anyClientSettings
 	options.OversizedEE, options.CertificateLength, options.TrailingCompressedData = *oversizedEE, *certificateLength, *trailingCompressed
+	options.CertificateInflateSize = *certificateInflateSize
 	options.Mutual = *mutual
 	options.RotateServerSettings = *rotateSettings
 	options.CookieRetry, options.ForceRetry = *cookieRetry, *forceRetry
@@ -259,6 +293,42 @@ func main() {
 	options.ExpectedClientSettings, err = hex.DecodeString(*clientSettings)
 	if err != nil {
 		panic(err)
+	}
+	ready := map[string]any{"port": listener.Addr().(*net.TCPAddr).Port}
+	if options.BrowserExchange {
+		ready["phase"] = "ready"
+		if options.Mutual {
+			options.ClientCertificate, err = browserClientCertificate(key)
+			if err != nil {
+				panic(err)
+			}
+			ready["client_certificate_der_hex"] = hex.EncodeToString(options.ClientCertificate)
+		}
+		if err = listener.SetDeadline(time.Now().Add(45 * time.Second)); err != nil {
+			panic(err)
+		}
+	}
+	if err = json.NewEncoder(os.Stdout).Encode(ready); err != nil {
+		panic(err)
+	}
+	if options.BrowserExchange {
+		conn, err := listener.Accept()
+		if err != nil {
+			panic(err)
+		}
+		result, err := serveWire(conn, cert, key, options)
+		report := map[string]any{"phase": "complete", "result": result}
+		if err != nil {
+			report["phase"], report["error"] = "error", err.Error()
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+			panic(err)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	for {
 		conn, err := listener.Accept()

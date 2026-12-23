@@ -12,9 +12,10 @@ mod outbound;
 mod quic;
 mod singbox;
 mod ss_plugin;
-mod xhttp;
+pub mod xhttp;
 pub use dns_spec::{DnsServerSpec, normalize_direct_dns, normalize_remote_dns, parse_dns_server};
 pub use document::{normalize_json, normalize_value};
+pub use duration::parse_duration_nanos;
 pub use outbound::{convert_outbound, server_port};
 use serde_json::{Map, Value};
 pub use ss_plugin::validate as validate_ss_plugin;
@@ -112,10 +113,18 @@ pub(crate) fn address(host: &str, port: u64, path: &str) -> Result<String> {
         format!("{host}:{port}")
     })
 }
+pub fn parse_whole_seconds(text: &str, allow_bare: bool) -> Result<u64> {
+    parse_whole_seconds_at(text, allow_bare, "duration")
+}
+
 pub(crate) fn seconds(value: Value, path: &str) -> Result<u64> {
     let text = value
         .as_str()
         .ok_or_else(|| error(path, "duration must be a string"))?;
+    parse_whole_seconds_at(text, false, path)
+}
+
+fn parse_whole_seconds_at(text: &str, allow_bare: bool, path: &str) -> Result<u64> {
     let (number, factor) = if let Some(n) = text.strip_suffix("ms") {
         (n, 0)
     } else if let Some(n) = text.strip_suffix('s') {
@@ -124,6 +133,8 @@ pub(crate) fn seconds(value: Value, path: &str) -> Result<u64> {
         (n, 60)
     } else if let Some(n) = text.strip_suffix('h') {
         (n, 3600)
+    } else if allow_bare {
+        (text, 1)
     } else {
         return Err(error(path, "expected duration with ms/s/m/h suffix"));
     };

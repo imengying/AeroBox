@@ -1,15 +1,29 @@
 use crate::{Result, error};
 use serde_json::Value;
 
+/// Parse a non-negative Go-style duration string into exact nanoseconds.
+pub fn parse_duration_nanos(raw: &str) -> Result<u64> {
+    parse_nanos_str(raw, "duration")
+}
+
 /// Exact nonnegative Go-style components, bounded by Go's signed nanoseconds.
 pub(crate) fn nanos(value: &Value, path: &str) -> Result<u64> {
+    let text = value.as_str().ok_or_else(|| {
+        error(
+            path,
+            "expected a non-negative duration with ns/us/ms/s/m/h units",
+        )
+    })?;
+    parse_nanos_str(text, path)
+}
+
+fn parse_nanos_str(text: &str, path: &str) -> Result<u64> {
     let invalid = || {
         error(
             path,
             "expected a non-negative duration with ns/us/ms/s/m/h units",
         )
     };
-    let text = value.as_str().ok_or_else(invalid)?;
     let mut remaining = text.strip_prefix('+').unwrap_or(text);
     if remaining == "0" {
         return Ok(0);

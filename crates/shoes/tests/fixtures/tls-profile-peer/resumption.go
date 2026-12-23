@@ -90,6 +90,9 @@ func (p *protection) decrypt(header, body []byte) (byte, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	if err = p.observeRecordSize(inner); err != nil {
+		return 0, nil, err
+	}
 	for len(inner) > 0 && inner[len(inner)-1] == 0 {
 		inner = inner[:len(inner)-1]
 	}
