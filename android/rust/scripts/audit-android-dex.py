@@ -32,6 +32,8 @@ NATIVES = {
     'nativeParseDuration': f'({STRING}{STRING}){STRING}',
     'nativeValidateVlessEncryption': f'({STRING}){STRING}',
     'nativeParseSip003Option': f'({STRING}{STRING}){STRING}',
+    'nativeBuildProxyOutbound': f'({STRING}{STRING}){STRING}',
+    'nativeParseCanonicalOutbounds': f'({STRING}){STRING}',
     'nativeStart': f'({STRING}I{CALLBACK}){STRING}',
     'nativeStop': f'(){STRING}',
     'nativeNetworkChanged': f'(){STRING}',
