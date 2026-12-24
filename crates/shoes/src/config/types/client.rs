@@ -1,101 +1,25 @@
 //! Client configuration types.
 
+mod protocols;
+mod resolved;
+
+pub use protocols::{
+    H2MuxConfig, HttpVersion, MultiplexConfig, TlsClientConfig, TlsClientRecord,
+    TsubasaClientConfig, TsubasaLookMode, TsubasaObfsMode, WebsocketClientConfig,
+    WebsocketClientRecord,
+};
+pub use resolved::ResolvedClientProxyConfig;
+
 use serde::{Deserialize, Serialize};
 
 use crate::address::NetLocation;
-use crate::h2mux::{H2MuxOptions, MuxProtocol};
 use crate::option_util::{NoneOrOne, NoneOrSome};
 
 use super::common::{
     default_reality_client_short_id, default_true, is_false, is_true, unspecified_address,
 };
-use super::server::WebsocketPingType;
 use super::shadowsocks::ShadowsocksConfig;
 use super::transport::{ClientQuicConfig, TcpConfig, Transport};
-
-/// Configuration for h2mux (HTTP/2 multiplexing) on protocols that support it.
-///
-/// H2MUX multiplexes multiple proxy streams over a single HTTP/2 connection,
-/// reducing connection overhead and improving performance for many concurrent streams.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct H2MuxConfig {
-    #[serde(default)]
-    pub protocol: MuxProtocol,
-    /// Maximum number of connections to maintain
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_connections: Option<u32>,
-
-    /// Minimum number of streams before opening a new connection
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_streams: Option<u32>,
-
-    /// Stream threshold for opening another connection; 0 leaves it unspecified.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_streams: Option<u32>,
-
-    /// Enable padding for traffic obfuscation
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub padding: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brutal: Option<crate::h2mux::brutal::BrutalConfig>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct MultiplexConfig<P> {
-    pub settings: H2MuxConfig,
-    pub protocol: Box<P>,
-}
-impl<P> MultiplexConfig<P> {
-    pub fn validate(&self) -> std::io::Result<()> {
-        self.settings.validate()
-    }
-    pub(crate) fn map<T>(self, f: impl FnOnce(P) -> T) -> MultiplexConfig<T> {
-        MultiplexConfig {
-            settings: self.settings,
-            protocol: Box::new(f(*self.protocol)),
-        }
-    }
-}
-impl H2MuxConfig {
-    pub fn validate(&self) -> std::io::Result<()> {
-        if let Some(brutal) = &self.brutal {
-            brutal.rates()?;
-        }
-        if self.max_connections.is_some_and(|n| n > 64)
-            || self.max_streams.is_some_and(|n| n > 128)
-            || self.min_streams.is_some_and(|n| n > 128)
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "multiplex limits: at most 64 connections and 128 streams per connection",
-            ));
-        }
-        if self.max_streams.is_some_and(|n| n > 0)
-            && (self.max_connections.is_some_and(|n| n > 0)
-                || self.min_streams.is_some_and(|n| n > 0))
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "multiplex max_streams conflicts with max_connections and min_streams",
-            ));
-        }
-        Ok(())
-    }
-
-    /// Converts this config to H2MuxOptions for the client handler.
-    pub fn to_options(&self) -> H2MuxOptions {
-        H2MuxOptions {
-            protocol: self.protocol,
-            max_connections: self.max_connections.unwrap_or(0),
-            min_streams: self.min_streams.unwrap_or(0),
-            max_streams: self.max_streams.unwrap_or(0),
-            padding: self.padding,
-            brutal: self.brutal.clone(),
-        }
-    }
-}
 
 /// Custom deserializer for ClientProxyConfig::Shadowsocks
 fn deserialize_shadowsocks_client<'de, D>(
@@ -125,7 +49,7 @@ where
 }
 
 /// Custom serializer for ClientProxyConfig::Shadowsocks - flattens config fields
-fn serialize_shadowsocks_client<S>(
+pub(super) fn serialize_shadowsocks_client<S>(
     config: &ShadowsocksConfig,
     udp_enabled: &bool,
     plugin: &Option<crate::ss_plugin::Config>,
@@ -329,19 +253,6 @@ impl ClientConfig {
     }
 }
 
-impl crate::config::resolved::ResolvedClientConfig {
-    pub fn validate_quic_key_exchange(&self, initial_hop: bool) -> std::io::Result<()> {
-        self.validate_quic_key_exchange_settings(initial_hop, self.protocol.is_direct())?;
-        if let crate::config::resolved::ResolvedClientProxyConfig::Tuic(settings) = &self.protocol
-            && let Some(quic) = &self.quic_settings
-        {
-            quic.key_exchange_groups
-                .validate_zero_rtt(settings.zero_rtt_handshake)?;
-        }
-        Ok(())
-    }
-}
-
 impl<P> ClientRecord<P> {
     fn validate_quic_key_exchange_settings(
         &self,
@@ -361,117 +272,8 @@ impl<P> ClientRecord<P> {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TsubasaObfsMode {
-    Plain,
-    #[default]
-    Tls,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TsubasaLookMode {
-    #[default]
-    None,
-    Quic,
-}
-
-impl TsubasaLookMode {
-    pub fn is_none(&self) -> bool {
-        matches!(self, Self::None)
-    }
-}
-
-fn default_tsubasa_paths() -> u8 {
-    1
-}
-
-fn is_one_u8(v: &u8) -> bool {
-    *v == 1
-}
-
-fn is_zero_u64(v: &u64) -> bool {
-    *v == 0
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct TsubasaClientConfig {
-    pub password: String,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub obfs: bool,
-    #[serde(default)]
-    pub obfs_mode: TsubasaObfsMode,
-    #[serde(default, skip_serializing_if = "TsubasaLookMode::is_none")]
-    pub look: TsubasaLookMode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sni: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub fec: bool,
-    #[serde(default = "default_tsubasa_paths", skip_serializing_if = "is_one_u8")]
-    pub paths: u8,
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub pq: bool,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub hop_secs: u64,
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub udp_enabled: bool,
-}
-
-impl TsubasaClientConfig {
-    pub fn validate(&self) -> std::io::Result<()> {
-        if self.password.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Tsubasa password must not be empty",
-            ));
-        }
-        if !(1..=16).contains(&self.paths) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Tsubasa paths must be in 1..=16",
-            ));
-        }
-        if self.look == TsubasaLookMode::Quic {
-            if self.obfs {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "Tsubasa look: quic cannot be combined with obfs: true",
-                ));
-            }
-            if !self.pq {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "Tsubasa look: quic requires pq: true",
-                ));
-            }
-        } else if self.sni.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Tsubasa sni requires look: quic",
-            ));
-        }
-        if self.hop_secs > 0 && !(30..=86_400).contains(&self.hop_secs) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Tsubasa hop_secs must be 0 or in 30..=86400",
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HttpVersion {
-    #[default]
-    H1,
-    H2,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ClientProxyConfig {
     Direct,
 
@@ -705,286 +507,6 @@ impl ClientProxyConfig {
             ClientProxyConfig::PortForward => "PortForward",
             ClientProxyConfig::Anytls { .. } => "AnyTLS",
             ClientProxyConfig::Naiveproxy { .. } => "NaiveProxy",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct TlsClientRecord<P> {
-    #[serde(
-        default,
-        skip_serializing_if = "crate::tls_fragment::TlsFragmentOptions::is_default"
-    )]
-    pub fragmentation: crate::tls_fragment::TlsFragmentOptions,
-    #[serde(
-        default,
-        skip_serializing_if = "super::tls::TlsClientOptions::is_default"
-    )]
-    pub options: super::tls::TlsClientOptions,
-    #[serde(
-        default,
-        skip_serializing_if = "super::tls::TlsKeyExchangeGroups::is_default"
-    )]
-    pub key_exchange_groups: super::tls::TlsKeyExchangeGroups,
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub verify: bool,
-    #[serde(
-        alias = "server_fingerprint",
-        default,
-        skip_serializing_if = "NoneOrSome::is_unspecified"
-    )]
-    pub server_fingerprints: NoneOrSome<String>,
-    #[serde(default, skip_serializing_if = "NoneOrOne::is_unspecified")]
-    pub sni_hostname: NoneOrOne<String>,
-    #[serde(
-        alias = "alpn_protocol",
-        default,
-        skip_serializing_if = "NoneOrSome::is_unspecified"
-    )]
-    pub alpn_protocols: NoneOrSome<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tls_buffer_size: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cert: Option<String>,
-
-    /// Enable XTLS-Vision protocol for TLS-in-TLS optimization.
-    /// When enabled, the inner protocol MUST be VLESS.
-    /// Requires TLS 1.3.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub vision: bool,
-
-    pub protocol: Box<P>,
-}
-
-pub type TlsClientConfig = TlsClientRecord<ClientProxyConfig>;
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct WebsocketClientRecord<P> {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matching_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matching_headers: Option<crate::naiveproxy::options::Headers>,
-    #[serde(default, skip_serializing_if = "crate::websocket::is_zero")]
-    pub max_early_data: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub early_data_header_name: Option<String>,
-    #[serde(default, skip_serializing_if = "WebsocketPingType::is_default")]
-    pub ping_type: WebsocketPingType,
-    pub protocol: Box<P>,
-}
-
-pub type WebsocketClientConfig = WebsocketClientRecord<ClientProxyConfig>;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum ResolvedClientProxyConfig {
-    Direct,
-
-    Hysteria2(super::quic_client::Hysteria2ClientConfig),
-    Tuic(super::quic_client::TuicClientConfig),
-    Tsubasa(TsubasaClientConfig),
-    Http {
-        #[serde(default)]
-        settings: crate::http_handler::HttpClientOptions,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        password: Option<String>,
-        #[serde(skip_serializing_if = "is_false")]
-        resolve_hostname: bool,
-        http_version: HttpVersion,
-    },
-    Socks {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        password: Option<String>,
-        #[serde(skip_serializing_if = "is_true")]
-        udp_enabled: bool,
-    },
-    #[serde(serialize_with = "serialize_shadowsocks_client")]
-    Shadowsocks {
-        config: ShadowsocksConfig,
-        udp_enabled: bool,
-        plugin: Option<crate::ss_plugin::Config>,
-    },
-
-    Vless {
-        user_id: String,
-        #[serde(skip_serializing_if = "super::vless::VlessEncryptionSetting::is_disabled")]
-        encryption: super::vless::VlessEncryptionSetting,
-        #[serde(rename = "decryption", skip_serializing)]
-        _invalid_decryption: (),
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        vision: bool,
-        #[serde(skip_serializing_if = "is_true")]
-        udp_enabled: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        h2mux: Option<H2MuxConfig>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        packet_encoding: Option<crate::packet_encoding::PacketEncoding>,
-    },
-    Trojan {
-        password: String,
-        #[serde(skip_serializing_if = "is_true")]
-        udp_enabled: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        shadowsocks: Option<ShadowsocksConfig>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        h2mux: Option<H2MuxConfig>,
-    },
-    Reality {
-        #[serde(default, skip_serializing_if = "super::tls::is_zero_timeout")]
-        handshake_timeout_ms: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fingerprint: Option<super::tls::TlsClientFingerprint>,
-        #[serde(
-            default,
-            alias = "alpn_protocol",
-            skip_serializing_if = "NoneOrSome::is_unspecified"
-        )]
-        alpn_protocols: NoneOrSome<String>,
-        #[serde(
-            default,
-            skip_serializing_if = "crate::tls_fragment::TlsFragmentOptions::is_default"
-        )]
-        fragmentation: crate::tls_fragment::TlsFragmentOptions,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        mldsa65_verify: Option<String>,
-        public_key: String,
-        short_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        sni_hostname: Option<String>,
-
-        #[serde(skip_serializing_if = "NoneOrSome::is_unspecified")]
-        cipher_suites: NoneOrSome<crate::reality::CipherSuite>,
-
-        #[serde(skip_serializing_if = "is_false")]
-        vision: bool,
-
-        protocol: Box<ResolvedClientProxyConfig>,
-    },
-
-    Tls(crate::config::resolved::ResolvedTlsClientConfig),
-    Vmess {
-        cipher: String,
-        user_id: String,
-        #[serde(skip_serializing_if = "is_true")]
-        udp_enabled: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        h2mux: Option<H2MuxConfig>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        global_padding: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        authenticated_length: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        packet_encoding: Option<crate::packet_encoding::PacketEncoding>,
-    },
-    Websocket(crate::config::resolved::ResolvedWebsocketClientConfig),
-    #[serde(rename = "stream_transport")]
-    StreamTransport(crate::stream_transport::Config<ResolvedClientProxyConfig>),
-    #[serde(rename = "udp_over_tcp")]
-    Uot(crate::uot::client::Config<ResolvedClientProxyConfig>),
-    Multiplex(MultiplexConfig<ResolvedClientProxyConfig>),
-    Xhttp(crate::config::resolved::ResolvedXhttpClientConfig),
-
-    PortForward,
-    Anytls {
-        password: String,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        client_metadata: String,
-        #[serde(skip_serializing_if = "is_true")]
-        udp_enabled: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        padding_scheme: Option<Vec<String>>,
-        idle_session_check_interval_secs: u32,
-        idle_session_timeout_secs: u32,
-        min_idle_session: usize,
-        #[serde(skip_serializing_if = "is_false")]
-        disable_reuse: bool,
-    },
-    Naiveproxy {
-        #[serde(default)]
-        settings: crate::naiveproxy::options::Options,
-        #[serde(skip_serializing_if = "is_true")]
-        udp_enabled: bool,
-        username: String,
-        password: String,
-        #[serde(skip_serializing_if = "is_true")]
-        padding: bool,
-    },
-}
-
-impl ResolvedClientProxyConfig {
-    /// Administrative UDP policy is separate from protocol capability. An
-    /// encapsulation such as UoT or multiplexing must not enable a disabled
-    /// payload network just because its carrier uses TCP.
-    pub(crate) fn udp_enabled(&self) -> bool {
-        match self {
-            Self::Socks { udp_enabled, .. }
-            | Self::Shadowsocks { udp_enabled, .. }
-            | Self::Vless { udp_enabled, .. }
-            | Self::Trojan { udp_enabled, .. }
-            | Self::Vmess { udp_enabled, .. }
-            | Self::Anytls { udp_enabled, .. }
-            | Self::Naiveproxy { udp_enabled, .. } => *udp_enabled,
-            Self::Tls(config) => config.protocol.udp_enabled(),
-            Self::Websocket(config) => config.protocol.udp_enabled(),
-            Self::StreamTransport(config) => config.protocol.udp_enabled(),
-            Self::Uot(config) => config.protocol.udp_enabled(),
-            Self::Multiplex(config) => config.protocol.udp_enabled(),
-            Self::Xhttp(config) => config.protocol.udp_enabled(),
-            Self::Reality { protocol, .. } => protocol.udp_enabled(),
-            Self::Direct
-            | Self::Hysteria2(_)
-            | Self::Tuic(_)
-            | Self::Http { .. }
-            | Self::PortForward => true,
-            Self::Tsubasa(config) => config.udp_enabled,
-        }
-    }
-    pub fn is_native_quic(&self) -> bool {
-        matches!(self, Self::Hysteria2(_) | Self::Tuic(_))
-            || matches!(self,Self::Naiveproxy{settings,..} if settings.quic)
-    }
-
-    pub fn is_tsubasa(&self) -> bool {
-        matches!(self, Self::Tsubasa(_))
-    }
-
-    pub fn is_direct(&self) -> bool {
-        matches!(self, ResolvedClientProxyConfig::Direct)
-    }
-
-    /// Returns the protocol name for display/error messages
-    pub fn protocol_name(&self) -> &str {
-        match self {
-            ResolvedClientProxyConfig::Direct => "Direct",
-
-            ResolvedClientProxyConfig::Hysteria2(_) => "Hysteria2",
-            ResolvedClientProxyConfig::Tuic(_) => "TUIC",
-            ResolvedClientProxyConfig::Tsubasa(_) => "Tsubasa",
-            ResolvedClientProxyConfig::Http { .. } => "HTTP",
-            ResolvedClientProxyConfig::Socks { .. } => "SOCKS5",
-            ResolvedClientProxyConfig::Shadowsocks { .. } => "Shadowsocks",
-
-            ResolvedClientProxyConfig::Vless { .. } => "VLESS",
-            ResolvedClientProxyConfig::Trojan { .. } => "Trojan",
-            ResolvedClientProxyConfig::Reality { .. } => "Reality",
-            ResolvedClientProxyConfig::Tls(..) => "TLS",
-
-            ResolvedClientProxyConfig::Vmess { .. } => "VMess",
-            ResolvedClientProxyConfig::Websocket(..) => "WebSocket",
-            ResolvedClientProxyConfig::Uot(..) => "UDP over TCP",
-            ResolvedClientProxyConfig::Multiplex(..) => "Multiplex",
-            ResolvedClientProxyConfig::StreamTransport(..) => "HTTP stream transport",
-            ResolvedClientProxyConfig::Xhttp(..) => "XHTTP",
-
-            ResolvedClientProxyConfig::PortForward => "PortForward",
-            ResolvedClientProxyConfig::Anytls { .. } => "AnyTLS",
-            ResolvedClientProxyConfig::Naiveproxy { .. } => "NaiveProxy",
         }
     }
 }

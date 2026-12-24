@@ -1,8 +1,10 @@
 mod backup;
+mod commit;
 mod desktop;
 mod probes;
 mod rules;
 mod subscriptions;
+mod tun;
 pub use crate::net::session::ConnectionSnapshot;
 use crate::{
     model::{self, NodeSelection, RoutingMode, Settings, State, Store},
@@ -21,7 +23,7 @@ use std::{
     mem::DropGuard,
     num::NonZeroU16,
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::Child,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -171,17 +173,6 @@ impl Service {
     }
     fn network_state_dir(&self) -> PathBuf {
         self.dir().join("network")
-    }
-    pub fn recover_tun_state(&self) -> Result<()> {
-        let _op = self.operation.lock().unwrap();
-        // Startup recovery can finish after the user has already started a session.
-        if self.running.lock().unwrap().session.is_some() || !self.tun_available()? {
-            return Ok(());
-        }
-        let directory = self.network_state_dir();
-        runtime::executor()
-            .block_on(crate::net::desktop::linux::cleanup_in(&directory))
-            .with_context(|| format!("恢复虚拟网卡状态失败（{}）", directory.display()))
     }
     pub fn status(&self) -> NetworkStatus {
         let run = self.running.lock().unwrap();
@@ -515,175 +506,6 @@ impl Service {
         self.commit_state(&before, candidate)
     }
 
-    pub fn network_info_updates(
-        &self,
-        progress: impl Fn(&network::NetworkInfo),
-    ) -> Result<network::NetworkInfo> {
-        let generation = self.status().generation;
-        let revision = self.subscription_revision();
-        let settings = self.settings();
-        let client = network::exit_client(self.download_proxy_port())?;
-        let info = network::detect(client, settings.ipv6, |info| {
-            if self.status().generation == generation && self.subscription_revision() == revision {
-                progress(info);
-            }
-        })?;
-        ensure!(
-            self.status().generation == generation && self.subscription_revision() == revision,
-            "连接已变化，请重新检测"
-        );
-        Ok(info)
-    }
-    pub fn diagnose_connection(&self) -> Result<String> {
-        let generation = self.status().generation.context("请先启动连接")?;
-        let prepared = self.running_config()?;
-        let server = format!("127.0.0.1:{}", self.local_port);
-        let reachable =
-            std::net::TcpStream::connect_timeout(&server.parse()?, Duration::from_secs(2)).is_ok();
-        let mut lines = vec![
-            format!(
-                "本地入口：{}",
-                if reachable {
-                    "可连接"
-                } else {
-                    "连接失败"
-                }
-            ),
-            format!("出站模式：{}", prepared.settings.routing_mode),
-            format!(
-                "系统代理：{}",
-                if platform::verify_proxy(self.local_port)? {
-                    "已指向 AeroBox"
-                } else {
-                    "未指向 AeroBox"
-                }
-            ),
-        ];
-        let client = self.client_with_timeout(Duration::from_secs(10))?;
-        for (name, url) in [
-            ("HTTP", "http://www.gstatic.com/generate_204"),
-            ("HTTPS", prepared.settings.test_url.as_str()),
-        ] {
-            let start = Instant::now();
-            let result = client
-                .get(url)
-                .send()
-                .and_then(reqwest::blocking::Response::error_for_status);
-            lines.push(match result {
-                Ok(response) => format!(
-                    "{name}：成功（{}，{} ms）",
-                    response.status(),
-                    start.elapsed().as_millis()
-                ),
-                Err(e) => format!("{name}：{}", network::request_failure(&e)),
-            });
-        }
-        ensure!(
-            self.status().generation == Some(generation),
-            "检测期间连接已变化，请重试"
-        );
-        Ok(lines.join("\n"))
-    }
-    pub fn memory_usage(&self) -> network::MemoryUsage {
-        network::memory_usage()
-    }
-    fn ensure_tun_available(&self, settings: &Settings) -> Result<()> {
-        if settings.tun_enabled {
-            ensure!(
-                self.tun_available()?,
-                "虚拟网卡需要网络管理权限，请从首页启用并授权"
-            );
-        }
-        Ok(())
-    }
-    pub fn tun_available(&self) -> Result<bool> {
-        Ok(crate::privileges::available()?)
-    }
-    pub fn authorize_tun(&self) -> Result<()> {
-        use std::os::unix::fs::MetadataExt;
-        let executable = std::env::current_exe()?.canonicalize()?;
-        let metadata = fs::metadata(&executable)?;
-        ensure!(
-            metadata.is_file() && metadata.mode() & 0o022 == 0,
-            "应用文件不能由其他用户修改"
-        );
-        if let Some(parent) = executable.parent() {
-            let parent_meta = fs::metadata(parent)?;
-            ensure!(
-                parent_meta.mode() & 0o022 == 0,
-                "应用所在目录不能由其他用户修改"
-            );
-        }
-        let pkexec = crate::net::desktop::linux::command::executable("pkexec")
-            .context("请先安装 polkit 授权工具")?;
-        let setcap = crate::net::desktop::linux::command::executable("setcap")
-            .context("请先安装 libcap 工具")?;
-        self.wait_for_authorization(
-            Command::new(pkexec)
-                .arg(setcap)
-                .arg("cap_net_admin,cap_net_raw+ep")
-                .arg(&executable),
-        )?;
-        ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-        crate::privileges::activate_desktop().context("启动网络权限助手失败")?;
-        Ok(())
-    }
-
-    fn wait_for_authorization(&self, command: &mut Command) -> Result<()> {
-        let _operation = self.authorization_operation.lock().unwrap();
-        {
-            let mut child = self.authorization.lock().unwrap();
-            ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-            *child = Some(command.spawn().context("无法启动权限授权")?);
-        }
-        let _cleanup = DropGuard::new((), |()| self.cancel_authorization());
-        loop {
-            ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-            let status = self
-                .authorization
-                .lock()
-                .unwrap()
-                .as_mut()
-                .context("虚拟网卡授权已取消")?
-                .try_wait()
-                .context("无法读取权限授权结果")?;
-            if let Some(status) = status {
-                ensure!(status.success(), "虚拟网卡授权未完成");
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn cancel_authorization(&self) {
-        let child = self.authorization.lock().unwrap().take();
-        if let Some(mut child) = child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-    pub fn set_tun_enabled(&self, enabled: bool) -> Result<()> {
-        let needs_authorization = enabled && !self.tun_available()?;
-        self.change_tun(enabled, needs_authorization, || self.authorize_tun())
-    }
-    fn change_tun(
-        &self,
-        enabled: bool,
-        needs_authorization: bool,
-        authorize: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-        if needs_authorization {
-            authorize()?;
-        }
-        ensure!(!self.closing.load(Ordering::SeqCst), "应用正在退出");
-        let _op = self.operation.lock().unwrap();
-        let before = self.snapshot();
-        let mut candidate = (*before).clone();
-        candidate.settings.tun_enabled = enabled;
-        candidate.settings.validate()?;
-        self.commit_state(&before, candidate)
-    }
     fn client_with_timeout(&self, timeout: Duration) -> Result<Client> {
         network::client(self.download_proxy_port(), timeout)
     }
@@ -725,164 +547,6 @@ impl Service {
             .read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= MAX_DOWNLOAD_BYTES, "下载超过 32 MiB");
         Ok((bytes, headers))
-    }
-    /// Save an applied change only if its source state still matches.
-    fn persist_if_current(&self, before: &State, candidate: State) -> Result<()> {
-        self.write_store(|store| {
-            ensure!(
-                std::ptr::eq(store.state.as_ref(), before),
-                "数据在操作期间已改变，请重试"
-            );
-            store.persist_validated(candidate)
-        })
-    }
-
-    /// Runtime changes and persistence form one transaction. Rollback restores
-    /// both the effective route and the desktop proxy on any failed save.
-    fn commit_state(&self, before: &State, mut candidate: State) -> Result<()> {
-        candidate.normalize_selection();
-        candidate.validate()?;
-        let rules_changed = before.rulesets != candidate.rulesets;
-        let old = self
-            .status()
-            .running
-            .then(|| self.running_config())
-            .transpose()?;
-        let old_proxy = self.status().proxy;
-        let new_proxy = if before.settings.system_proxy == candidate.settings.system_proxy {
-            old_proxy
-        } else {
-            candidate.settings.system_proxy
-        };
-        let next = if old.is_some() && !candidate.settings.active_subscription.is_empty() {
-            Some(
-                match old
-                    .as_ref()
-                    .and_then(|previous| previous.with_selection(&candidate))
-                {
-                    Some(selected) => selected,
-                    None => self.prepare_current(&candidate)?,
-                },
-            )
-        } else {
-            None
-        };
-        let mut changed = false;
-        let apply = (|| -> Result<()> {
-            if let Some(previous) = &old {
-                if let Some(next) = &next {
-                    self.ensure_tun_available(&next.settings)?;
-                    if !next.same_config(previous)
-                        || next.settings.dns_cache != previous.settings.dns_cache
-                    {
-                        let cancelled = crate::net::session::CancellationToken::new();
-                        *self.starting.lock().unwrap() = Some(cancelled.clone());
-                        let _clear = DropGuard::new((), |()| {
-                            self.starting.lock().unwrap().take();
-                        });
-                        if !self.desired_running.load(Ordering::SeqCst) {
-                            cancelled.cancel();
-                        }
-                        if !previous.same_transports(next) {
-                            runtime::executor()
-                                .block_on(self.fetch_missing_rules(next, &cancelled))?;
-                        }
-                        ensure!(self.desired_running.load(Ordering::SeqCst), "操作已取消");
-                        // Reload validates and compiles once inside the session.
-                        // A topology restart needs preflight before stopping the
-                        // old listeners; a selector update needs neither.
-                        if previous.requires_restart(next) {
-                            runtime::executor().block_on(Session::check(next.config.clone()))?;
-                        }
-                        changed = true;
-                        self.replace_running(next.clone())?;
-                    } else {
-                        runtime::configure(&next.settings, &self.logs);
-                        self.running.lock().unwrap().prepared = Some(next.clone());
-                    }
-                    if changed || new_proxy != old_proxy {
-                        self.set_proxy(new_proxy)?;
-                    }
-                } else {
-                    changed = true;
-                    self.stop_locked()?;
-                }
-            }
-            self.persist_if_current(before, candidate)
-        })();
-        if let Err(error) = apply {
-            if let Some(previous) = old {
-                let restore = (|| -> Result<()> {
-                    if changed {
-                        if self.status().running {
-                            self.replace_running(previous)?;
-                        } else {
-                            self.start_config_locked(previous, old_proxy)?;
-                        }
-                    } else {
-                        runtime::configure(&previous.settings, &self.logs);
-                        self.running.lock().unwrap().prepared = Some(previous);
-                    }
-                    self.set_proxy(old_proxy)
-                })();
-                if let Err(restore) = restore {
-                    let _ = self.stop_locked();
-                    return Err(error.context(format!("恢复原连接失败：{restore:#}")));
-                }
-            }
-            return Err(error.context("未保存更改"));
-        }
-        if self.snapshot().settings.active_subscription.is_empty() {
-            self.desired_running.store(false, Ordering::SeqCst);
-        }
-        self.subscription_revision.fetch_add(1, Ordering::SeqCst);
-        if rules_changed {
-            self.collect_rules();
-        }
-        self.changed();
-        Ok(())
-    }
-
-    fn replace_running(&self, next: Prepared) -> Result<()> {
-        let previous = self.running_config()?;
-        if previous.requires_restart(&next) {
-            let proxy = self.status().proxy;
-            self.stop_locked()?;
-            return self.start_config_locked(next, proxy);
-        }
-        let selected = next
-            .selected_node
-            .as_ref()
-            .and_then(|key| next.nodes.get(key));
-        let session = self.session()?;
-        runtime::configure(&next.settings, &self.logs);
-        let result = if previous.same_transports(&next)
-            && previous.nodes == next.nodes
-            && previous.settings.dns_cache == next.settings.dns_cache
-        {
-            runtime::executor().block_on(session.select(
-                "proxy".into(),
-                selected.context("缺少选中节点")?.tag.clone(),
-            ))
-        } else {
-            runtime::executor().block_on(session.reload(next.config.clone()))
-        };
-        if let Err(error) = result {
-            runtime::configure(&previous.settings, &self.logs);
-            return Err(error.into());
-        }
-        runtime::executor().block_on(session.close_all())?;
-        let mut run = self.running.lock().unwrap();
-        run.prepared = Some(next);
-        run.delays.clear();
-        Ok(())
-    }
-    pub fn delete_resource(&self, kind: &str, id: &str) -> Result<()> {
-        let _op = self.operation.lock().unwrap();
-        let before = self.snapshot();
-        let mut candidate = (*before).clone();
-        model::remove_resource(&mut candidate, kind, id)?;
-        self.commit_state(&before, candidate)
     }
 
     pub fn subscription_revision(&self) -> u64 {
@@ -959,6 +623,7 @@ mod state_tests {
 #[cfg(test)]
 mod tun_activation_tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn closing_cancels_and_reaps_pending_authorization() {
@@ -1036,7 +701,7 @@ mod tun_activation_tests {
             })
             .unwrap();
         let service = Service::with_local_port(store, NonZeroU16::new(port).unwrap());
-        service.import_subscription(model::Subscription {
+        service.import_subscription(crate::model::Subscription {
             nodes: vec![serde_json::json!({"type":"socks", "tag":"test", "server":"127.0.0.1", "server_port":9})],
             ..Default::default()
         }).unwrap();

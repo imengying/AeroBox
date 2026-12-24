@@ -1,5 +1,10 @@
-use super::{FlatNode, FlatNodeError, non_blank, non_empty, normalize_tls_fingerprint};
+mod tls;
+mod transport;
+
+use super::{FlatNode, FlatNodeError, non_blank, non_empty};
 use serde_json::{Map, Value, json};
+use tls::{build_naive_tls_object, build_tls_object};
+use transport::{build_header_object, build_transport, normalized_transport_path};
 
 pub fn build_proxy_outbound(node: &FlatNode, dns_direct_tag: &str) -> Result<Value, FlatNodeError> {
     let clean_server = normalize_outbound_server(&node.server);
@@ -389,7 +394,7 @@ fn uses_xhttp_quic(node: &FlatNode) -> bool {
     alpns == ["h3"]
 }
 
-fn uses_quic_transport(node: &FlatNode) -> bool {
+pub(super) fn uses_quic_transport(node: &FlatNode) -> bool {
     match node.node_type.as_str() {
         "HYSTERIA2" | "TUIC" => true,
         "NAIVE" => {
@@ -420,26 +425,6 @@ fn uses_quic_transport(node: &FlatNode) -> bool {
 
 fn uses_udp_only_transport(node: &FlatNode) -> bool {
     uses_quic_transport(node) || node.node_type == "TSUBASA"
-}
-
-fn has_tls_options(node: &FlatNode) -> bool {
-    match node.node_type.as_str() {
-        "SHADOWSOCKS" | "SHADOWSOCKS_2022" | "SOCKS" | "TSUBASA" => false,
-        "VMESS" | "HTTP" => node.tls,
-        "VLESS" => node.tls || non_blank(node.public_key.as_deref()).is_some(),
-        _ => true,
-    }
-}
-
-fn effective_tls_fingerprint(node: &FlatNode) -> Option<String> {
-    if let Some(fp) = node.fingerprint.as_deref() {
-        return non_blank(Some(fp)).map(normalize_tls_fingerprint);
-    }
-    if has_tls_options(node) && !uses_quic_transport(node) && node.node_type != "NAIVE" {
-        Some("firefox".into())
-    } else {
-        None
-    }
 }
 
 fn apply_dial_fields(outbound: &mut Map<String, Value>, node: &FlatNode) {
@@ -525,442 +510,6 @@ fn apply_multiplex(outbound: &mut Map<String, Value>, node: &FlatNode) {
     outbound.insert("multiplex".into(), Value::Object(multiplex));
 }
 
-fn build_naive_tls_object(node: &FlatNode) -> Value {
-    let mut tls = Map::new();
-    tls.insert("enabled".into(), json!(true));
-    put_non_blank(&mut tls, "server_name", node.sni.as_deref());
-    apply_common_tls_fields(&mut tls, node);
-    if let Some(ech) = build_ech_object(node) {
-        tls.insert("ech".into(), ech);
-    }
-    Value::Object(tls)
-}
-
-fn build_tls_object(node: &FlatNode, include_reality: bool) -> Value {
-    let mut tls = Map::new();
-    tls.insert("enabled".into(), json!(true));
-    let sni_to_use =
-        non_blank(node.sni.as_deref()).or_else(|| include_reality.then_some(node.server.as_str()));
-    if let Some(sni) = sni_to_use {
-        tls.insert("server_name".into(), json!(sni));
-    }
-    apply_common_tls_fields(&mut tls, node);
-    if include_reality && let Some(pk) = non_blank(node.public_key.as_deref()) {
-        let mut reality = Map::new();
-        reality.insert("enabled".into(), json!(true));
-        reality.insert("public_key".into(), json!(pk));
-        put_non_blank(&mut reality, "short_id", node.short_id.as_deref());
-        tls.insert("reality".into(), Value::Object(reality));
-    }
-    if let Some(ech) = build_ech_object(node) {
-        tls.insert("ech".into(), ech);
-    }
-    Value::Object(tls)
-}
-
-fn build_ech_object(node: &FlatNode) -> Option<Value> {
-    if node.ech_enabled == Some(false) {
-        return Some(json!({"enabled": false}));
-    }
-    let config = node
-        .ech_config
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let config_path = node
-        .ech_config_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let query_server_name = node
-        .ech_query_server_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if node.ech_enabled.is_none()
-        && config.is_none()
-        && config_path.is_none()
-        && query_server_name.is_none()
-    {
-        return None;
-    }
-    let mut ech = Map::new();
-    ech.insert("enabled".into(), json!(node.ech_enabled.unwrap_or(true)));
-    if let Some(v) = config {
-        ech.insert("config".into(), json!(v));
-    }
-    if let Some(v) = config_path {
-        ech.insert("config_path".into(), json!(v));
-    }
-    if let Some(v) = query_server_name {
-        ech.insert("query_server_name".into(), json!(v));
-    }
-    Some(Value::Object(ech))
-}
-
-fn apply_common_tls_fields(tls: &mut Map<String, Value>, node: &FlatNode) {
-    put_bool(tls, "disable_sni", node.tls_disable_sni);
-    put_non_blank(
-        tls,
-        "handshake_timeout",
-        node.tls_handshake_timeout.as_deref(),
-    );
-    if node.allow_insecure {
-        tls.insert("insecure".into(), json!(true));
-    }
-    put_non_blank(tls, "min_version", node.tls_min_version.as_deref());
-    put_non_blank(tls, "max_version", node.tls_max_version.as_deref());
-    put_string_or_array(tls, "cipher_suites", node.tls_cipher_suites.as_deref());
-    put_string_or_array(
-        tls,
-        "curve_preferences",
-        node.tls_curve_preferences.as_deref(),
-    );
-    put_credential(
-        tls,
-        "certificate",
-        node.tls_certificate.as_deref(),
-        node.tls_certificate_path.as_deref(),
-    );
-    put_string_or_array(
-        tls,
-        "certificate_sha256",
-        node.tls_certificate_sha256.as_deref(),
-    );
-    put_string_or_array(
-        tls,
-        "certificate_chain_sha256",
-        node.tls_certificate_chain_sha256.as_deref(),
-    );
-    put_string_or_array(
-        tls,
-        "certificate_public_key_sha256",
-        node.tls_certificate_public_key_sha256.as_deref(),
-    );
-    put_credential(
-        tls,
-        "client_certificate",
-        node.tls_client_certificate.as_deref(),
-        node.tls_client_certificate_path.as_deref(),
-    );
-    put_credential(
-        tls,
-        "client_key",
-        node.tls_client_key.as_deref(),
-        node.tls_client_key_path.as_deref(),
-    );
-    put_bool(tls, "fragment", node.tls_fragment);
-    put_non_blank(
-        tls,
-        "fragment_fallback_delay",
-        node.tls_fragment_fallback_delay.as_deref(),
-    );
-    put_bool(tls, "record_fragment", node.tls_record_fragment);
-    put_bool(tls, "kernel_tx", node.tls_kernel_tx);
-    put_bool(tls, "kernel_rx", node.tls_kernel_rx);
-
-    if let Some(alpn) = non_blank(node.alpn.as_deref()) {
-        let items: Vec<Value> = alpn
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| json!(s))
-            .collect();
-        if !items.is_empty() {
-            tls.insert("alpn".into(), Value::Array(items));
-        }
-    }
-
-    let supports_browser_tls =
-        has_tls_options(node) && !uses_quic_transport(node) && node.node_type != "NAIVE";
-    if let Some(fp) = effective_tls_fingerprint(node) {
-        tls.insert("utls".into(), json!({"enabled": true, "fingerprint": fp}));
-    } else if supports_browser_tls && node.fingerprint.is_some() {
-        tls.insert("utls".into(), json!({"enabled": false}));
-    }
-}
-
-fn put_credential(
-    tls: &mut Map<String, Value>,
-    key: &str,
-    inline: Option<&str>,
-    path: Option<&str>,
-) {
-    if let Some(v) = non_blank(inline) {
-        tls.insert(key.into(), json!(v));
-    } else if let Some(p) = non_blank(path) {
-        tls.insert(format!("{key}_path"), json!(p));
-    }
-}
-
-fn build_transport(node: &FlatNode, transport_type: &str) -> Result<Value, FlatNodeError> {
-    let mut transport = Map::new();
-    match transport_type.to_ascii_lowercase().as_str() {
-        "ws" => {
-            transport.insert("type".into(), json!("ws"));
-            if let Some(path) = normalized_transport_path(node.transport_path.as_deref()) {
-                transport.insert("path".into(), json!(path));
-            }
-            if let Some(headers) = build_header_object(
-                node.transport_headers.as_deref(),
-                first_transport_host(node),
-            )? {
-                transport.insert("headers".into(), headers);
-            }
-            put_i32(&mut transport, "max_early_data", node.ws_max_early_data);
-            put_non_blank(
-                &mut transport,
-                "early_data_header_name",
-                node.ws_early_data_header_name.as_deref(),
-            );
-        }
-        "grpc" => {
-            transport.insert("type".into(), json!("grpc"));
-            put_non_blank(
-                &mut transport,
-                "service_name",
-                node.transport_service_name.as_deref(),
-            );
-            put_non_blank(
-                &mut transport,
-                "idle_timeout",
-                node.transport_idle_timeout.as_deref(),
-            );
-            put_non_blank(
-                &mut transport,
-                "ping_timeout",
-                node.transport_ping_timeout.as_deref(),
-            );
-            put_bool(
-                &mut transport,
-                "permit_without_stream",
-                node.grpc_permit_without_stream,
-            );
-        }
-        "h2" | "http" => {
-            transport.insert("type".into(), json!("http"));
-            if let Some(path) = normalized_transport_path(node.transport_path.as_deref()) {
-                transport.insert("path".into(), json!(path));
-            }
-            put_non_blank(&mut transport, "method", node.transport_method.as_deref());
-            if let Some(host_value) = first_transport_host(node) {
-                let hosts: Vec<Value> = host_value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| json!(s))
-                    .collect();
-                if !hosts.is_empty() {
-                    transport.insert("host".into(), Value::Array(hosts));
-                }
-            }
-            if let Some(headers) = build_header_object(node.transport_headers.as_deref(), None)? {
-                transport.insert("headers".into(), headers);
-            }
-            put_non_blank(
-                &mut transport,
-                "idle_timeout",
-                node.transport_idle_timeout.as_deref(),
-            );
-            put_non_blank(
-                &mut transport,
-                "ping_timeout",
-                node.transport_ping_timeout.as_deref(),
-            );
-        }
-        "httpupgrade" => {
-            transport.insert("type".into(), json!("httpupgrade"));
-            if let Some(path) = normalized_transport_path(node.transport_path.as_deref()) {
-                transport.insert("path".into(), json!(path));
-            }
-            if let Some(host) = first_transport_host(node) {
-                transport.insert("host".into(), json!(host));
-            }
-            if let Some(headers) = build_header_object(node.transport_headers.as_deref(), None)? {
-                transport.insert("headers".into(), headers);
-            }
-        }
-        "xhttp" => {
-            transport.insert("type".into(), json!("xhttp"));
-            if let Some(path) = normalized_transport_path(node.transport_path.as_deref()) {
-                transport.insert("path".into(), json!(path));
-            }
-            if let Some(host) = node
-                .transport_host
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                transport.insert("host".into(), json!(host));
-            }
-            if let Some(mode) = node
-                .xhttp_mode
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                transport.insert("mode".into(), json!(mode));
-            }
-            if let Some(ver) = node
-                .xhttp_http_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                transport.insert("http_version".into(), json!(ver));
-            }
-            if let Some(headers) = build_header_object(node.transport_headers.as_deref(), None)? {
-                transport.insert("headers".into(), headers);
-            }
-            if let Some(raw_extra) = node
-                .xhttp_extra
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                let parsed = crate::xhttp::parse_extra_json(raw_extra, true)
-                    .map_err(|e| FlatNodeError::new("invalid_xhttp_extra", e.to_string()))?;
-                if let Some(Value::Object(extra_map)) = parsed {
-                    for (k, v) in extra_map {
-                        transport.entry(k).or_insert(v);
-                    }
-                }
-            }
-        }
-        "quic" => {
-            transport.insert("type".into(), json!("quic"));
-        }
-        _ => {}
-    }
-    Ok(Value::Object(transport))
-}
-
-fn build_header_object(
-    raw: Option<&str>,
-    host: Option<&str>,
-) -> Result<Option<Value>, FlatNodeError> {
-    let mut headers = parse_headers(raw)
-        .map_err(|msg| FlatNodeError::new("invalid_headers", msg))?
-        .unwrap_or_default();
-    if let Some(host_val) = host.map(str::trim).filter(|s| !s.is_empty())
-        && !headers.keys().any(|k| k.eq_ignore_ascii_case("host"))
-    {
-        headers.insert("Host".into(), json!(host_val));
-    }
-    if headers.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(Value::Object(headers)))
-    }
-}
-
-fn parse_headers(raw: Option<&str>) -> Result<Option<Map<String, Value>>, String> {
-    let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    if value.starts_with('{') {
-        let Value::Object(map) = serde_json::from_str::<Value>(value).map_err(|e| e.to_string())?
-        else {
-            return Err("headers must be a JSON object".into());
-        };
-        for (name, entry) in &map {
-            if !valid_header_name(name) {
-                return Err(format!("invalid header name: {name}"));
-            }
-            match entry {
-                Value::String(s) => {
-                    if !valid_header_value(s) {
-                        return Err(format!("invalid header value for {name}"));
-                    }
-                }
-                Value::Array(items) => {
-                    for item in items {
-                        let Some(s) = item.as_str() else {
-                            return Err("header array items must be strings".into());
-                        };
-                        if !valid_header_value(s) {
-                            return Err(format!("invalid header value for {name}"));
-                        }
-                    }
-                }
-                _ => return Err("Header values must be strings or arrays of strings".into()),
-            }
-        }
-        return Ok((!map.is_empty()).then_some(map));
-    }
-
-    let mut headers = Map::new();
-    let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
-    for line in normalized.lines() {
-        let first_sep = line.find([':', '=']);
-        let use_semi = first_sep.is_some_and(|i| line.as_bytes()[i] == b'=');
-        let entries: Vec<&str> = if use_semi {
-            line.split(';').collect()
-        } else {
-            vec![line]
-        };
-        for entry in entries.into_iter().filter(|e| !e.trim().is_empty()) {
-            let sep = entry
-                .find([':', '='])
-                .filter(|&i| i > 0)
-                .ok_or_else(|| format!("invalid header entry: {entry}"))?;
-            let name = entry[..sep].trim();
-            let header_val = entry[sep + 1..].trim();
-            if !valid_header_name(name) || !valid_header_value(header_val) {
-                return Err(format!("invalid header: {name}"));
-            }
-            let key = headers
-                .keys()
-                .find(|k| k.eq_ignore_ascii_case(name))
-                .cloned()
-                .unwrap_or_else(|| name.to_owned());
-            match headers.get_mut(&key) {
-                None => {
-                    headers.insert(key, json!(header_val));
-                }
-                Some(Value::Array(arr)) => {
-                    arr.push(json!(header_val));
-                }
-                Some(prev) => {
-                    let prev_val = prev.take();
-                    *prev = Value::Array(vec![prev_val, json!(header_val)]);
-                }
-            }
-        }
-    }
-    Ok((!headers.is_empty()).then_some(headers))
-}
-
-fn valid_header_name(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|b| {
-            b.is_ascii_alphanumeric()
-                || matches!(
-                    b,
-                    b'!' | b'#'
-                        | b'$'
-                        | b'%'
-                        | b'&'
-                        | b'\''
-                        | b'*'
-                        | b'+'
-                        | b'-'
-                        | b'.'
-                        | b'^'
-                        | b'_'
-                        | b'`'
-                        | b'|'
-                        | b'~'
-                )
-        })
-}
-
-fn valid_header_value(value: &str) -> bool {
-    !value
-        .chars()
-        .any(|c| (c < ' ' && c != '\t') || c == '\u{007f}')
-}
-
 fn build_udp_over_tcp(enabled: Option<bool>, version: Option<i32>) -> Option<Value> {
     if enabled == Some(false) {
         return Some(json!(false));
@@ -1012,19 +561,6 @@ fn normalize_hysteria_hop_interval(value: &str) -> String {
     }
 }
 
-fn first_transport_host(node: &FlatNode) -> Option<&str> {
-    non_blank(node.transport_host.as_deref()).or_else(|| non_blank(node.sni.as_deref()))
-}
-
-fn normalized_transport_path(path: Option<&str>) -> Option<String> {
-    let value = path.map(str::trim).filter(|s| !s.is_empty())?;
-    if value.starts_with('/') {
-        Some(value.to_owned())
-    } else {
-        Some(format!("/{value}"))
-    }
-}
-
 fn normalize_outbound_server(server: &str) -> String {
     let trimmed = server.trim();
     let stripped = trimmed.strip_prefix('[').unwrap_or(trimmed);
@@ -1053,25 +589,25 @@ fn is_ip_literal(server: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
 }
 
-fn put_non_blank(map: &mut Map<String, Value>, key: &str, value: Option<&str>) {
+pub(super) fn put_non_blank(map: &mut Map<String, Value>, key: &str, value: Option<&str>) {
     if let Some(v) = non_blank(value) {
         map.insert(key.into(), json!(v));
     }
 }
 
-fn put_bool(map: &mut Map<String, Value>, key: &str, value: Option<bool>) {
+pub(super) fn put_bool(map: &mut Map<String, Value>, key: &str, value: Option<bool>) {
     if let Some(v) = value {
         map.insert(key.into(), json!(v));
     }
 }
 
-fn put_i32(map: &mut Map<String, Value>, key: &str, value: Option<i32>) {
+pub(super) fn put_i32(map: &mut Map<String, Value>, key: &str, value: Option<i32>) {
     if let Some(v) = value {
         map.insert(key.into(), json!(v));
     }
 }
 
-fn put_string_or_array(map: &mut Map<String, Value>, key: &str, raw: Option<&str>) {
+pub(super) fn put_string_or_array(map: &mut Map<String, Value>, key: &str, raw: Option<&str>) {
     let values = split_list(raw);
     match values.len() {
         0 => {}
