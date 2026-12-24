@@ -574,7 +574,7 @@ async fn recursive_doh_over_reality_with_and_without_vision_uses_inner_tls() {
                     "protocol":{
                         "type":"reality", "public_key":peer.public_key,
                         "short_id":"0123456789abcdef", "sni_hostname":"localhost",
-                        "client_fingerprint":fingerprint, "vision":vision,
+                        "fingerprint":fingerprint, "vision":vision,
                         "protocol":{
                             "type":"vless", "user_id":"550e8400-e29b-41d4-a716-446655440000"
                         }
