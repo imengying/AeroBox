@@ -54,6 +54,8 @@ object RustCoreNative {
     @JvmStatic private external fun nativeParseDuration(raw: String, mode: String): String
     @JvmStatic private external fun nativeValidateVlessEncryption(raw: String): String
     @JvmStatic private external fun nativeParseSip003Option(raw: String, name: String): String
+    @JvmStatic private external fun nativeBuildProxyOutbound(flatNodeJson: String, dnsDirectTag: String): String
+    @JvmStatic private external fun nativeParseCanonicalOutbounds(content: String): String
     @JvmStatic private external fun nativeStart(config: String, tunFd: Int, platform: PlatformCallbacks): String
     @JvmStatic private external fun nativeStop(): String
     @JvmStatic private external fun nativeNetworkChanged(): String
@@ -113,6 +115,12 @@ object RustCoreNative {
     /** Extract a single SIP003 plugin option via Rust (`aerobox-config`). */
     fun parseSip003Option(raw: String, name: String): String? =
         value(nativeParseSip003Option(raw, name)) as? String
+    /** Build a canonical sing-box outbound JSON object from Android's flat node DTO via Rust (`aerobox-config`). */
+    fun buildProxyOutbound(flatNodeJson: String, dnsDirectTag: String): JSONObject =
+        value(nativeBuildProxyOutbound(flatNodeJson, dnsDirectTag)) as JSONObject
+    /** Parse canonical sing-box outbound JSON into Android's flat node DTOs + diagnostics via Rust (`aerobox-config`). */
+    fun parseCanonicalOutbounds(content: String): JSONObject =
+        value(nativeParseCanonicalOutbounds(content)) as JSONObject
     /** tunFd is borrowed. Rust duplicates it; keep it open until this call returns. */
     fun start(configJson: String, tunFd: Int = -1, platform: PlatformCallbacks) {
         value(nativeStart(configJson, tunFd, platform))

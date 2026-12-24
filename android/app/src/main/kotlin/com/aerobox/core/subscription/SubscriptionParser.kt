@@ -40,7 +40,10 @@ object SubscriptionParser {
             }
 
             val outcome = RustCoreNative.parseSubscription(normalized, stripLocalPaths)
-            val batch = JsonNodeParser.parseJsonArray(outcome.getJSONArray("nodes"))
+            val batch = JsonNodeParser.fromFlatJsonArray(
+                outcome.getJSONArray("flat_nodes"),
+                outcome.optJSONObject("flat_ignored")
+            )
             var diagnostics = batch.diagnostics
 
             val skipped = outcome.optJSONArray("skipped")

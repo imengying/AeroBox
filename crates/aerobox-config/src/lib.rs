@@ -7,6 +7,7 @@ mod dns;
 mod dns_spec;
 mod document;
 mod duration;
+pub mod flat_node;
 mod naive_windows;
 mod outbound;
 mod quic;

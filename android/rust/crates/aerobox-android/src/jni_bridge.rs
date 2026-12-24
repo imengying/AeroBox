@@ -590,6 +590,34 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSi
     })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeBuildProxyOutbound<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    flat_node_json: JString<'local>,
+    dns_direct_tag: JString<'local>,
+) -> JString<'local> {
+    let flat_node_json = read_string(&mut env, &flat_node_json);
+    let dns_direct_tag = read_string(&mut env, &dns_direct_tag);
+    emit(&mut env, || {
+        super::build_proxy_outbound(&flat_node_json?, &dns_direct_tag?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseCanonicalOutbounds<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    content: JString<'local>,
+) -> JString<'local> {
+    let content = read_string(&mut env, &content);
+    emit_serialized(&mut env, || Ok(super::parse_canonical_outbounds(&content?)))
+}
+
 macro_rules! no_args {
     ($name:ident, $action:expr) => {
         #[unsafe(no_mangle)]

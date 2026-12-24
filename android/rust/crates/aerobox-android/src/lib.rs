@@ -33,6 +33,8 @@ pub fn validate_subscription_outbound(node: &serde_json::Value) -> anyhow::Resul
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ParsedSubscriptionResult {
     pub nodes: Vec<serde_json::Value>,
+    pub flat_nodes: Vec<aerobox_config::flat_node::FlatNode>,
+    pub flat_ignored: std::collections::BTreeMap<String, usize>,
     pub skipped: Vec<aerobox_subscription::SkippedNode>,
     pub informational: Vec<String>,
     pub traffic_bytes: Option<u64>,
@@ -60,13 +62,43 @@ pub fn parse_subscription(
         now_millis,
         tz_offset_secs,
     );
+    let mut flat_nodes = Vec::with_capacity(filtered.nodes.len());
+    let mut flat_ignored = std::collections::BTreeMap::new();
+    for node in &filtered.nodes {
+        match aerobox_config::flat_node::canonical_outbound_to_flat(node) {
+            Ok(flat) => flat_nodes.push(flat),
+            Err(reason) => *flat_ignored.entry(reason).or_insert(0) += 1,
+        }
+    }
     Ok(ParsedSubscriptionResult {
         nodes: filtered.nodes,
+        flat_nodes,
+        flat_ignored,
         skipped: outcome.skipped,
         informational: filtered.informational_names,
         traffic_bytes: filtered.traffic_bytes,
         expire_timestamp_millis: filtered.expire_timestamp_millis,
     })
+}
+
+/// Build a canonical sing-box outbound JSON object from Android's flat node DTO.
+pub fn build_proxy_outbound(
+    flat_node_json: &str,
+    dns_direct_tag: &str,
+) -> io::Result<serde_json::Value> {
+    let node: aerobox_config::flat_node::FlatNode = serde_json::from_str(flat_node_json)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    aerobox_config::flat_node::build_proxy_outbound(&node, dns_direct_tag).map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("[{}] {}", err.code, err.message),
+        )
+    })
+}
+
+/// Parse canonical sing-box JSON outbound(s) into Android's flat node DTOs + diagnostics.
+pub fn parse_canonical_outbounds(content: &str) -> aerobox_config::flat_node::FlatNodeBatch {
+    aerobox_config::flat_node::parse_canonical_outbounds(content)
 }
 
 /// Parse subscription response/comment metadata via the shared Rust parser.
