@@ -219,11 +219,7 @@ pub struct TlsClientRecord<P> {
     pub key_exchange_groups: TlsKeyExchangeGroups,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub verify: bool,
-    #[serde(
-        alias = "server_fingerprint",
-        default,
-        skip_serializing_if = "NoneOrSome::is_unspecified"
-    )]
+    #[serde(default, skip_serializing_if = "NoneOrSome::is_unspecified")]
     pub server_fingerprints: NoneOrSome<String>,
     #[serde(default, skip_serializing_if = "NoneOrOne::is_unspecified")]
     pub sni_hostname: NoneOrOne<String>,

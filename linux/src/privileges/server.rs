@@ -19,8 +19,8 @@ use rtnetlink::{
 };
 
 use super::{
-    Caps, NETWORK, Request, Response, apply_dns_admission, capabilities, channel, execute_route,
-    route_flags, set_capabilities,
+    Caps, NETWORK, Request, Response, capabilities, channel, execute_route, route_flags,
+    set_capabilities,
 };
 
 const AEROBOX_ROUTE_PROTOCOL: RouteProtocol = RouteProtocol::Other(233);
@@ -399,7 +399,7 @@ async fn dispatch(
         }
         Request::DnsAdmission { blocked } => {
             let socket = fd.unwrap();
-            apply_dns_admission(socket2::SockRef::from(&socket), blocked)?;
+            shoes::privileges::apply_dns_admission(socket2::SockRef::from(&socket), blocked)?;
         }
         Request::Route(bytes) => {
             let mut packet = NetlinkMessage::<RouteNetlinkMessage>::deserialize(&bytes)

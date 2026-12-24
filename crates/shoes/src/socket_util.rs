@@ -19,39 +19,6 @@ pub fn new_udp_socket(
     into_tokio_udp_socket(socket)
 }
 
-pub async fn new_udp_socket_async(
-    is_ipv6: bool,
-    bind_interface: Option<String>,
-) -> std::io::Result<tokio::net::UdpSocket> {
-    let socket = new_outbound_socket2_udp_socket_async(
-        is_ipv6,
-        bind_interface,
-        Some(get_unspecified_socket_addr(is_ipv6)),
-    )
-    .await?;
-    into_tokio_udp_socket(socket)
-}
-
-pub async fn new_outbound_socket2_udp_socket_async(
-    is_ipv6: bool,
-    bind_interface: Option<String>,
-    bind_address: Option<SocketAddr>,
-) -> std::io::Result<Socket> {
-    let socket = udp_socket(
-        is_ipv6,
-        bind_interface.clone(),
-        bind_address,
-        false,
-        None,
-        false,
-    )?;
-    crate::socket_policy::apply_async(socket2::SockRef::from(&socket), bind_interface.as_deref())
-        .await?;
-    #[cfg(any(target_os = "android", feature = "embedded-platform"))]
-    crate::tun::protect_socket(socket.as_raw_fd())?;
-    Ok(socket)
-}
-
 pub(crate) fn new_udp_socket_on_network(
     is_ipv6: bool,
     bind_interface: Option<String>,

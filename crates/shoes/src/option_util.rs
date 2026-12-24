@@ -109,31 +109,6 @@ impl<T> NoneOrSome<T> {
             NoneOrSome::Some(v) => NoneOrSome::Some(v.into_iter().map(f).collect()),
         }
     }
-
-    pub fn _filter<F>(self, f: F) -> Self
-    where
-        F: Fn(&T) -> bool,
-    {
-        match self {
-            NoneOrSome::Unspecified => NoneOrSome::Unspecified,
-            NoneOrSome::None => NoneOrSome::None,
-            NoneOrSome::One(item) => {
-                if f(&item) {
-                    NoneOrSome::One(item)
-                } else {
-                    NoneOrSome::None
-                }
-            }
-            NoneOrSome::Some(v) => {
-                let filtered: Vec<T> = v.into_iter().filter(f).collect();
-                if filtered.is_empty() {
-                    NoneOrSome::None
-                } else {
-                    NoneOrSome::Some(filtered)
-                }
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]

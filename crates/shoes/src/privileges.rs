@@ -28,7 +28,6 @@ use rtnetlink::{
 pub trait Privileges: Send + Sync {
     fn delegated(&self) -> bool;
     fn mark(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()>;
-    async fn mark_async(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()>;
     fn dns_admission(&self, socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()>;
     fn tun(&self, name: &str, offload: Option<bool>) -> io::Result<(OwnedFd, bool)>;
     #[cfg(feature = "desktop-linux")]
@@ -64,15 +63,6 @@ pub(crate) fn delegated() -> bool {
 pub(crate) fn mark(socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
     if let Some(p) = provider() {
         p.mark(socket, value)
-    } else {
-        socket.set_mark(value)
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) async fn mark_async(socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
-    if let Some(p) = provider() {
-        p.mark_async(socket, value).await
     } else {
         socket.set_mark(value)
     }

@@ -2,7 +2,7 @@ use super::*;
 use std::net::{IpAddr, Ipv4Addr};
 
 #[test]
-fn rule_and_standalone_action_share_legacy_chain_conversion() {
+fn rule_and_standalone_action_parse_client_chains_and_reject_legacy_fields() {
     use serde_json::{Value, json};
 
     let parse = |value: Value, standalone| -> Result<RuleActionConfig, String> {
@@ -16,71 +16,50 @@ fn rule_and_standalone_action_share_legacy_chain_conversion() {
                 .map_err(|error| error.to_string())
         }
     };
-    for proxy_field in ["client_proxy", "client_proxies"] {
-        for chain_field in ["client_chain", "client_chains"] {
-            for (proxies, count) in [
-                (json!(null), 0),
-                (json!([]), 0),
-                (json!("a"), 1),
-                (json!(["a"]), 1),
-                (json!(["a", "b"]), 2),
-            ] {
-                for (chains, has_chains) in [
-                    (json!(null), false),
-                    (json!([]), false),
-                    (json!(["c", "d"]), true),
-                ] {
-                    for action in ["allow", "block"] {
-                        let value =
-                            json!({"action":action, proxy_field:proxies, chain_field:chains});
-                        for standalone in [false, true] {
-                            let result = parse(value.clone(), standalone);
-                            if action == "block" {
-                                assert!(matches!(result.unwrap(), RuleActionConfig::Block));
-                            } else if count > 0 && has_chains {
-                                assert_eq!(
-                                    result.unwrap_err(),
-                                    "cannot specify both 'client_proxies' and 'client_chains'/'client_chain' in the same rule. \
-                                     'client_proxies' is deprecated - please use 'client_chains' instead."
-                                );
-                            } else {
-                                let RuleActionConfig::Allow { client_chains, .. } = result.unwrap()
-                                else {
-                                    panic!()
-                                };
-                                if count == 0 && !has_chains {
-                                    assert!(client_chains.is_unspecified());
-                                    continue;
-                                }
-                                let NoneOrSome::One(chain) = client_chains else {
-                                    panic!("expected one chain")
-                                };
-                                let hops: Vec<_> = chain
-                                    .hops
-                                    .iter()
-                                    .map(|hop| serde_json::to_value(hop).unwrap())
-                                    .collect();
-                                let expected = if count == 0 {
-                                    vec![json!("c"), json!("d")]
-                                } else if count == 1 {
-                                    vec![json!("a")]
-                                } else {
-                                    vec![json!({"pool":["a", "b"]})]
-                                };
-                                assert_eq!(hops, expected);
-                            }
+    for chain_field in ["client_chain", "client_chains"] {
+        for (chains, has_chains) in [
+            (json!(null), false),
+            (json!([]), false),
+            (json!(["c", "d"]), true),
+        ] {
+            for action in ["allow", "block"] {
+                let value = json!({"action":action, chain_field:chains});
+                for standalone in [false, true] {
+                    let result = parse(value.clone(), standalone);
+                    if action == "block" {
+                        assert!(matches!(result.unwrap(), RuleActionConfig::Block));
+                    } else {
+                        let RuleActionConfig::Allow { client_chains, .. } = result.unwrap() else {
+                            panic!()
+                        };
+                        if !has_chains {
+                            assert!(client_chains.is_unspecified());
+                            continue;
                         }
+                        let NoneOrSome::One(chain) = client_chains else {
+                            panic!("expected one chain")
+                        };
+                        let hops: Vec<_> = chain
+                            .hops
+                            .iter()
+                            .map(|hop| serde_json::to_value(hop).unwrap())
+                            .collect();
+                        assert_eq!(hops, vec![json!("c"), json!("d")]);
                     }
                 }
             }
-            for standalone in [false, true] {
-                let value =
-                    json!({"override_address":"host:not-a-port", proxy_field:"a", chain_field:"b"});
-                assert_eq!(
-                    parse(value, standalone).unwrap_err(),
-                    "invalid override_address 'host:not-a-port': expected format like 'host:port' or 'host'"
-                );
-            }
+        }
+        for standalone in [false, true] {
+            let value = json!({"override_address":"host:not-a-port", chain_field:"b"});
+            assert_eq!(
+                parse(value, standalone).unwrap_err(),
+                "invalid override_address 'host:not-a-port': expected format like 'host:port' or 'host'"
+            );
+        }
+    }
+    for legacy_field in ["client_proxy", "client_proxies"] {
+        for standalone in [false, true] {
+            assert!(parse(json!({legacy_field: "a"}), standalone).is_err());
         }
     }
 }
@@ -787,19 +766,15 @@ pool: my-proxy-group
 }
 
 #[test]
-fn test_rejects_both_client_proxies_and_client_chains() {
+fn test_rejects_removed_client_proxies_field() {
     let yaml = r#"
 masks: 0.0.0.0/0
 action: allow
 client_proxies:
   - my-group
-client_chains:
-  - chain: [other-group]
 "#;
     let result: Result<RuleConfig, _> = serde_yaml::from_str(yaml);
     assert!(result.is_err());
-    let err = result.unwrap_err().to_string();
-    assert!(err.contains("cannot specify both"));
 }
 
 // =========================================================================

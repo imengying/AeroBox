@@ -196,7 +196,7 @@ pub struct DnsConfigGroup {
     pub hosts: crate::dns::StaticHosts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fake_ip: Option<crate::dns::fake_ip::FakeIpConfig>,
-    #[serde(default, alias = "dns_server")]
+    #[serde(default)]
     pub dns_servers: NoneOrSome<DnsServerSpec>,
 }
 

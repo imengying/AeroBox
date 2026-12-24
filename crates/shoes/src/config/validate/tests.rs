@@ -1357,7 +1357,7 @@ fn test_dns_native_cache_only_accepts_system_specs() {
 #[test]
 fn test_dns_tuning_example_validates() {
     create_server_configs(
-        serde_yaml::from_str(include_str!("../../../examples/dns_tuning.yaml")).unwrap(),
+        serde_yaml::from_str(include_str!("../../../tests/configs/dns_tuning.yaml")).unwrap(),
     )
     .unwrap();
 }

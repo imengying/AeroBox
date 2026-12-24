@@ -33,11 +33,14 @@ fn sniff_config_defaults_and_round_trips() {
     check::<ServerConfig>("address: '127.0.0.1:1080'\nprotocol: {type: socks}");
     check::<super::super::tun::TunConfig>("mtu: 1500");
     crate::config::create_server_configs(
-        serde_yaml::from_str(include_str!("../../../../examples/sni_sniffing.yaml")).unwrap(),
+        serde_yaml::from_str(include_str!("../../../../tests/configs/sni_sniffing.yaml")).unwrap(),
     )
     .unwrap();
     crate::config::create_server_configs(
-        serde_yaml::from_str(include_str!("../../../../examples/http_host_sniffing.yaml")).unwrap(),
+        serde_yaml::from_str(include_str!(
+            "../../../../tests/configs/http_host_sniffing.yaml"
+        ))
+        .unwrap(),
     )
     .unwrap();
 }

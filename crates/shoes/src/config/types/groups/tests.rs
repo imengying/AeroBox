@@ -660,8 +660,10 @@ fn test_example_files_load_and_validate() {
         thread_util::set_num_threads(4);
     });
 
-    // Get the examples directory relative to the project root
-    let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    // Get the test configs directory relative to the crate root
+    let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("configs");
 
     // Read all YAML files in the examples directory
     let mut example_files: Vec<PathBuf> = std::fs::read_dir(&examples_dir)

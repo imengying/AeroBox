@@ -93,7 +93,7 @@ struct RetainedIngress {
 /// 3. The stack thread reads packets directly from TUN using poll()
 /// 4. Handles TCP connections through the proxy chain
 /// 5. Handles UDP packets through tokio (forwarded from stack thread)
-#[allow(dead_code)]
+#[cfg(test)]
 pub async fn run_tun_server(
     config: TunServerConfig,
     proxy_selector: Arc<ClientProxySelector>,
@@ -451,25 +451,6 @@ async fn start_tun(
     Ok(handle.detach())
 }
 
-/// Run TUN server from config with external shutdown control.
-#[allow(dead_code)]
-pub async fn run_tun_from_config(
-    config: ResolvedTunConfig,
-    shutdown_rx: tokio::sync::oneshot::Receiver<()>,
-    close_fd_on_drop: bool,
-    resolver: Arc<dyn Resolver>,
-) -> std::io::Result<()> {
-    run_tun_from_config_inner(
-        config,
-        shutdown_rx,
-        close_fd_on_drop,
-        resolver,
-        &mut None,
-        None,
-    )
-    .await
-}
-
 async fn run_tun_from_config_inner(
     config: ResolvedTunConfig,
     shutdown_rx: tokio::sync::oneshot::Receiver<()>,
@@ -664,7 +645,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let rule: crate::config::ResolvedRuleConfig = crate::config::test_support::from_yaml(&format!(
-            "masks: '0.0.0.0/0'\nclient_proxy:\n  address: '{}'\n  protocol:\n    type: socks\n",
+            "masks: '0.0.0.0/0'\nclient_chain:\n  address: '{}'\n  protocol:\n    type: socks\n",
             proxy.local_addr().unwrap()
         ))
         .unwrap();

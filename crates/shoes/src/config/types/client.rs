@@ -89,7 +89,7 @@ where
         key_exchange_groups: super::tls::TlsKeyExchangeGroups,
         #[serde(default = "default_true")]
         verify: bool,
-        #[serde(alias = "server_fingerprint", default)]
+        #[serde(default)]
         server_fingerprints: NoneOrSome<String>,
         #[serde(default)]
         sni_hostname: NoneOrOne<String>,
@@ -279,7 +279,6 @@ pub enum ClientProxyConfig {
 
     #[serde(alias = "hy2")]
     Hysteria2(super::quic_client::Hysteria2ClientConfig),
-    #[serde(alias = "tuicv5")]
     Tuic(super::quic_client::TuicClientConfig),
     Tsubasa(TsubasaClientConfig),
     Http {

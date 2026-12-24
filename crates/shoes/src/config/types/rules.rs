@@ -219,37 +219,12 @@ impl Serialize for ClientChain {
     }
 }
 
-fn convert_legacy_proxies(
-    proxies: NoneOrSome<ConfigSelection<ClientConfig>>,
-    chains: NoneOrSome<ClientChain>,
-) -> Result<NoneOrSome<ClientChain>, &'static str> {
-    if proxies.is_empty() {
-        return Ok(if chains.is_empty() {
-            NoneOrSome::Unspecified
-        } else {
-            chains
-        });
-    }
-    if !chains.is_empty() {
-        return Err(
-            "cannot specify both 'client_proxies' and 'client_chains'/'client_chain' in the same rule. \
-             'client_proxies' is deprecated - please use 'client_chains' instead.",
-        );
-    }
-    log::warn!(
-        "client_proxy/client_proxies is deprecated; use client_chain/client_chains. \
-         Preserve a proxy list's alternatives with {{chain: [{{pool: [a, b]}}]}}; \
-         a bare [a, b] specifies sequential hops."
-    );
-    let proxies = proxies.into_vec();
-    let hop = if proxies.len() == 1 {
-        ClientChainHop::Single(proxies.into_iter().next().unwrap())
+fn normalize_rule_chains(chains: NoneOrSome<ClientChain>) -> NoneOrSome<ClientChain> {
+    if chains.is_empty() {
+        NoneOrSome::Unspecified
     } else {
-        ClientChainHop::Pool(OneOrSome::Some(proxies))
-    };
-    Ok(NoneOrSome::One(ClientChain {
-        hops: OneOrSome::One(hop),
-    }))
+        chains
+    }
 }
 
 impl<'de> Deserialize<'de> for RuleConfig {
@@ -273,11 +248,7 @@ impl<'de> Deserialize<'de> for RuleConfig {
             action: Option<String>,
             #[serde(default)]
             override_address: Option<String>,
-            /// Legacy field - will be converted to client_chains
-            #[serde(alias = "client_proxy", default)]
-            client_proxies: NoneOrSome<ConfigSelection<ClientConfig>>,
-            /// New field: multiple chains for round-robin selection
-            /// Alias: client_chain (singular) for backward compatibility
+            /// Multiple chains for round-robin selection (alias: `client_chain`).
             #[serde(alias = "client_chain", default)]
             client_chains: NoneOrSome<ClientChain>,
         }
@@ -347,8 +318,7 @@ impl<'de> Deserialize<'de> for RuleConfig {
                     None
                 };
 
-                let client_chains = convert_legacy_proxies(temp.client_proxies, temp.client_chains)
-                    .map_err(D::Error::custom)?;
+                let client_chains = normalize_rule_chains(temp.client_chains);
 
                 RuleActionConfig::Allow {
                     override_address,
@@ -605,11 +575,7 @@ impl<'de> Deserialize<'de> for RuleActionConfig {
             action: Option<String>,
             #[serde(default)]
             override_address: Option<String>,
-            /// Legacy field - will be converted to client_chains
-            #[serde(alias = "client_proxy", default)]
-            client_proxies: NoneOrSome<ConfigSelection<ClientConfig>>,
-            /// New field: multiple chains for round-robin selection
-            /// Alias: client_chain (singular) for backward compatibility
+            /// Multiple chains for round-robin selection (alias: `client_chain`).
             #[serde(alias = "client_chain", default)]
             client_chains: NoneOrSome<ClientChain>,
         }
@@ -633,8 +599,7 @@ impl<'de> Deserialize<'de> for RuleActionConfig {
                     None
                 };
 
-                let client_chains = convert_legacy_proxies(temp.client_proxies, temp.client_chains)
-                    .map_err(D::Error::custom)?;
+                let client_chains = normalize_rule_chains(temp.client_chains);
 
                 Ok(RuleActionConfig::Allow {
                     override_address,

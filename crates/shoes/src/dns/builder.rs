@@ -568,7 +568,7 @@ impl Default for DnsRegistry {
 /// - Builds client chain groups from expanded client chains
 /// - Resolves hostnames in DNS URLs using bootstrap resolvers
 /// - Creates HickoryResolver instances
-#[allow(dead_code)] // Public library entry point; the binary prepares with explicit limits.
+#[cfg(test)]
 pub async fn build_dns_registry(groups: Vec<ExpandedDnsGroup>) -> std::io::Result<DnsRegistry> {
     build_dns_registry_with_limits(groups, crate::resources::limits()).await
 }

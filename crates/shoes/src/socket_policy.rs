@@ -148,19 +148,6 @@ pub(crate) fn apply(socket: socket2::SockRef<'_>, interface: Option<&str>) -> io
     Ok(())
 }
 
-pub(crate) async fn apply_async(
-    socket: socket2::SockRef<'_>,
-    interface: Option<&str>,
-) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    if let Some(mark) = socket_mark(&socket, interface)? {
-        crate::privileges::mark_async(socket, mark).await?;
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (socket, interface);
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 fn socket_mark(socket: &socket2::SockRef<'_>, interface: Option<&str>) -> io::Result<Option<u32>> {
     if let Some(policy) = POLICY.read().as_ref() {

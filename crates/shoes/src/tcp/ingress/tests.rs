@@ -287,7 +287,7 @@ async fn socks_target_at(
 ) -> (Arc<ClientProxySelector>, Arc<dyn Resolver>) {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let rule = crate::config::test_support::from_yaml(&format!(
-        "masks: {mask}\nclient_proxy:\n  address: '127.0.0.1:{}'\n  protocol: {{type: socks}}\n",
+        "masks: {mask}\nclient_chain:\n  address: '127.0.0.1:{}'\n  protocol: {{type: socks}}\n",
         listener.local_addr().unwrap().port(),
     ))
     .unwrap();
@@ -476,7 +476,10 @@ async fn http_sniff_example_blocks_private_targets_before_host_allows() {
     use crate::config::ResolvedServerProxyConfig;
 
     let mut configs = crate::config::create_server_configs(
-        serde_yaml::from_str(include_str!("../../../examples/http_host_sniffing.yaml")).unwrap(),
+        serde_yaml::from_str(include_str!(
+            "../../../tests/configs/http_host_sniffing.yaml"
+        ))
+        .unwrap(),
     )
     .unwrap();
     let crate::config::ResolvedConfig::Server(config) = configs.configs.remove(0) else {

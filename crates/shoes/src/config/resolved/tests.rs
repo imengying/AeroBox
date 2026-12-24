@@ -136,7 +136,7 @@ fn lowering_preserves_defined_validation_precedence() {
             "direct cannot be used as an inner",
         ),
         (
-            json!([{"address":"127.0.0.1:0","protocol":{"type":"shadowsocks","cipher":"invalid","password":"secret"},
+            json!([{"address":"127.0.0.1:0","protocol":{"type":"vmess","cipher":"invalid","user_id":"test"},
             "rules":[{"masks":"0.0.0.0/0","action":"allow","client_chain":"missing"}]}]),
             "Unknown client group: missing",
         ),

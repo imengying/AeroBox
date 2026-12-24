@@ -101,7 +101,7 @@ impl Default for TunServerConfig {
 }
 
 impl TunServerConfig {
-    #[allow(dead_code)] // Public library API.
+    #[cfg(test)]
     pub fn segmentation_offload(mut self, enabled: bool) -> Self {
         self.segmentation_offload = Some(enabled);
         self
@@ -197,7 +197,7 @@ impl TunServerConfig {
     /// Create a synchronous TUN device from this configuration.
     ///
     /// Returns ordinary IP framing. Segmentation offload is managed by `run_tun_server`.
-    #[allow(dead_code)] // Public library API.
+    #[cfg(test)]
     pub fn create_sync_device(&self) -> std::io::Result<Device> {
         self.create_device(false)
     }

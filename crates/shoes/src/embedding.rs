@@ -278,18 +278,6 @@ impl EmbeddedCore {
         .await
     }
 
-    pub async fn probe_standalone(
-        configs: Vec<Config>,
-        name: String,
-        url: String,
-        timeout_ms: u64,
-        platform: Option<Arc<dyn Platform>>,
-    ) -> io::Result<u16> {
-        let context = StandaloneProbes::new(platform)?;
-        let result = context.probe(configs, name, url, timeout_ms).await;
-        context.shutdown().await;
-        result
-    }
     pub async fn shutdown(&self) -> io::Result<()> {
         let mut task = self.task.lock().await;
         let Some(worker) = task.take() else {

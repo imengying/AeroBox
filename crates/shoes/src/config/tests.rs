@@ -188,7 +188,8 @@ async fn representative_examples_pass_native_validation() {
         "rule_conditions.yaml",
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples")
+            .join("tests")
+            .join("configs")
             .join(example);
         let configs = load_configs(&[path.to_str().unwrap().into()])
             .await

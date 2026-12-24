@@ -23,14 +23,10 @@ mod dns;
 mod graph;
 mod server;
 
+pub(crate) use client::validate_resolved_client_vision_protocol;
 pub(super) use client::{resolve_client_config, source_contains_xhttp};
 pub use client::{validate_client_config, validate_single_client_group};
-#[allow(unused_imports)]
-pub(crate) use client::{
-    validate_client_vision_protocol, validate_resolved_client_vision_protocol,
-};
-#[allow(unused_imports)]
-pub(crate) use server::{validate_resolved_server_vision, validate_server_vision};
+pub(crate) use server::validate_resolved_server_vision;
 
 #[cfg(test)]
 #[allow(unused_imports)]

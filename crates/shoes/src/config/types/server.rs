@@ -337,7 +337,7 @@ pub struct RealityServerRecord<P, R, H> {
     pub dest_client_chain: NoneOrSome<H>,
 
     /// Override rules
-    #[serde(alias = "override_rule", default)]
+    #[serde(default)]
     pub override_rules: NoneOrSome<R>,
 }
 
@@ -367,7 +367,7 @@ pub struct TlsServerRecord<P, R> {
     // note that if a client cert chains back to a cert in this field,
     // it is validated even if the leaf certificate is not in `client_fingerprints`
     // below.
-    #[serde(alias = "client_ca_cert", default)]
+    #[serde(default)]
     pub client_ca_certs: NoneOrSome<String>,
 
     // sha256 fingerprint of allowed client certificates
@@ -383,7 +383,7 @@ pub struct TlsServerRecord<P, R> {
     //
     // Each generated key pair will be unique. Multiple fingerprints can be specified
     // to allow multiple client certificates.
-    #[serde(alias = "client_fingerprint", default)]
+    #[serde(default)]
     pub client_fingerprints: NoneOrSome<String>,
 
     /// Enable XTLS-Vision protocol for TLS-in-TLS optimization.
@@ -394,7 +394,7 @@ pub struct TlsServerRecord<P, R> {
     pub vision: bool,
     pub protocol: P,
 
-    #[serde(alias = "override_rule", default)]
+    #[serde(default)]
     pub override_rules: NoneOrSome<R>,
 }
 
@@ -415,7 +415,7 @@ pub struct WebsocketServerRecord<P, R> {
     #[serde(default)]
     pub ping_type: WebsocketPingType,
 
-    #[serde(alias = "override_rule", default)]
+    #[serde(default)]
     pub override_rules: NoneOrSome<R>,
 }
 
@@ -445,7 +445,7 @@ impl WebsocketPingType {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ServerProxyConfig {
     #[serde(alias = "splithttp")]
     Xhttp(Box<super::xhttp::XhttpServerConfig>),

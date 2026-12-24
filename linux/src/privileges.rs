@@ -144,9 +144,6 @@ impl shoes::privileges::Privileges for LinuxPrivileges {
     fn mark(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
         mark(socket, value)
     }
-    async fn mark_async(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
-        mark_async(socket, value).await
-    }
     fn dns_admission(&self, socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()> {
         dns_admission(socket, blocked)
     }
@@ -383,48 +380,12 @@ pub(crate) fn mark(socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
     }
 }
 
-pub(crate) async fn mark_async(socket: socket2::SockRef<'_>, value: u32) -> io::Result<()> {
-    if delegated() {
-        request_async(Request::Mark(value), Some(socket.as_fd())).await?;
-        Ok(())
-    } else {
-        socket.set_mark(value)
-    }
-}
-
 pub(crate) fn dns_admission(socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()> {
     if delegated() {
         request(Request::DnsAdmission { blocked }, Some(socket.as_fd()))?;
         Ok(())
     } else {
-        apply_dns_admission(socket, blocked)
-    }
-}
-
-fn apply_dns_admission(socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()> {
-    use socket2::{Domain, Protocol, SockFilter, Type};
-    if socket.domain()? != Domain::IPV6
-        || !matches!(
-            (socket.r#type()?, socket.protocol()?),
-            (Type::STREAM, Some(Protocol::TCP)) | (Type::DGRAM, Some(Protocol::UDP))
-        )
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "DNS admission requires an IPv6 TCP or UDP socket",
-        ));
-    }
-    if blocked {
-        // Install only this fixed drop-all program, never caller-supplied BPF.
-        // Some kernels require network capabilities even for classic BPF.
-        socket.attach_filter(&[SockFilter::new(
-            (libc::BPF_RET | libc::BPF_K) as u16,
-            0,
-            0,
-            0,
-        )])
-    } else {
-        socket.detach_filter()
+        shoes::privileges::apply_dns_admission(socket, blocked)
     }
 }
 
