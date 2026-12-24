@@ -88,7 +88,9 @@ pub(crate) async fn run(
         let generation = Generation {
             id: 0,
             catalog,
+            #[cfg(any(test, feature = "clash-api"))]
             rules: Vec::new(),
+            #[cfg(any(test, feature = "clash-api"))]
             leaf_udp_support: Default::default(),
             probes: ProbeState::new(resolver, dns.forbidden_ranges().to_vec()),
         };

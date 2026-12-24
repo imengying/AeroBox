@@ -50,10 +50,10 @@ struct Policy {
 #[cfg(target_os = "linux")]
 static POLICY: parking_lot::RwLock<Option<Policy>> = parking_lot::RwLock::new(None);
 
-#[cfg(all(target_os = "linux", any(test, feature = "tun")))]
+#[cfg(all(target_os = "linux", any(test, feature = "desktop-linux")))]
 pub(crate) struct SocketPolicy(());
 
-#[cfg(all(target_os = "linux", any(test, feature = "tun")))]
+#[cfg(all(target_os = "linux", any(test, feature = "desktop-linux")))]
 impl SocketPolicy {
     pub(crate) fn refresh_bootstrap(&self) -> io::Result<()> {
         let endpoints = bootstrap_endpoints()
@@ -103,7 +103,7 @@ impl SocketPolicy {
     }
 }
 
-#[cfg(all(target_os = "linux", any(test, feature = "tun")))]
+#[cfg(all(target_os = "linux", any(test, feature = "desktop-linux")))]
 impl Drop for SocketPolicy {
     fn drop(&mut self) {
         // Resolver destruction must not hold the global policy lock.

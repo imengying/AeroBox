@@ -231,7 +231,7 @@ enum RecordIv {
     Implicit(Zeroizing<[u8; BLOCK]>),
     // Independent PRP key: explicit IVs are unpredictable and do not repeat
     // for distinct sequence numbers in a key epoch. No per-record RNG call.
-    Explicit(des::TdesEde3),
+    Explicit(Box<des::TdesEde3>),
 }
 impl Cipher {
     fn new(key: &[u8], iv: &[u8], mac: &[u8], version: ProtocolVersion) -> Option<Self> {
@@ -252,7 +252,9 @@ impl Cipher {
             derive.update(key);
             let mut secret = Zeroizing::new([0u8; 32]);
             sha2::digest::FixedOutput::finalize_into(derive, (&mut *secret).into());
-            RecordIv::Explicit(des::TdesEde3::new_from_slice(&secret[..KEY]).ok()?)
+            RecordIv::Explicit(Box::new(
+                des::TdesEde3::new_from_slice(&secret[..KEY]).ok()?,
+            ))
         };
         Some(Self {
             tdes,
@@ -292,20 +294,18 @@ impl Cipher {
         hmac.finalize().into_bytes().into()
     }
     fn encrypt_blocks(&self, bytes: &mut [u8], mut previous: [u8; BLOCK]) {
-        for block in bytes.chunks_exact_mut(BLOCK) {
+        for block in bytes.as_chunks_mut::<BLOCK>().0 {
             for (b, p) in block.iter_mut().zip(previous) {
                 *b ^= p;
             }
-            self.tdes
-                .encrypt_block((&mut *block).try_into().expect("8-byte block"));
-            previous.copy_from_slice(block);
+            self.tdes.encrypt_block(block.into());
+            previous = *block;
         }
     }
     fn decrypt_blocks(&self, bytes: &mut [u8], mut previous: [u8; BLOCK]) {
-        for block in bytes.chunks_exact_mut(BLOCK) {
-            let next: [u8; BLOCK] = (&*block).try_into().unwrap();
-            self.tdes
-                .decrypt_block((&mut *block).try_into().expect("8-byte block"));
+        for block in bytes.as_chunks_mut::<BLOCK>().0 {
+            let next = *block;
+            self.tdes.decrypt_block(block.into());
             for (b, p) in block.iter_mut().zip(previous) {
                 *b ^= p;
             }
@@ -384,7 +384,7 @@ impl MessageDecrypter for Cipher {
         if msg.version != self.version
             || length < explicit + 3 * BLOCK
             || length > explicit + MAX_PLAIN + MAC_SIZE + 256
-            || length % BLOCK != 0
+            || !length.is_multiple_of(BLOCK)
             || !self.account(length - explicit)
         {
             return Err(Error::DecryptError);

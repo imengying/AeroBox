@@ -5,9 +5,10 @@ use indexmap::IndexMap;
 
 use super::selection::{SelectionOwner, SelectionView, SelectorDefinition, SelectorDefinitions};
 use super::store::valid_name;
+#[cfg(any(test, feature = "clash-api"))]
+use crate::config::resolved::ResolvedClientProxyConfig;
 use crate::config::resolved::{
     ResolvedClientChain, ResolvedClientChoice, ResolvedClientConfig, ResolvedClientHop,
-    ResolvedClientProxyConfig,
 };
 use crate::config::{
     ClientChain, ClientChainHop, ClientConfig, ClientGroupMember, Config, ConfigSelection,
@@ -598,6 +599,7 @@ impl Catalog {
     }
 }
 
+#[cfg(any(test, feature = "clash-api"))]
 pub fn protocol_type(protocol: &ResolvedClientProxyConfig) -> &str {
     match protocol {
         ResolvedClientProxyConfig::Tls(config) => protocol_type(&config.protocol),

@@ -217,14 +217,14 @@ fn public_key(der: &PrivateKeyDer<'_>) -> Option<Vec<u8>> {
             .ok()
             .map(|v| v.as_bytes().to_vec());
     }
-    if let PrivateKeyDer::Pkcs8(k) = der {
-        if let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_der(k.secret_pkcs8_der()) {
-            return key
-                .verifying_key()
-                .to_public_key_der()
-                .ok()
-                .map(|v| v.as_bytes().to_vec());
-        }
+    if let PrivateKeyDer::Pkcs8(k) = der
+        && let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_der(k.secret_pkcs8_der())
+    {
+        return key
+            .verifying_key()
+            .to_public_key_der()
+            .ok()
+            .map(|v| v.as_bytes().to_vec());
     }
     None
 }

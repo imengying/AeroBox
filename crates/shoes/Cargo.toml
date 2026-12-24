@@ -31,8 +31,8 @@ required-features = ["network-fixtures"]
 default = ["tun", "desktop-linux", "clash-api", "quic-server"]
 tun = ["dep:tun", "dep:smoltcp", "dep:etherparse"]
 desktop-linux = ["tun", "dep:rtnetlink"]
-clash-api = ["dep:hyper-tungstenite"]
-quic-server = []
+clash-api = ["dep:hyper-tungstenite", "dep:memory-stats"]
+quic-server = ["dep:dashmap"]
 embedded-platform = ["tun"]  # Enable Android platform callbacks in Linux host tests
 network-fixtures = ["desktop-linux", "clash-api", "quic-server"]   # Development-only protocol process fixture driver
 integration-tests = ["network-fixtures"]
@@ -124,7 +124,7 @@ blake2.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
-dashmap.workspace = true
+dashmap = { workspace = true, optional = true }
 digest.workspace = true
 etherparse = { workspace = true, optional = true }
 futures.workspace = true
@@ -138,13 +138,12 @@ h3 = { workspace = true, features = ["i-implement-a-third-party-backend-and-opt-
 h3-quinn.workspace = true
 hickory-resolver = { workspace = true, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto"] }
 http.workspace = true
-httpdate.workspace = true
 http-body-util.workspace = true
 httparse.workspace = true
 hyper = { workspace = true, features = ["client", "server", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio", "server"] }
 hyper-tungstenite = { workspace = true, optional = true }
-memory-stats.workspace = true
+memory-stats = { workspace = true, optional = true }
 indexmap.workspace = true
 ipnetwork.workspace = true
 libc.workspace = true
@@ -160,7 +159,6 @@ percent-encoding.workspace = true
 quinn = { workspace = true, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
 quinn-proto.workspace = true
 rand.workspace = true
-rand_core.workspace = true
 rcgen = { workspace = true, features = ["rustcrypto", "pem"] }
 rustc-hash.workspace = true
 regex.workspace = true

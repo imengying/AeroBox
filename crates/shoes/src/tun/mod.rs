@@ -397,7 +397,7 @@ pub(crate) async fn start_tun_server_with_fd_ownership(
     start_tun(config, resolver, close_fd_on_drop, None).await
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(test, feature = "desktop-linux")))]
 pub(crate) async fn start_tun_server_retained(
     config: ResolvedTunConfig,
     resolver: Arc<dyn Resolver>,

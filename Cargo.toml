@@ -80,7 +80,6 @@ hickory-net = { version = "0.26", default-features = false }
 hickory-resolver = { version = "0.26", default-features = false }
 http = "1.5"
 http-body-util = "0.1"
-httpdate = "1.0"
 httparse = "1.10"
 hyper = "1.12"
 hyper-tungstenite = "0.30.0"
@@ -105,7 +104,6 @@ prost = "0.14.4"
 quinn = { version = "0.11", default-features = false }
 quinn-proto = { version = "0.11", default-features = false }
 rand = "0.10"
-rand_core = "0.10"
 rcgen = { version = "0.14", default-features = false }
 regex = { version = "1.13", default-features = false, features = ["std", "perf"] }
 regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }

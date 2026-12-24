@@ -30,10 +30,12 @@ struct History {
 }
 
 struct UrlHistory {
+    #[cfg(any(test, feature = "clash-api"))]
     alive: bool,
     samples: Vec<Value>,
 }
 
+#[cfg(any(test, feature = "clash-api"))]
 #[derive(Default)]
 struct FullBudgetAttempts {
     // API batches retain request-wide deadlines and prioritize full-budget attempts.
@@ -45,10 +47,12 @@ struct FullBudgetAttempts {
 pub struct ProbeState {
     transports: Mutex<Arc<ProbeTransports>>,
     history: Mutex<HashMap<String, History>>,
+    #[cfg(any(test, feature = "clash-api"))]
     full_budget_attempts: Mutex<HashMap<String, FullBudgetAttempts>>,
 }
 
 impl ProbeState {
+    #[cfg(any(test, feature = "clash-api"))]
     pub fn url_history(&self, name: &str, url: &str) -> Value {
         self.history
             .lock()
@@ -62,6 +66,7 @@ impl ProbeState {
         Self {
             transports: Mutex::new(Arc::new(ProbeTransports::new(resolver, forbidden))),
             history: Mutex::new(HashMap::new()),
+            #[cfg(any(test, feature = "clash-api"))]
             full_budget_attempts: Mutex::new(HashMap::new()),
         }
     }
@@ -73,9 +78,11 @@ impl ProbeState {
     ) {
         let replacement = Arc::new(ProbeTransports::new(resolver, forbidden));
         *self.transports.lock() = replacement;
+        #[cfg(any(test, feature = "clash-api"))]
         self.full_budget_attempts.lock().clear();
     }
 
+    #[cfg(any(test, feature = "clash-api"))]
     pub fn decorate(&self, name: &str, object: &mut Value) {
         let histories = self.history.lock();
         let Some(history) = histories.get(name) else {
@@ -123,12 +130,14 @@ impl ProbeState {
         history.urls.insert(
             url.into(),
             UrlHistory {
+                #[cfg(any(test, feature = "clash-api"))]
                 alive: satisfied,
                 samples,
             },
         );
     }
 
+    #[cfg(any(test, feature = "clash-api"))]
     fn order_members(&self, indices: &mut [usize], members: &[String], query: &ProbeQuery) {
         let attempts = self.full_budget_attempts.lock();
         indices.sort_by_key(|&index| {
@@ -146,6 +155,7 @@ impl ProbeState {
         });
     }
 
+    #[cfg(any(test, feature = "clash-api"))]
     fn record_full_budget_attempt(
         &self,
         name: &str,
@@ -333,6 +343,7 @@ pub async fn probe(
     .await
 }
 
+#[cfg(any(test, feature = "clash-api"))]
 pub async fn probe_group(
     runtime: &ControlRuntime,
     generation: &Generation,
@@ -411,6 +422,7 @@ pub async fn probe_group(
     }
 }
 
+#[cfg(any(test, feature = "clash-api"))]
 async fn acquire_probe(
     runtime: &ControlRuntime,
     deadline: tokio::time::Instant,
@@ -458,6 +470,7 @@ async fn probe_until(
     kind: ProbeKind<'_>,
 ) -> io::Result<u16> {
     with_probe_epoch(runtime, generation, epoch, || {
+        #[cfg(any(test, feature = "clash-api"))]
         if matches!(kind, ProbeKind::Request { queued: false }) {
             generation.probes.record_full_budget_attempt(
                 name,

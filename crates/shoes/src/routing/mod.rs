@@ -5,6 +5,7 @@
 //! per-destination sessions that each route through the appropriate upstream chain
 //! based on routing rules.
 
+#[cfg(any(test, feature = "quic-server"))]
 pub(crate) mod udp_relay;
 mod udp_router;
 

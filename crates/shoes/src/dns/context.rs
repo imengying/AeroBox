@@ -87,7 +87,7 @@ impl DnsContext {
         Box::new(super::stream::TcpDnsStream::new(self.clone()))
     }
 
-    #[cfg(all(target_os = "linux", feature = "tun"))]
+    #[cfg(all(target_os = "linux", feature = "desktop-linux"))]
     pub(crate) async fn serve_tcp(
         self: &Arc<Self>,
         stream: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),

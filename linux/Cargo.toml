@@ -69,7 +69,6 @@ hickory-net = { workspace = true, features = ["tls-rustcrypto", "https-rustcrypt
 hickory-resolver = { workspace = true, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto", "system-config"] }
 tokio = { workspace = true, features = ["test-util"] }
 rcgen = { workspace = true, features = ["rustcrypto", "pem", "x509-parser"] }
-tokio-rustls = { workspace = true, features = ["tls12"] }
 shoes-test-support.workspace = true
 blake3.workspace = true
 quinn = { workspace = true, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }

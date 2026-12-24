@@ -166,6 +166,7 @@ impl AutomaticGroup {
         selected
     }
 
+    #[cfg(any(test, feature = "clash-api"))]
     pub(crate) fn peek(&self, eligible: &HashSet<&str>, udp: bool) -> Option<String> {
         let now = Instant::now();
         self.select_member(&self.state.lock(), eligible, udp, now)

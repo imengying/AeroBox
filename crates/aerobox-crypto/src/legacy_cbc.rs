@@ -281,7 +281,7 @@ impl Cipher {
         hmac.finalize().into_bytes().into()
     }
     fn encrypt_blocks(&self, plaintext: &mut [u8], mut previous: [u8; BLOCK]) {
-        for block in plaintext.chunks_exact_mut(BLOCK) {
+        for block in plaintext.as_chunks_mut::<BLOCK>().0 {
             for (byte, old) in block.iter_mut().zip(previous) {
                 *byte ^= old;
             }
@@ -289,12 +289,12 @@ impl Cipher {
                 Aes::Aes128(aes) => aes.encrypt_block(block.into()),
                 Aes::Aes256(aes) => aes.encrypt_block(block.into()),
             }
-            previous.copy_from_slice(block);
+            previous = *block;
         }
     }
     fn decrypt_blocks(&self, ciphertext: &mut [u8], mut previous: [u8; BLOCK]) {
-        for block in ciphertext.chunks_exact_mut(BLOCK) {
-            let next: [u8; BLOCK] = block.try_into().unwrap();
+        for block in ciphertext.as_chunks_mut::<BLOCK>().0 {
+            let next = *block;
             match &self.aes {
                 Aes::Aes128(aes) => aes.decrypt_block(block.into()),
                 Aes::Aes256(aes) => aes.decrypt_block(block.into()),
@@ -366,7 +366,7 @@ impl MessageDecrypter for Cipher {
         if msg.version != self.version
             || length < explicit + BLOCK * 2
             || length > explicit + MAX_PLAIN + MAC_SIZE + 256
-            || length % BLOCK != 0
+            || !length.is_multiple_of(BLOCK)
         {
             return Err(Error::DecryptError);
         }

@@ -20,9 +20,6 @@ internal object JsonNodeParser {
     internal fun parseJsonContent(content: String): NodeParseBatch =
         decodeFlatBatch(RustCoreNative.parseCanonicalOutbounds(content))
 
-    internal fun parseJsonArray(array: JSONArray): NodeParseBatch =
-        decodeFlatBatch(RustCoreNative.parseCanonicalOutbounds(array.toString()))
-
     internal fun fromFlatJsonArray(array: JSONArray, ignored: JSONObject? = null): NodeParseBatch {
         val nodes = ArrayList<ProxyNode>(array.length())
         for (index in 0 until array.length()) {

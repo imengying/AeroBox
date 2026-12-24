@@ -354,15 +354,17 @@ async fn prepare_tracking_mode(
         }
         None => crate::certificates::Registry::prepare(&mut validated, None).await?,
     };
-    let generation = if let (Some((id, rules)), Some(catalog)) =
+    let generation = if let (Some((id, _rules)), Some(catalog)) =
         (control_generation, validated.catalog.take())
     {
-        let leaf_udp_support = crate::control::catalog::leaf_udp_support(&catalog)?;
+        let _leaf_udp_support = crate::control::catalog::leaf_udp_support(&catalog)?;
         let generation = std::sync::Arc::new(crate::control::runtime::Generation {
             id,
             catalog,
-            rules,
-            leaf_udp_support,
+            #[cfg(any(test, feature = "clash-api"))]
+            rules: _rules,
+            #[cfg(any(test, feature = "clash-api"))]
+            leaf_udp_support: _leaf_udp_support,
             probes: crate::control::probes::ProbeState::new(
                 dns.get_or_create_default(),
                 dns.forbidden_ranges().to_vec(),

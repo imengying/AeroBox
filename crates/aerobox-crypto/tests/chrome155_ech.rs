@@ -149,7 +149,9 @@ fn vector<'a>(bytes: &mut &'a [u8], width: usize) -> &'a [u8] {
 fn u16s(bytes: &[u8]) -> Vec<u16> {
     assert_eq!(bytes.len() % 2, 0);
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|x| u16::from_be_bytes([x[0], x[1]]))
         .collect()
 }

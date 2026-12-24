@@ -5,7 +5,7 @@ fn cipher(bits: usize) -> Cipher {
 }
 fn encoded(bits: usize, plain: &[u8], pad: usize) -> Vec<u8> {
     let cipher = cipher(bits);
-    assert!((plain.len() + MAC_SIZE + pad) % BLOCK == 0);
+    assert!((plain.len() + MAC_SIZE + pad).is_multiple_of(BLOCK));
     assert!((1..=256).contains(&pad));
     let iv = [0x33; BLOCK];
     let mut output = Vec::from(iv);
@@ -153,7 +153,8 @@ fn suites_are_opt_in_and_key_schedule_requires_independent_mac_keys() {
     }
     assert_eq!(AES128.mac_key_len(), 20);
     assert_eq!(AES256.mac_key_len(), 20);
-    for key in [AeadKey::from([0; 32])] {
+    {
+        let key = AeadKey::from([0; 32]);
         let mut decoder = AES128.decrypter(key, &[]);
         assert!(
             decoder
@@ -507,7 +508,9 @@ fn aes_cbc_block_chaining_matches_nist_sp800_38a_vectors() {
     fn hex(value: &str) -> Vec<u8> {
         value
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
     }
@@ -574,7 +577,9 @@ fn legacy_record_hmac_matches_independent_binary_header_vectors() {
     ] {
         let expected: Vec<u8> = expected
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect();
         let cipher = cipher_for_version(128, version);

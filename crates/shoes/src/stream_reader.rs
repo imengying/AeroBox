@@ -238,6 +238,7 @@ impl StreamReader {
         }
     }
 
+    #[cfg(any(test, feature = "quic-server"))]
     pub(crate) fn into_unparsed_data(self) -> Vec<u8> {
         if self.start_offset == self.end_offset {
             return Vec::new();

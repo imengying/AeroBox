@@ -296,7 +296,7 @@ impl Active {
     }
 }
 fn wire_len(length: usize) -> usize {
-    length.checked_add(MAC_SIZE).unwrap_or(usize::MAX)
+    length.saturating_add(MAC_SIZE)
 }
 
 impl MessageEncrypter for Cipher {

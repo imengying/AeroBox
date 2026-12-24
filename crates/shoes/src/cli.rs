@@ -158,6 +158,7 @@ fn run(mode: Mode) -> i32 {
     let mut file_log_guard = FileLogShutdownGuard {
         writers: Vec::new(),
     };
+    #[cfg(feature = "clash-api")]
     writers.push(Box::new(crate::control::logs::Writer));
 
     if log_files.is_empty() || log_files.iter().any(|p| p == "-") {

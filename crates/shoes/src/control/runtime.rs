@@ -17,8 +17,10 @@ use crate::config::{ControlConfig, ValidatedConfigs};
 pub struct Generation {
     pub id: u64,
     pub catalog: Catalog,
+    #[cfg(any(test, feature = "clash-api"))]
     pub rules: Vec<serde_json::Value>,
     pub probes: super::probes::ProbeState,
+    #[cfg(any(test, feature = "clash-api"))]
     pub leaf_udp_support: std::collections::HashMap<String, bool>,
 }
 
@@ -27,9 +29,12 @@ pub struct ControlRuntime {
     pub flows: Arc<FlowRegistry>,
     pub shutdown: CancellationToken,
     pub activating: AtomicBool,
+    #[cfg(any(test, feature = "clash-api"))]
     pub connections: Arc<tokio::sync::Semaphore>,
+    #[cfg(any(test, feature = "clash-api"))]
     pub subscribers: Arc<tokio::sync::Semaphore>,
     pub probes: Arc<tokio::sync::Semaphore>,
+    #[cfg(any(test, feature = "clash-api"))]
     pub logs: Arc<super::logs::LogHub>,
     active: RwLock<Option<Arc<Generation>>>,
     probe_epoch: RwLock<CancellationToken>,
@@ -89,11 +94,14 @@ impl ControlService {
             flows: Arc::new(FlowRegistry::new(connection_notes)),
             shutdown: CancellationToken::new(),
             activating: AtomicBool::new(true),
+            #[cfg(any(test, feature = "clash-api"))]
             connections: Arc::new(tokio::sync::Semaphore::new(64)),
+            #[cfg(any(test, feature = "clash-api"))]
             subscribers: Arc::new(tokio::sync::Semaphore::new(16)),
             probes: Arc::new(tokio::sync::Semaphore::new(
                 super::probes::PROBE_CONCURRENCY,
             )),
+            #[cfg(any(test, feature = "clash-api"))]
             logs: Arc::new(super::logs::LogHub::new()),
             active: RwLock::new(None),
             probe_epoch: RwLock::new(CancellationToken::new()),

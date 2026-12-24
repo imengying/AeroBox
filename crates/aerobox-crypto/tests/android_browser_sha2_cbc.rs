@@ -91,7 +91,7 @@ fn config(cipher: u16, mutual: &str, ready: &serde_json::Value, wrong_root: bool
         builder.with_no_client_auth()
     } else {
         let text = ready["client_certificate_der_hex"].as_str().unwrap();
-        assert!(!text.is_empty() && text.len() <= 65536 && text.len() % 2 == 0);
+        assert!(!text.is_empty() && text.len() <= 65536 && text.len().is_multiple_of(2));
         let certificate: Vec<u8> = (0..text.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())

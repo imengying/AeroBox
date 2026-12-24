@@ -134,7 +134,7 @@ fn records(mut wire: &[u8], typ: u8) -> Vec<usize> {
         assert_eq!(wire[0], typ);
         assert_eq!(&wire[1..3], &[3, 3]);
         let size = u16::from_be_bytes([wire[3], wire[4]]) as usize;
-        assert!(size >= 20 && size <= 16384 + 20 && wire.len() >= size + 5);
+        assert!((20..=16384 + 20).contains(&size) && wire.len() >= size + 5);
         sizes.push(size);
         wire = &wire[size + 5..];
     }
