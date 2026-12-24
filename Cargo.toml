@@ -165,7 +165,7 @@ codegen-units = 256
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
@@ -190,6 +190,7 @@ opt-level = 3
 # debug info with NDK llvm-strip while keeping unwind tables intact.
 [profile.release-android]
 inherits = "release"
+lto = "thin"
 panic = "unwind"
 strip = "debuginfo"
 

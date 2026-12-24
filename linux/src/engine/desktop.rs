@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::Path,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::Instant,
 };
@@ -33,14 +33,23 @@ impl WindowGeometry {
     }
 }
 
-enum Write {
-    Changed,
-    Flush(mpsc::Sender<std::result::Result<(), String>>),
+struct WriterState {
+    geometry: WindowGeometry,
+    dirty: bool,
+    closed: bool,
+    flush_requested: u64,
+    flush_completed: u64,
+    flush_error: Option<String>,
+}
+
+struct WriterShared {
+    state: Mutex<WriterState>,
+    changed: Condvar,
+    flushed: Condvar,
 }
 
 pub(super) struct DesktopState {
-    geometry: Arc<Mutex<WindowGeometry>>,
-    writes: Option<mpsc::SyncSender<Write>>,
+    shared: Arc<WriterShared>,
     writer: Option<thread::JoinHandle<()>>,
 }
 
@@ -55,11 +64,21 @@ impl DesktopState {
             }
         };
         let initial = geometry;
-        let geometry = Arc::new(Mutex::new(geometry));
-        let latest = geometry.clone();
-        // A single pending notification represents the newest dimensions. There
-        // is no timer, full application snapshot, or filesystem work on the UI thread.
-        let (tx, rx) = mpsc::sync_channel(1);
+        // Coalesce pending resize notifications onto a single shared state and
+        // park on a Condvar (no channel-context heap allocations on first park).
+        let shared = Arc::new(WriterShared {
+            state: Mutex::new(WriterState {
+                geometry,
+                dirty: false,
+                closed: false,
+                flush_requested: 0,
+                flush_completed: 0,
+                flush_error: None,
+            }),
+            changed: Condvar::new(),
+            flushed: Condvar::new(),
+        });
+        let worker = shared.clone();
         let writer = thread::Builder::new()
             .name("aerobox-window".into())
             .spawn(move || {
@@ -67,8 +86,25 @@ impl DesktopState {
                 // window. Its final flush must never overwrite that instance's
                 // newer geometry with the values read during process startup.
                 let mut persisted = initial;
-                while let Ok(message) = rx.recv() {
-                    let current = *latest.lock().unwrap();
+                let mut state = worker.state.lock().unwrap();
+                loop {
+                    while !state.dirty
+                        && state.flush_requested == state.flush_completed
+                        && !state.closed
+                    {
+                        state = worker.changed.wait(state).unwrap();
+                    }
+                    if !state.dirty
+                        && state.flush_requested == state.flush_completed
+                        && state.closed
+                    {
+                        break;
+                    }
+                    let current = state.geometry;
+                    let flush_target = state.flush_requested;
+                    state.dirty = false;
+                    drop(state);
+
                     let result = if persisted == current {
                         Ok(())
                     } else {
@@ -77,50 +113,64 @@ impl DesktopState {
                     if let Err(error) = &result {
                         logs.push(log::Level::Error, &format!("保存窗口状态失败：{error:#}"));
                     }
-                    if let Write::Flush(reply) = message {
-                        let _ = reply.send(result.map_err(|error| format!("{error:#}")));
+
+                    state = worker.state.lock().unwrap();
+                    if flush_target > state.flush_completed {
+                        state.flush_error = result.err().map(|error| format!("{error:#}"));
+                        state.flush_completed = flush_target;
+                        worker.flushed.notify_all();
                     }
                 }
             })
             .expect("window state writer");
         Self {
-            geometry,
-            writes: Some(tx),
+            shared,
             writer: Some(writer),
         }
+    }
+
+    fn current(&self) -> WindowGeometry {
+        self.shared.state.lock().unwrap().geometry
     }
 
     fn update(&self, geometry: WindowGeometry) {
         if !geometry.valid() {
             return;
         }
-        let mut current = self.geometry.lock().unwrap();
-        if *current == geometry {
+        let mut state = self.shared.state.lock().unwrap();
+        if state.geometry == geometry {
             return;
         }
-        *current = geometry;
-        drop(current);
-        if let Some(writes) = &self.writes {
-            let _ = writes.try_send(Write::Changed);
-        }
+        state.geometry = geometry;
+        state.dirty = true;
+        self.shared.changed.notify_one();
     }
 
     fn flush(&self) -> Result<()> {
-        let (tx, rx) = mpsc::channel();
-        self.writes
-            .as_ref()
-            .context("窗口状态已关闭")?
-            .send(Write::Flush(tx))
-            .context("窗口状态保存任务已结束")?;
-        rx.recv()
-            .context("窗口状态保存任务已结束")?
-            .map_err(anyhow::Error::msg)
+        let mut state = self.shared.state.lock().unwrap();
+        anyhow::ensure!(!state.closed, "窗口状态已关闭");
+        state.flush_requested += 1;
+        let target = state.flush_requested;
+        self.shared.changed.notify_one();
+        while state.flush_completed < target {
+            anyhow::ensure!(!state.closed, "窗口状态保存任务已结束");
+            state = self.shared.flushed.wait(state).unwrap();
+        }
+        match &state.flush_error {
+            Some(error) => Err(anyhow::Error::msg(error.clone())),
+            None => Ok(()),
+        }
     }
 }
 
 impl Drop for DesktopState {
     fn drop(&mut self) {
-        self.writes.take();
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            state.closed = true;
+            self.shared.changed.notify_one();
+            self.shared.flushed.notify_all();
+        }
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
@@ -178,7 +228,7 @@ impl Service {
     }
 
     pub fn window_geometry(&self) -> WindowGeometry {
-        *self.desktop.geometry.lock().unwrap()
+        self.desktop.current()
     }
 
     pub fn save_window_geometry(&self, width: i32, height: i32) {
@@ -236,7 +286,7 @@ mod tests {
         drop(desktop);
         let reopened = DesktopState::new(directory.path(), logs);
         assert_eq!(
-            *reopened.geometry.lock().unwrap(),
+            reopened.current(),
             WindowGeometry {
                 width: 1499,
                 height: 700
