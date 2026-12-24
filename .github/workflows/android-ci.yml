@@ -4,18 +4,40 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
       - 'android/**'
       - 'crates/**'
+      - '!crates/shoes/src/desktop/**'
+      - '!crates/shoes/src/clash_api/**'
+      - '!crates/shoes/src/hysteria2_server*'
+      - '!crates/shoes/src/tuic_server*'
+      - '!crates/shoes/tests/**'
       - 'vendor/**'
+      - '!vendor/softbuffer/**'
+      - '!vendor/shadowsocks-service/**'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/android-native.yml'
   push:
     branches:
       - main
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
       - 'android/**'
       - 'crates/**'
+      - '!crates/shoes/src/desktop/**'
+      - '!crates/shoes/src/clash_api/**'
+      - '!crates/shoes/src/hysteria2_server*'
+      - '!crates/shoes/src/tuic_server*'
+      - '!crates/shoes/tests/**'
       - 'vendor/**'
+      - '!vendor/softbuffer/**'
+      - '!vendor/shadowsocks-service/**'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/android-native.yml'
 
@@ -83,9 +105,9 @@ jobs:
       - name: Cache Rust host checks
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: android/rust/crates/aerobox-android -> ../../target
+          workspaces: ". -> target"
           shared-key: android-host
-          key: ${{ hashFiles('android/rust/crates/aerobox-android/Cargo.lock', 'crates/aerobox-config/Cargo.lock', 'crates/aerobox-subscription/Cargo.lock') }}
+          key: ${{ hashFiles('Cargo.lock') }}
           cache-on-failure: true
 
       - name: Download verified JNI libraries

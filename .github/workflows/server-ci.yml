@@ -4,15 +4,49 @@ on:
   push:
     branches: [main]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "server/**"
-      - "crates/**"
+      - "crates/net-common/**"
+      - "crates/tls-cert-policy/**"
+      - "crates/tsubasa/**"
+      - "crates/aerobox-primitives/**"
+      - "crates/aerobox-crypto/**"
+      - "crates/shoes/**"
+      - "!crates/shoes/src/desktop/**"
+      - "!crates/shoes/src/tun/**"
+      - "!crates/shoes/src/clash_api/**"
+      - "!crates/shoes/src/hysteria2_server*"
+      - "!crates/shoes/src/tuic_server*"
+      - "!crates/shoes/tests/**"
       - "vendor/**"
+      - "!vendor/softbuffer/**"
+      - "!vendor/smoltcp/**"
       - ".github/workflows/server-ci.yml"
   pull_request:
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "server/**"
-      - "crates/**"
+      - "crates/net-common/**"
+      - "crates/tls-cert-policy/**"
+      - "crates/tsubasa/**"
+      - "crates/aerobox-primitives/**"
+      - "crates/aerobox-crypto/**"
+      - "crates/shoes/**"
+      - "!crates/shoes/src/desktop/**"
+      - "!crates/shoes/src/tun/**"
+      - "!crates/shoes/src/clash_api/**"
+      - "!crates/shoes/src/hysteria2_server*"
+      - "!crates/shoes/src/tuic_server*"
+      - "!crates/shoes/tests/**"
       - "vendor/**"
+      - "!vendor/softbuffer/**"
+      - "!vendor/smoltcp/**"
       - ".github/workflows/server-ci.yml"
   workflow_dispatch:
   workflow_call:
@@ -45,7 +79,6 @@ jobs:
       CARGO_BUILD_JOBS: 2
     defaults:
       run:
-        working-directory: server
         shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
@@ -85,15 +118,15 @@ jobs:
           targets: ${{ steps.target.outputs.triple }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: server -> target
+          workspaces: ". -> target"
           key: server-${{ matrix.arch }}-${{ matrix.libc }}-${{ inputs.version && 'release' || 'dev' }}
       - if: ${{ !inputs.version }}
         name: Build and test with independent clients
         run: |
-          cargo fmt --check
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo build --locked
-          cargo test --locked -- --test-threads=1
+          cargo fmt -p aerobox-server -- --check
+          cargo clippy --no-deps --locked -p aerobox-server --all-targets -- -D warnings
+          cargo build --locked -p aerobox-server
+          cargo test --locked -p aerobox-server -- --test-threads=1
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o sing-box.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
           echo '6e8f1df4be5a483351e55a2e6ab24e21b7a2c804d2d787a7899c7a969ee9f9b7  sing-box.tar.gz' | sha256sum -c
@@ -102,15 +135,15 @@ jobs:
           echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  xray.zip' | sha256sum -c
           unzip -q xray.zip xray
           chmod +x xray
-          cd "$GITHUB_WORKSPACE/server"
-          python3 scripts/test-interop.py target/debug/aerobox-server "$RUNNER_TEMP/sing-box" "$RUNNER_TEMP/xray"
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          scripts/package.sh target/debug/aerobox-server amd64 glibc "$version"
+          cd "$GITHUB_WORKSPACE"
+          python3 server/scripts/test-interop.py target/debug/aerobox-server "$RUNNER_TEMP/sing-box" "$RUNNER_TEMP/xray"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("server/Cargo.toml", "rb"))["package"]["version"])')
+          server/scripts/package.sh target/debug/aerobox-server amd64 glibc "$version"
       - if: ${{ !inputs.version }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: aerobox-server-ci-amd64-glibc
-          path: server/target/packages/AeroBoxServer-linux-amd64-glibc.tar.gz
+          path: target/packages/AeroBoxServer-linux-amd64-glibc.tar.gz
           if-no-files-found: error
           retention-days: 3
       - if: inputs.version
@@ -121,12 +154,12 @@ jobs:
           ARCH: ${{ matrix.arch }}
           LIBC: ${{ matrix.libc }}
         run: |
-          cargo build --release --locked --target "$TARGET"
-          scripts/package.sh "target/$TARGET/release/aerobox-server" "$ARCH" "$LIBC" "$AEROBOX_VERSION"
+          cargo build --release --locked -p aerobox-server --target "$TARGET"
+          server/scripts/package.sh "target/$TARGET/release/aerobox-server" "$ARCH" "$LIBC" "$AEROBOX_VERSION"
       - if: inputs.version
         uses: actions/upload-artifact@v7.0.2
         with:
           name: release-server-${{ matrix.arch }}-${{ matrix.libc }}
-          path: server/target/packages/AeroBoxServer-linux-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz
+          path: target/packages/AeroBoxServer-linux-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz
           if-no-files-found: error
           retention-days: 1

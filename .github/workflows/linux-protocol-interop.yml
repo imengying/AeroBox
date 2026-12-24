@@ -4,9 +4,15 @@ on:
   push:
     branches: [main]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "linux/**"
       - "crates/**"
       - "vendor/**"
+      - "!vendor/softbuffer/**"
+      - "!vendor/shadowsocks-service/**"
       - "!linux/src/ui/**"
       - "!linux/ui/**"
       - "!linux/resources/icons/**"
@@ -14,9 +20,15 @@ on:
       - ".github/workflows/linux-protocol-interop.yml"
   pull_request:
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "linux/**"
       - "crates/**"
       - "vendor/**"
+      - "!vendor/softbuffer/**"
+      - "!vendor/shadowsocks-service/**"
       - "!linux/src/ui/**"
       - "!linux/ui/**"
       - "!linux/resources/icons/**"
@@ -59,7 +71,7 @@ jobs:
             crates/aerobox-crypto/tests/fixtures/**/go.sum
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: linux -> target
+          workspaces: ". -> target"
       - name: Install native dependencies
         run: |
           sudo apt-get update

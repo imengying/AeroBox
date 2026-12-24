@@ -40,7 +40,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: android/rust/target/ci-jni
-          key: android-jni-${{ runner.os }}-arm64-v8a-${{ hashFiles('android/rust/**', '!android/rust/**/target/**', '!android/rust/**/*.md', '!android/rust/tests/**', '!android/rust/android/tests/**', '!android/rust/scripts/test-*.sh', '!android/rust/crates/*/tests/**', '!android/rust/crates/*/validation/**', 'crates/**', '!crates/**/target/**', '!crates/**/.git/**', '!crates/**/build/**', '!crates/**/*.md', '!crates/*/tests/**', '!crates/*/validation/**', '!crates/shoes/benches/**', '!crates/shoes/examples/**', '!crates/shoes/scripts/**', 'vendor/**', '!vendor/**/target/**', '!vendor/**/*.md', '!vendor/*/tests/**', '!vendor/*/benches/**', '.github/workflows/android-native.yml', 'android/scripts/ci/install-android-packages.sh', 'android/scripts/ci/setup-android-sdk.sh') }}
+          key: android-jni-${{ runner.os }}-arm64-v8a-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'android/rust/**', '!android/rust/**/target/**', '!android/rust/**/*.md', '!android/rust/tests/**', '!android/rust/android/tests/**', '!android/rust/scripts/test-*.sh', '!android/rust/crates/*/tests/**', '!android/rust/crates/*/validation/**', 'crates/**', '!crates/**/target/**', '!crates/**/.git/**', '!crates/**/build/**', '!crates/**/*.md', '!crates/*/tests/**', '!crates/*/validation/**', '!crates/shoes/src/desktop/**', '!crates/shoes/src/clash_api/**', '!crates/shoes/src/hysteria2_server*', '!crates/shoes/src/tuic_server*', '!crates/shoes/benches/**', '!crates/shoes/examples/**', '!crates/shoes/scripts/**', 'vendor/**', '!vendor/**/target/**', '!vendor/**/*.md', '!vendor/*/tests/**', '!vendor/*/benches/**', '!vendor/softbuffer/**', '!vendor/shadowsocks-service/**', '.github/workflows/android-native.yml', 'android/scripts/ci/install-android-packages.sh', 'android/scripts/ci/setup-android-sdk.sh') }}
       - name: Set up Android SDK
         if: steps.jni.outputs.cache-hit != 'true'
         run: bash scripts/ci/setup-android-sdk.sh
@@ -57,7 +57,7 @@ jobs:
         if: steps.jni.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: android/rust/crates/aerobox-android -> ../../target/android-cargo
+          workspaces: ". -> android/rust/target/android-cargo"
           shared-key: android-native-arm64-v8a-ndk-${{ env.ANDROID_NDK_VERSION }}
           cache-on-failure: true
       - name: Build and audit JNI library

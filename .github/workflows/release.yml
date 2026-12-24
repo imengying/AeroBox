@@ -146,7 +146,7 @@ jobs:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: linux -> target
+          workspaces: ". -> target"
           cache-on-failure: true
       - name: Check package version contract
         run: |
@@ -162,7 +162,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: release-linux
-          path: linux/target/packages/AeroBoxForLinux-linux-amd64.tar.gz
+          path: target/packages/AeroBoxForLinux-linux-amd64.tar.gz
           if-no-files-found: error
           retention-days: 1
       - name: Upload Linux build logs

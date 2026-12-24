@@ -4,15 +4,25 @@ on:
   push:
     branches: [main]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "linux/**"
       - "crates/**"
       - "vendor/**"
+      - "!vendor/shadowsocks-service/**"
       - ".github/workflows/linux-ci.yml"
   pull_request:
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       - "linux/**"
       - "crates/**"
       - "vendor/**"
+      - "!vendor/shadowsocks-service/**"
       - ".github/workflows/linux-ci.yml"
   workflow_dispatch:
 
@@ -22,7 +32,6 @@ permissions:
 defaults:
   run:
     shell: bash
-    working-directory: linux
 
 concurrency:
   group: linux-ci-${{ github.ref }}
@@ -47,7 +56,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: linux -> target
+          workspaces: ". -> target"
           cache-on-failure: true
       - name: Check package version contract
         run: |
@@ -56,30 +65,41 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev dbus-daemon dconf-cli dconf-service libglib2.0-bin gsettings-desktop-schemas fonts-noto-cjk nftables libcap2-bin iproute2 util-linux desktop-file-utils
-      - name: Check formatting and lint
+      - name: Check formatting, lint, and shared crates
         run: |
-          cargo fmt --manifest-path ../crates/aerobox-config/Cargo.toml --check
-          cargo clippy --manifest-path ../crates/aerobox-config/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path ../crates/aerobox-config/Cargo.toml --locked
-          cargo fmt --manifest-path ../crates/aerobox-subscription/Cargo.toml --check
-          cargo clippy --manifest-path ../crates/aerobox-subscription/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path ../crates/aerobox-subscription/Cargo.toml --locked
-          cargo fmt --manifest-path ../crates/net-common/Cargo.toml --check
-          cargo clippy --manifest-path ../crates/net-common/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path ../crates/net-common/Cargo.toml --locked
-          cargo fmt --manifest-path ../crates/tls-cert-policy/Cargo.toml --check
-          cargo fmt --manifest-path ../crates/tsubasa/Cargo.toml --check
-          cargo clippy --manifest-path ../crates/tsubasa/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path ../crates/tsubasa/Cargo.toml --locked
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets --features "$AEROBOX_TEST_FEATURES" --locked -- -D warnings
+          cargo fmt \
+            -p aerobox-config \
+            -p aerobox-subscription \
+            -p aerobox-net-common \
+            -p aerobox-tls-cert-policy \
+            -p aerobox-tsubasa \
+            -p aerobox-for-linux \
+            -p aerobox-xtask \
+            -- --check
+          cargo clippy --no-deps --locked \
+            -p aerobox-config \
+            -p aerobox-subscription \
+            -p aerobox-net-common \
+            -p aerobox-tls-cert-policy \
+            -p aerobox-tsubasa \
+            --all-targets -- -D warnings
+          cargo clippy --no-deps --locked \
+            -p aerobox-for-linux \
+            -p aerobox-xtask \
+            --all-targets --features "$AEROBOX_TEST_FEATURES" -- -D warnings
+          cargo test --locked \
+            -p aerobox-config \
+            -p aerobox-subscription \
+            -p aerobox-net-common \
+            -p aerobox-tsubasa
       - name: Check network task ownership and fuzz formatting
         run: cargo xtask network
       - name: Test workspace and process recovery contracts
         run: |
-          cargo test --workspace --features "$AEROBOX_TEST_FEATURES" --locked -- --test-threads=1 --skip package::tests::
-          cargo test --manifest-path ../crates/shoes/Cargo.toml -p shoes-test-support --locked
-          cargo test --manifest-path ../crates/shoes/Cargo.toml --features network-fixtures --locked \
+          cargo test --locked -p aerobox-for-linux -p aerobox-xtask \
+            --features "$AEROBOX_TEST_FEATURES" -- --test-threads=1 --skip package::tests::
+          cargo test --locked -p shoes-test-support
+          cargo test --locked -p shoes --features network-fixtures \
             --test process_contract --test quinn_pacing --test rule_allocation \
             --test retention_allocation --test matcher_invariants --test rule_properties \
             -- --test-threads=1
@@ -90,30 +110,35 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          cargo test --features "$AEROBOX_TEST_FEATURES" --test desktop_privileges --locked -- --run
-          cargo test --manifest-path ../crates/shoes/Cargo.toml --lib --features network-fixtures --locked desktop::linux::tests::dns_linklocal::scoped_dns_capture_preserves_replies_and_lan -- --ignored --exact --test-threads=1
-          cargo test --manifest-path ../crates/shoes/Cargo.toml --lib --features network-fixtures --locked desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable -- --ignored --exact --test-threads=1
+          cargo test --locked -p aerobox-for-linux --features "$AEROBOX_TEST_FEATURES" \
+            --test desktop_privileges -- --run
+          cargo test --locked -p shoes --lib --features network-fixtures \
+            desktop::linux::tests::dns_linklocal::scoped_dns_capture_preserves_replies_and_lan \
+            -- --ignored --exact --test-threads=1
+          cargo test --locked -p shoes --lib --features network-fixtures \
+            desktop::linux::tests::proxy_monitor::proxy_routes_recover_and_route_less_loopback_stays_usable \
+            -- --ignored --exact --test-threads=1
       - name: Build UI checks
-        run: cargo build --bin AeroBox --features "$AEROBOX_TEST_FEATURES" --locked
+        run: cargo build --locked -p aerobox-for-linux --bin AeroBox --features "$AEROBOX_TEST_FEATURES"
       - name: Test Slint UI at 1x scale
         run: |
-          timeout 60s scripts/test-ui.sh
-          AEROBOX_TEST_WIDTH=480 timeout 60s scripts/test-ui.sh
+          timeout 60s linux/scripts/test-ui.sh
+          AEROBOX_TEST_WIDTH=480 timeout 60s linux/scripts/test-ui.sh
       - name: Test Slint UI at 1.25x scale
         env:
           AEROBOX_TEST_SCALE: "1.25"
-        run: timeout 60s scripts/test-ui.sh
+        run: timeout 60s linux/scripts/test-ui.sh
       - name: Test Slint UI at 2x scale
         env:
           AEROBOX_TEST_SCALE: "2"
-        run: timeout 60s scripts/test-ui.sh
+        run: timeout 60s linux/scripts/test-ui.sh
       - name: Build and verify release package
         run: cargo xtask package
       - name: Upload verified Linux test package
         uses: actions/upload-artifact@v7.0.2
         with:
           name: linux-ci-amd64
-          path: linux/target/packages/AeroBoxForLinux-linux-amd64.tar.gz
+          path: target/packages/AeroBoxForLinux-linux-amd64.tar.gz
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v7.0.2
@@ -122,6 +147,6 @@ jobs:
           name: linux-build-logs
           path: |
             linux/target/build-logs/
-            linux/target/ui-smoke/
+            target/ui-smoke/
           if-no-files-found: ignore
           retention-days: 3
