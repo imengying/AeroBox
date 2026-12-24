@@ -1,0 +1,215 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aerobox-config",
+    "crates/aerobox-crypto",
+    "crates/aerobox-primitives",
+    "crates/aerobox-subscription",
+    "crates/net-common",
+    "crates/shoes",
+    "crates/shoes/tests/support",
+    "crates/tls-cert-policy",
+    "crates/tsubasa",
+    "linux",
+    "linux/tools/xtask",
+    "server",
+    "android/rust/crates/aerobox-android",
+]
+default-members = [
+    "crates/aerobox-config",
+    "crates/aerobox-crypto",
+    "crates/aerobox-primitives",
+    "crates/aerobox-subscription",
+    "crates/net-common",
+    "crates/shoes",
+    "crates/tls-cert-policy",
+    "crates/tsubasa",
+    "linux",
+    "linux/tools/xtask",
+    "server",
+    "android/rust/crates/aerobox-android",
+]
+exclude = [
+    "linux/tools/xtask/fuzz",
+    "android/rust/tests/http2-transport",
+    "android/rust/tests/tls-options",
+    "crates/aerobox-crypto/validation/reality",
+    "crates/aerobox-crypto/validation/tls-stream",
+    "crates/aerobox-crypto/validation/transport",
+    "vendor",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal workspace crates
+aerobox-config = { path = "crates/aerobox-config" }
+aerobox-crypto = { path = "crates/aerobox-crypto" }
+aerobox-net-common = { path = "crates/net-common" }
+aerobox-primitives = { path = "crates/aerobox-primitives" }
+aerobox-subscription = { path = "crates/aerobox-subscription" }
+aerobox-tls-cert-policy = { path = "crates/tls-cert-policy" }
+aerobox-tsubasa = { path = "crates/tsubasa" }
+shoes = { path = "crates/shoes" }
+shoes-test-support = { path = "crates/shoes/tests/support" }
+
+# Shared external crates (pinned to explicit semver bounds, no "*")
+aho-corasick = "1.1"
+anyhow = "1.0.104"
+async-trait = "0.1"
+base64 = "0.23.1"
+blake2 = "0.11"
+blake3 = { version = "1.8", features = ["pure"] }
+bytes = "1.12"
+chacha20poly1305 = { version = "=0.10.1", default-features = false }
+chrono = "0.4"
+dashmap = "6.2"
+digest = "0.11"
+etherparse = "0.21"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+futures = "0.3"
+getrandom = { version = "0.4", features = ["std"] }
+h2 = "0.4"
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+hickory-net = { version = "0.26", default-features = false }
+hickory-resolver = { version = "0.26", default-features = false }
+http = "1.5"
+http-body-util = "0.1"
+httpdate = "1.0"
+httparse = "1.10"
+hyper = "1.12"
+hyper-tungstenite = "0.30.0"
+hyper-util = "0.1"
+indexmap = "2.14"
+ipnetwork = { version = "0.21", features = ["serde"] }
+jni = "0.22"
+libc = "0.2.191"
+log = { version = "0.4.32", features = ["std"] }
+lru = "0.19"
+md-5 = "0.11"
+memchr = "2.8"
+memory-stats = "1.2.0"
+mime_guess = "2.0"
+ml-kem = { version = "0.3.4", features = ["zeroize"] }
+nftables = "0.6.3"
+notify = "8.2"
+# 0.13's futex_time64 probe triggers SIGSYS on 32-bit Android API 26-29.
+parking_lot = "0.12.5"
+percent-encoding = "2.3.2"
+prost = "0.14.4"
+quinn = { version = "0.11", default-features = false }
+quinn-proto = { version = "0.11", default-features = false }
+rand = "0.10"
+rand_core = "0.10"
+rcgen = { version = "0.14", default-features = false }
+regex = { version = "1.13", default-features = false, features = ["std", "perf"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
+reqwest = { version = "0.13.5", default-features = false }
+rtnetlink = "0.24"
+rustc-hash = "2.1"
+rustls = { version = "=0.23.46", default-features = false }
+rustls-pki-types = "1"
+ruzstd = "0.9.1"
+serde = { version = "1.0.229", features = ["derive", "std"] }
+serde_json = "1.0.154"
+serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
+sha2 = "0.11"
+shake = "0.1"
+smoltcp = { version = "0.14", default-features = false }
+sntpc = { version = "=0.11.0", default-features = false }
+socket2 = { version = "0.6", features = ["all"] }
+subtle = "2.6"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = "1.54.1"
+tokio-rustls = { version = "0.26", default-features = false }
+tokio-util = "0.7"
+tracing = { version = "0.1", default-features = false }
+tun = "0.8"
+url = "2.5.8"
+uuid = "1.29"
+webpki-roots = "1.0"
+x509-parser = { version = "0.18", default-features = false }
+yaml-rust2 = { version = "0.13", default-features = false }
+yamux = "=0.14.1"
+zeroize = "1.9"
+
+[patch.crates-io]
+blake3 = { path = "vendor/blake3" }
+h2 = { path = "vendor/h2" }
+h3 = { path = "vendor/h3/h3" }
+h3-quinn = { path = "vendor/h3/h3-quinn" }
+hickory-net = { path = "vendor/hickory-dns/crates/net" }
+hickory-proto = { path = "vendor/hickory-dns/crates/proto" }
+hickory-resolver = { path = "vendor/hickory-dns/crates/resolver" }
+nix = { path = "vendor/nix" }
+quinn = { path = "vendor/quinn" }
+quinn-proto = { path = "vendor/quinn-proto" }
+rcgen = { path = "vendor/rcgen" }
+rustls = { path = "vendor/rustls/rustls" }
+shadowsocks-service = { path = "vendor/shadowsocks-service" }
+smoltcp = { path = "vendor/smoltcp" }
+softbuffer = { path = "vendor/softbuffer" }
+
+[profile.dev]
+debug = 0
+
+# The full kernel test binary is large. Keep its debug metadata bounded on
+# 8 GiB build hosts; dependencies retain their normal dev debug settings.
+[profile.test.package.shoes]
+debug = 0
+codegen-units = 256
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Keep hot crypto and packet-processing crates at peak optimization.
+[profile.release.package.aerobox-crypto]
+opt-level = 3
+[profile.release.package.aerobox-tsubasa]
+opt-level = 3
+[profile.release.package.blake3]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.rustls]
+opt-level = 3
+[profile.release.package.smoltcp]
+opt-level = 3
+
+# Android JNI (`cdylib`) catches panics across the JNI boundary and strips
+# debug info with NDK llvm-strip while keeping unwind tables intact.
+[profile.release-android]
+inherits = "release"
+panic = "unwind"
+strip = "debuginfo"
+
+[profile.release-android.package.aerobox-crypto]
+opt-level = 3
+[profile.release-android.package.aerobox-tsubasa]
+opt-level = 3
+[profile.release-android.package.blake3]
+opt-level = 3
+[profile.release-android.package.chacha20poly1305]
+opt-level = 3
+[profile.release-android.package.aes-gcm]
+opt-level = 3
+[profile.release-android.package.rustls]
+opt-level = 3
+[profile.release-android.package.smoltcp]
+opt-level = 3
+# Keep the large protocol crate's LLVM working set within the build host's
+# memory limit. Final thin LTO still optimizes across these partitions.
+[profile.release-android.package.shoes]
+codegen-units = 16

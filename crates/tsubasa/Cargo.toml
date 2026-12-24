@@ -1,31 +1,31 @@
 [package]
 name = "aerobox-tsubasa"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 publish = false
-license = "MIT"
+license.workspace = true
 
 [dependencies]
 aes = { version = "0.8", features = ["zeroize"] }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
-blake2 = "0.11"
-bytes = "1"
+blake2.workspace = true
+bytes.workspace = true
 ctr = "0.9"
-getrandom = { version = "0.4", features = ["std"] }
+getrandom.workspace = true
 hkdf = "0.12"
-log = "0.4"
-ml-kem = { version = "0.3.4", features = ["zeroize"] }
-parking_lot = "0.12.5"
+log.workspace = true
+ml-kem.workspace = true
+parking_lot.workspace = true
 sha2 = "0.10"
-subtle = "2"
-thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+subtle.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
-zeroize = "1"
+zeroize.workspace = true
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"

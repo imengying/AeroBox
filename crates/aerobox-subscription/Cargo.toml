@@ -1,20 +1,20 @@
 [package]
 name = "aerobox-subscription"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 publish = false
-license = "MIT"
+license.workspace = true
 
 [dependencies]
-aerobox-config = { path = "../aerobox-config" }
-anyhow = "1.0.104"
-base64 = "0.23.1"
-percent-encoding = "2.3.2"
-serde = { version = "1.0.229", features = ["derive", "std"] }
-serde_json = "1.0.154"
-serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
-url = "2.5.8"
+aerobox-config.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+url.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

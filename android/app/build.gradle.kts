@@ -46,6 +46,11 @@ val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
     group = "build"
     description = "Build the in-repository Rust JNI library for Android arm64-v8a"
     workingDir(rootProject.file("rust"))
+    inputs.files(
+        rootProject.file("../Cargo.toml"),
+        rootProject.file("../Cargo.lock"),
+        rootProject.file("../rust-toolchain.toml"),
+    )
     inputs.files(rootProject.fileTree("rust") {
         exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md")
         // Host tests and fixtures do not participate in the Android library.
@@ -191,6 +196,11 @@ val buildHostRustNative = tasks.register<Exec>("buildHostRustNative") {
     group = "build"
     description = "Build the host Rust JNI library for JVM unit tests"
     workingDir(rootProject.file("rust"))
+    inputs.files(
+        rootProject.file("../Cargo.toml"),
+        rootProject.file("../Cargo.lock"),
+        rootProject.file("../rust-toolchain.toml"),
+    )
     inputs.files(rootProject.fileTree("rust/crates/aerobox-android") {
         exclude("**/target/**", "**/tests/**", "**/validation/**")
     })
@@ -207,8 +217,8 @@ val buildHostRustNative = tasks.register<Exec>("buildHostRustNative") {
             "shoes/scripts/**",
         )
     })
-    outputs.file(rootProject.file("rust/target/debug/libaerobox.so"))
-    environment("CARGO_TARGET_DIR", rootProject.file("rust/target").absolutePath)
+    outputs.file(rootProject.file("../target/debug/libaerobox.so"))
+    environment("CARGO_TARGET_DIR", rootProject.file("../target").absolutePath)
     commandLine(
         "cargo",
         "build",
@@ -233,7 +243,7 @@ tasks.withType<Test>().configureEach {
         systemProperty("java.library.path", hostJniDir)
     } else {
         dependsOn(buildHostRustNative)
-        systemProperty("java.library.path", rootProject.file("rust/target/debug").absolutePath)
+        systemProperty("java.library.path", rootProject.file("../target/debug").absolutePath)
     }
     maxHeapSize = "512m"
     maxParallelForks = 1

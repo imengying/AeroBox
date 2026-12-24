@@ -3,12 +3,13 @@ set -eu
 
 cd "$(dirname "$0")/.."
 project_dir=$(pwd)
+repo_root=$(cd "$project_dir/.." && pwd)
 mode=${1:-interop}
 case "$mode" in
     --unit|--crypto|--ktls|interop) ;;
     *) printf 'Usage: %s [--unit|--crypto|--ktls]\n' "$0" >&2; exit 2 ;;
 esac
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$project_dir/target"}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$repo_root/target"}
 mkdir -p "$CARGO_TARGET_DIR"
 export CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd)
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0

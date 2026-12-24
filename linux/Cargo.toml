@@ -1,15 +1,3 @@
-[workspace]
-members = ["tools/xtask"]
-default-members = ["."]
-exclude = ["tools/xtask/fuzz"]
-resolver = "3"
-
-[workspace.package]
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
-license = "MIT"
-
 [package]
 name = "aerobox-for-linux"
 version.workspace = true
@@ -30,12 +18,12 @@ ui-smoke = []
 network-fixtures = ["shoes/network-fixtures"]
 
 [dependencies]
-aerobox-config = { path = "../crates/aerobox-config" }
-aerobox-subscription = { path = "../crates/aerobox-subscription" }
-shoes = { path = "../crates/shoes" }
-aerobox-crypto = { path = "../crates/aerobox-crypto" }
-anyhow = "1.0.104"
-async-trait = "*"
+aerobox-config.workspace = true
+aerobox-subscription.workspace = true
+shoes.workspace = true
+aerobox-crypto.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "compat-1-18",
@@ -48,89 +36,46 @@ i-slint-backend-winit = { version = "1.19.1", default-features = false, features
     "renderer-software",
 ] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
-serde = { version = "1.0.229", features = ["derive", "std"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
-uuid = { version = "1.29.3", features = ["v4", "serde"] }
-base64 = "0.23.1"
-url = "2.5.8"
-sha2 = "0.11.1"
-libc = "0.2.191"
-tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "*", features = ["time", "io", "rt", "compat"] }
-log = { version = "0.4.32", features = ["std"] }
-chrono = "*"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-futures = "*"
-ipnetwork = { version = "0.21", features = ["serde"] }
-parking_lot = "0.12.5"
-regex = { version = "1", default-features = false, features = ["std", "perf"] }
-rtnetlink = "0.24"
-rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli-decompress"] }
-socket2 = { version = "*", features = ["all"] }
-
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+reqwest = { workspace = true, features = ["blocking", "rustls-no-provider"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
+base64.workspace = true
+url.workspace = true
+sha2.workspace = true
+libc.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true, features = ["time", "io", "rt", "compat"] }
+log.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+futures.workspace = true
+ipnetwork.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+rtnetlink.workspace = true
+rustls = { workspace = true, features = ["std", "tls12", "brotli-decompress"] }
+socket2.workspace = true
 
 [build-dependencies]
 slint-build = "1.19.1"
 
 [dev-dependencies]
-serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
-reqwest = { version = "0.13.5", default-features = false, features = ["socks"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli"] }
-hickory-net = { version = "*", default-features = false, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }
-hickory-resolver = { version = "*", default-features = false, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto", "system-config"] }
-tokio = { version = "1.54.1", features = ["test-util"] }
-rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem", "x509-parser"] }
-tokio-rustls = { version = "*", default-features = false, features = ["tls12"] }
-shoes-test-support = { path = "../crates/shoes/tests/support" }
-blake3 = { version = "*", features = ["pure"] }
-quinn = { version = "*", default-features = false, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
+serde_yaml.workspace = true
+reqwest = { workspace = true, features = ["socks"] }
+rustls = { workspace = true, features = ["std", "tls12", "brotli"] }
+hickory-net = { workspace = true, features = ["tls-rustcrypto", "https-rustcrypto", "quic-rustcrypto", "h3-rustcrypto", "webpki-roots"] }
+hickory-resolver = { workspace = true, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto", "system-config"] }
+tokio = { workspace = true, features = ["test-util"] }
+rcgen = { workspace = true, features = ["rustcrypto", "pem", "x509-parser"] }
+tokio-rustls = { workspace = true, features = ["tls12"] }
+shoes-test-support.workspace = true
+blake3.workspace = true
+quinn = { workspace = true, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
 
 [lints.cargo]
 unused_dependencies = "deny"
-
-[profile.dev]
-debug = 0
-
-[profile.release]
-opt-level = "s"
-strip = true
-lto = true
-codegen-units = 1
-panic = "abort"
-
-# Keep hot crypto and packet-processing crates at peak optimization.
-[profile.release.package.aerobox-crypto]
-opt-level = 3
-[profile.release.package.aerobox-tsubasa]
-opt-level = 3
-[profile.release.package.blake3]
-opt-level = 3
-[profile.release.package.chacha20poly1305]
-opt-level = 3
-[profile.release.package.aes-gcm]
-opt-level = 3
-[profile.release.package.rustls]
-opt-level = 3
-[profile.release.package.smoltcp]
-opt-level = 3
-
-[patch.crates-io]
-softbuffer = { path = "../vendor/softbuffer" }
-h2 = { path = "../vendor/h2" }
-rustls = { path = "../vendor/rustls/rustls" }
-blake3 = { path = "../vendor/blake3" }
-h3 = { path = "../vendor/h3/h3" }
-h3-quinn = { path = "../vendor/h3/h3-quinn" }
-hickory-net = { path = "../vendor/hickory-dns/crates/net" }
-hickory-proto = { path = "../vendor/hickory-dns/crates/proto" }
-hickory-resolver = { path = "../vendor/hickory-dns/crates/resolver" }
-nix = { path = "../vendor/nix" }
-smoltcp = { path = "../vendor/smoltcp" }
-quinn = { path = "../vendor/quinn" }
-quinn-proto = { path = "../vendor/quinn-proto" }
-rcgen = { path = "../vendor/rcgen" }
 
 [[test]]
 name = "desktop_privileges"

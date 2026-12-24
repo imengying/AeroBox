@@ -10,5 +10,5 @@
 ## 构建
 
 - Android：`android/gradlew -p android :app:assembleRelease`（原生库在 `android/rust/crates/aerobox-android`）
-- Linux：`cargo build --manifest-path linux/Cargo.toml --release`
-- 服务端：`cargo build --manifest-path server/Cargo.toml --release`
+- Linux：`cargo build -p aerobox-for-linux --release`
+- 服务端：`cargo build -p aerobox-server --release`

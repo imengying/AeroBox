@@ -6,8 +6,9 @@ arch=${2:?expected amd64 or arm64}
 libc=${3:?expected glibc or musl}
 version=${4:?expected release version}
 server_dir=$(cd "$(dirname "$0")/.." && pwd)
+repo_root=$(cd "$server_dir/.." && pwd)
 bundle=AeroBoxServer-linux-$arch-$libc
-output=$server_dir/target/packages
+output=${AEROBOX_PACKAGE_DIR:-${CARGO_TARGET_DIR:-$repo_root/target}/packages}
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 

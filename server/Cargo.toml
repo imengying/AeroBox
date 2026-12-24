@@ -1,61 +1,22 @@
 [package]
 name = "aerobox-server"
 version = "0.1.1"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 publish = false
-license = "MIT"
+license.workspace = true
 
 [dependencies]
-aerobox-net-common = { path = "../crates/net-common" }
-aerobox-tsubasa = { path = "../crates/tsubasa" }
-anyhow = "1"
-log = "0.4"
-rustls-pki-types = "1"
-base64 = "0.22"
-getrandom = { version = "0.4", features = ["std"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
-shoes = { path = "../crates/shoes", default-features = false }
+aerobox-net-common.workspace = true
+aerobox-tsubasa.workspace = true
+anyhow.workspace = true
+log.workspace = true
+rustls-pki-types.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+shoes = { workspace = true, default-features = false }
 shadowsocks-service = { version = "=1.25.0", default-features = false }
-uuid = { version = "1", features = ["serde", "v4"] }
-
-[patch.crates-io]
-shadowsocks-service = { path = "../vendor/shadowsocks-service" }
-h2 = { path = "../vendor/h2" }
-rustls = { path = "../vendor/rustls/rustls" }
-blake3 = { path = "../vendor/blake3" }
-h3 = { path = "../vendor/h3/h3" }
-h3-quinn = { path = "../vendor/h3/h3-quinn" }
-hickory-net = { path = "../vendor/hickory-dns/crates/net" }
-hickory-proto = { path = "../vendor/hickory-dns/crates/proto" }
-hickory-resolver = { path = "../vendor/hickory-dns/crates/resolver" }
-quinn = { path = "../vendor/quinn" }
-quinn-proto = { path = "../vendor/quinn-proto" }
-rcgen = { path = "../vendor/rcgen" }
-
-[profile.dev]
-debug = 0
-codegen-units = 64
-incremental = false
-
-[profile.release]
-opt-level = "s"
-lto = "thin"
-codegen-units = 1
-panic = "abort"
-strip = true
-
-[profile.release.package.aerobox-crypto]
-opt-level = 3
-[profile.release.package.aerobox-tsubasa]
-opt-level = 3
-[profile.release.package.blake3]
-opt-level = 3
-[profile.release.package.chacha20poly1305]
-opt-level = 3
-[profile.release.package.aes-gcm]
-opt-level = 3
-[profile.release.package.rustls]
-opt-level = 3
+uuid = { workspace = true, features = ["serde", "v4"] }

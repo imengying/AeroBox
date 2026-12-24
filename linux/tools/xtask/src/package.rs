@@ -1,4 +1,4 @@
-use crate::{APP_ID, process, root, target};
+use crate::{APP_ID, process, repo_root, root, target};
 use anyhow::{Result, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
@@ -93,7 +93,8 @@ pub fn check(path: &Path) -> Result<()> {
         ensure!(entry.unpack_in(directory.path())?, "Invalid archive path");
     }
     ensure!(expected.is_empty(), "Missing archive files: {expected:?}");
-    let manifest: toml::Value = toml::from_str(&fs::read_to_string(root().join("Cargo.toml"))?)?;
+    let manifest: toml::Value =
+        toml::from_str(&fs::read_to_string(repo_root().join("Cargo.toml"))?)?;
     let version = std::env::var("AEROBOX_VERSION")
         .ok()
         .filter(|value| !value.is_empty())

@@ -16,10 +16,14 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
+pub(crate) fn repo_root() -> PathBuf {
+    root().parent().unwrap().to_path_buf()
+}
+
 fn target() -> PathBuf {
     env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("target"))
+        .unwrap_or_else(|| repo_root().join("target"))
 }
 
 fn cargo(args: &[&str]) -> Result<()> {
@@ -69,29 +73,61 @@ fn run() -> Result<()> {
         Some("network") => network()?,
         Some("test") => {
             network()?;
-            for shared in [
-                "../crates/aerobox-config/Cargo.toml",
-                "../crates/aerobox-subscription/Cargo.toml",
-                "../crates/net-common/Cargo.toml",
-                "../crates/tsubasa/Cargo.toml",
-            ] {
-                cargo(&["fmt", "--manifest-path", shared, "--check"])?;
-                cargo(&[
-                    "clippy",
-                    "--manifest-path",
-                    shared,
-                    "--all-targets",
-                    "--locked",
-                    "--",
-                    "-D",
-                    "warnings",
-                ])?;
-                cargo(&["test", "--manifest-path", shared, "--locked"])?;
-            }
-            cargo(&["fmt", "--all", "--check"])?;
+            cargo(&[
+                "fmt",
+                "-p",
+                "aerobox-config",
+                "-p",
+                "aerobox-subscription",
+                "-p",
+                "aerobox-net-common",
+                "-p",
+                "aerobox-tls-cert-policy",
+                "-p",
+                "aerobox-tsubasa",
+                "-p",
+                "aerobox-for-linux",
+                "-p",
+                "aerobox-xtask",
+                "--",
+                "--check",
+            ])?;
             cargo(&[
                 "clippy",
-                "--workspace",
+                "--no-deps",
+                "-p",
+                "aerobox-config",
+                "-p",
+                "aerobox-subscription",
+                "-p",
+                "aerobox-net-common",
+                "-p",
+                "aerobox-tsubasa",
+                "--all-targets",
+                "--locked",
+                "--",
+                "-D",
+                "warnings",
+            ])?;
+            cargo(&[
+                "test",
+                "-p",
+                "aerobox-config",
+                "-p",
+                "aerobox-subscription",
+                "-p",
+                "aerobox-net-common",
+                "-p",
+                "aerobox-tsubasa",
+                "--locked",
+            ])?;
+            cargo(&[
+                "clippy",
+                "--no-deps",
+                "-p",
+                "aerobox-for-linux",
+                "-p",
+                "aerobox-xtask",
                 "--all-targets",
                 "--features",
                 "network-fixtures,ui-smoke",
@@ -102,25 +138,21 @@ fn run() -> Result<()> {
             ])?;
             cargo(&[
                 "test",
-                "--workspace",
+                "-p",
+                "aerobox-for-linux",
+                "-p",
+                "aerobox-xtask",
                 "--features",
                 "network-fixtures,ui-smoke",
                 "--locked",
                 "--",
                 "--test-threads=1",
             ])?;
+            cargo(&["test", "-p", "shoes-test-support", "--locked"])?;
             cargo(&[
                 "test",
-                "--manifest-path",
-                "../crates/shoes/Cargo.toml",
                 "-p",
-                "shoes-test-support",
-                "--locked",
-            ])?;
-            cargo(&[
-                "test",
-                "--manifest-path",
-                "../crates/shoes/Cargo.toml",
+                "shoes",
                 "--features",
                 "network-fixtures",
                 "--locked",
@@ -143,6 +175,8 @@ fn run() -> Result<()> {
         Some("ui") => {
             cargo(&[
                 "build",
+                "-p",
+                "aerobox-for-linux",
                 "--bin",
                 "AeroBox",
                 "--features",
@@ -152,7 +186,14 @@ fn run() -> Result<()> {
             process::run(Command::new("scripts/test-ui.sh").arg(target().join("debug/AeroBox")))?;
         }
         Some("package") => {
-            cargo(&["build", "--release", "--locked", "--no-default-features"])?;
+            cargo(&[
+                "build",
+                "-p",
+                "aerobox-for-linux",
+                "--release",
+                "--locked",
+                "--no-default-features",
+            ])?;
             let archive = package::create()?;
             package::check(&archive)?;
             println!("Package: {}", archive.display());

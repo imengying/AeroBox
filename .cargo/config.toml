@@ -1,3 +1,6 @@
+[alias]
+xtask = "run --quiet --locked -p aerobox-xtask --bin xtask --"
+
 # Static linking for musl targets
 [target.'cfg(target_env = "musl")']
 rustflags = ["-C", "target-feature=+crt-static"]

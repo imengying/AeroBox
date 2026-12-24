@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-target_dir=${CARGO_TARGET_DIR:-target}
+repo_root=$(cd "$(dirname "$0")/../.." && pwd)
+target_dir=${CARGO_TARGET_DIR:-"$repo_root/target"}
 test_scale=${AEROBOX_TEST_SCALE:-1}
 case "$test_scale" in 1|1.25|2) ;; *) printf '%s\n' 'AEROBOX_TEST_SCALE must be 1, 1.25 or 2' >&2; exit 1 ;; esac
 test_width=${AEROBOX_TEST_WIDTH:-1400}

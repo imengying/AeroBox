@@ -17,8 +17,9 @@ if [[ -n "${BASE_COMMIT:-}" ]] && git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev
     ':(top)crates/shoes/src/http2/alpn.rs' \
     ':(top)crates/shoes/src/config/types/tls.rs' ':(top)crates/shoes/src/crypto' \
     ':(top)crates/shoes/src/async_stream.rs' ':(top)crates/shoes/src/sync_adapter.rs' \
-    rust/crates/aerobox-android/Cargo.toml rust/crates/aerobox-android/Cargo.lock \
-    rust/.cargo rust/rust-toolchain.toml scripts/ci; then
+    ':(top)Cargo.toml' ':(top)Cargo.lock' \
+    rust/crates/aerobox-android/Cargo.toml \
+    rust/.cargo ':(top)rust-toolchain.toml' scripts/ci; then
   run_tls=0
 fi
 printf 'AEROBOX_TEST_TLS=%s\n' "$run_tls" >> "${GITHUB_ENV:?GITHUB_ENV is required}"
@@ -39,9 +40,9 @@ if [[ -n "${BASE_COMMIT:-}" ]] && git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev
     ':(top)crates/shoes/src/crypto/crypto_tls_stream.rs' ':(top)crates/aerobox-primitives/src/digest.rs' \
     ':(top)crates/shoes/src/websocket' ':(top)vendor/h2' \
     ':(top)crates/shoes/src/tls_client_handler.rs' ':(top)crates/shoes/src/reality' \
-    rust/tests/http2-transport rust/crates/aerobox-android/Cargo.toml \
-    rust/crates/aerobox-android/Cargo.lock rust/.cargo \
-    rust/rust-toolchain.toml scripts/ci; then
+    rust/tests/http2-transport ':(top)Cargo.toml' ':(top)Cargo.lock' \
+    rust/crates/aerobox-android/Cargo.toml \
+    rust/.cargo ':(top)rust-toolchain.toml' scripts/ci; then
   run_http2=0
 fi
 printf 'AEROBOX_TEST_HTTP2=%s\n' "$run_http2" >> "$GITHUB_ENV"

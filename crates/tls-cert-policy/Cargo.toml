@@ -1,10 +1,10 @@
 [package]
 name = "aerobox-tls-cert-policy"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 publish = false
-license = "MIT"
+license.workspace = true
 autotests = false
 
 [lib]
@@ -13,11 +13,11 @@ test = false
 doctest = false
 
 [dependencies]
-# Each consuming workspace selects its AeroBox rustls fork, including the
-# shared ECH rejection verifier hook, through its existing crates.io patch.
-rustls = { version = "=0.23.46", default-features = false, features = ["std"] }
+# The consuming workspace selects AeroBox's rustls fork, including the shared
+# ECH rejection verifier hook, through its root crates.io patch table.
+rustls = { workspace = true, features = ["std"] }
 sha2 = "=0.10.9"
-x509-parser = { version = "=0.18.1", default-features = false }
+x509-parser.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

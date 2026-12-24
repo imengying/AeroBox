@@ -2,35 +2,16 @@
 name = "shoes"
 version = "0.3.8"
 publish = false # Cargo strips fork patches from crates.io packages.
-edition = "2024"
-rust-version = "1.99.1"
+edition.workspace = true
+rust-version.workspace = true
 autotests = false
 autobenches = false
-license = "MIT"
+license.workspace = true
 description = "A multi-protocol proxy server."
 repository = "https://github.com/cfal/shoes/"
 readme = "README.md"
 keywords = ["proxy", "proxy-server", "shadowsocks", "v2ray", "vmess"]
 categories = ["command-line-utilities", "network-programming"]
-
-[workspace]
-members = ["tests/support"]
-resolver = "3"
-
-[patch.crates-io]
-h2 = { path = "../../vendor/h2" }
-rustls = { path = "../../vendor/rustls/rustls" }
-blake3 = { path = "../../vendor/blake3" }
-h3 = { path = "../../vendor/h3/h3" }
-h3-quinn = { path = "../../vendor/h3/h3-quinn" }
-hickory-net = { path = "../../vendor/hickory-dns/crates/net" }
-hickory-proto = { path = "../../vendor/hickory-dns/crates/proto" }
-hickory-resolver = { path = "../../vendor/hickory-dns/crates/resolver" }
-nix = { path = "../../vendor/nix" }
-smoltcp = { path = "../../vendor/smoltcp" }
-quinn = { path = "../../vendor/quinn" }
-quinn-proto = { path = "../../vendor/quinn-proto" }
-rcgen = { path = "../../vendor/rcgen" }
 
 [lib]
 name = "shoes"
@@ -128,70 +109,69 @@ path = "tests/stress.rs"
 required-features = ["stress-tests"]
 
 [dependencies]
-aerobox-net-common = { path = "../net-common" }
-aerobox-tls-cert-policy = { path = "../tls-cert-policy" }
-aerobox-tsubasa = { path = "../tsubasa" }
-aho-corasick = "1"
-async-trait = "*"
-aerobox-primitives = { path = "../aerobox-primitives" }
-aerobox-crypto = { path = "../aerobox-crypto" }
-base64 = "*"
-blake2 = "0.11"
-blake3 = { version = "*", features = ["pure"] }
-bytes = "*"
-chrono = "*"
-dashmap = "*"
-digest = "*"
-etherparse = { version = "*", optional = true }
-futures = "*"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-ruzstd = "0.9.1"
-prost = "0.14.4"
-yamux = "=0.14.1"
-yaml-rust2 = { version = "0.13", default-features = false }
-h2 = "*"
-h3 = { version = "*", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
-h3-quinn = "*"
-hickory-resolver = { version = "*", default-features = false, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto"] }
-http = "*"
-httpdate = "1"
-http-body-util = "*"
-httparse = "*"
-hyper = { version = "*", features = ["client", "server", "http1", "http2"] }
-hyper-util = { version = "*", features = ["tokio", "server"] }
-hyper-tungstenite = "0.30.0"
-memory-stats = "1.2.0"
-indexmap = "*"
-ipnetwork = { version = "0.21", features = ["serde"] }
-libc = "*"
-log = { version = "*", features = ["std", "release_max_level_info"] }
-lru = "*"
-md-5 = "*"
-memchr = "*"
-mime_guess = "*"
-ml-kem = { version = "0.3.4", features = ["zeroize"] }
-notify = "*"
-# 0.13's futex_time64 probe triggers SIGSYS on 32-bit Android API 26-29.
-parking_lot = "0.12.5"
-percent-encoding = "*"
-quinn = { version = "*", default-features = false, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
-quinn-proto = { version = "0.11", default-features = false }
-rand = "0.10"
-rand_core = "0.10"
-rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem"] }
-rustc-hash = "*"
-regex = { version = "1", default-features = false, features = ["std", "perf"] }
-regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "brotli-decompress", "zlib-custom"] }
-serde = { version = "*", features = ["derive", "std"] }
-serde_json = { version = "*", features = ["preserve_order"] }
-serde_yaml = "*"
-shake = "*"
-smoltcp = { version = "*", optional = true, default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
-socket2 = { version = "*", features = ["all"] }
-sntpc = { version = "=0.11.0", default-features = false }
-subtle = "*"
-tokio = { version = "*", features = [
+aerobox-net-common.workspace = true
+aerobox-tls-cert-policy.workspace = true
+aerobox-tsubasa.workspace = true
+aerobox-primitives.workspace = true
+aerobox-crypto.workspace = true
+aho-corasick.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+blake2.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+dashmap.workspace = true
+digest.workspace = true
+etherparse = { workspace = true, optional = true }
+futures.workspace = true
+flate2.workspace = true
+ruzstd.workspace = true
+prost.workspace = true
+yamux.workspace = true
+yaml-rust2.workspace = true
+h2.workspace = true
+h3 = { workspace = true, features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+h3-quinn.workspace = true
+hickory-resolver = { workspace = true, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto"] }
+http.workspace = true
+httpdate.workspace = true
+http-body-util.workspace = true
+httparse.workspace = true
+hyper = { workspace = true, features = ["client", "server", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["tokio", "server"] }
+hyper-tungstenite.workspace = true
+memory-stats.workspace = true
+indexmap.workspace = true
+ipnetwork.workspace = true
+libc.workspace = true
+log = { workspace = true, features = ["std", "release_max_level_info"] }
+lru.workspace = true
+md-5.workspace = true
+memchr.workspace = true
+mime_guess.workspace = true
+ml-kem.workspace = true
+notify.workspace = true
+parking_lot.workspace = true
+percent-encoding.workspace = true
+quinn = { workspace = true, features = ["log", "runtime-tokio", "rustls-rustcrypto"] }
+quinn-proto.workspace = true
+rand.workspace = true
+rand_core.workspace = true
+rcgen = { workspace = true, features = ["rustcrypto", "pem"] }
+rustc-hash.workspace = true
+regex.workspace = true
+regex-automata.workspace = true
+rustls = { workspace = true, features = ["std", "tls12", "brotli-decompress", "zlib-custom"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+serde_yaml.workspace = true
+shake.workspace = true
+smoltcp = { workspace = true, optional = true, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
+socket2.workspace = true
+sntpc.workspace = true
+subtle.workspace = true
+tokio = { workspace = true, features = [
     "fs",
     "io-util",
     "macros",
@@ -202,42 +182,27 @@ tokio = { version = "*", features = [
     "sync",
     "time",
 ] }
-tokio-util = { version = "*", features = ["time", "io", "rt", "compat"] }
-tracing = { version = "0.1", default-features = false, features = ["release_max_level_info"] }
-tun = { version = "*", optional = true, features = ["async"] }
-url = "*"
-uuid = "1"
-webpki-roots = { version = "*" }
-x509-parser = { version = "*", default-features = false, features = [] }
-zeroize = "*"
-chacha20poly1305 = { version = "=0.10.1", default-features = false }
+tokio-util = { workspace = true, features = ["time", "io", "rt", "compat"] }
+tracing = { workspace = true, features = ["release_max_level_info"] }
+tun = { workspace = true, optional = true, features = ["async"] }
+url.workspace = true
+uuid.workspace = true
+webpki-roots.workspace = true
+x509-parser.workspace = true
+zeroize.workspace = true
+chacha20poly1305.workspace = true
 
 [dev-dependencies]
-tokio = { version = "*", features = ["test-util"] }
-rcgen = { version = "*", default-features = false, features = ["rustcrypto", "pem", "x509-parser"] }
-sha2 = "0.11.1"
-shoes-test-support = { path = "tests/support" }
-tempfile = "*"
-tokio-rustls = { version = "*", default-features = false, features = ["tls12"] }
+tokio = { workspace = true, features = ["test-util"] }
+rcgen = { workspace = true, features = ["rustcrypto", "pem", "x509-parser"] }
+sha2.workspace = true
+shoes-test-support.workspace = true
+tempfile.workspace = true
+tokio-rustls = { workspace = true, features = ["tls12"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rtnetlink = { version = "0.24", optional = true }
-hickory-resolver = { version = "*", default-features = false, features = ["system-config"] }
+rtnetlink = { workspace = true, optional = true }
+hickory-resolver = { workspace = true, features = ["system-config"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-nftables = "0.6.3"
-
-[profile.release]
-opt-level = 3
-lto = "fat"
-strip = true
-
-[profile.dev]
-debug = 1
-incremental = false
-
-# The full kernel test binary is large. Keep its debug metadata bounded on
-# the 8 GiB build host; dependencies retain their normal dev debug settings.
-[profile.test.package.shoes]
-debug = 0
-codegen-units = 256
+nftables.workspace = true

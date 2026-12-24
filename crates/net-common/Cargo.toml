@@ -1,18 +1,18 @@
 [package]
 name = "aerobox-net-common"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 publish = false
-license = "MIT"
+license.workspace = true
 
 [dependencies]
-bytes = "1"
-regex = { version = "1", default-features = false, features = ["std", "perf"] }
-tokio = { version = "1", features = ["io-util"] }
+bytes.workspace = true
+regex.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints.rust]
 unsafe_code = "forbid"

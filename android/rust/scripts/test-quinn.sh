@@ -3,7 +3,7 @@
 set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 repo_root="$(cd -- "$project_dir/../.." && pwd)"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/crates/shoes/target}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/target}"
 cargo test --offline --locked --manifest-path "$repo_root/vendor/quinn-proto/Cargo.toml" \
   --no-default-features --features rustls-rustcrypto,log,bloom \
   --config "patch.crates-io.rustls.path=\"$repo_root/vendor/rustls/rustls\"" \
