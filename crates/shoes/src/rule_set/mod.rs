@@ -468,7 +468,7 @@ pub(crate) fn validate_remote_paths(configs: &mut [Config], extra: &[PathBuf]) -
         Ok(std::path::absolute(path)?.starts_with(&directory)
             || source_identity(path)?.starts_with(&directory_identity))
     };
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     if directory_identity == source_identity(&crate::session::state_directory())? {
         return Err(invalid(
             "rule_cache_dir overlaps the managed TUN state directory",

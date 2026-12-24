@@ -1,28 +1,14 @@
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::io;
+use std::collections::HashSet;
 
-use crate::config::{ConfigSelection, GroupType, ResolvedClientChain, ResolvedClientHop};
-use crate::control::catalog::{Catalog, CatalogNode, api_group, protocol_type};
+use crate::config::{ConfigSelection, GroupType};
+use crate::control::catalog::{CatalogNode, api_group, protocol_type};
 use crate::control::runtime::Generation;
 use crate::control::selection::Choices;
 use crate::control::url_test::AutomaticGroup;
-use crate::option_util::OneOrSome;
 
-pub fn leaf_udp_support(catalog: &Catalog) -> io::Result<HashMap<String, bool>> {
-    let mut support = HashMap::new();
-    for (name, node) in &catalog.nodes {
-        let CatalogNode::Leaf(client) = node else {
-            continue;
-        };
-        let chain = ResolvedClientChain {
-            hops: OneOrSome::One(ResolvedClientHop::Single((**client).clone())),
-        };
-        let udp = crate::tcp::chain_builder::supports_udp_offline(&chain)?;
-        support.insert(name.clone(), udp);
-    }
-    Ok(support)
-}
+#[cfg(test)]
+pub use crate::control::catalog::leaf_udp_support;
 
 pub fn proxy(generation: &Generation, choices: &Choices, name: &str) -> Option<Value> {
     let node = generation.catalog.nodes.get(name)?;

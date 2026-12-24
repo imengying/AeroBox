@@ -221,7 +221,7 @@ mod transport_tests {
                 let error = stream.read_u8().await.unwrap_err();
                 assert!(error.to_string().starts_with("H2 recv error: "));
                 assert_eq!(
-                    crate::clash_api::probes::local_failure(&error),
+                    crate::control::probes::local_failure(&error),
                     local,
                     "{error:?}"
                 );

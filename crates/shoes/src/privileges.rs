@@ -13,9 +13,9 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 use futures::StreamExt;
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 use rtnetlink::{
     packet_core::{
         NLM_F_ACK, NLM_F_CREATE, NLM_F_EXCL, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
@@ -31,7 +31,7 @@ pub trait Privileges: Send + Sync {
     async fn mark_async(&self, socket: socket2::SockRef<'_>, value: u32) -> io::Result<()>;
     fn dns_admission(&self, socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()>;
     fn tun(&self, name: &str, offload: Option<bool>) -> io::Result<(OwnedFd, bool)>;
-    #[cfg(feature = "tun")]
+    #[cfg(feature = "desktop-linux")]
     async fn route(
         &self,
         handle: &rtnetlink::Handle,
@@ -78,7 +78,7 @@ pub(crate) async fn mark_async(socket: socket2::SockRef<'_>, value: u32) -> io::
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub(crate) fn dns_admission(socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()> {
     if let Some(p) = provider() {
         p.dns_admission(socket, blocked)
@@ -87,7 +87,7 @@ pub(crate) fn dns_admission(socket: socket2::SockRef<'_>, blocked: bool) -> io::
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub fn apply_dns_admission(socket: socket2::SockRef<'_>, blocked: bool) -> io::Result<()> {
     use socket2::{Domain, Protocol, SockFilter, Type};
     if socket.domain()? != Domain::IPV6
@@ -124,7 +124,7 @@ pub(crate) fn tun(name: &str, offload: Option<bool>) -> io::Result<(OwnedFd, boo
     p.tun(name, offload)
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub(crate) async fn route(
     handle: &rtnetlink::Handle,
     message: RouteNetlinkMessage,
@@ -138,7 +138,7 @@ pub(crate) async fn route(
     execute_route(handle.clone(), packet).await
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub fn route_flags(packet: &NetlinkMessage<RouteNetlinkMessage>) -> io::Result<u16> {
     let create = match &packet.payload {
         NetlinkPayload::InnerMessage(
@@ -160,7 +160,7 @@ pub fn route_flags(packet: &NetlinkMessage<RouteNetlinkMessage>) -> io::Result<u
     Ok(NLM_F_REQUEST | NLM_F_ACK | if create { NLM_F_CREATE | NLM_F_EXCL } else { 0 })
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub async fn execute_route(
     mut handle: rtnetlink::Handle,
     packet: NetlinkMessage<RouteNetlinkMessage>,
@@ -180,7 +180,7 @@ pub async fn execute_route(
     .map_err(io::Error::other)?
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub(crate) async fn nft(lease: BorrowedFd<'_>, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {
     let Some(p) = provider() else {
         return Err(io::Error::new(
@@ -191,7 +191,7 @@ pub(crate) async fn nft(lease: BorrowedFd<'_>, args: &[&str], input: &[u8]) -> i
     p.nft(lease, args, input).await
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub(crate) async fn clear_dns(mark: u32, mask: u32) -> io::Result<()> {
     if let Some(p) = provider() {
         p.clear_dns(mark, mask).await
@@ -200,7 +200,7 @@ pub(crate) async fn clear_dns(mark: u32, mask: u32) -> io::Result<()> {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub(crate) fn sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
     if let Some(p) = provider() {
         p.sysctl(interface, ipv6)
@@ -209,7 +209,7 @@ pub(crate) fn sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "tun"))]
+#[cfg(all(target_os = "linux", feature = "desktop-linux"))]
 pub fn apply_sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
     let (family, setting, value) = if ipv6 {
         ("ipv6", "disable_ipv6", "0")

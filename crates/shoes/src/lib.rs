@@ -22,7 +22,28 @@ mod anytls;
 mod async_stream;
 use aerobox_net_common::buf_reader;
 mod certificates;
+#[cfg(feature = "clash-api")]
 mod clash_api;
+#[cfg(not(feature = "clash-api"))]
+mod clash_api {
+    use std::io;
+    use std::sync::Arc;
+
+    pub(crate) struct ApiService;
+
+    impl ApiService {
+        pub(crate) async fn start(
+            _runtime: Arc<crate::control::runtime::ControlRuntime>,
+        ) -> io::Result<Self> {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Clash API listener support is disabled in this build",
+            ))
+        }
+
+        pub(crate) async fn shutdown(&mut self) {}
+    }
+}
 mod client_proxy_chain;
 mod client_proxy_selector;
 mod clock;
@@ -41,6 +62,7 @@ mod h2mux;
 mod http2;
 mod http3_transport;
 mod http_handler;
+#[cfg(feature = "quic-server")]
 mod hysteria2_server;
 mod listener_tasks;
 mod mixed_handler;
@@ -93,6 +115,7 @@ mod tls_hello;
 mod tls_server_handler;
 mod trojan_handler;
 mod tsubasa;
+#[cfg(feature = "quic-server")]
 mod tuic_server;
 mod udp_fragments;
 mod uot;

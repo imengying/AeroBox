@@ -157,7 +157,7 @@ async fn load_candidate(
 
 struct PreparedServers {
     ntp: crate::ntp::Prepared,
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     managed: Option<std::sync::Arc<crate::desktop::Ingress>>,
     cache_lease: Option<std::sync::Arc<CacheLease>>,
     remote_rules: crate::rule_updater::Refresh,
@@ -357,7 +357,7 @@ async fn prepare_tracking_mode(
     let generation = if let (Some((id, rules)), Some(catalog)) =
         (control_generation, validated.catalog.take())
     {
-        let leaf_udp_support = crate::clash_api::dto::leaf_udp_support(&catalog)?;
+        let leaf_udp_support = crate::control::catalog::leaf_udp_support(&catalog)?;
         let generation = std::sync::Arc::new(crate::control::runtime::Generation {
             id,
             catalog,
@@ -368,6 +368,7 @@ async fn prepare_tracking_mode(
                 dns.forbidden_ranges().to_vec(),
             ),
         });
+        #[cfg(feature = "clash-api")]
         crate::clash_api::json_bytes(&crate::clash_api::dto::proxies(&generation))?;
         Some(generation)
     } else {
@@ -390,7 +391,7 @@ async fn prepare_tracking_mode(
             validated.ntp.clone(),
             previous_servers.map(|previous| &previous.ntp),
         ),
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         managed: network.ingress(),
         cache_lease: cache_lease.clone(),
         remote_rules: crate::rule_updater::Refresh::new(
@@ -556,7 +557,7 @@ impl RunningServers {
             let resolver = prepared.dns.get_for_server(dns_ref);
             #[cfg(feature = "tun")]
             if let ResolvedConfig::TunServer(config) = config {
-                #[cfg(all(feature = "tun", target_os = "linux"))]
+                #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
                 if config.auto_route {
                     let ingress = prepared
                         .managed

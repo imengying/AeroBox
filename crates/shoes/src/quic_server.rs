@@ -14,6 +14,7 @@ use crate::rustls_config_util::try_create_server_config_with_source;
 use crate::tcp::tcp_client_handler_factory::create_tcp_client_proxy_selector;
 use crate::tcp::tcp_handler::TcpServerHandler;
 use crate::tcp::tcp_server_handler_factory::{HandlerServices, create_tcp_server_handler_shared};
+#[cfg(feature = "quic-server")]
 use crate::uuid_util::parse_uuid;
 
 async fn start_quic_server(
@@ -294,24 +295,35 @@ pub async fn start_quic_servers(
             password,
             udp_enabled,
         } => {
-            // TODO: hash password instead of passing directly
-            let hysteria2_password: Arc<str> = password.into();
+            #[cfg(feature = "quic-server")]
+            {
+                // TODO: hash password instead of passing directly
+                let hysteria2_password: Arc<str> = password.into();
 
-            for bind_address in bind_addresses.into_iter() {
-                let quic_server_config = quic_server_config.clone();
-                let client_proxy_selector = client_proxy_selector.clone();
-                let resolver = resolver.clone();
-                let result = crate::hysteria2_server::start_hysteria2_server(
-                    bind_address,
-                    quic_server_config,
-                    hysteria2_password.clone(),
-                    client_proxy_selector,
-                    resolver,
-                    num_endpoints,
-                    udp_enabled,
-                )
-                .await;
-                collect_started_listeners(&mut handles, result).await?;
+                for bind_address in bind_addresses.into_iter() {
+                    let quic_server_config = quic_server_config.clone();
+                    let client_proxy_selector = client_proxy_selector.clone();
+                    let resolver = resolver.clone();
+                    let result = crate::hysteria2_server::start_hysteria2_server(
+                        bind_address,
+                        quic_server_config,
+                        hysteria2_password.clone(),
+                        client_proxy_selector,
+                        resolver,
+                        num_endpoints,
+                        udp_enabled,
+                    )
+                    .await;
+                    collect_started_listeners(&mut handles, result).await?;
+                }
+            }
+            #[cfg(not(feature = "quic-server"))]
+            {
+                let _ = (password, udp_enabled);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "Hysteria2 server support is disabled in this build",
+                ));
             }
         }
         ResolvedServerProxyConfig::TuicV5 {
@@ -319,24 +331,35 @@ pub async fn start_quic_servers(
             password,
             zero_rtt_handshake,
         } => {
-            let uuid: Arc<[u8]> = parse_uuid(&uuid)?.into();
-            let password: Arc<str> = password.into();
-            for bind_address in bind_addresses.into_iter() {
-                let quic_server_config = quic_server_config.clone();
-                let client_proxy_selector = client_proxy_selector.clone();
-                let resolver = resolver.clone();
-                let result = crate::tuic_server::start_tuic_server(
-                    bind_address,
-                    quic_server_config,
-                    uuid.clone(),
-                    password.clone(),
-                    client_proxy_selector,
-                    resolver,
-                    num_endpoints,
-                    zero_rtt_handshake,
-                )
-                .await;
-                collect_started_listeners(&mut handles, result).await?;
+            #[cfg(feature = "quic-server")]
+            {
+                let uuid: Arc<[u8]> = parse_uuid(&uuid)?.into();
+                let password: Arc<str> = password.into();
+                for bind_address in bind_addresses.into_iter() {
+                    let quic_server_config = quic_server_config.clone();
+                    let client_proxy_selector = client_proxy_selector.clone();
+                    let resolver = resolver.clone();
+                    let result = crate::tuic_server::start_tuic_server(
+                        bind_address,
+                        quic_server_config,
+                        uuid.clone(),
+                        password.clone(),
+                        client_proxy_selector,
+                        resolver,
+                        num_endpoints,
+                        zero_rtt_handshake,
+                    )
+                    .await;
+                    collect_started_listeners(&mut handles, result).await?;
+                }
+            }
+            #[cfg(not(feature = "quic-server"))]
+            {
+                let _ = (uuid, password, zero_rtt_handshake);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "TUIC server support is disabled in this build",
+                ));
             }
         }
         tcp_protocol => {

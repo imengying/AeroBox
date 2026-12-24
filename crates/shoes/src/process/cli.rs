@@ -232,7 +232,7 @@ pub(super) async fn run_inner(
         result = Box::pin(lifetime.scope(prepare_tracking(&paths, configs, None, None, &mut discovered, control, &topology))) => result?,
     };
     network.prepare_network().await?;
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     {
         prepared.managed = network.ingress();
     }

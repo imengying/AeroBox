@@ -179,7 +179,7 @@ impl NetworkProcess {
                 #[cfg(feature = "tun")]
                 prepared.tun_fds.extend(descriptors);
                 network.prepare_network().await?;
-                #[cfg(all(feature = "tun", target_os = "linux"))]
+                #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
                 {
                     prepared.managed = network.ingress();
                 }

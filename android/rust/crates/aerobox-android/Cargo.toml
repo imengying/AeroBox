@@ -19,7 +19,7 @@ aerobox-config.workspace = true
 aerobox-subscription.workspace = true
 anyhow.workspace = true
 jni.workspace = true
-shoes = { workspace = true, features = ["embedded-platform"] }
+shoes = { workspace = true, default-features = false, features = ["embedded-platform"] }
 serde.workspace = true
 serde_json.workspace = true
 ipnetwork.workspace = true

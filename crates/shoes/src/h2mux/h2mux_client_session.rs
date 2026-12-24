@@ -364,7 +364,7 @@ mod tests {
                         fault.inject();
                         let error = stream.read_u8().await.unwrap_err();
                         assert_eq!(
-                            crate::clash_api::probes::local_failure(&error),
+                            crate::control::probes::local_failure(&error),
                             local,
                             "padding={padding} lazy={lazy}: {error:?}"
                         );

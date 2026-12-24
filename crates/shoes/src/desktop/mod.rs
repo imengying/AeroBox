@@ -1,4 +1,4 @@
-#[cfg(all(feature = "tun", target_os = "linux"))]
+#[cfg(all(feature = "desktop-linux", target_os = "linux"))]
 pub mod linux;
 
 use std::io;
@@ -9,15 +9,15 @@ tokio::task_local! {
 }
 
 pub(crate) struct NetworkTopology {
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     spec: Option<linux::Spec>,
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     ingress: Option<std::sync::Arc<linux::Ingress>>,
 }
 
 impl NetworkTopology {
     pub(crate) fn validate(&self, configs: &[crate::config::ResolvedConfig]) -> io::Result<()> {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if linux::Spec::from_resolved_configs(configs)? != self.spec {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -32,7 +32,7 @@ impl NetworkTopology {
         Ok(())
     }
 
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     pub(crate) fn ingress(&self) -> Option<std::sync::Arc<linux::Ingress>> {
         self.ingress.clone()
     }
@@ -44,9 +44,9 @@ pub(crate) struct NetworkSession {
     test_changed: bool,
     #[cfg(test)]
     test_available: Option<bool>,
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     session: Option<linux::Session>,
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     monitor: Option<linux::NetworkMonitor>,
     #[cfg(test)]
     test_events: Option<(
@@ -58,9 +58,9 @@ pub(crate) struct NetworkSession {
 impl NetworkSession {
     pub(crate) fn topology(&self) -> NetworkTopology {
         NetworkTopology {
-            #[cfg(all(feature = "tun", target_os = "linux"))]
+            #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
             spec: self.session.as_ref().map(|session| session.spec().clone()),
-            #[cfg(all(feature = "tun", target_os = "linux"))]
+            #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
             ingress: self.ingress(),
         }
     }
@@ -81,7 +81,7 @@ impl NetworkSession {
         if let Ok(Some(network)) = TEST_NETWORK.try_with(|network| network.borrow_mut().take()) {
             return Ok(network);
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         {
             if let Some(spec) = linux::Spec::from_configs(configs)? {
                 return Ok(Self {
@@ -107,7 +107,7 @@ impl NetworkSession {
     }
 
     pub(crate) fn monitors_underlay(&self) -> bool {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         {
             #[cfg(test)]
             if self.test_events.is_some() {
@@ -115,23 +115,23 @@ impl NetworkSession {
             }
             self.session.is_some() || self.monitor.is_some()
         }
-        #[cfg(all(not(all(feature = "tun", target_os = "linux")), test))]
+        #[cfg(all(not(all(feature = "desktop-linux", target_os = "linux")), test))]
         {
             self.test_events.is_some()
         }
-        #[cfg(all(not(all(feature = "tun", target_os = "linux")), not(test)))]
+        #[cfg(all(not(all(feature = "desktop-linux", target_os = "linux")), not(test)))]
         {
             false
         }
     }
 
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     pub(crate) fn ingress(&self) -> Option<std::sync::Arc<linux::Ingress>> {
         self.session.as_ref().and_then(linux::Session::ingress)
     }
 
     pub(crate) async fn prepare_network(&mut self) -> io::Result<()> {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &mut self.session {
             session.prepare_network().await?;
         }
@@ -139,7 +139,7 @@ impl NetworkSession {
     }
 
     pub(crate) async fn activate(&mut self) -> io::Result<()> {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &mut self.session {
             session.activate().await?;
         }
@@ -156,11 +156,11 @@ impl NetworkSession {
             }
             return;
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &mut self.session {
             return session.changed().await;
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(monitor) = &mut self.monitor {
             return monitor.changed().await;
         }
@@ -172,11 +172,11 @@ impl NetworkSession {
         if let Some(available) = self.test_available {
             return available;
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &self.session {
             return session.available();
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(monitor) = &self.monitor {
             return monitor.available();
         }
@@ -184,7 +184,7 @@ impl NetworkSession {
     }
 
     pub(crate) fn refresh_bootstrap(&self) -> io::Result<()> {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &self.session {
             session.refresh_bootstrap()?;
         }
@@ -204,11 +204,11 @@ impl NetworkSession {
             let _ = reconciled.try_send(());
             return Ok(std::mem::take(&mut self.test_changed));
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &mut self.session {
             return session.reconcile().await;
         }
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(monitor) = &mut self.monitor {
             return monitor.reconcile().await;
         }
@@ -227,7 +227,7 @@ impl NetworkSession {
     }
 
     pub(crate) async fn deactivate(&mut self) -> io::Result<()> {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &mut self.session {
             session.deactivate().await?;
         }
@@ -235,7 +235,7 @@ impl NetworkSession {
     }
 
     pub(crate) async fn close(&mut self) -> io::Result<()> {
-        #[cfg(all(feature = "tun", target_os = "linux"))]
+        #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if let Some(session) = &mut self.session {
             session.close().await?;
         }
@@ -243,15 +243,15 @@ impl NetworkSession {
     }
 }
 
-#[cfg(all(feature = "tun", target_os = "linux"))]
+#[cfg(all(feature = "desktop-linux", target_os = "linux"))]
 pub(crate) use linux::{Ingress, cleanup};
 
 pub(crate) fn validate_config(configs: &[crate::config::ResolvedConfig]) -> io::Result<()> {
-    #[cfg(all(feature = "tun", target_os = "linux"))]
+    #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
     {
         linux::Spec::from_resolved_configs(configs)?;
     }
-    #[cfg(not(all(feature = "tun", target_os = "linux")))]
+    #[cfg(not(all(feature = "desktop-linux", target_os = "linux")))]
     for config in configs {
         if let crate::config::ResolvedConfig::TunServer(tun) = config
             && tun.has_managed_options()

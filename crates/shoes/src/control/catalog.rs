@@ -615,6 +615,22 @@ pub fn protocol_type(protocol: &ResolvedClientProxyConfig) -> &str {
     }
 }
 
+pub fn leaf_udp_support(catalog: &Catalog) -> io::Result<std::collections::HashMap<String, bool>> {
+    use crate::option_util::OneOrSome;
+    let mut support = std::collections::HashMap::new();
+    for (name, node) in &catalog.nodes {
+        let CatalogNode::Leaf(client) = node else {
+            continue;
+        };
+        let chain = ResolvedClientChain {
+            hops: OneOrSome::One(ResolvedClientHop::Single((**client).clone())),
+        };
+        let udp = crate::tcp::chain_builder::supports_udp_offline(&chain)?;
+        support.insert(name.clone(), udp);
+    }
+    Ok(support)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

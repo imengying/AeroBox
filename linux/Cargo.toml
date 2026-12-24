@@ -20,7 +20,7 @@ network-fixtures = ["shoes/network-fixtures"]
 [dependencies]
 aerobox-config.workspace = true
 aerobox-subscription.workspace = true
-shoes.workspace = true
+shoes = { workspace = true, default-features = false, features = ["desktop-linux"] }
 aerobox-crypto.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true

@@ -462,7 +462,7 @@ mod tests {
                 selection,
             },
             rules: Vec::new(),
-            probes: crate::clash_api::probes::ProbeState::new(
+            probes: crate::control::probes::ProbeState::new(
                 Arc::new(crate::resolver::NativeResolver::new()),
                 Vec::new(),
             ),
