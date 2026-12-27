@@ -58,6 +58,11 @@ export component SettingsPage inherits Rectangle {
     in property <bool> dirty: false;
     /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
     in property <int> save-feedback: 0;
+    in property <int> diagnostics-feedback: 0;
+    in property <int> open-dir-feedback: 0;
+    in property <int> export-backup-feedback: 0;
+    in property <int> restore-backup-feedback: 0;
+    in property <int> reset-feedback: 0;
 
     callback theme-changed(int);
     callback font-size-changed(int);
@@ -296,6 +301,7 @@ export component SettingsPage inherits Rectangle {
                         label: "检测";
                         variant: "tonal";
                         enabled: !root.form.busy;
+                        feedback: root.diagnostics-feedback;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.run-diagnostics(); }
                     }
@@ -315,6 +321,7 @@ export component SettingsPage inherits Rectangle {
                         icon: "folder";
                         btn-size: Theme.btn-h;
                         icon-size: Theme.icon-md;
+                        feedback: root.open-dir-feedback;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.open-config-dir(); }
                     }
@@ -327,6 +334,7 @@ export component SettingsPage inherits Rectangle {
                         label: "导出";
                         variant: "tonal";
                         enabled: !root.form.busy;
+                        feedback: root.export-backup-feedback;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.export-backup(); }
                     }
@@ -339,6 +347,7 @@ export component SettingsPage inherits Rectangle {
                         label: "选择文件";
                         variant: "tonal";
                         enabled: !root.form.busy;
+                        feedback: root.restore-backup-feedback;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.restore-backup(); }
                     }
@@ -350,6 +359,7 @@ export component SettingsPage inherits Rectangle {
                         label: "恢复默认";
                         variant: "destructive";
                         enabled: !root.form.busy;
+                        feedback: root.reset-feedback;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.reset-settings(); }
                     }

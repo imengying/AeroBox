@@ -7,6 +7,8 @@ export component ConnectionsPage inherits Rectangle {
     in-out property <string> search-query: "";
     in property <[ConnectionItem]> connections: [];
     in property <int> total-count: 0;
+    in property <int> refresh-feedback: 0;
+    in property <int> close-all-feedback: 0;
 
     callback refresh();
     callback close-all();
@@ -29,15 +31,17 @@ export component ConnectionsPage inherits Rectangle {
 
             IconBtn {
                 icon: "refresh";
-                enabled: !root.loading;
+                enabled: root.running && !root.loading;
                 btn-size: Theme.btn-h;
                 icon-size: Theme.icon-md;
+                feedback: root.refresh-feedback;
                 clicked => { root.refresh(); }
             }
             PillButton {
                 label: "关闭全部";
                 variant: "destructive";
                 enabled: root.running && root.total-count > 0;
+                feedback: root.close-all-feedback;
                 clicked => { root.close-all(); }
             }
         }

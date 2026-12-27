@@ -321,7 +321,7 @@ impl AppController {
                 }
                 ctrl.refresh_home();
                 if ctrl.active_page() == 4 {
-                    ctrl.refresh_connections();
+                    ctrl.refresh_connections(false);
                 }
             },
         );

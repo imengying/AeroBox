@@ -3,6 +3,9 @@ import { AppScrollView, PillButton, IconBtn, SurfaceCard } from "../widgets.slin
 
 export component LogsPage inherits Rectangle {
     in property <string> log-text: "";
+    in property <int> copy-feedback: 0;
+    in property <int> export-feedback: 0;
+    in property <int> clear-feedback: 0;
 
     callback copy-logs();
     callback export-logs();
@@ -27,17 +30,20 @@ export component LogsPage inherits Rectangle {
                 icon: "copy";
                 btn-size: Theme.btn-h;
                 icon-size: Theme.icon-md;
+                feedback: root.copy-feedback;
                 clicked => { root.copy-logs(); }
             }
             IconBtn {
                 icon: "save";
                 btn-size: Theme.btn-h;
                 icon-size: Theme.icon-md;
+                feedback: root.export-feedback;
                 clicked => { root.export-logs(); }
             }
             PillButton {
                 label: "清空";
                 variant: "ghost";
+                feedback: root.clear-feedback;
                 clicked => { root.clear-logs(); }
             }
         }

@@ -23,6 +23,8 @@ export struct SubscriptionItem {
     usage-text: string,
     updated-text: string,
     node-count: int,
+    /// 0 = normal, 1 = updated (green check), 2 = failed (red cross)
+    update-feedback: int,
 }
 
 export struct RuleItem {
@@ -36,6 +38,8 @@ export struct RuleItem {
     has-local-file: bool,
     enabled: bool,
     busy: bool,
+    /// 0 = normal, 1 = updated (green check), 2 = failed (red cross)
+    reload-feedback: int,
 }
 
 export struct ConnectionItem {

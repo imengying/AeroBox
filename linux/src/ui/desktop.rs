@@ -278,7 +278,7 @@ pub fn run(service: Arc<Service>) -> Result<ExitCode> {
                     } else if ctrl.active_page() == 2 && rev_changed {
                         ctrl.refresh_subscriptions();
                     } else if ctrl.active_page() == 4 && gen_changed {
-                        ctrl.refresh_connections();
+                        ctrl.refresh_connections(false);
                     }
                 });
             }

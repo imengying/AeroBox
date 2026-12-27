@@ -195,26 +195,34 @@ export component IconBtn inherits Rectangle {
     in property <color> tint-override: transparent;
     in property <length> btn-size: Math.round(34 * Theme.scale) * 1px;
     in property <length> icon-size: Theme.icon-sm;
+    /// 0 = normal, 1 = success (green check), 2 = error (red cross)
+    in property <int> feedback: 0;
     callback clicked();
 
     width: btn-size;
     height: btn-size;
     border-radius: btn-size / 2;
-    background: !enabled ? transparent
+    background: feedback == 1 ? Theme.success-fill
+        : feedback == 2 ? Theme.danger-fill
+        : !enabled ? transparent
         : ta.pressed ? Theme.card-active
         : ta.has-hover ? (root.destructive ? Theme.error-bg : Theme.card-hover)
         : transparent;
+    animate background { duration: 160ms; easing: ease-out; }
 
     ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
+        enabled: root.enabled && root.feedback == 0;
+        mouse-cursor: (root.enabled && root.feedback == 0) ? pointer : default;
         clicked => { root.clicked(); }
     }
 
     AppIcon {
-        name: root.icon;
+        name: root.feedback == 1 ? "check"
+            : root.feedback == 2 ? "close"
+            : root.icon;
         icon-size: root.icon-size;
-        tint: !root.enabled ? Theme.disabled-fg
+        tint: root.feedback != 0 ? #ffffff
+            : !root.enabled ? Theme.disabled-fg
             : root.tint-override != transparent ? root.tint-override
             : root.destructive ? Theme.error
             : Theme.muted;

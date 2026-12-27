@@ -23,9 +23,10 @@ use aerobox_for_linux::{
     platform,
 };
 use anyhow::Result;
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
     sync::{
         Arc,
@@ -35,6 +36,50 @@ use std::{
 };
 
 pub(super) type DialogAction = Box<dyn FnOnce(Rc<AppController>) + Send>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum FeedbackSlot {
+    SettingsSave,
+    SettingsDiagnostics,
+    SettingsOpenDir,
+    SettingsExportBackup,
+    SettingsRestoreBackup,
+    SettingsReset,
+    SubsUpdateAll,
+    SubUpdateItem,
+    RuleReloadItem,
+    ConnsRefresh,
+    ConnsCloseAll,
+    LogsCopy,
+    LogsExport,
+    LogsClear,
+}
+
+fn feedback_delay(feedback: i32) -> Duration {
+    if feedback == 1 {
+        Duration::from_millis(1200)
+    } else {
+        Duration::from_millis(1600)
+    }
+}
+
+fn set_window_feedback(win: &AppWindow, slot: FeedbackSlot, feedback: i32) {
+    match slot {
+        FeedbackSlot::SettingsSave => win.set_settings_save_feedback(feedback),
+        FeedbackSlot::SettingsDiagnostics => win.set_settings_diagnostics_feedback(feedback),
+        FeedbackSlot::SettingsOpenDir => win.set_settings_open_dir_feedback(feedback),
+        FeedbackSlot::SettingsExportBackup => win.set_settings_export_backup_feedback(feedback),
+        FeedbackSlot::SettingsRestoreBackup => win.set_settings_restore_backup_feedback(feedback),
+        FeedbackSlot::SettingsReset => win.set_settings_reset_feedback(feedback),
+        FeedbackSlot::SubsUpdateAll => win.set_subs_update_all_feedback(feedback),
+        FeedbackSlot::ConnsRefresh => win.set_conns_refresh_feedback(feedback),
+        FeedbackSlot::ConnsCloseAll => win.set_conns_close_all_feedback(feedback),
+        FeedbackSlot::LogsCopy => win.set_logs_copy_feedback(feedback),
+        FeedbackSlot::LogsExport => win.set_logs_export_feedback(feedback),
+        FeedbackSlot::LogsClear => win.set_logs_clear_feedback(feedback),
+        FeedbackSlot::SubUpdateItem | FeedbackSlot::RuleReloadItem => {}
+    }
+}
 
 thread_local! {
     static ACTIVE_CONTROLLER: RefCell<std::rc::Weak<AppController>> =
@@ -67,7 +112,7 @@ pub struct AppController {
     pub service: Arc<Service>,
     pub jobs: Cell<usize>,
     toast_timer: RefCell<Option<Timer>>,
-    settings_save_timer: RefCell<Option<Timer>>,
+    feedback_timers: RefCell<HashMap<FeedbackSlot, Timer>>,
     editor_feedback_timer: RefCell<Option<Timer>>,
     dialog_actions: RefCell<DialogCallbacks>,
     pub nodes_model: Rc<VecModel<NodeItem>>,
@@ -81,7 +126,9 @@ pub struct AppController {
     pub settings: RefCell<settings::SettingsState>,
     pub editors: RefCell<EditorContext>,
     pub updating_sub: RefCell<Option<String>>,
+    pub sub_update_feedback: RefCell<Option<(String, i32)>>,
     pub busy_rule: RefCell<Option<String>>,
+    pub rule_reload_feedback: RefCell<Option<(String, i32)>>,
     auto_updating: Arc<AtomicBool>,
     last_gen: Cell<Option<u64>>,
     last_sub_rev: Cell<u64>,
@@ -106,7 +153,7 @@ impl AppController {
             service,
             jobs: Cell::new(0),
             toast_timer: RefCell::new(None),
-            settings_save_timer: RefCell::new(None),
+            feedback_timers: RefCell::new(HashMap::new()),
             editor_feedback_timer: RefCell::new(None),
             dialog_actions: RefCell::new(DialogCallbacks::default()),
             nodes_model,
@@ -120,7 +167,9 @@ impl AppController {
             settings: RefCell::new(settings::SettingsState::default()),
             editors: RefCell::new(EditorContext::default()),
             updating_sub: RefCell::new(None),
+            sub_update_feedback: RefCell::new(None),
             busy_rule: RefCell::new(None),
+            rule_reload_feedback: RefCell::new(None),
             auto_updating: Arc::new(AtomicBool::new(false)),
         });
         window
@@ -210,31 +259,147 @@ impl AppController {
         *self.toast_timer.borrow_mut() = Some(timer);
     }
 
-    pub fn clear_settings_save_feedback(&self) {
-        *self.settings_save_timer.borrow_mut() = None;
-        if let Some(win) = self.window()
-            && win.get_settings_save_feedback() != 0
-        {
-            win.set_settings_save_feedback(0);
+    pub(super) fn clear_feedback(&self, slot: FeedbackSlot) {
+        self.feedback_timers.borrow_mut().remove(&slot);
+        if let Some(win) = self.window() {
+            set_window_feedback(&win, slot, 0);
         }
     }
 
-    pub fn flash_settings_save_feedback(&self, feedback: i32) {
+    pub(super) fn flash_feedback(&self, slot: FeedbackSlot, feedback: i32) {
         let Some(win) = self.window() else { return };
-        win.set_settings_save_feedback(feedback);
-        let delay = if feedback == 1 {
-            Duration::from_millis(1200)
-        } else {
-            Duration::from_millis(1600)
-        };
+        set_window_feedback(&win, slot, feedback);
         let timer = Timer::default();
         let weak = self.weak.clone();
-        timer.start(TimerMode::SingleShot, delay, move || {
+        timer.start(TimerMode::SingleShot, feedback_delay(feedback), move || {
             if let Some(w) = weak.upgrade() {
-                w.set_settings_save_feedback(0);
+                set_window_feedback(&w, slot, 0);
             }
         });
-        *self.settings_save_timer.borrow_mut() = Some(timer);
+        self.feedback_timers.borrow_mut().insert(slot, timer);
+    }
+
+    pub(super) fn flash_feedback_error(
+        &self,
+        slot: FeedbackSlot,
+        log_label: &str,
+        toast_prefix: &str,
+        err: &anyhow::Error,
+    ) {
+        self.service.log_error(format!("{log_label}: {err:#}"));
+        let toast = if toast_prefix.is_empty() {
+            format!("{err:#}")
+        } else {
+            format!("{toast_prefix}，{err:#}")
+        };
+        self.show_toast(&toast);
+        self.flash_feedback(slot, 2);
+    }
+
+    fn set_sub_row_feedback(&self, id: &str, feedback: i32) {
+        for i in 0..self.subs_model.row_count() {
+            if let Some(mut row) = self.subs_model.row_data(i)
+                && row.id.as_str() == id
+            {
+                row.update_feedback = feedback;
+                self.subs_model.set_row_data(i, row);
+                break;
+            }
+        }
+    }
+
+    pub(super) fn clear_sub_update_feedback(&self) {
+        self.feedback_timers
+            .borrow_mut()
+            .remove(&FeedbackSlot::SubUpdateItem);
+        if let Some((id, _)) = self.sub_update_feedback.borrow_mut().take() {
+            self.set_sub_row_feedback(&id, 0);
+        }
+    }
+
+    pub(super) fn flash_sub_update_feedback(self: &Rc<Self>, id: String, feedback: i32) {
+        self.clear_sub_update_feedback();
+        *self.sub_update_feedback.borrow_mut() = Some((id.clone(), feedback));
+        self.set_sub_row_feedback(&id, feedback);
+        let timer = Timer::default();
+        let weak_ctrl = Rc::downgrade(self);
+        timer.start(TimerMode::SingleShot, feedback_delay(feedback), move || {
+            if let Some(ctrl) = weak_ctrl.upgrade() {
+                ctrl.clear_sub_update_feedback();
+            }
+        });
+        self.feedback_timers
+            .borrow_mut()
+            .insert(FeedbackSlot::SubUpdateItem, timer);
+    }
+
+    fn set_rule_row_feedback(&self, id: &str, feedback: i32) {
+        for i in 0..self.rules_model.row_count() {
+            if let Some(mut row) = self.rules_model.row_data(i)
+                && row.id.as_str() == id
+            {
+                row.reload_feedback = feedback;
+                self.rules_model.set_row_data(i, row);
+                break;
+            }
+        }
+    }
+
+    pub(super) fn clear_rule_reload_feedback(&self) {
+        self.feedback_timers
+            .borrow_mut()
+            .remove(&FeedbackSlot::RuleReloadItem);
+        if let Some((id, _)) = self.rule_reload_feedback.borrow_mut().take() {
+            self.set_rule_row_feedback(&id, 0);
+        }
+    }
+
+    pub(super) fn flash_rule_reload_feedback(self: &Rc<Self>, id: String, feedback: i32) {
+        self.clear_rule_reload_feedback();
+        *self.rule_reload_feedback.borrow_mut() = Some((id.clone(), feedback));
+        self.set_rule_row_feedback(&id, feedback);
+        let timer = Timer::default();
+        let weak_ctrl = Rc::downgrade(self);
+        timer.start(TimerMode::SingleShot, feedback_delay(feedback), move || {
+            if let Some(ctrl) = weak_ctrl.upgrade() {
+                ctrl.clear_rule_reload_feedback();
+            }
+        });
+        self.feedback_timers
+            .borrow_mut()
+            .insert(FeedbackSlot::RuleReloadItem, timer);
+    }
+
+    fn clear_page_feedback(&self, page: i32) {
+        match page {
+            2 => {
+                self.clear_feedback(FeedbackSlot::SubsUpdateAll);
+                self.clear_sub_update_feedback();
+            }
+            3 => self.clear_rule_reload_feedback(),
+            4 => {
+                self.clear_feedback(FeedbackSlot::ConnsRefresh);
+                self.clear_feedback(FeedbackSlot::ConnsCloseAll);
+            }
+            5 => {
+                self.clear_feedback(FeedbackSlot::LogsCopy);
+                self.clear_feedback(FeedbackSlot::LogsExport);
+                self.clear_feedback(FeedbackSlot::LogsClear);
+            }
+            6 => {
+                for slot in [
+                    FeedbackSlot::SettingsSave,
+                    FeedbackSlot::SettingsDiagnostics,
+                    FeedbackSlot::SettingsOpenDir,
+                    FeedbackSlot::SettingsExportBackup,
+                    FeedbackSlot::SettingsRestoreBackup,
+                    FeedbackSlot::SettingsReset,
+                ] {
+                    self.clear_feedback(slot);
+                }
+            }
+            _ => {}
+        }
     }
 
     pub fn clear_editor_feedback(&self) {
@@ -333,10 +498,11 @@ impl AppController {
         self.confirm_unsaved_settings(
             None,
             Box::new(move |ctrl| {
-                if ctrl.active_page() == 6 && target != 6 {
-                    ctrl.clear_settings_save_feedback();
+                let previous = ctrl.active_page();
+                if previous != target {
+                    ctrl.clear_page_feedback(previous);
                 }
-                if ctrl.active_page() == 1 && target != 1 {
+                if previous == 1 && target != 1 {
                     ctrl.cancel_node_probes();
                 }
                 if let Some(win) = ctrl.window() {
@@ -347,7 +513,7 @@ impl AppController {
                     1 => ctrl.refresh_nodes(),
                     2 => ctrl.refresh_subscriptions(),
                     3 => ctrl.refresh_rules(),
-                    4 => ctrl.refresh_connections(),
+                    4 => ctrl.refresh_connections(false),
                     5 => ctrl.refresh_logs(true),
                     6 => ctrl.refresh_settings(),
                     _ => {}

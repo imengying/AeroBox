@@ -76,6 +76,8 @@ export component AppWindow inherits Window {
 
     // Subscriptions state
     in property <[SubscriptionItem]> subscriptions-list: [];
+    /// 0 = normal, 1 = updated (green check), 2 = failed (red cross)
+    in property <int> subs-update-all-feedback: 0;
 
     // Rules state
     in property <[RuleItem]> rules-list: [];
@@ -86,15 +88,25 @@ export component AppWindow inherits Window {
     in-out property <string> connections-search: "";
     in property <[ConnectionItem]> connections-list: [];
     in property <int> connections-total-count: 0;
+    in property <int> conns-refresh-feedback: 0;
+    in property <int> conns-close-all-feedback: 0;
 
     // Logs state
     in property <string> logs-text: "";
+    in property <int> logs-copy-feedback: 0;
+    in property <int> logs-export-feedback: 0;
+    in property <int> logs-clear-feedback: 0;
 
     // Settings state (dirty & feedback kept separate so typing never clobbers form struct)
     in-out property <SettingsData> settings-form;
     in-out property <bool> settings-dirty: false;
     /// 0 = normal, 1 = saved (green check), 2 = failed (red cross)
     in-out property <int> settings-save-feedback: 0;
+    in property <int> settings-diagnostics-feedback: 0;
+    in property <int> settings-open-dir-feedback: 0;
+    in property <int> settings-export-backup-feedback: 0;
+    in property <int> settings-restore-backup-feedback: 0;
+    in property <int> settings-reset-feedback: 0;
 
     // Dialog / Editor states (import-sub-source kept separate so validation never clobbers pasted text)
     in-out property <ImportSubState> import-sub;
@@ -393,6 +405,7 @@ export component AppWindow inherits Window {
                         height: 100%;
                         subscriptions: root.subscriptions-list;
                         busy: root.job-busy;
+                        update-all-feedback: root.subs-update-all-feedback;
 
                         open-import => { root.subs-open-import(); }
                         update-all => { root.subs-update-all(); }
@@ -424,6 +437,8 @@ export component AppWindow inherits Window {
                         search-query <=> root.connections-search;
                         connections: root.connections-list;
                         total-count: root.connections-total-count;
+                        refresh-feedback: root.conns-refresh-feedback;
+                        close-all-feedback: root.conns-close-all-feedback;
 
                         refresh => { root.conns-refresh(); }
                         close-all => { root.conns-close-all(); }
@@ -435,6 +450,9 @@ export component AppWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         log-text: root.logs-text;
+                        copy-feedback: root.logs-copy-feedback;
+                        export-feedback: root.logs-export-feedback;
+                        clear-feedback: root.logs-clear-feedback;
 
                         copy-logs => { root.logs-copy(); }
                         export-logs => { root.logs-export(); }
@@ -447,6 +465,11 @@ export component AppWindow inherits Window {
                         form <=> root.settings-form;
                         dirty: root.settings-dirty;
                         save-feedback: root.settings-save-feedback;
+                        diagnostics-feedback: root.settings-diagnostics-feedback;
+                        open-dir-feedback: root.settings-open-dir-feedback;
+                        export-backup-feedback: root.settings-export-backup-feedback;
+                        restore-backup-feedback: root.settings-restore-backup-feedback;
+                        reset-feedback: root.settings-reset-feedback;
 
                         theme-changed(i) => { root.settings-theme-changed(i); }
                         font-size-changed(i) => { root.settings-font-size-changed(i); }

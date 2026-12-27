@@ -27,6 +27,7 @@ impl AppController {
     pub fn refresh_rules(self: &Rc<Self>) {
         let state = self.service.snapshot();
         let busy_id = self.busy_rule.borrow().clone();
+        let reload_feedback = self.rule_reload_feedback.borrow().clone();
 
         let items: Vec<RuleItem> = state
             .rulesets
@@ -47,6 +48,10 @@ impl AppController {
                     action_label: action_lbl.into(),
                     subtitle: subtitle.into(),
                     enabled: r.enabled,
+                    reload_feedback: reload_feedback
+                        .as_ref()
+                        .filter(|(fb_id, _)| fb_id == &r.id)
+                        .map_or(0, |(_, fb)| *fb),
                     id: r.id.as_str().into(),
                     name: r.name.as_str().into(),
                 }
@@ -81,19 +86,25 @@ impl AppController {
         if self.jobs.get() > 0 {
             return;
         }
+        self.clear_rule_reload_feedback();
         *self.busy_rule.borrow_mut() = Some(id.clone());
         self.refresh_rules();
 
         let service = self.service.clone();
+        let id_feedback = id.clone();
         self.spawn_job(
             move || service.update_ruleset(&id),
             move |ctrl, result| {
                 *ctrl.busy_rule.borrow_mut() = None;
-                match result {
-                    Ok(()) => ctrl.show_toast("规则已更新"),
-                    Err(err) => ctrl.show_error("更新规则失败", &err),
-                }
                 ctrl.refresh_rules();
+                match result {
+                    Ok(()) => ctrl.flash_rule_reload_feedback(id_feedback, 1),
+                    Err(err) => {
+                        ctrl.service.log_error(format!("更新规则失败: {err:#}"));
+                        ctrl.show_toast(&format!("更新失败，{err:#}"));
+                        ctrl.flash_rule_reload_feedback(id_feedback, 2);
+                    }
+                }
             },
         );
     }

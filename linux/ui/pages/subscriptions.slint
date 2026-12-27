@@ -4,6 +4,8 @@ import { AppScrollView, PillButton, IconBtn, EmptyView } from "../widgets.slint"
 export component SubscriptionsPage inherits Rectangle {
     in property <[SubscriptionItem]> subscriptions: [];
     in property <bool> busy: false;
+    /// 0 = normal, 1 = updated (green check), 2 = failed (red cross)
+    in property <int> update-all-feedback: 0;
     property <length> page-pad: root.width < 380px ? 12px : 20px;
     property <length> action-size: Math.max(28px, Math.round(28 * Theme.scale) * 1px);
 
@@ -41,6 +43,7 @@ export component SubscriptionsPage inherits Rectangle {
                 enabled: !root.busy;
                 btn-size: Theme.btn-h;
                 icon-size: Theme.icon-md;
+                feedback: root.update-all-feedback;
                 clicked => { root.update-all(); }
             }
         }
@@ -143,6 +146,7 @@ export component SubscriptionsPage inherits Rectangle {
                                 icon-size: Theme.icon-xs;
                                 enabled: !root.busy && !item.updating;
                                 tint-override: item.selected ? Theme.on-primary-container : transparent;
+                                feedback: item.update-feedback;
                                 clicked => { root.update-subscription(item.id); }
                             }
                             IconBtn {

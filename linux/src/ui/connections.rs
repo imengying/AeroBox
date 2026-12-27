@@ -1,4 +1,4 @@
-use super::{AppController, ConnectionItem, format};
+use super::{AppController, ConnectionItem, FeedbackSlot, format};
 use aerobox_for_linux::engine::{ConnectionSnapshot, Service};
 use std::{path::Path, rc::Rc};
 
@@ -21,8 +21,11 @@ fn endpoint(ip: &str, port: &str) -> String {
 }
 
 impl AppController {
-    pub fn refresh_connections(self: &Rc<Self>) {
+    pub fn refresh_connections(self: &Rc<Self>, manual: bool) {
         let Some(win) = self.window() else { return };
+        if manual {
+            self.clear_feedback(FeedbackSlot::ConnsRefresh);
+        }
         let generation = self.service.status().generation;
         let mut state = self.connections.borrow_mut();
         state.request += 1;
@@ -49,10 +52,25 @@ impl AppController {
                 }
                 win.set_connections_loading(false);
                 let list = match result {
-                    Ok(list) => list,
+                    Ok(list) => {
+                        if manual {
+                            ctrl.flash_feedback(FeedbackSlot::ConnsRefresh, 1);
+                        }
+                        list
+                    }
                     Err(err) => {
                         if ctrl.service.status().running {
-                            ctrl.show_error("读取连接失败", &err);
+                            if manual {
+                                ctrl.flash_feedback_error(
+                                    FeedbackSlot::ConnsRefresh,
+                                    "读取连接失败",
+                                    "刷新失败",
+                                    &err,
+                                );
+                            } else {
+                                ctrl.service.log_error(format!("读取连接失败: {err:#}"));
+                                ctrl.show_toast(&format!("读取连接失败，{err:#}"));
+                            }
                         }
                         Vec::new()
                     }
@@ -135,9 +153,10 @@ impl AppController {
             move || service.close_connection(&id),
             move |ctrl, result| {
                 if let Err(err) = result {
-                    ctrl.show_error("关闭连接失败", &err);
+                    ctrl.service.log_error(format!("关闭连接失败: {err:#}"));
+                    ctrl.show_toast(&format!("关闭失败，{err:#}"));
                 }
-                ctrl.refresh_connections();
+                ctrl.refresh_connections(false);
             },
         );
     }
@@ -146,15 +165,21 @@ impl AppController {
         let Some(generation) = self.connections.borrow().generation else {
             return;
         };
+        self.clear_feedback(FeedbackSlot::ConnsCloseAll);
         let service = self.service.clone();
         self.spawn_job(
             move || service.close_all_connections(generation),
             move |ctrl, result| {
                 match result {
-                    Ok(()) => ctrl.show_toast("所有连接已关闭"),
-                    Err(err) => ctrl.show_error("关闭连接失败", &err),
+                    Ok(()) => ctrl.flash_feedback(FeedbackSlot::ConnsCloseAll, 1),
+                    Err(err) => ctrl.flash_feedback_error(
+                        FeedbackSlot::ConnsCloseAll,
+                        "关闭连接失败",
+                        "关闭失败",
+                        &err,
+                    ),
                 }
-                ctrl.refresh_connections();
+                ctrl.refresh_connections(false);
             },
         );
     }

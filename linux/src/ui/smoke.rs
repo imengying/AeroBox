@@ -1,9 +1,9 @@
-use super::{AppController, AppWindow, ConnectionItem, RecoveryWindow, Theme};
+use super::{AppController, AppWindow, ConnectionItem, FeedbackSlot, RecoveryWindow, Theme};
 use aerobox_for_linux::{engine::Service, model};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::ZlibEncoder};
 use slint::{
-    ComponentHandle, PhysicalSize, Rgb8Pixel, SharedPixelBuffer,
+    ComponentHandle, Model, PhysicalSize, Rgb8Pixel, SharedPixelBuffer,
     platform::{
         Platform, WindowAdapter,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -356,6 +356,67 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     let mut sub_st = window.get_import_sub();
     sub_st.open = false;
     window.set_import_sub(sub_st);
+
+    // Verify inline button feedback on update/refresh/action buttons (no alert dialog)
+    {
+        controller.refresh_subscriptions();
+        controller.flash_feedback(FeedbackSlot::SubsUpdateAll, 1);
+        ensure!(
+            !window.get_dialog().open && window.get_subs_update_all_feedback() == 1,
+            "全部更新成功后应将按钮置绿并显示勾号"
+        );
+        controller.flash_sub_update_feedback(sub_id.clone(), 1);
+        controller.refresh_subscriptions();
+        let row_fb = controller
+            .subs_model
+            .row_data(0)
+            .map_or(0, |row| row.update_feedback);
+        ensure!(
+            !window.get_dialog().open && row_fb == 1,
+            "单条订阅更新成功后应保留按钮绿色勾号反馈"
+        );
+        controller.clear_feedback(FeedbackSlot::SubsUpdateAll);
+        controller.clear_sub_update_feedback();
+        ensure!(
+            window.get_subs_update_all_feedback() == 0
+                && controller
+                    .subs_model
+                    .row_data(0)
+                    .map_or(1, |row| row.update_feedback)
+                    == 0,
+            "清除订阅更新反馈后未恢复按钮默认状态"
+        );
+
+        controller.refresh_rules();
+        if let Some(rule) = controller.rules_model.row_data(0) {
+            let rid = rule.id.to_string();
+            controller.flash_rule_reload_feedback(rid, 2);
+            controller.refresh_rules();
+            ensure!(
+                controller
+                    .rules_model
+                    .row_data(0)
+                    .map_or(0, |r| r.reload_feedback)
+                    == 2,
+                "规则刷新失败后应显示按钮红色叉号反馈"
+            );
+            controller.clear_rule_reload_feedback();
+        }
+
+        controller.flash_feedback(FeedbackSlot::ConnsRefresh, 1);
+        ensure!(
+            window.get_conns_refresh_feedback() == 1,
+            "手动刷新连接成功后应显示按钮绿色勾号反馈"
+        );
+        controller.clear_feedback(FeedbackSlot::ConnsRefresh);
+
+        controller.clear_logs();
+        ensure!(
+            !window.get_dialog().open && window.get_logs_clear_feedback() == 1,
+            "清空日志后应显示按钮绿色勾号反馈"
+        );
+        controller.clear_feedback(FeedbackSlot::LogsClear);
+    }
 
     // Dark mode home check + large 16pt font scale check
     window.set_active_page(0);

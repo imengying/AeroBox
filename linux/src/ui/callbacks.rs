@@ -193,7 +193,7 @@ impl AppController {
         // Connections
         {
             let ctrl = self.clone();
-            window.on_conns_refresh(move || ctrl.refresh_connections());
+            window.on_conns_refresh(move || ctrl.refresh_connections(true));
         }
         {
             let ctrl = self.clone();
@@ -476,7 +476,7 @@ impl AppController {
         }
         match self.active_page() {
             0 if win.get_home_ip_can_probe() => self.start_ip_probe(),
-            4 => self.refresh_connections(),
+            4 => self.refresh_connections(true),
             5 => self.refresh_logs(true),
             _ => {}
         }

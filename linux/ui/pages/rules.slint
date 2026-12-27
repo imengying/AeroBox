@@ -131,6 +131,7 @@ export component RulesPage inherits Rectangle {
                             icon: "refresh";
                             enabled: !root.busy && !item.busy;
                             y: (parent.height - self.height) / 2;
+                            feedback: item.reload-feedback;
                             clicked => { root.reload-rule(item.id); }
                         }
 

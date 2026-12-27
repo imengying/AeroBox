@@ -1,4 +1,4 @@
-use super::{AppController, DialogState, SettingsData, format};
+use super::{AppController, DialogState, FeedbackSlot, SettingsData, format};
 use aerobox_for_linux::{engine::Service, model::Settings};
 use anyhow::Context;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ impl AppController {
             busy_label: "".into(),
         });
         win.set_settings_dirty(false);
-        self.clear_settings_save_feedback();
+        self.clear_feedback(FeedbackSlot::SettingsSave);
     }
 
     pub fn settings_dirty(&self) -> bool {
@@ -68,7 +68,7 @@ impl AppController {
 
     pub fn update_settings_dirty_flag(&self) {
         let Some(win) = self.window() else { return };
-        self.clear_settings_save_feedback();
+        self.clear_feedback(FeedbackSlot::SettingsSave);
         let dirty = self.settings_dirty();
         if win.get_settings_dirty() != dirty {
             win.set_settings_dirty(dirty);
@@ -126,13 +126,11 @@ impl AppController {
         if form.busy {
             return;
         }
-        self.clear_settings_save_feedback();
+        self.clear_feedback(FeedbackSlot::SettingsSave);
         let next = match self.build_settings_from_form(&form) {
             Ok(v) => v,
             Err(err) => {
-                self.service.log_error(format!("设置无效: {err:#}"));
-                self.show_toast(&err.to_string());
-                self.flash_settings_save_feedback(2);
+                self.flash_feedback_error(FeedbackSlot::SettingsSave, "设置无效", "", &err);
                 return;
             }
         };
@@ -150,7 +148,7 @@ impl AppController {
                     if let Some(after) = after {
                         after(ctrl);
                     } else {
-                        ctrl.flash_settings_save_feedback(1);
+                        ctrl.flash_feedback(FeedbackSlot::SettingsSave, 1);
                     }
                 }
                 Err(err) => {
@@ -160,9 +158,12 @@ impl AppController {
                         form.busy_label = "".into();
                         win.set_settings_form(form);
                     }
-                    ctrl.service.log_error(format!("保存失败: {err:#}"));
-                    ctrl.show_toast(&format!("保存失败，{err}"));
-                    ctrl.flash_settings_save_feedback(2);
+                    ctrl.flash_feedback_error(
+                        FeedbackSlot::SettingsSave,
+                        "保存失败",
+                        "保存失败",
+                        &err,
+                    );
                 }
             },
         );
@@ -228,6 +229,7 @@ impl AppController {
         if form.busy {
             return;
         }
+        self.clear_feedback(FeedbackSlot::SettingsDiagnostics);
         form.busy = true;
         form.busy_label = "检测中…".into();
         win.set_settings_form(form);
@@ -262,23 +264,38 @@ impl AppController {
                             Some(Box::new(move |ctrl| {
                                 match super::copy_to_clipboard(&body_copy) {
                                     Ok(()) => ctrl.show_toast("诊断结果已复制"),
-                                    Err(err) => ctrl.show_error("复制失败", &err),
+                                    Err(err) => {
+                                        ctrl.service.log_error(format!("复制失败: {err:#}"));
+                                        ctrl.show_toast(&format!("复制失败，{err:#}"));
+                                    }
                                 }
                             })),
                             None,
                             None,
                         );
                     }
-                    Err(err) => ctrl.show_error("连接诊断失败", &err),
+                    Err(err) => ctrl.flash_feedback_error(
+                        FeedbackSlot::SettingsDiagnostics,
+                        "连接诊断失败",
+                        "诊断失败",
+                        &err,
+                    ),
                 }
             },
         );
     }
 
     pub fn open_config_dir(&self) {
+        self.clear_feedback(FeedbackSlot::SettingsOpenDir);
         let dir = self.service.dir();
-        if let Err(err) = std::process::Command::new("xdg-open").arg(&dir).spawn() {
-            self.show_error("打开目录失败", &err.into());
+        match std::process::Command::new("xdg-open").arg(&dir).spawn() {
+            Ok(_) => self.flash_feedback(FeedbackSlot::SettingsOpenDir, 1),
+            Err(err) => self.flash_feedback_error(
+                FeedbackSlot::SettingsOpenDir,
+                "打开目录失败",
+                "打开目录失败",
+                &err.into(),
+            ),
         }
     }
 
@@ -286,6 +303,7 @@ impl AppController {
         self.confirm_unsaved_settings(
             Some("导出备份"),
             Box::new(|ctrl| {
+                ctrl.clear_feedback(FeedbackSlot::SettingsExportBackup);
                 let service = ctrl.service.clone();
                 Service::executor().spawn_blocking(move || {
                     let picked = rfd::FileDialog::new()
@@ -295,8 +313,13 @@ impl AppController {
                     if let Some(path) = picked {
                         let res = service.export_backup(&path);
                         Self::invoke_on_ui(move |ctrl| match res {
-                            Ok(()) => ctrl.show_toast("备份已导出"),
-                            Err(err) => ctrl.show_error("导出备份失败", &err),
+                            Ok(()) => ctrl.flash_feedback(FeedbackSlot::SettingsExportBackup, 1),
+                            Err(err) => ctrl.flash_feedback_error(
+                                FeedbackSlot::SettingsExportBackup,
+                                "导出备份失败",
+                                "导出失败",
+                                &err,
+                            ),
                         });
                     }
                 });
@@ -320,6 +343,7 @@ impl AppController {
                         secondary_destructive: false,
                     },
                     Some(Box::new(|ctrl| {
+                        ctrl.clear_feedback(FeedbackSlot::SettingsRestoreBackup);
                         let service = ctrl.service.clone();
                         Service::executor().spawn_blocking(move || {
                             let picked = rfd::FileDialog::new()
@@ -328,14 +352,17 @@ impl AppController {
                             if let Some(path) = picked {
                                 let res = service.restore_backup(&path);
                                 Self::invoke_on_ui(move |ctrl| match res {
-                                    Ok((subs, rules)) => {
+                                    Ok(_) => {
                                         ctrl.refresh_settings();
                                         ctrl.refresh_home();
-                                        ctrl.show_toast(&format!(
-                                            "已恢复 {subs} 个订阅、{rules} 个规则"
-                                        ));
+                                        ctrl.flash_feedback(FeedbackSlot::SettingsRestoreBackup, 1);
                                     }
-                                    Err(err) => ctrl.show_error("恢复备份失败", &err),
+                                    Err(err) => ctrl.flash_feedback_error(
+                                        FeedbackSlot::SettingsRestoreBackup,
+                                        "恢复备份失败",
+                                        "恢复失败",
+                                        &err,
+                                    ),
                                 });
                             }
                         });
@@ -363,6 +390,7 @@ impl AppController {
                         secondary_destructive: false,
                     },
                     Some(Box::new(|ctrl| {
+                        ctrl.clear_feedback(FeedbackSlot::SettingsReset);
                         let Some(previous) = ctrl.settings.borrow().baseline.clone() else {
                             return;
                         };
@@ -373,11 +401,16 @@ impl AppController {
                                 Ok(()) => {
                                     ctrl.refresh_settings();
                                     ctrl.refresh_home();
-                                    ctrl.show_toast("已恢复默认设置");
+                                    ctrl.flash_feedback(FeedbackSlot::SettingsReset, 1);
                                 }
                                 Err(err) => {
                                     ctrl.revert_settings_preview();
-                                    ctrl.show_error("重置设置失败", &err);
+                                    ctrl.flash_feedback_error(
+                                        FeedbackSlot::SettingsReset,
+                                        "重置设置失败",
+                                        "重置失败",
+                                        &err,
+                                    );
                                 }
                             },
                         );

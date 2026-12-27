@@ -1,6 +1,6 @@
 use super::{
-    AppController, CodeEditorState, CodeEditorTarget, DialogState, ImportSubState, SubEditorState,
-    SubscriptionItem, format,
+    AppController, CodeEditorState, CodeEditorTarget, DialogState, FeedbackSlot, ImportSubState,
+    SubEditorState, SubscriptionItem, format,
 };
 use aerobox_for_linux::{engine::Service, model, subscription};
 use anyhow::{Context, ensure};
@@ -12,6 +12,7 @@ impl AppController {
         let active = &state.settings.active_subscription;
         let now = model::now();
         let updating = self.updating_sub.borrow().clone();
+        let update_feedback = self.sub_update_feedback.borrow().clone();
 
         let items: Vec<SubscriptionItem> = state
             .subscriptions
@@ -51,6 +52,10 @@ impl AppController {
                     usage_text: usage_text.into(),
                     updated_text: format::format_updated(sub.updated).into(),
                     node_count: model::selectable_nodes(&sub.nodes).count() as i32,
+                    update_feedback: update_feedback
+                        .as_ref()
+                        .filter(|(fb_id, _)| fb_id == &sub.id)
+                        .map_or(0, |(_, fb)| *fb),
                     id: sub.id.as_str().into(),
                     name: sub.name.as_str().into(),
                 }
@@ -250,31 +255,26 @@ impl AppController {
         if self.jobs.get() > 0 {
             return;
         }
+        self.clear_sub_update_feedback();
         *self.updating_sub.borrow_mut() = Some(id.clone());
         self.refresh_subscriptions();
 
         let service = self.service.clone();
-        let id_lookup = id.clone();
+        let id_feedback = id.clone();
         self.spawn_job(
-            move || {
-                service.update_subscription(&id)?;
-                let count = service
-                    .snapshot()
-                    .subscriptions
-                    .iter()
-                    .find(|s| s.id == id_lookup)
-                    .map(|s| model::selectable_nodes(&s.nodes).count())
-                    .unwrap_or(0);
-                Ok(count)
-            },
+            move || service.update_subscription(&id),
             move |ctrl, result| {
                 *ctrl.updating_sub.borrow_mut() = None;
-                match result {
-                    Ok(count) => ctrl.show_toast(&format!("订阅已更新 · {count} 个节点")),
-                    Err(err) => ctrl.show_error("订阅更新失败", &err),
-                }
                 ctrl.refresh_subscriptions();
                 ctrl.refresh_home();
+                match result {
+                    Ok(()) => ctrl.flash_sub_update_feedback(id_feedback, 1),
+                    Err(err) => {
+                        ctrl.service.log_error(format!("订阅更新失败: {err:#}"));
+                        ctrl.show_toast(&format!("更新失败，{err:#}"));
+                        ctrl.flash_sub_update_feedback(id_feedback, 2);
+                    }
+                }
             },
         );
     }
@@ -283,16 +283,22 @@ impl AppController {
         if self.jobs.get() > 0 {
             return;
         }
+        self.clear_feedback(FeedbackSlot::SubsUpdateAll);
         let service = self.service.clone();
         self.spawn_job(
             move || service.update_all_subscriptions(),
             move |ctrl, result| {
-                match result {
-                    Ok(count) => ctrl.show_toast(&format!("已更新 {count} 个订阅")),
-                    Err(err) => ctrl.show_error("订阅更新失败", &err),
-                }
                 ctrl.refresh_subscriptions();
                 ctrl.refresh_home();
+                match result {
+                    Ok(_) => ctrl.flash_feedback(FeedbackSlot::SubsUpdateAll, 1),
+                    Err(err) => ctrl.flash_feedback_error(
+                        FeedbackSlot::SubsUpdateAll,
+                        "订阅更新失败",
+                        "更新失败",
+                        &err,
+                    ),
+                }
             },
         );
     }
