@@ -1,17 +1,15 @@
-//! Multi-user, multi-port Tsubasa UDP server engine (`TsubasaServer`).
+//! Multi-user, multi-port Tsubasa `v313.43` auto-wire UDP server engine (`TsubasaServer`).
 //!
-//! Accepts Tsubasa v2 sessions on 1..=64 UDP ports (preserving port flow affinity via `PortSet`),
-//! supports both Section 7 AES-256-CTR obfuscation and Section 8 QUIC look (with non-blocking
-//! HTTP/3 active-probe fallback and RFC 9000 §8.1 3x anti-amplification), in-session or 1-RTT
-//! hybrid ML-KEM-768 PQ upgrade, v2 trailing-field declarations (`FIELD_CARRY`, `FIELD_PORTS`,
-//! `FIELD_PLACE`, `FIELD_EVERY`, `FIELD_REPORT`), `PROBEREQ`, stream stripe FEC, optional
-//! `max_rate` stream pacing, and delegates outbound TCP/UDP connections through a host-supplied
-//! [`OutboundDialer`].
+//! Automatically detects each client's wire dress on arrival (bare, Section 7 full/short
+//! AES-256 obfuscation in plain or TLS-record prefix mode, and Section 8 QUIC look with
+//! 1-RTT hybrid ML-KEM-768 + 0-RTT `CapBack` flow resumption), answers each session in the
+//! exact wire dress its client used, and serves all wire dresses simultaneously on the same
+//! UDP listener(s).
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,10 +21,13 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::argon2id::derive_psk;
-use crate::crypto::{CAP_DATAGRAM, CAP_PQ, CAP_STREAM, Responder, is_init};
+use crate::crypto::{
+    CAP_310, CAP_312, CAP_BACK, CAP_DATAGRAM, CAP_PQ, CAP_STREAM, CAP_TWO_KEYS, CAP_WAITS,
+    Responder,
+};
 use crate::link::{Link, LinkEvent};
-use crate::mimic::{AcceptOutcome, DATA_OVERHEAD_SERVER, LookMode, QuicAcceptor, QuicDataShaper};
-use crate::obfs::{OBFS_OVERHEAD, ObfsMode, Obfuscator};
+use crate::mimic::{AcceptOutcome, QuicAcceptor, is_quic_long_header};
+use crate::obfs::has_tls_record_prefix;
 use crate::sizing::{DEFAULT_MAX_WIRE, Window};
 use crate::stream::{
     RESET_DIAL_FAILED, RESET_TARGET, StreamConfig, StreamConn, TsubasaStream, UDP_PREFIX,
@@ -36,10 +37,15 @@ use crate::{Error, Result};
 mod ports;
 mod probe;
 
-use ports::{PortSet, ServerSession, ServerStreamEntry, ServerStreamTransport, ServerWire};
+use ports::{
+    Dress, PortSet, ServerSession, ServerStreamEntry, ServerStreamTransport, ServerWire,
+    UserCodecs, Worn,
+};
 use probe::ProbeRelay;
 
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+const REST_IDLE_TIMEOUT: Duration = Duration::from_secs(24 * 3600);
+const REST_FLOW_OVER: Duration = Duration::from_secs(31);
 const UDP_FLOW_IDLE: Duration = Duration::from_secs(120);
 const MAX_SESSIONS: usize = 4096;
 const MAX_SESSIONS_PER_USER: usize = 512;
@@ -108,13 +114,14 @@ impl ServerUser {
     }
 }
 
+/// `v313.43` auto-wire server configuration. Wire dress (bare, obfs, or QUIC look) is chosen
+/// by each client and detected automatically per session.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub listen_addrs: Vec<SocketAddr>,
     pub users: Vec<ServerUser>,
-    pub obfs: bool,
-    pub obfs_mode: ObfsMode,
-    pub look: LookMode,
+    /// Optional fallback HTTP/3 target (`host:port`) for non-Tsubasa QUIC probes.
+    /// When unset, probes are forwarded to the SNI requested by the probe or active QUIC clients.
     pub look_site: Option<String>,
     pub fec: bool,
     pub pq: bool,
@@ -124,8 +131,9 @@ pub struct ServerConfig {
 
 impl ServerConfig {
     pub fn capabilities(&self) -> u64 {
-        let mut caps = CAP_STREAM | CAP_DATAGRAM;
-        if self.pq || self.look == LookMode::Quic {
+        let mut caps =
+            CAP_STREAM | CAP_DATAGRAM | CAP_310 | CAP_BACK | CAP_312 | CAP_TWO_KEYS | CAP_WAITS;
+        if self.pq {
             caps |= CAP_PQ;
         }
         caps
@@ -140,12 +148,12 @@ impl ServerConfig {
     }
 }
 
-/// Multi-user, multi-port Tsubasa UDP server.
+/// Bound, ready-to-run Tsubasa auto-wire UDP server.
 pub struct TsubasaServer {
     cfg: ServerConfig,
     ports: Arc<PortSet>,
     responder: Responder,
-    wire_per_user: Vec<ServerWire>,
+    codecs_per_user: Vec<UserCodecs>,
     dialer: Arc<dyn OutboundDialer>,
 }
 
@@ -156,29 +164,25 @@ impl TsubasaServer {
                 "tsubasa server requires at least one user".into(),
             ));
         }
-        let psks: Vec<[u8; 32]> = cfg.users.iter().map(ServerUser::resolved_psk).collect();
-        let wire_per_user: Vec<ServerWire> = psks
-            .iter()
-            .map(|psk| match cfg.look {
-                LookMode::Quic => ServerWire::Quic(Arc::new(QuicDataShaper::new(psk, false))),
-                LookMode::None if cfg.obfs => {
-                    ServerWire::Obfs(Arc::new(Obfuscator::new(psk, cfg.obfs_mode)))
-                }
-                LookMode::None => ServerWire::Bare,
-            })
-            .collect();
         let ports = Arc::new(PortSet::bind(&cfg.listen_addrs).await?);
+
+        let mut psks = Vec::with_capacity(cfg.users.len());
+        let mut codecs_per_user = Vec::with_capacity(cfg.users.len());
+        for user in &cfg.users {
+            let psk = user.resolved_psk();
+            codecs_per_user.push(UserCodecs::new(&psk));
+            psks.push(psk);
+        }
         let responder = Responder::new(psks, cfg.capabilities());
         Ok(Self {
             cfg,
             ports,
             responder,
-            wire_per_user,
+            codecs_per_user,
             dialer,
         })
     }
 
-    /// Returns the actual bound UDP socket addresses (useful when binding port `0` in tests).
     pub fn local_addrs(&self) -> Vec<SocketAddr> {
         self.ports
             .socks
@@ -187,55 +191,30 @@ impl TsubasaServer {
             .collect()
     }
 
-    fn admit_session(
-        sessions: &mut HashMap<u32, Arc<ServerSession>>,
-        sid: u32,
-        ss: Arc<ServerSession>,
-    ) -> bool {
-        if !sessions.contains_key(&sid) {
-            let user_sessions = sessions
-                .values()
-                .filter(|existing| existing.key_idx == ss.key_idx)
-                .count();
-            if sessions.len() >= MAX_SESSIONS || user_sessions >= MAX_SESSIONS_PER_USER {
-                let now = Instant::now();
-                sessions.retain(|_, existing| {
-                    now.saturating_duration_since(*existing.last_rx.lock()) < SESSION_IDLE_TIMEOUT
-                });
-                let user_sessions = sessions
-                    .values()
-                    .filter(|existing| existing.key_idx == ss.key_idx)
-                    .count();
-                if sessions.len() >= MAX_SESSIONS || user_sessions >= MAX_SESSIONS_PER_USER {
-                    return false;
-                }
-            }
-        }
-        sessions.insert(sid, ss);
-        true
-    }
-
-    /// Runs the server until the future is dropped/cancelled.
-    pub async fn run(self) -> Result<()> {
-        self.run_until(std::future::pending()).await
-    }
-
-    /// Runs the server until `shutdown` resolves, then joins all internal socket
-    /// and relay tasks so bound UDP sockets are released before returning.
+    /// Runs the server event loop until `shutdown` completes, tearing down all tasks cleanly.
     pub async fn run_until(self, shutdown: impl Future<Output = ()>) -> Result<()> {
+        tokio::select! {
+            res = self.run() => res,
+            _ = shutdown => Ok(()),
+        }
+    }
+
+    /// Runs the server event loop indefinitely until the caller drops/aborts this future.
+    pub async fn run(self) -> Result<()> {
+        let max_wire = self.cfg.effective_max_wire();
+
         let (rx_tx, mut rx_rx) = mpsc::channel::<(usize, SocketAddr, Vec<u8>)>(4096);
         let mut tasks = JoinSet::new();
 
         for (sock_idx, sock) in self.ports.socks.iter().enumerate() {
-            let sock = Arc::clone(sock);
+            let s = Arc::clone(sock);
             let tx = rx_tx.clone();
             tasks.spawn(async move {
-                let mut buf = vec![0u8; 65536];
-                while let Ok((n, peer)) = sock.recv_from(&mut buf).await {
-                    if n == 0 {
-                        continue;
+                let mut buf = vec![0u8; 4096];
+                while let Ok((n, peer)) = s.recv_from(&mut buf).await {
+                    if n > 0 && tx.send((sock_idx, peer, buf[..n].to_vec())).await.is_err() {
+                        break;
                     }
-                    let _ = tx.try_send((sock_idx, peer, buf[..n].to_vec()));
                 }
             });
         }
@@ -244,164 +223,232 @@ impl TsubasaServer {
         let mut sessions: HashMap<u32, Arc<ServerSession>> = HashMap::new();
         let stream_conns: StreamConnMap = Arc::new(Mutex::new(HashMap::new()));
         let mut quic_acceptor = QuicAcceptor::new();
-        let mut probe_relay = if self.cfg.look == LookMode::Quic {
-            self.cfg
-                .look_site
-                .as_ref()
-                .filter(|s| !s.trim().is_empty())
-                .map(|site| {
-                    ProbeRelay::new(
-                        site.clone(),
-                        Arc::downgrade(&self.ports),
-                        Arc::clone(&self.dialer),
-                    )
-                })
-        } else {
-            None
-        };
+        let mut probe_relay =
+            ProbeRelay::new(Arc::downgrade(&self.ports), Arc::clone(&self.dialer));
+        let mut hints: HashMap<SocketAddr, Worn> = HashMap::new();
+        let mut ip_hints: HashMap<IpAddr, Worn> = HashMap::new();
 
         let mut ack_tick = tokio::time::interval(ACK_INTERVAL);
         ack_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut prune_tick = tokio::time::interval(PRUNE_INTERVAL);
         prune_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        let wire_overhead = match self.cfg.look {
-            LookMode::Quic => DATA_OVERHEAD_SERVER,
-            LookMode::None if self.cfg.obfs => OBFS_OVERHEAD,
-            LookMode::None => 0,
-        };
-        let max_wire = self.cfg.effective_max_wire();
-        tokio::pin!(shutdown);
-
         loop {
-            let any_due = sessions.values().any(|ss| ss.link.due());
             tokio::select! {
-                _ = &mut shutdown => break,
                 maybe = rx_rx.recv() => {
                     let Some((sock_idx, peer, raw)) = maybe else { break };
                     self.ports.note(peer, sock_idx, false);
 
-                    if self.cfg.look == LookMode::Quic {
-                        // Fast path: QUIC short-header data packet for an active session.
-                        if let Some((wire, _key_idx)) = self.unwrap_multi(&raw, &sessions) {
+                    if let Some((wire, worn, matched_sess)) =
+                        self.unwrap_auto(&raw, peer, &sessions, &mut hints, &mut ip_hints)
+                    {
+                        if let Some(ss) = matched_sess {
                             self.handle_data_packet(
                                 sock_idx,
                                 peer,
+                                ss,
                                 &wire,
-                                &mut sessions,
+                                &sessions,
                                 &stream_conns,
                                 &mut tasks,
                             )
                             .await;
-                            continue;
-                        }
-                        // Otherwise: QUIC Initial handshake or probe traffic.
-                        match quic_acceptor.feed(peer, &raw, &self.responder) {
-                            AcceptOutcome::Incomplete => {}
-                            AcceptOutcome::Retransmit(replies) => {
-                                for r in replies {
-                                    let _ = self.ports.send_to(&r, peer).await;
-                                }
-                            }
-                            AcceptOutcome::Accepted {
-                                replies,
-                                session,
-                                key_idx,
-                                path_join,
-                            } => {
-                                self.ports.note(peer, sock_idx, true);
-                                let admitted = if path_join.is_none() {
-                                    let sid = session.id();
+                        } else if worn.dress != Dress::Quic {
+                            // Classic or v313 in-pieces Handshake-Init (bare or obfuscated).
+                            if let Ok((resps, maybe_sess, key_idx)) =
+                                self.responder.accept_key_from(&wire, worn.key_idx, peer.ip())
+                            {
+                                let mut send_replies = true;
+                                if let Some(sess) = maybe_sess {
+                                    let sid = sess.id();
+                                    let data_short = sess.short();
+                                    let data_wire = if worn.dress == Dress::Bare {
+                                        ServerWire::Bare
+                                    } else {
+                                        self.codecs_per_user[key_idx]
+                                            .wire_for(worn.dress, data_short)
+                                    };
                                     match Link::new(
-                                        *session,
+                                        sess,
                                         Window::default(),
                                         max_wire,
-                                        wire_overhead,
+                                        data_wire.overhead(),
                                     ) {
-                                        Ok(link) => Self::admit_session(
+                                        Ok(link) => {
+                                            let ss = Arc::new(ServerSession::new(
+                                                key_idx,
+                                                worn.dress,
+                                                data_wire,
+                                                String::new(),
+                                                Arc::new(link),
+                                                peer,
+                                            ));
+                                            if Self::admit_session(&mut sessions, sid, ss) {
+                                                record_hint(
+                                                    &mut hints,
+                                                    &mut ip_hints,
+                                                    peer,
+                                                    Worn {
+                                                        key_idx: Some(key_idx),
+                                                        dress: worn.dress,
+                                                        short: data_short,
+                                                    },
+                                                    sessions.len(),
+                                                );
+                                            } else {
+                                                send_replies = false;
+                                            }
+                                        }
+                                        Err(_) => {
+                                            send_replies = false;
+                                        }
+                                    }
+                                } else {
+                                    record_hint(
+                                        &mut hints,
+                                        &mut ip_hints,
+                                        peer,
+                                        Worn {
+                                            key_idx: Some(key_idx),
+                                            dress: worn.dress,
+                                            short: false,
+                                        },
+                                        sessions.len(),
+                                    );
+                                }
+                                if send_replies && !resps.is_empty() {
+                                    self.ports.note(peer, sock_idx, true);
+                                    let reply_wire = if worn.dress == Dress::Bare {
+                                        ServerWire::Bare
+                                    } else {
+                                        self.codecs_per_user[key_idx].wire_for(worn.dress, false)
+                                    };
+                                    for resp_wire in resps {
+                                        if let Ok(out) = reply_wire.wrap(&resp_wire) {
+                                            let _ = self.ports.send_to(&out, peer).await;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Otherwise: QUIC Initial handshake or active-probe traffic.
+                    if !is_quic_long_header(&raw) {
+                        if (probe_relay.has_peer(peer) || self.cfg.look_site.is_some())
+                            && let Some(target_site) = self.fallback_site("", &sessions)
+                        {
+                            probe_relay.forward(peer, target_site, vec![raw], &mut tasks);
+                        }
+                        continue;
+                    }
+                    let here_check = |k: usize, sid: u32| -> bool {
+                        sessions
+                            .get(&sid)
+                            .is_some_and(|s| s.key_idx == k && s.dress == Dress::Quic)
+                    };
+                    match quic_acceptor.feed_with_here(peer, &raw, &self.responder, Some(&here_check)) {
+                        AcceptOutcome::Incomplete => {}
+                        AcceptOutcome::Retransmit(replies) => {
+                            for r in replies {
+                                let _ = self.ports.send_to(&r, peer).await;
+                            }
+                        }
+                        AcceptOutcome::Accepted {
+                            replies,
+                            session,
+                            key_idx,
+                            path_join,
+                            server_name,
+                        } => {
+                            self.ports.note(peer, sock_idx, true);
+                            let admitted = if let Some(pj) = path_join {
+                                if pj.back
+                                    && let Some(existing) = sessions.get(&pj.sid)
+                                    && existing.key_idx == key_idx
+                                    && existing.dress == Dress::Quic
+                                {
+                                    existing.update_peer(pj.path, peer, true);
+                                    record_hint(
+                                        &mut hints,
+                                        &mut ip_hints,
+                                        peer,
+                                        Worn {
+                                            key_idx: Some(key_idx),
+                                            dress: Dress::Quic,
+                                            short: existing.short,
+                                        },
+                                        sessions.len(),
+                                    );
+                                }
+                                true
+                            } else {
+                                let sid = session.id();
+                                let data_short = session.short();
+                                let data_wire =
+                                    self.codecs_per_user[key_idx].wire_for(Dress::Quic, data_short);
+                                match Link::new(
+                                    *session,
+                                    Window::default(),
+                                    max_wire,
+                                    data_wire.overhead(),
+                                ) {
+                                    Ok(link) => {
+                                        let ok = Self::admit_session(
                                             &mut sessions,
                                             sid,
                                             Arc::new(ServerSession::new(
                                                 key_idx,
+                                                Dress::Quic,
+                                                data_wire,
+                                                server_name,
                                                 Arc::new(link),
                                                 peer,
                                             )),
-                                        ),
-                                        Err(_) => false,
+                                        );
+                                        if ok {
+                                            record_hint(
+                                                &mut hints,
+                                                &mut ip_hints,
+                                                peer,
+                                                Worn {
+                                                    key_idx: Some(key_idx),
+                                                    dress: Dress::Quic,
+                                                    short: data_short,
+                                                },
+                                                sessions.len(),
+                                            );
+                                        }
+                                        ok
                                     }
-                                } else {
-                                    true
-                                };
-                                if admitted {
-                                    for r in replies {
-                                        let _ = self.ports.send_to(&r, peer).await;
-                                    }
+                                    Err(_) => false,
                                 }
-                            }
-                            AcceptOutcome::NotOurs(buffered) => {
-                                if let Some(relay) = probe_relay.as_mut() {
-                                    relay.forward(peer, buffered, &mut tasks);
-                                }
-                            }
-                        }
-                        continue;
-                    }
-
-                    // Standard (bare or Section 7 obfs) mode.
-                    let (wire, hinted_key) = if self.cfg.obfs {
-                        match self.unwrap_multi(&raw, &sessions) {
-                            Some(v) => v,
-                            None => continue,
-                        }
-                    } else {
-                        (raw, None)
-                    };
-
-                    if is_init(&wire) {
-                        if let Ok((resp_wire, sess, key_idx)) =
-                            self.responder.accept_key(&wire, hinted_key)
-                        {
-                            let sid = sess.id();
-                            let Ok(link) = Link::new(sess, Window::default(), max_wire, wire_overhead)
-                            else {
-                                continue;
                             };
-                            let ss = Arc::new(ServerSession::new(
-                                key_idx,
-                                Arc::new(link),
-                                peer,
-                            ));
-                            if !Self::admit_session(&mut sessions, sid, ss) {
-                                continue;
-                            }
-                            self.ports.note(peer, sock_idx, true);
-                            if let Ok(out) = self.wire_per_user[key_idx].wrap(&resp_wire) {
-                                let _ = self.ports.send_to(&out, peer).await;
+                            if admitted {
+                                for r in replies {
+                                    let _ = self.ports.send_to(&r, peer).await;
+                                }
                             }
                         }
-                        continue;
+                        AcceptOutcome::NotOurs {
+                            buffered,
+                            server_name,
+                        } => {
+                            if let Some(target_site) =
+                                self.fallback_site(&server_name, &sessions)
+                            {
+                                probe_relay.forward(peer, target_site, buffered, &mut tasks);
+                            }
+                        }
                     }
-
-                    self.handle_data_packet(
-                        sock_idx,
-                        peer,
-                        &wire,
-                        &mut sessions,
-                        &stream_conns,
-                        &mut tasks,
-                    )
-                    .await;
                 }
-                _ = ack_tick.tick(), if any_due => {
+                _ = ack_tick.tick() => {
                     for ss in sessions.values() {
-                        if !ss.link.due() {
-                            continue;
-                        }
-                        let w = &self.wire_per_user[ss.key_idx];
                         for (path, pkt) in ss.link.tell() {
-                            let dst = ss.peer_for(path);
-                            if let Ok(out) = w.wrap(&pkt) {
-                                let _ = self.ports.send_to(&out, dst).await;
+                            let peer = ss.peer_for(path);
+                            if let Ok(out) = ss.wire.wrap(&pkt) {
+                                let _ = self.ports.send_to(&out, peer).await;
                             }
                         }
                     }
@@ -409,98 +456,291 @@ impl TsubasaServer {
                 _ = prune_tick.tick() => {
                     let now = Instant::now();
                     sessions.retain(|_, ss| {
-                        now.saturating_duration_since(*ss.last_rx.lock()) < SESSION_IDLE_TIMEOUT
+                        let limit = if ss.comes_back {
+                            REST_IDLE_TIMEOUT
+                        } else {
+                            SESSION_IDLE_TIMEOUT
+                        };
+                        now.saturating_duration_since(*ss.last_rx.lock()) < limit
                     });
+                    stream_conns.lock().retain(|_, e| !e.conn.is_closed());
                     self.ports.prune();
                     quic_acceptor.prune();
-                    if let Some(relay) = probe_relay.as_mut() {
-                        relay.prune();
-                    }
+                    probe_relay.prune();
                     while tasks.try_join_next().is_some() {}
                 }
             }
         }
-        drop(probe_relay);
-        drop(rx_rx);
-        {
-            let mut map = stream_conns.lock();
-            for entry in map.values() {
-                entry.conn.close();
-            }
-            map.clear();
-        }
-        sessions.clear();
-        tasks.shutdown().await;
         Ok(())
     }
 
+    fn fallback_site(
+        &self,
+        asked_name: &str,
+        sessions: &HashMap<u32, Arc<ServerSession>>,
+    ) -> Option<String> {
+        if let Some(site) = &self.cfg.look_site {
+            return Some(site.clone());
+        }
+        let asked = asked_name.trim();
+        if !asked.is_empty() && !asked.contains(':') {
+            return Some(format!("{asked}:443"));
+        }
+        sessions
+            .values()
+            .filter(|s| !s.site.is_empty())
+            .min_by_key(|s| s.born)
+            .map(|s| format!("{}:443", s.site))
+    }
+
+    fn admit_session(
+        sessions: &mut HashMap<u32, Arc<ServerSession>>,
+        sid: u32,
+        ss: Arc<ServerSession>,
+    ) -> bool {
+        let now = Instant::now();
+        if sessions.len() >= MAX_SESSIONS {
+            sessions.retain(|_, s| {
+                let limit = if s.comes_back {
+                    REST_IDLE_TIMEOUT
+                } else {
+                    SESSION_IDLE_TIMEOUT
+                };
+                now.saturating_duration_since(*s.last_rx.lock()) < limit
+            });
+            if sessions.len() >= MAX_SESSIONS {
+                // Evict oldest resting CapBack sessions first (matches upstream forgetResting).
+                let mut resting: Vec<(u32, Instant)> = sessions
+                    .iter()
+                    .filter(|(_, s)| {
+                        s.comes_back
+                            && now.saturating_duration_since(*s.last_rx.lock()) > REST_FLOW_OVER
+                    })
+                    .map(|(&id, s)| (id, *s.last_rx.lock()))
+                    .collect();
+                resting.sort_by_key(|&(_, at)| at);
+                let drop_n = resting.len().div_ceil(2);
+                for (id, _) in resting.into_iter().take(drop_n) {
+                    sessions.remove(&id);
+                }
+                if sessions.len() >= MAX_SESSIONS {
+                    return false;
+                }
+            }
+        }
+        let user_count = sessions
+            .values()
+            .filter(|s| s.key_idx == ss.key_idx)
+            .count();
+        if user_count >= MAX_SESSIONS_PER_USER {
+            return false;
+        }
+        sessions.insert(sid, ss);
+        true
+    }
+
+    fn try_worn(
+        &self,
+        raw: &[u8],
+        try_w: Worn,
+        sessions: &HashMap<u32, Arc<ServerSession>>,
+    ) -> Option<(Vec<u8>, Worn, Option<Arc<ServerSession>>)> {
+        let sid = match (try_w.dress, try_w.short) {
+            (Dress::Bare, _) => {
+                (raw.len() >= 4).then(|| u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))?
+            }
+            (Dress::ObfsTls | Dress::ObfsPlain, false) => self.codecs_per_user[try_w.key_idx?]
+                .obfs_tls
+                .peek_sid(raw)?,
+            (Dress::ObfsTls | Dress::ObfsPlain, true) => self.codecs_per_user[try_w.key_idx?]
+                .obfs_tls
+                .peek_sid_short(raw)?,
+            (Dress::Quic, false) => self.codecs_per_user[try_w.key_idx?]
+                .quic_full
+                .peek_sid(raw)?,
+            (Dress::Quic, true) => self.codecs_per_user[try_w.key_idx?]
+                .quic_short
+                .peek_sid(raw)?,
+        };
+
+        if sid == 0 {
+            if try_w.dress == Dress::Quic || try_w.short {
+                return None;
+            }
+            let (inner, exact_dress) = match try_w.dress {
+                Dress::Bare => (raw.to_vec(), Dress::Bare),
+                Dress::ObfsTls | Dress::ObfsPlain => {
+                    let inner = self.codecs_per_user[try_w.key_idx?]
+                        .obfs_tls
+                        .unwrap(raw)
+                        .ok()?;
+                    let d = if has_tls_record_prefix(raw) {
+                        Dress::ObfsTls
+                    } else {
+                        Dress::ObfsPlain
+                    };
+                    (inner, d)
+                }
+                Dress::Quic => return None,
+            };
+            return Some((
+                inner,
+                Worn {
+                    key_idx: try_w.key_idx,
+                    dress: exact_dress,
+                    short: false,
+                },
+                None,
+            ));
+        }
+
+        let ss = sessions.get(&sid)?;
+        let dress_matches = matches!(
+            (try_w.dress, ss.dress),
+            (Dress::Bare, Dress::Bare)
+                | (Dress::Quic, Dress::Quic)
+                | (
+                    Dress::ObfsTls | Dress::ObfsPlain,
+                    Dress::ObfsTls | Dress::ObfsPlain
+                )
+        );
+        if !dress_matches || ss.short != try_w.short {
+            return None;
+        }
+        if let Some(k) = try_w.key_idx
+            && ss.key_idx != k
+        {
+            return None;
+        }
+        let inner = match (try_w.dress, try_w.short) {
+            (Dress::Bare, _) => raw.to_vec(),
+            (Dress::ObfsTls | Dress::ObfsPlain, false) => {
+                self.codecs_per_user[ss.key_idx].obfs_tls.unwrap(raw).ok()?
+            }
+            (Dress::ObfsTls | Dress::ObfsPlain, true) => self.codecs_per_user[ss.key_idx]
+                .obfs_tls
+                .unwrap_short(raw)
+                .ok()?,
+            (Dress::Quic, false) => self.codecs_per_user[ss.key_idx]
+                .quic_full
+                .unwrap(raw)
+                .ok()?,
+            (Dress::Quic, true) => self.codecs_per_user[ss.key_idx]
+                .quic_short
+                .unwrap(raw)
+                .ok()?,
+        };
+        Some((
+            inner,
+            Worn {
+                key_idx: Some(ss.key_idx),
+                dress: ss.dress,
+                short: ss.short,
+            },
+            Some(Arc::clone(ss)),
+        ))
+    }
+
+    fn unwrap_auto(
+        &self,
+        raw: &[u8],
+        peer: SocketAddr,
+        sessions: &HashMap<u32, Arc<ServerSession>>,
+        hints: &mut HashMap<SocketAddr, Worn>,
+        ip_hints: &mut HashMap<IpAddr, Worn>,
+    ) -> Option<(Vec<u8>, Worn, Option<Arc<ServerSession>>)> {
+        if let Some(&h) = hints.get(&peer).or_else(|| ip_hints.get(&peer.ip())) {
+            if let Some(res) = self.try_worn(raw, h, sessions) {
+                if hints.get(&peer) != Some(&res.1) {
+                    record_hint(hints, ip_hints, peer, res.1, sessions.len());
+                }
+                return Some(res);
+            }
+            if h.dress != Dress::Bare {
+                let mut flipped = h;
+                flipped.short = !h.short;
+                if let Some(res) = self.try_worn(raw, flipped, sessions) {
+                    record_hint(hints, ip_hints, peer, res.1, sessions.len());
+                    return Some(res);
+                }
+            }
+        }
+
+        // Bare fast path (any user key).
+        for short in [true, false] {
+            if let Some(res) = self.try_worn(
+                raw,
+                Worn {
+                    key_idx: None,
+                    dress: Dress::Bare,
+                    short,
+                },
+                sessions,
+            ) {
+                record_hint(hints, ip_hints, peer, res.1, sessions.len());
+                return Some(res);
+            }
+        }
+
+        // Scan per-user codecs (short & full obfs, short & full QUIC).
+        let obfs_dress = if has_tls_record_prefix(raw) {
+            Dress::ObfsTls
+        } else {
+            Dress::ObfsPlain
+        };
+        for key_idx in 0..self.codecs_per_user.len() {
+            for (dress, short) in [
+                (obfs_dress, true),
+                (obfs_dress, false),
+                (Dress::Quic, true),
+                (Dress::Quic, false),
+            ] {
+                let try_w = Worn {
+                    key_idx: Some(key_idx),
+                    dress,
+                    short,
+                };
+                if let Some(res) = self.try_worn(raw, try_w, sessions) {
+                    record_hint(hints, ip_hints, peer, res.1, sessions.len());
+                    return Some(res);
+                }
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn handle_data_packet(
         &self,
         sock_idx: usize,
         peer: SocketAddr,
+        ss: Arc<ServerSession>,
         wire: &[u8],
-        sessions: &mut HashMap<u32, Arc<ServerSession>>,
+        sessions: &HashMap<u32, Arc<ServerSession>>,
         stream_conns: &StreamConnMap,
         tasks: &mut JoinSet<()>,
     ) {
-        if wire.len() < 4 {
-            return;
-        }
-        let sid = u32::from_be_bytes([wire[0], wire[1], wire[2], wire[3]]);
-        let Some(ss) = sessions.get(&sid).cloned() else {
-            return;
-        };
         let Ok((events, path, newest)) = ss.link.decode_on(wire) else {
             return;
         };
         self.ports.note(peer, sock_idx, true);
         ss.update_peer(path, peer, newest);
-        let user_wire = &self.wire_per_user[ss.key_idx];
 
         for ev in events {
             match ev {
-                LinkEvent::Reply(pkts) => {
-                    for p in pkts {
-                        if let Ok(out) = user_wire.wrap(&p) {
-                            let _ = self.ports.send_to(&out, peer).await;
-                        }
-                    }
-                }
-                LinkEvent::Place(old_dgram) => {
-                    if old_dgram.len() >= 4 {
-                        let old_sid = u32::from_be_bytes([
-                            old_dgram[0],
-                            old_dgram[1],
-                            old_dgram[2],
-                            old_dgram[3],
-                        ]);
-                        if let Some(old_ss) = sessions.get(&old_sid)
-                            && old_ss.key_idx == ss.key_idx
-                            && old_ss.link.moved_to(&old_dgram, sid)
-                        {
-                            sessions.remove(&old_sid);
-                        }
-                    }
-                }
-                LinkEvent::Carry(carry) => {
-                    if carry > 1 {
-                        ss.link.want_reports(ACK_INTERVAL);
-                    }
-                    ss.link.say_ports(&self.ports.ports);
-                }
                 LinkEvent::Answer(ans_path) => {
-                    if let Some(pkt) = ss.link.tell_on(ans_path)
-                        && let Ok(out) = user_wire.wrap(&pkt)
-                    {
-                        let _ = self.ports.send_to(&out, ss.peer_for(ans_path)).await;
+                    if let Some(pkt) = ss.link.tell_on(ans_path) {
+                        let dst = ss.peer_for(ans_path);
+                        if let Ok(out) = ss.wire.wrap(&pkt) {
+                            let _ = self.ports.send_to(&out, dst).await;
+                        }
                     }
                 }
-                LinkEvent::Keepalive { .. } | LinkEvent::Ports(_) => {}
                 LinkEvent::ProbeReq { gen_id, specs } => {
                     for s in specs {
                         for _ in 0..s.count {
-                            if let Ok(p) = ss.link.encode_probe(gen_id, s.size as usize)
-                                && let Ok(out) = user_wire.wrap(&p)
+                            if let Ok(pkt) = ss.link.encode_probe(gen_id, s.size as usize)
+                                && let Ok(out) = ss.wire.wrap(&pkt)
                             {
                                 let _ = self.ports.send_to(&out, peer).await;
                             }
@@ -510,26 +750,57 @@ impl TsubasaServer {
                 LinkEvent::ShapeCfg { win, max_wire } => {
                     let _ = ss.link.set_window(win, max_wire);
                 }
+                LinkEvent::Carry => {
+                    ss.link.say_ports(&self.ports.ports);
+                    if let Some(pkt) = ss.link.tell_on(path)
+                        && let Ok(out) = ss.wire.wrap(&pkt)
+                    {
+                        let _ = self.ports.send_to(&out, peer).await;
+                    }
+                }
+                LinkEvent::Place(proof) => {
+                    if proof.len() >= 4 {
+                        let old_sid = u32::from_be_bytes([proof[0], proof[1], proof[2], proof[3]]);
+                        if let Some(old_ss) = sessions.get(&old_sid)
+                            && old_ss.key_idx == ss.key_idx
+                            && old_ss.link.moved_to(&proof, ss.link.id())
+                        {
+                            let sc = stream_conns.lock();
+                            for (&(u, _), entry) in sc.iter() {
+                                if u == ss.key_idx && Arc::ptr_eq(&entry.cur_sess.read(), old_ss) {
+                                    *entry.cur_sess.write() = Arc::clone(&ss);
+                                }
+                            }
+                        }
+                    }
+                }
+                LinkEvent::Keepalive { .. } | LinkEvent::Ports(_) => {}
                 LinkEvent::Stream { token, data } => {
                     let key = (ss.key_idx, token);
                     let entry = {
                         let mut map = stream_conns.lock();
-                        if let Some(existing) = map.get(&key)
-                            && !existing.conn.is_closed()
-                        {
-                            Some(Arc::clone(existing))
+                        if let Some(e) = map.get(&key) {
+                            if !e.conn.is_closed() {
+                                Some(Arc::clone(e))
+                            } else {
+                                map.remove(&key);
+                                None
+                            }
                         } else {
-                            let user_conns =
-                                map.keys().filter(|(idx, _)| *idx == ss.key_idx).count();
-                            if map.len() >= MAX_STREAM_CONNS
-                                || user_conns >= MAX_STREAM_CONNS_PER_USER
-                            {
+                            None
+                        }
+                    };
+                    let entry = match entry {
+                        Some(e) => Some(e),
+                        None => {
+                            let mut map = stream_conns.lock();
+                            if map.len() >= MAX_STREAM_CONNS {
                                 map.retain(|_, e| !e.conn.is_closed());
                             }
-                            let user_conns =
-                                map.keys().filter(|(idx, _)| *idx == ss.key_idx).count();
+                            let user_streams =
+                                map.keys().filter(|&&(u, _)| u == ss.key_idx).count();
                             if map.len() >= MAX_STREAM_CONNS
-                                || user_conns >= MAX_STREAM_CONNS_PER_USER
+                                || user_streams >= MAX_STREAM_CONNS_PER_USER
                             {
                                 None
                             } else {
@@ -538,11 +809,11 @@ impl TsubasaServer {
                                     cur_sess: Arc::clone(&cur_sess),
                                     token,
                                     ports: Arc::downgrade(&self.ports),
-                                    wire: user_wire.clone(),
                                 });
                                 let mut scfg =
-                                    StreamConfig::server(ss.link.min_rtt(), self.cfg.fec);
+                                    StreamConfig::server(Duration::from_millis(100), self.cfg.fec);
                                 scfg.max_rate = self.cfg.max_rate;
+                                scfg.reads_312 = ss.link.has(CAP_312);
                                 let (conn, driver, mut accept_rx) =
                                     StreamConn::new(scfg, transport);
                                 let entry = Arc::new(ServerStreamEntry {
@@ -550,9 +821,10 @@ impl TsubasaServer {
                                     cur_sess,
                                 });
                                 map.insert(key, Arc::clone(&entry));
+                                drop(map);
 
-                                let sc_map = Arc::clone(stream_conns);
                                 let dialer = Arc::clone(&self.dialer);
+                                let sc_map = Arc::clone(stream_conns);
                                 tasks.spawn(async move {
                                     let mut stream_tasks = JoinSet::new();
                                     let accept_loop = async {
@@ -587,31 +859,24 @@ impl TsubasaServer {
             }
         }
     }
+}
 
-    fn unwrap_multi(
-        &self,
-        raw: &[u8],
-        sessions: &HashMap<u32, Arc<ServerSession>>,
-    ) -> Option<(Vec<u8>, Option<usize>)> {
-        // Fast path: match an existing session via peek_sid.
-        for (idx, wire) in self.wire_per_user.iter().enumerate() {
-            let Some(sid) = wire.peek_sid(raw) else {
-                continue;
-            };
-            if sid != 0 && sessions.get(&sid).is_some_and(|s| s.key_idx == idx) {
-                return wire.unwrap(raw).ok().map(|w| (w, Some(idx)));
-            }
-        }
-        // Standard obfs Handshake-Init path (`sid == 0`). Never accepted under QUIC look.
-        if self.cfg.look == LookMode::None {
-            for (idx, wire) in self.wire_per_user.iter().enumerate() {
-                if wire.peek_sid(raw) == Some(0) {
-                    return wire.unwrap(raw).ok().map(|w| (w, Some(idx)));
-                }
-            }
-        }
-        None
+fn record_hint(
+    hints: &mut HashMap<SocketAddr, Worn>,
+    ip_hints: &mut HashMap<IpAddr, Worn>,
+    peer: SocketAddr,
+    w: Worn,
+    sessions_len: usize,
+) {
+    let cap = 4 * sessions_len + 1024;
+    if hints.len() > cap {
+        hints.clear();
     }
+    if ip_hints.len() > cap {
+        ip_hints.clear();
+    }
+    hints.insert(peer, w);
+    ip_hints.insert(peer.ip(), w);
 }
 
 async fn serve_stream(stream: TsubasaStream, dialer: Arc<dyn OutboundDialer>) {

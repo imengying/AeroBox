@@ -520,6 +520,23 @@ pub fn uri(input: &str) -> Result<Value> {
             if let Some(hop) = query.get("hop").filter(|v| !v.is_empty()) {
                 node["hop"] = hop.as_str().into();
             }
+            if let Some(also) = query.get("also").filter(|v| !v.is_empty()) {
+                let mut entries = Vec::new();
+                for part in also.split(',') {
+                    let part = part.trim();
+                    let ok = !part.is_empty()
+                        && (part.parse::<std::net::IpAddr>().is_ok()
+                            || part
+                                .parse::<std::net::SocketAddr>()
+                                .is_ok_and(|a| a.port() != 0));
+                    ensure!(
+                        ok,
+                        "Tsubasa also 参数格式无效（需为逗号分隔的 IP 或 IP:端口）: {part}"
+                    );
+                    entries.push(part);
+                }
+                node["also"] = json!(entries.join(","));
+            }
         }
         "naive" => {
             if !user.is_empty() {

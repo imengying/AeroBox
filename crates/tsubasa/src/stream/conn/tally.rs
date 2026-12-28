@@ -39,9 +39,24 @@ impl StreamConnDriver {
     }
 
     pub(super) fn sets_below(&mut self, next: u64) {
-        while self.sets.len() > 1 && self.sets[1].first <= next {
-            self.sets.remove(0);
+        let mut after = [false; 2];
+        let n = self.sets.partition_point(|s| s.first <= next);
+        let mut keep = vec![true; n];
+        for i in (0..n).rev() {
+            let k = usize::from(self.sets[i].brief);
+            if after[k] && self.sets[i].got > 0 {
+                keep[i] = false;
+            }
+            if self.sets[i].got > 0 {
+                after[k] = true;
+            }
         }
+        let mut idx = 0usize;
+        self.sets.retain(|_| {
+            let k = if idx < n { keep[idx] } else { true };
+            idx += 1;
+            k
+        });
     }
 
     fn find_set(&self, first: u64) -> std::result::Result<usize, usize> {
@@ -52,16 +67,17 @@ impl StreamConnDriver {
         self.find_set(first).is_ok() || self.sets.len() < MAX_RECV_SETS
     }
 
-    pub(super) fn set_of(&mut self, first: u64) -> &mut RecvSet {
+    pub(super) fn set_of(&mut self, first: u64, brief: bool) -> &mut RecvSet {
         match self.find_set(first) {
             Ok(i) => &mut self.sets[i],
             Err(i) => {
-                self.sets.insert(i, RecvSet::new(first));
+                self.sets.insert(i, RecvSet::new(first, brief));
                 &mut self.sets[i]
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn on_repair(
         &mut self,
         first: u64,
@@ -69,6 +85,8 @@ impl StreamConnDriver {
         k: usize,
         seed: u32,
         coded: &[u8],
+        brief: bool,
+        uncut: bool,
         now: Instant,
     ) {
         if k == 0
@@ -93,13 +111,22 @@ impl StreamConnDriver {
             }
             _ => {}
         }
-        let set = self.set_of(first);
+        let set = self.set_of(first, brief);
+        if set.uncut && !uncut && !brief {
+            set.k = 0;
+            set.repairs.clear();
+        }
         if set.k == 0 {
             set.span = span;
             set.k = k;
             set.e = coded.len();
+            set.uncut = uncut;
         }
-        if set.span != span || set.k != k || coded.len() != set.e || set.repairs.len() >= 2 * k + 8
+        if set.span != span
+            || set.k != k
+            || coded.len() != set.e
+            || set.uncut != uncut
+            || set.repairs.len() >= 2 * k + 8
         {
             return;
         }
@@ -508,7 +535,7 @@ impl StreamConnDriver {
         if poke > 0 {
             return true;
         }
-        if s.aim > 0.0 && fly < 4 * s.member_pns.len() + 8 {
+        if s.aim > 0.0 && fly < 2 * s.cut() * s.member_pns.len() + 8 {
             let srcs = if s.ahead { s.fly } else { 0 };
             let mut p = self.sizing_loss().sized(s.tail || s.size <= 512);
             if s.aim < SURE && self.cc.fate_runs > 0 {
@@ -557,10 +584,11 @@ impl StreamConnDriver {
             }
             let s = &mut self.stripes[i];
             if s.poke == 0 {
-                s.poke = 4;
+                let cut = s.cut() as isize;
+                s.poke = 2 * s.cut();
                 let p = loss_est.sized(true);
                 let conf = s.sure_conf();
-                while s.poke < 16 && covered(p, 2, 0, s.poke) < conf {
+                while s.poke < 16 && covered(p, cut, 0, s.poke) < conf {
                     s.poke += 1;
                 }
             }

@@ -412,9 +412,6 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                     password: String::new(),
                     psk: Some(psk),
                 }],
-                obfs: true,
-                obfs_mode: ObfsMode::Tls,
-                look: LookMode::None,
                 look_site: None,
                 fec: false,
                 pq: true,
@@ -434,6 +431,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
         let (cli, driver) = TsubasaClient::connect(
             ClientConfig {
                 server_addr: allow_addr,
+                also_addrs: Vec::new(),
                 password: String::new(),
                 psk: Some(psk),
                 obfs: true,
@@ -476,9 +474,6 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                     password: String::new(),
                     psk: Some(psk),
                 }],
-                obfs: false,
-                obfs_mode: ObfsMode::Tls,
-                look: LookMode::Quic,
                 look_site: None,
                 fec: false,
                 pq: true,
@@ -498,6 +493,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
         let (cli, driver) = TsubasaClient::connect(
             ClientConfig {
                 server_addr: deny_addr,
+                also_addrs: Vec::new(),
                 password: String::new(),
                 psk: Some(psk),
                 obfs: false,

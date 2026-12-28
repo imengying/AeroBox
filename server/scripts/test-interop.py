@@ -367,11 +367,10 @@ def test(server, sing, xray, directory):
     )
     tsubasa_quic = {
         "type": "tsubasa",
-        "tag": "tsubasa-quic-look",
+        "tag": "tsubasa-with-site",
         "listen": HOST,
         "listen_port": port(),
         "password": generate("tsubasa-password"),
-        "look": "quic",
         "look_site": "www.bing.com:443",
         "max_rate": "100M",
     }
@@ -382,10 +381,9 @@ def test(server, sing, xray, directory):
     invalid_cases = [
         dict(ss_last, password=invalid_key),
         dict(tsubasa_in, password=""),
-        dict(tsubasa_in, obfs_mode="invalid"),
-        dict(tsubasa_quic, obfs=True),
-        dict(tsubasa_quic, pq=False),
-        dict(tsubasa_in, look_site="www.bing.com:443"),
+        dict(tsubasa_in, obfs=True),
+        dict(tsubasa_in, look="quic"),
+        dict(tsubasa_in, look_site="invalid-no-port"),
         dict(tsubasa_quic, max_rate="0M"),
         dict(tsubasa_quic, max_rate="fast"),
         dict(vless, transport={"type": "ws"}),

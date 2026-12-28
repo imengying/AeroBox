@@ -97,22 +97,19 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
                 "inbounds": [
                     {
                         "type": "tsubasa",
-                        "tag": "ts-obfs",
+                        "tag": "ts-auto",
                         "listen": "127.0.0.1",
                         "listen_port": port_obfs,
                         "password": pw,
-                        "obfs": true,
-                        "obfs_mode": "tls",
                         "fec": true,
                         "pq": true
                     },
                     {
                         "type": "tsubasa",
-                        "tag": "ts-quic",
+                        "tag": "ts-rated",
                         "listen": "127.0.0.1",
                         "listen_port": port_quic,
                         "password": pw,
-                        "look": "quic",
                         "pq": true,
                         "max_rate": "100M"
                     }
@@ -147,6 +144,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         // 1. TLS-obfs listener: TCP + UDP echo + --block-private enforcement.
         let obfs_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_obfs)),
+            also_addrs: Vec::new(),
             password: String::new(),
             psk: Some(psk_initial),
             obfs: true,
@@ -186,6 +184,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         // 2. QUIC-look listener: TCP + UDP echo.
         let quic_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_quic)),
+            also_addrs: Vec::new(),
             password: String::new(),
             psk: Some(psk_initial),
             obfs: false,
@@ -227,6 +226,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         send_signal(pid, "-HUP");
         let reloaded_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_obfs)),
+            also_addrs: Vec::new(),
             password: String::new(),
             psk: Some(psk_reloaded),
             obfs: true,

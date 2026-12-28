@@ -1,5 +1,5 @@
 //! Tsubasa cryptographic handshake, key schedule, data-plane AEAD, and RFC 6479
-//! anti-replay filter.
+//! anti-replay filter (`PROTOCOL.md` §3-4, §8.1).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,14 +15,21 @@ use crate::{Error, Result};
 
 mod handshake;
 mod hybrid;
+mod pieces;
 mod session;
 
 pub use handshake::{Initiator, Responder};
 pub use hybrid::{HybridInit, HybridInitiator, HybridReply, PathJoin};
 pub use session::Session;
 
-/// Wire overhead added by a data packet: `sid(4) + counter(8) + GCM tag(16)`.
-pub const CRYPTO_OVERHEAD: usize = 28;
+/// Wire header size of a full data packet: `sid(4) + counter(8)`.
+pub const HEADER_SIZE: usize = 12;
+/// Wire header size of a `Cap312` short data packet: `sid(4) + first(1) + low24(3)`.
+pub const SHORT_HEADER: usize = 8;
+/// Wire overhead added by a full data packet: `sid(4) + counter(8) + GCM tag(16)`.
+pub const CRYPTO_OVERHEAD: usize = HEADER_SIZE + TAG_SIZE;
+/// Wire overhead added by a `Cap312` short data packet: `sid(4) + short_ctr(4) + GCM tag(16)`.
+pub const SHORT_OVERHEAD: usize = SHORT_HEADER + TAG_SIZE;
 /// Minimum handshake datagram length.
 pub const HS_PAD_TO: usize = 128;
 /// Maximum handshake datagram length.
@@ -45,18 +52,27 @@ pub const MIN_VERSION: u8 = 2;
 pub const CAP_PQ: u64 = 1 << 0;
 pub const CAP_STREAM: u64 = 1 << 3;
 pub const CAP_DATAGRAM: u64 = 1 << 4;
-#[allow(dead_code)]
-pub const CAP_CARRY: u64 = 1 << 5;
-#[allow(dead_code)]
-pub const CAP_HOPS: u64 = 1 << 6;
-/// Default capabilities announced by AeroBox client & server (`0x19`).
+/// v310.34 capabilities: reports >32 stripes + brief datagram stripes.
+pub const CAP_310: u64 = (1 << 7) | (1 << 8);
+/// v312 QUIC-look flow rest & 0-RTT come-back (`PathJoin.back` + `FIELD_HERE`).
+pub const CAP_BACK: u64 = 1 << 12;
+/// v312 compact wire: 8B packet headers, §7.1 short obfs, §5.11 short frames, v312 stream frames.
+pub const CAP_312: u64 = 1 << 15;
+/// v313 QUIC-look server accepts browser-style independent X25519 + hybrid key shares.
+pub const CAP_TWO_KEYS: u64 = 1 << 16;
+/// v313 server & client keep idle stream sessions up to 24h when room permits.
+pub const CAP_WAITS: u64 = 1 << 18;
+/// Full capability set announced by this build.
 #[cfg(test)]
-pub const CAPABILITIES_DEFAULT: u64 = CAP_PQ | CAP_STREAM | CAP_DATAGRAM;
+pub const CAPABILITIES_ALL: u64 =
+    CAP_PQ | CAP_STREAM | CAP_DATAGRAM | CAP_310 | CAP_BACK | CAP_312 | CAP_TWO_KEYS | CAP_WAITS;
 
 const FIELD_END: u8 = 0;
 const FIELD_VERSIONS: u8 = 1;
 const FIELD_CAPS: u8 = 2;
 const FIELD_PATH: u8 = 3;
+const FIELD_HERE: u8 = 4;
+const FIELD_PIECE: u8 = 5;
 
 /// Size of an ML-KEM-768 encapsulation key in bytes.
 pub const HYBRID_KEM_KEY_SIZE: usize = 1184;
@@ -71,6 +87,7 @@ const HYBRID_LABEL: &[u8] = b"tsubasa-hybrid-v1|";
 const PHASE_BIT: u64 = 1u64 << 63;
 const PATH_SHIFT: u32 = 56;
 const NUMBER_MASK: u64 = (1u64 << PATH_SHIFT) - 1;
+const SHORT_NUMBERS: u64 = 1u64 << 24;
 
 /// Maximum number of concurrent paths per session.
 pub const MAX_PATHS: usize = 16;
@@ -80,7 +97,7 @@ const REPLAY_BLOCK_BITS: u64 = 64;
 const REPLAY_RING_BLOCKS: usize = 128;
 const REPLAY_WINDOW_SIZE: u64 = (REPLAY_RING_BLOCKS as u64 - 1) * REPLAY_BLOCK_BITS;
 
-/// Parsed fields of a data packet's 8-byte counter.
+/// Parsed fields of a data packet's 8-byte counter (or reconstructed short counter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {
     pub path: u8,
@@ -103,12 +120,18 @@ pub fn is_init(pkt: &[u8]) -> bool {
     pkt.len() >= 4 && u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]) == 0
 }
 
-/// Draws a random handshake packet length in `[HS_PAD_TO, HS_MAX]`.
-pub fn random_handshake_size() -> usize {
+/// Draws a random handshake packet length in `[least.max(HS_PAD_TO), HS_MAX]`.
+pub(super) fn handshake_size_at_least(least: usize) -> usize {
+    let lo = least.clamp(HS_PAD_TO, HS_MAX);
+    let span = (HS_MAX - lo + 1) as u16;
     let mut b = [0u8; 2];
     let _ = getrandom::fill(&mut b);
-    let span = (HS_MAX - HS_PAD_TO + 1) as u16;
-    HS_PAD_TO + (u16::from_le_bytes(b) % span) as usize
+    lo + (u16::from_le_bytes(b) % span) as usize
+}
+
+/// Byte length written by `put_fields`.
+pub(super) fn fields_len(versions_len: usize) -> usize {
+    2 + versions_len + 2 + 8
 }
 
 fn unix_now() -> i64 {
@@ -218,11 +241,30 @@ fn parse_fields(mut b: &[u8]) -> Option<(Vec<u8>, u64)> {
                 c[..copy_len].copy_from_slice(&v[..copy_len]);
                 caps = u64::from_le_bytes(c);
             }
-            _ => {} // skip unknown TLVs
+            _ => {}
         }
         b = &b[2 + l..];
     }
     Some((versions, caps))
+}
+
+fn find_field(mut b: &[u8], tag: u8) -> Option<&[u8]> {
+    while b.len() >= 2 && b[0] != FIELD_END {
+        let t = b[0];
+        let l = b[1] as usize;
+        if 2 + l > b.len() {
+            return None;
+        }
+        if t == tag {
+            return Some(&b[2..2 + l]);
+        }
+        b = &b[2 + l..];
+    }
+    None
+}
+
+fn parse_here(b: &[u8]) -> Option<bool> {
+    find_field(b, FIELD_HERE).and_then(|v| (v.len() == 1).then_some(v[0] != 0))
 }
 
 struct PhaseKeys {
@@ -263,8 +305,8 @@ mod tests {
     #[test]
     fn handshake_data_upgrade_and_replay_window() {
         let psk = [0x11u8; 32];
-        let init = Initiator::new(psk, CAPABILITIES_DEFAULT).unwrap();
-        let resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
+        let mut init = Initiator::new(psk, CAPABILITIES_ALL).unwrap();
+        let resp = Responder::new(vec![psk], CAPABILITIES_ALL);
 
         let hello = init.hello().unwrap();
         assert!((HS_PAD_TO..=HS_MAX).contains(&hello.len()));
@@ -272,100 +314,134 @@ mod tests {
 
         let (resp_wire, srv_sess, key_idx) = resp.accept_key(&hello, None).unwrap();
         assert_eq!(key_idx, 0);
-        // Replay of hello must be rejected.
         assert!(matches!(resp.accept_key(&hello, None), Err(Error::Replay)));
 
         let cli_sess = init.finish(&resp_wire).unwrap();
         assert_eq!(cli_sess.id(), srv_sess.id());
-        assert!(cli_sess.has(CAP_PQ | CAP_STREAM | CAP_DATAGRAM));
-        assert!(srv_sess.has(CAP_PQ | CAP_STREAM | CAP_DATAGRAM));
+        assert!(cli_sess.has(CAPABILITIES_ALL));
+        assert!(srv_sess.has(CAPABILITIES_ALL));
+        assert!(cli_sess.short());
+        assert_eq!(cli_sess.header_size(), SHORT_HEADER);
+        assert_eq!(cli_sess.overhead(), SHORT_OVERHEAD);
 
-        // Phase-0 data exchange.
-        let pkt = cli_sess.seal_initial(b"kem-chunk");
+        // Short-header data exchange + replay rejection.
+        let pkt = cli_sess.seal_path(3, b"classic-data");
+        assert_eq!(pkt.len(), SHORT_OVERHEAD + 12);
         let (pt, hdr) = srv_sess.open_packet(&pkt).unwrap();
-        assert_eq!(pt, b"kem-chunk");
+        assert_eq!(pt, b"classic-data");
         assert!(!hdr.upgraded);
-        assert_eq!(hdr.path, 0);
+        assert_eq!(hdr.path, 3);
         assert_eq!(hdr.number, 0);
-
-        // Replay must fail.
         assert!(matches!(srv_sess.open_packet(&pkt), Err(Error::Replay)));
 
-        // PQ Upgrade both sides.
-        let shared = [0x77u8; 32];
-        let transcript = vec![0x99u8; 1184 + 1088];
-        cli_sess.upgrade(&shared, &transcript).unwrap();
-        srv_sess.upgrade(&shared, &transcript).unwrap();
-
-        let p1 = cli_sess.seal_path(3, b"stream-data");
-        let (pt1, hdr1) = srv_sess.open_packet(&p1).unwrap();
-        assert_eq!(pt1, b"stream-data");
-        assert!(hdr1.upgraded);
-        assert_eq!(hdr1.path, 3);
-        assert_eq!(hdr1.number, 0);
+        let reply = srv_sess.seal_path(3, b"server-reply");
+        let (rpt, rhdr) = cli_sess.open_packet(&reply).unwrap();
+        assert_eq!(rpt, b"server-reply");
+        assert!(!rhdr.upgraded);
+        assert_eq!(rhdr.path, 3);
     }
 
     #[test]
-    fn hybrid_handshake_starts_upgraded_and_rejects_phase0() {
+    fn handshake_in_pieces_roundtrip() {
+        let psk = [0x5Au8; 32];
+        let mut init = Initiator::new(psk, CAPABILITIES_ALL).unwrap();
+        init.in_pieces().unwrap();
+        let resp = Responder::new(vec![psk], CAPABILITIES_ALL);
+        let peer_ip: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+
+        let n = init.pieces();
+        assert!((8..=10).contains(&n));
+
+        // Drop piece 0 and send an extra repair piece to exercise FEC recovery.
+        let _dropped = init.hello().unwrap();
+        let mut server_resps = Vec::new();
+        let mut server_sess = None;
+        for _ in 0..n {
+            let pkt = init.hello().unwrap();
+            let (resps, sess, key_idx) = resp.accept_key_from(&pkt, None, peer_ip).unwrap();
+            assert_eq!(key_idx, 0);
+            server_resps.extend(resps);
+            if sess.is_some() {
+                server_sess = sess;
+            }
+        }
+        let s_sess = server_sess.expect("server completes handshake in pieces");
+        assert!(s_sess.upgraded());
+        assert_eq!(server_resps.len(), n);
+
+        // Drop first response and ask for one more repair response.
+        let extra_init = init.hello().unwrap();
+        let (extra_resps, dup_sess, _) = resp.accept_key_from(&extra_init, None, peer_ip).unwrap();
+        assert!(dup_sess.is_none());
+        assert_eq!(extra_resps.len(), 1);
+        server_resps.remove(0);
+        server_resps.extend(extra_resps);
+
+        let mut client_sess = None;
+        for r in &server_resps {
+            match init.finish(r) {
+                Ok(s) => {
+                    client_sess = Some(s);
+                    break;
+                }
+                Err(Error::More) => continue,
+                Err(e) => panic!("unexpected finish error: {e}"),
+            }
+        }
+        let c_sess = client_sess.expect("client completes handshake in pieces");
+        assert!(c_sess.upgraded());
+        assert_eq!(c_sess.id(), s_sess.id());
+        let wire = c_sess.seal_path(0, b"hello-in-pieces");
+        let (plain, _) = s_sess.open_packet(&wire).unwrap();
+        assert_eq!(plain, b"hello-in-pieces");
+    }
+
+    #[test]
+    fn hybrid_back_path_and_here_field_roundtrip() {
         let psk = [0x22u8; 32];
-        let mut init = HybridInitiator::new(psk, CAPABILITIES_DEFAULT).unwrap();
-        init.for_path(PathJoin {
-            sid: 0x1122_3344,
+        let resp = Responder::new(vec![psk], CAPABILITIES_ALL);
+
+        let mut hi_here = HybridInitiator::new(psk, CAPABILITIES_ALL).unwrap();
+        hi_here.for_path(PathJoin {
+            sid: 0x1234_5678,
             path: 2,
+            back: true,
         });
-        let resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
-
-        let hi = init.init(164).unwrap();
-        assert_eq!(hi.sealed.len(), 164);
-
-        let (reply, srv_sess, key_idx, path_join) =
-            resp.accept_hybrid_path(&hi, None, 1217).unwrap();
+        let init = hi_here.init(164).unwrap();
+        let (reply, _, key_idx, pj) = resp
+            .accept_hybrid_path_with_here(&init, None, 200, Some(&|_k, sid| sid == 0x1234_5678))
+            .unwrap();
         assert_eq!(key_idx, 0);
         assert_eq!(
-            path_join,
+            pj,
             Some(PathJoin {
-                sid: 0x1122_3344,
-                path: 2
+                sid: 0x1234_5678,
+                path: 2,
+                back: true,
             })
         );
-        assert!(matches!(
-            resp.accept_hybrid_path(&hi, None, 1217),
-            Err(Error::Replay)
-        ));
+        let _ = hi_here.finish(&reply).unwrap();
+        assert!(!hi_here.gone());
 
-        let cli_sess = init.finish(&reply).unwrap();
-        assert_eq!(cli_sess.id(), srv_sess.id());
-        assert!(cli_sess.upgraded());
-        assert!(srv_sess.upgraded());
-
-        let pkt = cli_sess.seal(b"hybrid-1rtt");
-        let (pt, hdr) = srv_sess.open_packet(&pkt).unwrap();
-        assert_eq!(pt, b"hybrid-1rtt");
-        assert!(hdr.upgraded);
-
-        // Phase-0 packets must never open on a hybrid session.
-        let mut forged = pkt.clone();
-        forged[4] &= 0x7f;
-        assert!(srv_sess.open_packet(&forged).is_err());
-    }
-
-    #[test]
-    fn v2_responder_rejects_v1_initiator_with_version_mismatch() {
-        let psk = [0x42u8; 32];
-        let mut v1_init = Initiator::new(psk, CAPABILITIES_DEFAULT).unwrap();
-        v1_init.min_version = 1;
-        v1_init.max_version = 1;
-        let v1_hello = v1_init.hello().unwrap();
-
-        let v2_resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
-        assert!(matches!(
-            v2_resp.accept_key(&v1_hello, None),
-            Err(Error::VersionMismatch {
-                peer_min: 1,
-                peer_max: 1,
-                local_min: 2,
-                local_max: 2,
+        let mut hi_gone = HybridInitiator::new(psk, CAPABILITIES_ALL).unwrap();
+        hi_gone.for_path(PathJoin {
+            sid: 0x9999_8888,
+            path: 0,
+            back: true,
+        });
+        let init2 = hi_gone.init(164).unwrap();
+        let (reply2, _, _, pj2) = resp
+            .accept_hybrid_path_with_here(&init2, None, 200, Some(&|_k, sid| sid == 0x1234_5678))
+            .unwrap();
+        assert_eq!(
+            pj2,
+            Some(PathJoin {
+                sid: 0x9999_8888,
+                path: 0,
+                back: true,
             })
-        ));
+        );
+        let _ = hi_gone.finish(&reply2).unwrap();
+        assert!(hi_gone.gone());
     }
 }

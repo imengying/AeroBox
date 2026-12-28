@@ -24,27 +24,29 @@ struct ProbeEntry {
 }
 
 pub(super) struct ProbeRelay {
-    site: String,
     ports: Weak<PortSet>,
     dialer: Arc<dyn OutboundDialer>,
     peers: HashMap<SocketAddr, ProbeEntry>,
 }
 
 impl ProbeRelay {
-    pub(super) fn new(site: String, ports: Weak<PortSet>, dialer: Arc<dyn OutboundDialer>) -> Self {
+    pub(super) fn new(ports: Weak<PortSet>, dialer: Arc<dyn OutboundDialer>) -> Self {
         Self {
-            site,
             ports,
             dialer,
             peers: HashMap::new(),
         }
     }
 
-    /// Non-blocking handoff of probe datagrams to a per-peer background relay task so
-    /// slow `look_site` DNS/dial never stalls the main server UDP loop.
+    pub(super) fn has_peer(&self, peer: SocketAddr) -> bool {
+        self.peers.get(&peer).is_some_and(|e| !e.tx.is_closed())
+    }
+
+    /// Non-blocking handoff of probe datagrams to a per-peer background relay task targeting `site`.
     pub(super) fn forward(
         &mut self,
         peer: SocketAddr,
+        site: String,
         datagrams: Vec<Vec<u8>>,
         tasks: &mut JoinSet<()>,
     ) {
@@ -82,7 +84,6 @@ impl ProbeRelay {
             },
         );
 
-        let site = self.site.clone();
         let ports = Weak::clone(&self.ports);
         let dialer = Arc::clone(&self.dialer);
         tasks.spawn(async move {

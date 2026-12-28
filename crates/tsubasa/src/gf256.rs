@@ -2,19 +2,18 @@
 //!
 //! Uses primitive polynomial `0x11D` (generator `2`), MurmurHash3 fmix64 repair seeds,
 //! and supports both Tsubasa coefficient schemes:
-//! - Scheme A (`mixed = false`, xorshift64): used by in-session ML-KEM-768 upgrade (`0x0E`).
-//! - Scheme B (`mixed = true`, SplitMix64): used by Stream Stripe FEC (`0x07 REPAIR`).
+//! - Scheme A (`mixed = false`, xorshift64): in-session ML-KEM-768 upgrade (`0x0E`).
+//! - Scheme B (`mixed = true`, SplitMix64): stream stripe FEC (`0x07` / `0x11` / `0x14` / `0x1C`).
 
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// Length-prefix bytes prepended to every source symbol before coding.
 pub const SYM_LEN_HDR: usize = 2;
 /// Maximum sources per generation accepted by the single-generation decoder.
-const MAX_GEN_K: usize = 1024;
 /// Maximum coded symbol size in bytes.
-const MAX_SYM_E: usize = 65535;
-/// Number of repairs batched per source pass (`v300.05` / `v301.01`).
+/// Number of repairs batched per source pass.
 pub const FEC_TOGETHER: usize = 4;
 
 struct GfTables {
@@ -93,7 +92,6 @@ fn add_mul(dst: &mut [u8], src: &[u8], c: u8) {
     }
 }
 
-/// Reads `src` once and accumulates `c[k] * src` into up to 4 destination buffers.
 fn add_mul_multi(dsts: &mut [&mut [u8]], src: &[u8], coeffs: &[u8]) {
     match dsts {
         [] => {}
@@ -147,7 +145,6 @@ fn add_mul_multi(dsts: &mut [&mut [u8]], src: &[u8], coeffs: &[u8]) {
     }
 }
 
-/// Accumulates length-prefixed `src` into up to `FEC_TOGETHER` coded symbols in a single pass.
 fn accumulate_source_batch(coded: &mut [Vec<u8>], src: &[u8], coeffs: &[u8]) {
     let hi = src.len() >> 8;
     let lo = src.len() & 0xff;
@@ -188,29 +185,14 @@ fn scale(v: &mut [u8], c: u8) {
     }
 }
 
-/// MurmurHash3 fmix64 seed hash matching Go `internal/fec.repairSeed`.
+/// MurmurHash3 fmix64 seed hash matching Go `internal/fec.RepairSeed`.
 #[inline]
-fn repair_seed(gen_id: u32, r: usize) -> u32 {
+pub(crate) fn repair_seed(gen_id: u32, r: usize) -> u32 {
     let mut z = ((gen_id as u64) << 32) | (r as u32 as u64);
     z = (z ^ (z >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
     z = (z ^ (z >> 33)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
     z ^= z >> 33;
     z as u32
-}
-
-fn fill_coeffs(dst: &mut [u8], seed: u32, mixed: bool) {
-    if mixed {
-        fill_coeffs_mixed(dst, seed);
-        return;
-    }
-    let mut s = ((seed as u64) << 1) | 1;
-    for b in dst.iter_mut() {
-        s ^= s << 13;
-        s ^= s >> 7;
-        s ^= s << 17;
-        let c = s as u8;
-        *b = if c == 0 { 1 } else { c };
-    }
 }
 
 fn fill_coeffs_mixed(dst: &mut [u8], seed: u32) {
@@ -238,12 +220,6 @@ fn fill_coeffs_mixed(dst: &mut [u8], seed: u32) {
     }
 }
 
-fn coeffs_for(seed: u32, n: usize, mixed: bool) -> Vec<u8> {
-    let mut out = vec![0u8; n];
-    fill_coeffs(&mut out, seed, mixed);
-    out
-}
-
 fn symbol_size(src: &[Vec<u8>]) -> usize {
     src.iter().map(|s| s.len() + SYM_LEN_HDR).max().unwrap_or(0)
 }
@@ -255,7 +231,7 @@ pub struct Repair {
     pub coded: Vec<u8>,
 }
 
-fn encode_batch(src: &[Vec<u8>], e: usize, r0: usize, n: usize, mixed: bool) -> Vec<Repair> {
+fn encode_batch(src: &[Vec<u8>], e: usize, r0: usize, n: usize) -> Vec<Repair> {
     let k = src.len();
     let mut out = Vec::with_capacity(n);
     let mut coeff_buf = vec![0u8; FEC_TOGETHER * k];
@@ -266,7 +242,7 @@ fn encode_batch(src: &[Vec<u8>], e: usize, r0: usize, n: usize, mixed: bool) -> 
         for i in 0..batch {
             let seed = repair_seed(0, r0 + offset + i);
             seeds[i] = seed;
-            fill_coeffs(&mut coeff_buf[i * k..(i + 1) * k], seed, mixed);
+            fill_coeffs_mixed(&mut coeff_buf[i * k..(i + 1) * k], seed);
         }
         let mut coded: Vec<Vec<u8>> = (0..batch).map(|_| vec![0u8; e]).collect();
         let mut src_coeffs = [0u8; FEC_TOGETHER];
@@ -287,268 +263,207 @@ fn encode_batch(src: &[Vec<u8>], e: usize, r0: usize, n: usize, mixed: bool) -> 
     out
 }
 
-/// Fixed set of source symbols for on-demand SplitMix64 (`mixed = true`) repair generation
-/// used by the stream stripe layer.
+/// Sealed source block for Scheme-B (SplitMix64) stream stripe FEC.
 pub struct FecBlock {
-    e: usize,
     src: Vec<Vec<u8>>,
+    e: usize,
 }
 
 impl FecBlock {
     pub fn new(src: Vec<Vec<u8>>) -> Self {
         let e = symbol_size(&src);
-        Self { e, src }
+        Self { src, e }
     }
 
-    #[cfg(test)]
+    pub fn k(&self) -> usize {
+        self.src.len()
+    }
+
     pub fn e(&self) -> usize {
         self.e
     }
 
-    /// Produces `n` SplitMix64 repairs starting at index `r0` (gen `0`).
+    pub fn source(&self, i: usize) -> &[u8] {
+        &self.src[i]
+    }
+
+    pub fn repair(&self, r: usize) -> Repair {
+        self.repairs(r, 1)
+            .pop()
+            .expect("non-empty FEC block always yields a repair")
+    }
+
     pub fn repairs(&self, r0: usize, n: usize) -> Vec<Repair> {
-        encode_batch(&self.src, self.e, r0, n, true)
+        if self.src.is_empty() || n == 0 || self.e == 0 {
+            return Vec::new();
+        }
+        encode_batch(&self.src, self.e, r0, n)
     }
 }
 
-/// Generates `n` Scheme A (xorshift64, `mixed = false`) repairs for a single PQ KEM generation.
-pub fn encode_kem_repairs(src: &[Vec<u8>], n: usize) -> Vec<Repair> {
-    if src.is_empty() || n == 0 {
-        return Vec::new();
-    }
-    let e = symbol_size(src);
-    encode_batch(src, e, 0, n, false)
+/// Rebuilds missing Scheme-B symbols, emitting `(idx, payload)` in ascending index order.
+/// Uses single-pass incremental row-echelon elimination, precomputed inverse, and flat scratch buffers.
+pub fn rebuild_mixed_each(
+    have: &[Option<&[u8]>],
+    repairs: &[Repair],
+    e: usize,
+    emit: impl FnMut(usize, &[u8]),
+) -> bool {
+    rebuild_internal_each(have, repairs, e, emit)
 }
 
-/// Rebuilds missing source symbols from SplitMix64 (`mixed = true`) stripe repairs.
+#[cfg(test)]
 pub fn rebuild_mixed(
     have: &[Option<&[u8]>],
     repairs: &[Repair],
     e: usize,
 ) -> Option<HashMap<usize, Vec<u8>>> {
-    rebuild_internal(have, repairs, e, true)
+    let mut out = HashMap::new();
+    let ok = rebuild_mixed_each(have, repairs, e, |idx, sym| {
+        out.insert(idx, sym.to_vec());
+    });
+    ok.then_some(out)
 }
 
-fn rebuild_internal(
+fn rebuild_internal_each(
     have: &[Option<&[u8]>],
-    reps: &[Repair],
+    repairs: &[Repair],
     e: usize,
-    mixed: bool,
-) -> Option<HashMap<usize, Vec<u8>>> {
-    let missing: Vec<usize> = have
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.is_none().then_some(i))
-        .collect();
+    mut emit: impl FnMut(usize, &[u8]),
+) -> bool {
+    let k = have.len();
+    let mut missing = Vec::new();
+    for (i, slot) in have.iter().enumerate() {
+        if slot.is_none() {
+            missing.push(i);
+        }
+    }
     let m = missing.len();
-    if m == 0 || reps.len() < m {
-        return None;
+    if m == 0 || repairs.len() < m || e < SYM_LEN_HDR {
+        return false;
     }
 
-    let mut picked: Vec<&Repair> = Vec::with_capacity(m);
-    let mut rows: Vec<Vec<u8>> = Vec::with_capacity(m);
-    let mut a: Vec<Vec<u8>> = Vec::with_capacity(m);
-    let mut basis: Vec<Vec<u8>> = Vec::with_capacity(m);
+    // Single flat work buffer: m rows * (k coeffs + m ops + m reduced).
+    let row_stride = k + 2 * m;
+    let mut work = vec![0u8; m * row_stride];
+    let mut picked: Vec<&[u8]> = Vec::with_capacity(m);
     let mut lead: Vec<usize> = Vec::with_capacity(m);
 
-    for rp in reps {
-        if rp.coded.len() != e {
+    for rep in repairs {
+        if rep.coded.len() != e {
             continue;
         }
-        let c = coeffs_for(rp.seed, have.len(), mixed);
-        let mut row = Vec::with_capacity(m);
-        for &idx in &missing {
-            row.push(c[idx]);
+        let r_idx = picked.len();
+        let base = r_idx * row_stride;
+        fill_coeffs_mixed(&mut work[base..base + k], rep.seed);
+
+        work[base + k..base + k + m].fill(0);
+        work[base + k + r_idx] = 1;
+        for (t, &idx) in missing.iter().enumerate() {
+            work[base + k + m + t] = work[base + idx];
         }
-        let mut red = row.clone();
-        for (j, br) in basis.iter().enumerate() {
-            let f = red[lead[j]];
+
+        for j in 0..r_idx {
+            let j_base = j * row_stride;
+            let pivot_col = lead[j];
+            let f = work[base + k + m + pivot_col];
             if f != 0 {
-                add_mul(&mut red, br, f);
+                let (prev_part, cur_part) = work.split_at_mut(base);
+                let br = &prev_part[j_base + k + m..j_base + k + 2 * m];
+                let a_j = &prev_part[j_base + k..j_base + k + j + 1];
+                add_mul(&mut cur_part[k + m..k + 2 * m], br, f);
+                add_mul(&mut cur_part[k..k + j + 1], a_j, f);
             }
         }
-        let Some(col) = red.iter().position(|&v| v != 0) else {
+
+        let Some(col) = (0..m).find(|&t| work[base + k + m + t] != 0) else {
             continue;
         };
-        let inv = ginv(red[col]);
-        scale(&mut red, inv);
-        basis.push(red);
+        let unit = ginv(work[base + k + m + col]);
+        scale(&mut work[base + k + m..base + k + 2 * m], unit);
+        scale(&mut work[base + k..base + k + r_idx + 1], unit);
+
         lead.push(col);
-        picked.push(rp);
-        rows.push(c);
-        a.push(row);
+        picked.push(&rep.coded);
         if picked.len() == m {
             break;
         }
     }
-
     if picked.len() < m {
-        return None;
+        return false;
     }
 
-    // Subtract known sources from picked repairs in batches of up to FEC_TOGETHER.
-    let mut b: Vec<Vec<u8>> = picked.iter().map(|rp| rp.coded.clone()).collect();
-    let mut offset = 0;
-    let mut src_coeffs = [0u8; FEC_TOGETHER];
-    while offset < m {
-        let batch = (m - offset).min(FEC_TOGETHER);
-        for (i, opt_p) in have.iter().enumerate() {
-            let Some(p) = opt_p else { continue };
-            for k in 0..batch {
-                src_coeffs[k] = rows[offset + k][i];
+    // Back-substitute basis -> compute inverse rows directly in `ops`, then map by `lead[i]`.
+    for i in (0..m).rev() {
+        for j in (i + 1)..m {
+            let f = work[i * row_stride + k + m + lead[j]];
+            if f != 0 {
+                let (head, tail) = work.split_at_mut(j * row_stride);
+                let ops_j = &tail[k..k + m];
+                let ops_i = &mut head[i * row_stride + k..i * row_stride + k + m];
+                add_mul(ops_i, ops_j, f);
             }
-            let n = p.len().min(e.saturating_sub(SYM_LEN_HDR));
-            accumulate_source_batch(
-                &mut b[offset..offset + batch],
-                &p[..n],
-                &src_coeffs[..batch],
-            );
         }
-        offset += batch;
+    }
+    let mut inv_row_for_missing = vec![0usize; m];
+    for (i, &col) in lead.iter().enumerate() {
+        inv_row_for_missing[col] = i;
     }
 
-    // Gauss-Jordan elimination over GF(256).
-    for col in 0..m {
-        let mut sel = col;
-        while sel < m && a[sel][col] == 0 {
-            sel += 1;
-        }
-        if sel == m {
-            return None;
-        }
-        if sel != col {
-            a.swap(col, sel);
-            b.swap(col, sel);
-        }
-        let inv = ginv(a[col][col]);
-        scale(&mut a[col], inv);
-        scale(&mut b[col], inv);
-        let pivot_a = a[col].clone();
-        let pivot_b = b[col].clone();
-        for i in 0..m {
-            if i == col {
+    // Build RHS in flat scratch buffer and subtract arrived sources.
+    let mut rhs = vec![0u8; m * e];
+    for (j, coded) in picked.iter().enumerate() {
+        rhs[j * e..(j + 1) * e].copy_from_slice(coded);
+    }
+    for (i, slot) in have.iter().enumerate() {
+        let Some(src) = slot else { continue };
+        let hi = (src.len() >> 8) as u8;
+        let lo = (src.len() & 0xff) as u8;
+        let copy_len = src.len().min(e - SYM_LEN_HDR);
+        for j in 0..m {
+            let c = work[j * row_stride + i];
+            if c == 0 {
                 continue;
             }
-            let f = a[i][col];
-            if f != 0 {
-                add_mul(&mut a[i], &pivot_a, f);
-                add_mul(&mut b[i], &pivot_b, f);
+            let row = &GF.mul[c as usize];
+            let dst = &mut rhs[j * e..(j + 1) * e];
+            dst[0] ^= row[hi as usize];
+            dst[1] ^= row[lo as usize];
+            if copy_len > 0 {
+                add_mul(
+                    &mut dst[SYM_LEN_HDR..SYM_LEN_HDR + copy_len],
+                    &src[..copy_len],
+                    c,
+                );
             }
         }
     }
 
-    let mut out = HashMap::with_capacity(m);
+    // Apply precomputed inverse `inv * rhs` into flat output buffer.
+    let mut out = vec![0u8; m * e];
+    for (t, &ops_row_idx) in inv_row_for_missing.iter().enumerate() {
+        let inv_row = &work[ops_row_idx * row_stride + k..ops_row_idx * row_stride + k + m];
+        let dst = &mut out[t * e..(t + 1) * e];
+        for (j, &c) in inv_row.iter().enumerate() {
+            if c != 0 {
+                add_mul(dst, &rhs[j * e..(j + 1) * e], c);
+            }
+        }
+    }
+
+    for t in 0..m {
+        let sym = &out[t * e..(t + 1) * e];
+        let n = u16::from_be_bytes([sym[0], sym[1]]) as usize;
+        if SYM_LEN_HDR + n > sym.len() {
+            return false;
+        }
+    }
     for (t, &idx) in missing.iter().enumerate() {
-        if b[t].len() < SYM_LEN_HDR {
-            return None;
-        }
-        let n = u16::from_be_bytes([b[t][0], b[t][1]]) as usize;
-        if SYM_LEN_HDR + n > b[t].len() {
-            return None;
-        }
-        out.insert(idx, b[t][SYM_LEN_HDR..SYM_LEN_HDR + n].to_vec());
+        let sym = &out[t * e..(t + 1) * e];
+        let n = u16::from_be_bytes([sym[0], sym[1]]) as usize;
+        emit(idx, &sym[SYM_LEN_HDR..SYM_LEN_HDR + n]);
     }
-    Some(out)
-}
-
-/// Single-generation Scheme A (xorshift64) RLNC decoder used by in-session ML-KEM-768 upgrade.
-#[derive(Default)]
-pub struct KemFecDecoder {
-    k: usize,
-    e: usize,
-    known: bool,
-    solved: bool,
-    have: HashMap<usize, Vec<u8>>,
-    repairs: Vec<Repair>,
-    repair_seeds: HashSet<u32>,
-    delivered: HashSet<usize>,
-}
-
-impl KemFecDecoder {
-    pub fn add_source(&mut self, idx: usize, payload: &[u8]) -> Vec<(usize, Vec<u8>)> {
-        if idx >= MAX_GEN_K || self.solved || (self.known && idx >= self.k) {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        if self.delivered.insert(idx) {
-            self.have.insert(idx, payload.to_vec());
-            out.push((idx, payload.to_vec()));
-        }
-        out.extend(self.try_solve());
-        out
-    }
-
-    pub fn add_repair(
-        &mut self,
-        k: usize,
-        e: usize,
-        seed: u32,
-        coded: &[u8],
-    ) -> Vec<(usize, Vec<u8>)> {
-        if self.solved
-            || k == 0
-            || k > MAX_GEN_K
-            || e == 0
-            || e > MAX_SYM_E
-            || coded.len() != e
-            || (self.known && (k != self.k || e != self.e))
-            || self.repair_seeds.contains(&seed)
-            || self.repairs.len() >= k + 8
-        {
-            return Vec::new();
-        }
-        self.known = true;
-        self.k = k;
-        self.e = e;
-        self.have.retain(|&i, _| i < k);
-        self.repair_seeds.insert(seed);
-        self.repairs.push(Repair {
-            seed,
-            coded: coded.to_vec(),
-        });
-        self.try_solve()
-    }
-
-    fn try_solve(&mut self) -> Vec<(usize, Vec<u8>)> {
-        if !self.known || self.solved {
-            return Vec::new();
-        }
-        if self.have.len() >= self.k {
-            self.solved = true;
-            self.release();
-            return Vec::new();
-        }
-        if self.have.len() + self.repairs.len() < self.k {
-            return Vec::new();
-        }
-        let mut have: Vec<Option<&[u8]>> = vec![None; self.k];
-        for (&idx, payload) in &self.have {
-            if idx < self.k {
-                have[idx] = Some(payload.as_slice());
-            }
-        }
-        let Some(sol) = rebuild_internal(&have, &self.repairs, self.e, false) else {
-            return Vec::new();
-        };
-        self.solved = true;
-        let mut out = Vec::new();
-        for idx in 0..self.k {
-            if let Some(p) = sol.get(&idx)
-                && self.delivered.insert(idx)
-            {
-                out.push((idx, p.clone()));
-            }
-        }
-        self.release();
-        out
-    }
-
-    fn release(&mut self) {
-        self.have.clear();
-        self.repairs.clear();
-        self.repair_seeds.clear();
-        self.delivered.clear();
-    }
+    true
 }
 
 #[cfg(test)]
@@ -556,41 +471,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kem_fec_encoder_decoder_recovers_missing_sources_scheme_a() {
-        let sources: Vec<Vec<u8>> = (0..8)
-            .map(|i| vec![(i * 17 + 3) as u8; 40 + i * 7])
-            .collect();
-        let repairs = encode_kem_repairs(&sources, 4);
-        assert_eq!(repairs.len(), 4);
-
-        let mut dec = KemFecDecoder::default();
-        // Deliver only 5 of 8 sources (drop 1, 3, 6).
-        for (i, s) in sources.iter().enumerate() {
-            if i == 1 || i == 3 || i == 6 {
-                continue;
-            }
-            let r = dec.add_source(i, s);
-            assert_eq!(r.len(), 1);
-            assert_eq!(r[0].0, i);
-        }
-
-        let mut rebuilt = HashMap::new();
-        for rep in &repairs {
-            for (idx, payload) in
-                dec.add_repair(sources.len(), rep.coded.len(), rep.seed, &rep.coded)
-            {
-                rebuilt.insert(idx, payload);
-            }
-        }
-        assert_eq!(rebuilt.len(), 3);
-        assert_eq!(rebuilt[&1], sources[1]);
-        assert_eq!(rebuilt[&3], sources[3]);
-        assert_eq!(rebuilt[&6], sources[6]);
-    }
-
-    #[test]
-    fn fec_block_splitmix_recovers_two_halves_stripe() {
+    fn fec_block_splitmix_recovers_two_halves_and_whole_stripe() {
         let pkts: Vec<Vec<u8>> = (0..10).map(|i| vec![(i + 1) as u8; 100 + i * 11]).collect();
+
         let mut halves = Vec::with_capacity(20);
         for p in &pkts {
             let h = p.len().div_ceil(2);
@@ -599,18 +482,28 @@ mod tests {
         }
         let blk = FecBlock::new(halves.clone());
         let reps = blk.repairs(0, 8);
-
-        // Drop packets 2, 5, 8 (6 missing halves).
         let mut have: Vec<Option<&[u8]>> = halves.iter().map(|h| Some(h.as_slice())).collect();
         for dropped in [2usize, 5, 8] {
             have[2 * dropped] = None;
             have[2 * dropped + 1] = None;
         }
-        let sol = rebuild_mixed(&have, &reps, blk.e()).expect("stripe rebuild");
+        let sol = rebuild_mixed(&have, &reps, blk.e()).expect("two-halves rebuild");
         for dropped in [2usize, 5, 8] {
             let mut full = sol[&(2 * dropped)].clone();
             full.extend_from_slice(&sol[&(2 * dropped + 1)]);
             assert_eq!(full, pkts[dropped]);
+        }
+
+        let whole_blk = FecBlock::new(pkts.clone());
+        let whole_reps = whole_blk.repairs(0, 4);
+        let mut whole_have: Vec<Option<&[u8]>> = pkts.iter().map(|p| Some(p.as_slice())).collect();
+        for dropped in [0usize, 4, 9] {
+            whole_have[dropped] = None;
+        }
+        let whole_sol =
+            rebuild_mixed(&whole_have, &whole_reps, whole_blk.e()).expect("whole rebuild");
+        for dropped in [0usize, 4, 9] {
+            assert_eq!(whole_sol[&dropped], pkts[dropped]);
         }
     }
 }

@@ -2,17 +2,54 @@
 
 use std::collections::BTreeMap;
 
+use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::crypto::{HYBRID_KEM_CIPHER_SIZE, HYBRID_KEM_KEY_SIZE, HybridInit};
 use crate::{Error, Result};
 
 use super::quic::append_quic_varint;
 use super::{
-    ECH_NONCE_LEN, ECH_PAYLOAD_LENS, GROUP_X25519, GROUP_X25519_MLKEM768, HRR_RANDOM,
-    HYBRID_CLIENT_SHARE_LEN, HYBRID_SERVER_SHARE_LEN, MAX_HELLO, OFFERED_CIPHER_SUITES,
-    X25519_SHARE_LEN, random_bytes,
+    ECH_NONCE_LEN, ECH_PAYLOAD_LENS, EXT_EARLY_DATA, EXT_PRE_SHARED_KEY, GROUP_X25519,
+    GROUP_X25519_MLKEM768, HRR_RANDOM, HYBRID_CLIENT_SHARE_LEN, HYBRID_SERVER_SHARE_LEN, MAX_HELLO,
+    OFFERED_CIPHER_SUITES, X25519_SHARE_LEN, random_bytes,
 };
 
 // ---- TLS 1.3 ClientHello / ServerHello Codec (`PROTOCOL.md` §8.2) ----
+
+pub(super) fn given_before(name: &str) -> (usize, usize) {
+    const GOOGLE_NAMES: [&str; 5] = [
+        "google.com",
+        "googleapis.com",
+        "gstatic.com",
+        "youtube.com",
+        "ytimg.com",
+    ];
+    for suffix in GOOGLE_NAMES {
+        if name == suffix
+            || (name.len() > suffix.len()
+                && name.ends_with(suffix)
+                && name.as_bytes()[name.len() - suffix.len() - 1] == b'.')
+        {
+            return (416 + name.len(), 70);
+        }
+    }
+    (192, 0)
+}
+
+fn offer_ticket(ticket: &[u8]) -> Result<Vec<u8>> {
+    let age = random_bytes::<4>()?;
+    let binder = random_bytes::<32>()?;
+    let mut b = Vec::with_capacity(2 + 2 + ticket.len() + 4 + 2 + 1 + 32);
+    b.extend_from_slice(&((2 + ticket.len() + age.len()) as u16).to_be_bytes());
+    b.extend_from_slice(&(ticket.len() as u16).to_be_bytes());
+    b.extend_from_slice(ticket);
+    b.extend_from_slice(&age);
+    b.extend_from_slice(&((1 + binder.len()) as u16).to_be_bytes());
+    b.push(binder.len() as u8);
+    b.extend_from_slice(&binder);
+    Ok(b)
+}
 
 fn append_ext(exts: &mut Vec<u8>, typ: u16, body: &[u8]) {
     exts.extend_from_slice(&typ.to_be_bytes());
@@ -51,10 +88,16 @@ pub(super) fn build_client_hello(
     eph_c: &[u8; 32],
     ech_nonce: &[u8; 12],
     ech_sealed: &[u8],
+    returns: bool,
 ) -> Result<Vec<u8>> {
     let random = random_bytes::<32>()?;
     let ech_cfg_id = random_bytes::<1>()?[0];
-    let ech_enc = random_bytes::<32>()?;
+    let mut alone_raw = Zeroizing::new(random_bytes::<32>()?);
+    let alone_x25519 = PublicKey::from(&StaticSecret::from(*alone_raw)).to_bytes();
+    alone_raw.zeroize();
+    let mut enc_raw = Zeroizing::new(random_bytes::<32>()?);
+    let ech_enc = PublicKey::from(&StaticSecret::from(*enc_raw)).to_bytes();
+    enc_raw.zeroize();
 
     let mut exts = Vec::with_capacity(1700);
 
@@ -98,7 +141,7 @@ pub(super) fn build_client_hello(
     ks_body.extend_from_slice(eph_c);
     ks_body.extend_from_slice(&GROUP_X25519.to_be_bytes());
     ks_body.extend_from_slice(&(X25519_SHARE_LEN as u16).to_be_bytes());
-    ks_body.extend_from_slice(eph_c);
+    ks_body.extend_from_slice(&alone_x25519);
     append_ext(&mut exts, 0x0033, &ks_body);
     // 0x002d psk_key_exchange_modes
     append_ext(&mut exts, 0x002d, &[0x01, 0x01]);
@@ -130,6 +173,14 @@ pub(super) fn build_client_hello(
     ech_body.extend_from_slice(ech_nonce);
     ech_body.extend_from_slice(ech_sealed);
     append_ext(&mut exts, 0xfe0d, &ech_body);
+    if returns {
+        append_ext(&mut exts, EXT_EARLY_DATA, &[]);
+        let (ticket_len, _) = given_before(sni);
+        let mut ticket = vec![0u8; ticket_len];
+        getrandom::fill(&mut ticket).map_err(|_| Error::RandomFailed)?;
+        let psk_body = offer_ticket(&ticket)?;
+        append_ext(&mut exts, EXT_PRE_SHARED_KEY, &psk_body);
+    }
 
     let mut body = Vec::with_capacity(64 + exts.len());
     body.extend_from_slice(&0x0303u16.to_be_bytes());
@@ -156,6 +207,8 @@ pub(super) fn build_client_hello(
 pub(super) struct ParsedClientHello {
     pub(super) session_id: Vec<u8>,
     pub(super) cipher_suite: u16,
+    pub(super) server_name: String,
+    pub(super) returns: bool,
     pub(super) init: HybridInit,
 }
 
@@ -226,6 +279,8 @@ pub(super) fn parse_client_hello(buf: &[u8]) -> ClientHelloParse {
     let mut exts = &b[p..p + exts_len];
     let mut hybrid_share: Option<&[u8]> = None;
     let mut x25519_share: Option<&[u8]> = None;
+    let mut server_name = String::new();
+    let mut returns = false;
     let mut ech_payload: Option<&[u8]> = None;
 
     while !exts.is_empty() {
@@ -241,6 +296,22 @@ pub(super) fn parse_client_hello(buf: &[u8]) -> ClientHelloParse {
         exts = &exts[4 + len..];
 
         match typ {
+            0x0000 => {
+                if body.len() >= 5 {
+                    let list_len = u16::from_be_bytes([body[0], body[1]]) as usize;
+                    if 2 + list_len <= body.len() && body[2] == 0x00 {
+                        let name_len = u16::from_be_bytes([body[3], body[4]]) as usize;
+                        if 5 + name_len <= body.len()
+                            && let Ok(name) = std::str::from_utf8(&body[5..5 + name_len])
+                        {
+                            server_name = name.to_string();
+                        }
+                    }
+                }
+            }
+            EXT_PRE_SHARED_KEY => {
+                returns = true;
+            }
             0x0033 => {
                 // key_share
                 if body.len() < 2 {
@@ -292,7 +363,7 @@ pub(super) fn parse_client_hello(buf: &[u8]) -> ClientHelloParse {
         }
     }
 
-    let (Some(hs), Some(xs), Some(payload)) = (hybrid_share, x25519_share, ech_payload) else {
+    let (Some(hs), Some(_xs), Some(payload)) = (hybrid_share, x25519_share, ech_payload) else {
         return ClientHelloParse::NotOurs;
     };
     if !ECH_PAYLOAD_LENS.contains(&payload.len()) {
@@ -300,9 +371,6 @@ pub(super) fn parse_client_hello(buf: &[u8]) -> ClientHelloParse {
     }
     let ek = &hs[..HYBRID_KEM_KEY_SIZE];
     let eph_c = &hs[HYBRID_KEM_KEY_SIZE..];
-    if eph_c != xs {
-        return ClientHelloParse::NotOurs;
-    }
     let mut x25519 = [0u8; 32];
     x25519.copy_from_slice(eph_c);
     let mut nonce = [0u8; 12];
@@ -312,6 +380,8 @@ pub(super) fn parse_client_hello(buf: &[u8]) -> ClientHelloParse {
     ClientHelloParse::Ok(ParsedClientHello {
         session_id,
         cipher_suite,
+        server_name,
+        returns,
         init: HybridInit {
             x25519,
             kem_key: ek.to_vec(),
@@ -326,6 +396,7 @@ pub(super) fn build_server_hello(
     cipher_suite: u16,
     ct: &[u8],
     eph_s: &[u8; 32],
+    ticket: bool,
 ) -> Result<Vec<u8>> {
     let mut random = random_bytes::<32>()?;
     if random == HRR_RANDOM || &random[24..31] == b"DOWNGRD" {
@@ -340,6 +411,9 @@ pub(super) fn build_server_hello(
     ks.extend_from_slice(ct);
     ks.extend_from_slice(eph_s);
     append_ext(&mut exts, 0x0033, &ks);
+    if ticket {
+        append_ext(&mut exts, EXT_PRE_SHARED_KEY, &[0x00, 0x00]);
+    }
 
     let mut body = Vec::with_capacity(40 + session_id.len() + exts.len());
     body.extend_from_slice(&0x0303u16.to_be_bytes());

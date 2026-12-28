@@ -193,8 +193,23 @@ impl Pool {
                     TsubasaLookMode::None => LookMode::None,
                     TsubasaLookMode::Quic => LookMode::Quic,
                 };
+                let also_addrs: Vec<SocketAddr> = config
+                    .also
+                    .iter()
+                    .filter_map(|raw| {
+                        let t = raw.trim();
+                        if let Ok(addr) = t.parse::<SocketAddr>() {
+                            (addr.port() != 0).then_some(addr)
+                        } else {
+                            t.parse::<std::net::IpAddr>()
+                                .ok()
+                                .map(|ip| SocketAddr::new(ip, 0))
+                        }
+                    })
+                    .collect();
                 let proto_cfg = ProtoClientConfig {
                     server_addr,
+                    also_addrs,
                     password: String::new(),
                     psk: Some(psk),
                     obfs: config.obfs,
@@ -584,9 +599,6 @@ mod tests {
                 password: String::new(),
                 psk: Some(psk),
             }],
-            obfs: true,
-            obfs_mode: ObfsMode::Tls,
-            look: LookMode::None,
             look_site: None,
             fec: true,
             pq: true,

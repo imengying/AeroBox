@@ -31,7 +31,7 @@ pub const DEFAULT_STREAM_WINDOW: u64 = 8 << 20;
 pub const DEFAULT_CONN_WINDOW: u64 = 32 << 20;
 pub const DEFAULT_SEND_BUFFER: usize = 8 << 20;
 pub const DEFAULT_MAX_ACK_DELAY: Duration = Duration::from_millis(5);
-pub const DEFAULT_MAX_STREAMS: usize = 1024;
+pub const DEFAULT_MAX_STREAMS: usize = 4096;
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const DEFAULT_CLIENT_KEEPALIVE: Duration = Duration::from_secs(20);
 pub const UDP_PREFIX: &str = "udp:";
@@ -75,8 +75,10 @@ pub struct StreamConfig {
     pub tail_repair: bool,
     pub idle_timeout: Option<Duration>,
     pub keepalive: Option<Duration>,
-    /// Optional transmit rate ceiling in bytes/sec (0 = unlimited, `v1.0.0-rc.3` `-max-rate`).
+    /// Optional transmit rate ceiling in bytes/sec (0 = unlimited).
     pub max_rate: u64,
+    /// True when the peer announced `Cap312` (enables v312 compact stream frames & >32 stripe tallies).
+    pub reads_312: bool,
 }
 
 impl StreamConfig {
@@ -97,6 +99,7 @@ impl StreamConfig {
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             keepalive: Some(DEFAULT_CLIENT_KEEPALIVE),
             max_rate: 0,
+            reads_312: false,
         }
     }
 
@@ -117,6 +120,7 @@ impl StreamConfig {
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             keepalive: None,
             max_rate: 0,
+            reads_312: false,
         }
     }
 }
@@ -153,6 +157,7 @@ impl StreamConn {
                 peer_window: DEFAULT_STREAM_WINDOW,
                 dg_out: VecDeque::new(),
                 forgotten: HashMap::new(),
+                gone_order: VecDeque::new(),
             }),
             in_tx,
         });
@@ -241,6 +246,10 @@ impl StreamConn {
 
     pub fn close(&self) {
         self.shared.close_all();
+    }
+
+    pub fn open_stream_count(&self) -> usize {
+        self.shared.mu.lock().streams.len()
     }
 
     pub fn open(&self, addr: &str) -> Result<TsubasaStream> {
@@ -453,13 +462,16 @@ impl StreamConnDriver {
 
         let mut eliciting = false;
         let mut repair_first: Option<u64> = None;
-        let mut member_of: Option<(u64, usize)> = None;
+        let mut member_of: Option<(u64, usize, bool)> = None;
         for f in &parsed.frames {
             match f {
-                StreamFrame::Tally(_) => {}
-                StreamFrame::Member { index, off } => {
+                StreamFrame::Tally(_)
+                | StreamFrame::Copy
+                | StreamFrame::Again
+                | StreamFrame::Ways => {}
+                StreamFrame::Member { index, off, brief } => {
                     if *off < pn && (*index as usize) < STRIPE_MAX {
-                        member_of = Some((pn - *off, *index as usize));
+                        member_of = Some((pn - *off, *index as usize, *brief));
                     }
                 }
                 StreamFrame::Repair { first, .. } => {
@@ -475,7 +487,7 @@ impl StreamConnDriver {
         let dup = self.store.got(pn);
         if !dup {
             let recv_cap = (2 * self.shared.cfg.conn_window) as usize + (4 << 20);
-            if let Some((of, _)) = member_of
+            if let Some((of, _, _)) = member_of
                 && (self.store.held > recv_cap || !self.set_fits(of))
             {
                 return;
@@ -485,7 +497,7 @@ impl StreamConnDriver {
             {
                 return;
             }
-            let (keep, first, index) = if let Some((of, idx)) = member_of {
+            let (keep, first, index) = if let Some((of, idx, _)) = member_of {
                 (Some(own_part(p).to_vec()), of, idx)
             } else {
                 (None, 0, 0)
@@ -493,8 +505,8 @@ impl StreamConnDriver {
             if !self.store.put(pn, keep, first, index) {
                 return;
             }
-            if let Some((of, _)) = member_of {
-                self.set_of(of).got += 1;
+            if let Some((of, _, brief)) = member_of {
+                self.set_of(of, brief).got += 1;
             }
         }
 
@@ -520,7 +532,7 @@ impl StreamConnDriver {
             return;
         }
         self.on_frames(&parsed.frames, now);
-        if let Some((of, _)) = member_of
+        if let Some((of, _, _)) = member_of
             && !self.sets.is_empty()
         {
             self.try_rebuild_set(of, now);
@@ -551,8 +563,19 @@ impl StreamConnDriver {
                     k,
                     seed,
                     coded,
+                    brief,
+                    uncut,
                 } => {
-                    self.on_repair(*first, *span, *k as usize, *seed, coded, now);
+                    self.on_repair(
+                        *first,
+                        *span,
+                        *k as usize,
+                        *seed,
+                        coded,
+                        *brief,
+                        *uncut,
+                        now,
+                    );
                 }
                 StreamFrame::Datagram { id, data } => {
                     if let Some(s) = self.peer_stream(*id) {
@@ -639,7 +662,11 @@ impl StreamConnDriver {
                         s.fail(io::ErrorKind::ConnectionReset);
                     }
                 }
-                StreamFrame::Ping | StreamFrame::Member { .. } => {}
+                StreamFrame::Ping
+                | StreamFrame::Member { .. }
+                | StreamFrame::Copy
+                | StreamFrame::Again
+                | StreamFrame::Ways => {}
             }
         }
     }

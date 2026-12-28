@@ -1,5 +1,5 @@
-//! Multi-port UDP socket affinity (`PortSet`), per-user wire framing (`ServerWire`),
-//! and active server session / stream transport handles.
+//! Multi-port UDP socket affinity (`PortSet`), per-session auto-detected wire dress
+//! (`Dress`, `Worn`, `ServerWire`), and active server session / stream transport handles.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -12,47 +12,92 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use tokio::net::UdpSocket;
 
-use crate::crypto::MAX_PATHS;
+use crate::crypto::{CAP_BACK, CAP_WAITS, MAX_PATHS};
 use crate::frame::MAX_PORTS;
 use crate::link::Link;
-use crate::mimic::QuicDataShaper;
-use crate::obfs::Obfuscator;
+use crate::mimic::{DATA_OVERHEAD_SERVER, QuicDataShaper};
+use crate::obfs::{OBFS_OVERHEAD, Obfuscator};
 use crate::stream::{StreamConn, StreamTransport};
 use crate::{Error, Result};
 
 const MAX_PORT_VIA: usize = 8192;
 
+/// Outer wire dress automatically detected per client session (`v313.43` auto-wire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Dress {
+    Bare,
+    ObfsTls,
+    ObfsPlain,
+    Quic,
+}
+
+/// Hint key identifying `(user_key, dress, short_header)` for fast per-peer unwrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Worn {
+    pub(super) key_idx: Option<usize>,
+    pub(super) dress: Dress,
+    pub(super) short: bool,
+}
+
 #[derive(Clone)]
 pub(super) enum ServerWire {
     Bare,
-    Obfs(Arc<Obfuscator>),
+    ObfsFull(Arc<Obfuscator>),
+    ObfsShort(Arc<Obfuscator>),
     Quic(Arc<QuicDataShaper>),
 }
 
 impl ServerWire {
+    pub(super) fn overhead(&self) -> usize {
+        match self {
+            Self::Bare => 0,
+            Self::ObfsFull(_) => OBFS_OVERHEAD,
+            Self::ObfsShort(o) => o.short_overhead(),
+            Self::Quic(_) => DATA_OVERHEAD_SERVER,
+        }
+    }
+
     pub(super) fn wrap(&self, inner: &[u8]) -> Result<Vec<u8>> {
         match self {
             Self::Bare => Ok(inner.to_vec()),
-            Self::Obfs(o) => o.wrap(inner),
+            Self::ObfsFull(o) => o.wrap(inner),
+            Self::ObfsShort(o) => o.wrap_short(inner),
             Self::Quic(q) => q.wrap(inner),
         }
     }
+}
 
-    pub(super) fn unwrap(&self, raw: &[u8]) -> Result<Vec<u8>> {
-        match self {
-            Self::Bare => Ok(raw.to_vec()),
-            Self::Obfs(o) => o.unwrap(raw),
-            Self::Quic(q) => q.unwrap(raw),
+/// Precomputed per-user wire codecs for auto-detecting bare / obfs / QUIC-look clients.
+pub(super) struct UserCodecs {
+    pub(super) obfs_tls: Arc<Obfuscator>,
+    pub(super) obfs_plain: Arc<Obfuscator>,
+    pub(super) quic_full: Arc<QuicDataShaper>,
+    pub(super) quic_short: Arc<QuicDataShaper>,
+}
+
+impl UserCodecs {
+    pub(super) fn new(psk: &[u8; 32]) -> Self {
+        let obfs_tls = Arc::new(Obfuscator::new(psk, crate::obfs::ObfsMode::Tls));
+        let obfs_plain = Arc::new(obfs_tls.with_mode(crate::obfs::ObfsMode::Plain));
+        let quic_full = Arc::new(QuicDataShaper::new(psk, false));
+        let quic_short = Arc::new(quic_full.with_short());
+        Self {
+            obfs_tls,
+            obfs_plain,
+            quic_full,
+            quic_short,
         }
     }
 
-    pub(super) fn peek_sid(&self, raw: &[u8]) -> Option<u32> {
-        match self {
-            Self::Bare => {
-                (raw.len() >= 4).then(|| u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))
-            }
-            Self::Obfs(o) => o.peek_sid(raw),
-            Self::Quic(q) => q.peek_sid(raw),
+    pub(super) fn wire_for(&self, dress: Dress, short: bool) -> ServerWire {
+        match (dress, short) {
+            (Dress::Bare, _) => ServerWire::Bare,
+            (Dress::ObfsTls, false) => ServerWire::ObfsFull(Arc::clone(&self.obfs_tls)),
+            (Dress::ObfsTls, true) => ServerWire::ObfsShort(Arc::clone(&self.obfs_tls)),
+            (Dress::ObfsPlain, false) => ServerWire::ObfsFull(Arc::clone(&self.obfs_plain)),
+            (Dress::ObfsPlain, true) => ServerWire::ObfsShort(Arc::clone(&self.obfs_plain)),
+            (Dress::Quic, false) => ServerWire::Quic(Arc::clone(&self.quic_full)),
+            (Dress::Quic, true) => ServerWire::Quic(Arc::clone(&self.quic_short)),
         }
     }
 }
@@ -118,7 +163,6 @@ impl PortSet {
                 if !sure {
                     return;
                 }
-                // Authenticated peer: evict oldest unverified entry (or oldest entry overall).
                 let victim = v
                     .iter()
                     .filter(|(_, pv)| !pv.sure)
@@ -170,6 +214,12 @@ impl PortSet {
 
 pub(super) struct ServerSession {
     pub(super) key_idx: usize,
+    pub(super) dress: Dress,
+    pub(super) short: bool,
+    pub(super) wire: ServerWire,
+    pub(super) comes_back: bool,
+    pub(super) site: String,
+    pub(super) born: Instant,
     pub(super) link: Arc<Link>,
     path_peers: Mutex<[Option<SocketAddr>; MAX_PATHS]>,
     primary_peer: Mutex<SocketAddr>,
@@ -177,21 +227,37 @@ pub(super) struct ServerSession {
 }
 
 impl ServerSession {
-    pub(super) fn new(key_idx: usize, link: Arc<Link>, peer: SocketAddr) -> Self {
+    pub(super) fn new(
+        key_idx: usize,
+        dress: Dress,
+        wire: ServerWire,
+        site: String,
+        link: Arc<Link>,
+        peer: SocketAddr,
+    ) -> Self {
         let mut path_peers = [None; MAX_PATHS];
         path_peers[0] = Some(peer);
+        let short = link.short();
+        let comes_back = (dress == Dress::Quic && link.has(CAP_BACK)) || link.has(CAP_WAITS);
+        let now = Instant::now();
         Self {
             key_idx,
+            dress,
+            short,
+            wire,
+            comes_back,
+            site,
+            born: now,
             link,
             path_peers: Mutex::new(path_peers),
             primary_peer: Mutex::new(peer),
-            last_rx: Mutex::new(Instant::now()),
+            last_rx: Mutex::new(now),
         }
     }
 
     pub(super) fn update_peer(&self, path: u8, peer: SocketAddr, newest: bool) {
         *self.last_rx.lock() = Instant::now();
-        if newest {
+        if newest && (path as usize) < MAX_PATHS {
             let mut pp = self.path_peers.lock();
             pp[path as usize] = Some(peer);
             if path == 0 {
@@ -202,7 +268,10 @@ impl ServerSession {
 
     pub(super) fn peer_for(&self, path: u8) -> SocketAddr {
         let pp = self.path_peers.lock();
-        pp[path as usize].unwrap_or_else(|| *self.primary_peer.lock())
+        pp.get(path as usize)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| *self.primary_peer.lock())
     }
 }
 
@@ -215,7 +284,6 @@ pub(super) struct ServerStreamTransport {
     pub(super) cur_sess: Arc<RwLock<Arc<ServerSession>>>,
     pub(super) token: u32,
     pub(super) ports: Weak<PortSet>,
-    pub(super) wire: ServerWire,
 }
 
 impl StreamTransport for ServerStreamTransport {
@@ -230,7 +298,7 @@ impl StreamTransport for ServerStreamTransport {
             let sess = Arc::clone(&self.cur_sess.read());
             let (path, wire) = sess.link.encode_stream(self.token, &pkt)?;
             let peer = sess.peer_for(path);
-            let out = self.wire.wrap(&wire)?;
+            let out = sess.wire.wrap(&wire)?;
             ports.send_to(&out, peer).await?;
             Ok(())
         })

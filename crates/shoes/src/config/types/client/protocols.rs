@@ -151,6 +151,8 @@ pub struct TsubasaClientConfig {
     pub pq: bool,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub hop_secs: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub udp_enabled: bool,
 }
@@ -193,6 +195,19 @@ impl TsubasaClientConfig {
                 std::io::ErrorKind::InvalidInput,
                 "Tsubasa hop_secs must be 0 or in 30..=86400",
             ));
+        }
+        for entry in &self.also {
+            let trimmed = entry.trim();
+            let ok = trimmed.parse::<std::net::IpAddr>().is_ok()
+                || trimmed
+                    .parse::<std::net::SocketAddr>()
+                    .is_ok_and(|a| a.port() != 0);
+            if !ok {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("Tsubasa also entry must be IP or IP:port: {entry}"),
+                ));
+            }
         }
         Ok(())
     }

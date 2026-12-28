@@ -1,7 +1,10 @@
-//! Wire codec for Tsubasa's reliable stream layer (carried inside `0x0F STREAM`).
+//! Wire codec for Tsubasa's reliable stream layer (carried inside `0x0F` / `0x13` STREAM).
 //!
 //! Uses unsigned LEB128 varints (Go `binary.Uvarint`), NOT QUIC varints.
+//! Supports all `v313.43` frames (`0x10..=0x1F`: brief/whole repairs, fused `LAST`/`LREPAIR`,
+//! `AGAIN`, `WAYS`, `COPY`).
 
+use crate::gf256::repair_seed;
 use crate::stream::tally::{Tally, read_tally};
 use crate::{Error, Result};
 
@@ -18,16 +21,27 @@ pub const F_TALLY: u8 = 0x0D;
 pub const F_WINDOWS: u8 = 0x0E;
 pub const F_GONE: u8 = 0x0F;
 
+// v312 stream frames (`Cap312`):
+pub const F_BRIEF_MEMBER: u8 = 0x10;
+pub const F_BRIEF_REPAIR: u8 = 0x11;
+pub const F_AGAIN: u8 = 0x12;
+pub const F_WAYS: u8 = 0x13;
+pub const F_WHOLE_REPAIR: u8 = 0x14;
+pub const F_COPY: u8 = 0x15;
+pub const F_LAST: u8 = 0x18;
+pub const F_LAST_REPAIR: u8 = 0x1C;
+
 pub const FLAG_FIN: u8 = 0x01;
+pub const FLAG_UNCUT: u8 = 0x01;
+pub const FLAG_BRIEF: u8 = 0x02;
 
 pub const STREAM_FRAME_OVERHEAD: usize = 1 + 1 + 10 + 10 + 10;
 pub const MEMBER_ROOM: usize = 1 + 2 + 3;
 pub const REPAIR_HEADER: usize = 1 + 10 + 2 + 2 + 4 + 3;
+pub const LAST_TAIL: usize = 1 + 2;
 /// Inline frame capacity avoiding heap allocations for common stream packets.
 pub const INLINE_FRAMES: usize = 4;
 
-/// Stack-backed frame list holding up to [`INLINE_FRAMES`] frames without heap allocation,
-/// spilling cleanly to a `Vec` only when a packet carries more frames.
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum InlineFrames<'a> {
@@ -89,16 +103,6 @@ impl<'a> InlineFrames<'a> {
     #[inline]
     pub fn len(&self) -> usize {
         self.as_slice().len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    #[inline]
-    pub fn is_inline(&self) -> bool {
-        matches!(self, Self::Inline { .. })
     }
 }
 
@@ -211,6 +215,9 @@ pub enum StreamFrame<'a> {
     },
     Ping,
     Gone,
+    Copy,
+    Again,
+    Ways,
     Tally(Tally),
     AckFreq {
         seq: u64,
@@ -224,6 +231,7 @@ pub enum StreamFrame<'a> {
     Member {
         index: u64,
         off: u64,
+        brief: bool,
     },
     Repair {
         first: u64,
@@ -231,11 +239,13 @@ pub enum StreamFrame<'a> {
         k: u64,
         seed: u32,
         coded: &'a [u8],
+        brief: bool,
+        uncut: bool,
     },
 }
 
 pub fn is_report_type(typ: u8) -> bool {
-    matches!(typ, F_TALLY | F_GONE)
+    matches!(typ, F_TALLY | F_GONE | F_AGAIN | F_WAYS | F_COPY)
 }
 
 pub fn append_stream_header(b: &mut Vec<u8>, id: u64, off: u64, len: u64, fin: bool) {
@@ -246,18 +256,63 @@ pub fn append_stream_header(b: &mut Vec<u8>, id: u64, off: u64, len: u64, fin: b
     put_uv(b, len);
 }
 
-pub fn append_repair(b: &mut Vec<u8>, first: u64, span: u64, k: usize, seed: u32, coded: &[u8]) {
-    b.push(F_REPAIR);
+#[allow(clippy::too_many_arguments)]
+pub fn append_repair(
+    b: &mut Vec<u8>,
+    first: u64,
+    span: u64,
+    k: usize,
+    brief: bool,
+    uncut: bool,
+    seed: u32,
+    coded: &[u8],
+) {
+    let (typ, n) = if brief {
+        (F_BRIEF_REPAIR, ((k as u64) << 1) | u64::from(uncut))
+    } else if uncut {
+        (F_WHOLE_REPAIR, k as u64)
+    } else {
+        (F_REPAIR, k as u64)
+    };
+    b.push(typ);
     put_uv(b, first);
     put_uv(b, span);
-    put_uv(b, k as u64);
+    put_uv(b, n);
     b.extend_from_slice(&seed.to_be_bytes());
     put_uv(b, coded.len() as u64);
     b.extend_from_slice(coded);
 }
 
-pub fn append_member(b: &mut Vec<u8>, index: usize, off: u64) {
-    b.push(F_MEMBER);
+#[allow(clippy::too_many_arguments)]
+pub fn append_last_repair(
+    b: &mut Vec<u8>,
+    back: u64,
+    span: u64,
+    k: usize,
+    brief: bool,
+    uncut: bool,
+    r: usize,
+    coded: &[u8],
+) {
+    let mut typ = F_LAST_REPAIR;
+    if brief {
+        typ |= FLAG_BRIEF;
+    }
+    if uncut {
+        typ |= FLAG_UNCUT;
+    }
+    b.push(typ);
+    b.push((back >> 16) as u8);
+    b.push((back >> 8) as u8);
+    b.push(back as u8);
+    b.extend_from_slice(&(span as u16).to_be_bytes());
+    b.push((k - 1) as u8);
+    b.extend_from_slice(&(r as u16).to_be_bytes());
+    b.extend_from_slice(coded);
+}
+
+pub fn append_member(b: &mut Vec<u8>, index: usize, brief: bool, off: u64) {
+    b.push(if brief { F_BRIEF_MEMBER } else { F_MEMBER });
     put_uv(b, index as u64);
     put_uv(b, off);
 }
@@ -311,7 +366,6 @@ pub fn append_report_part(b: &mut Vec<u8>, reports: &[u8]) {
     b.extend_from_slice(reports);
 }
 
-/// Returns the packet without its `0x00 | report_len | reports` prefix (empty if reports-only).
 pub fn own_part(p: &[u8]) -> &[u8] {
     if p.is_empty() || p[0] != 0 {
         return p;
@@ -325,8 +379,6 @@ pub fn own_part(p: &[u8]) -> &[u8] {
     &r.b[n..]
 }
 
-/// Parsed stream packet: `(pn, below, report_frames, numbered_frames)`.
-/// For reports-only packets, `pn == 0` and `numbered_frames` is empty.
 pub struct ParsedPacket<'a> {
     pub pn: u64,
     pub below: u64,
@@ -342,7 +394,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
         let n = r.uv()? as usize;
         let rep_slice = r.bytes(n)?;
         let mut rep_reader = WireReader::new(rep_slice);
-        parse_frames(&mut rep_reader, &mut reports, true)?;
+        parse_frames(&mut rep_reader, 0, &mut reports, true)?;
         if r.b.is_empty() {
             return Ok(ParsedPacket {
                 pn: 0,
@@ -358,7 +410,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
         return Err(Error::StreamFrame);
     }
     let mut frames = InlineFrames::new();
-    parse_frames(&mut r, &mut frames, false)?;
+    parse_frames(&mut r, pn, &mut frames, false)?;
     Ok(ParsedPacket {
         pn,
         below,
@@ -369,6 +421,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
 
 fn parse_frames<'a>(
     r: &mut WireReader<'a>,
+    pn: u64,
     out: &mut InlineFrames<'a>,
     reports: bool,
 ) -> Result<()> {
@@ -412,12 +465,25 @@ fn parse_frames<'a>(
             F_OPEN => {
                 let id = r.uv()?;
                 let n = r.byte()? as usize;
-                let raw = r.bytes(n)?;
-                let addr = String::from_utf8_lossy(raw).into_owned();
+                let addr_bytes = r.bytes(n)?;
+                let addr = String::from_utf8_lossy(addr_bytes).into_owned();
                 StreamFrame::Open { id, addr }
             }
             F_PING => StreamFrame::Ping,
             F_GONE => StreamFrame::Gone,
+            F_COPY => StreamFrame::Copy,
+            F_AGAIN => {
+                let _ = r.uv()?;
+                StreamFrame::Again
+            }
+            F_WAYS => {
+                let count = r.uv()?;
+                for _ in 0..count {
+                    let _ = r.byte()?;
+                    let _ = r.uv()?;
+                }
+                StreamFrame::Ways
+            }
             F_TALLY => StreamFrame::Tally(read_tally(r)?),
             F_ACK_FREQ => {
                 let seq = r.uv()?;
@@ -435,18 +501,30 @@ fn parse_frames<'a>(
                 let data = r.bytes(n)?;
                 StreamFrame::Datagram { id, data }
             }
-            F_MEMBER => {
+            F_MEMBER | F_BRIEF_MEMBER => {
                 let index = r.uv()?;
                 let off = r.uv()?;
-                StreamFrame::Member { index, off }
+                StreamFrame::Member {
+                    index,
+                    off,
+                    brief: typ == F_BRIEF_MEMBER,
+                }
             }
-            F_REPAIR => {
+            F_REPAIR | F_BRIEF_REPAIR | F_WHOLE_REPAIR => {
+                let brief = typ == F_BRIEF_REPAIR;
+                let mut uncut = typ == F_WHOLE_REPAIR;
                 let first = r.uv()?;
                 let span = r.uv()?;
-                let k = r.uv()?;
+                let raw_k = r.uv()?;
+                let k = if brief {
+                    uncut = (raw_k & 1) != 0;
+                    raw_k >> 1
+                } else {
+                    raw_k
+                };
                 let sb = r.bytes(4)?;
-                let seed = u32::from_be_bytes(sb.try_into().unwrap());
-                let n = r.uv()?.min(1 << 16) as usize;
+                let seed = u32::from_be_bytes([sb[0], sb[1], sb[2], sb[3]]);
+                let n = (r.uv()? as usize).min(1 << 16);
                 let coded = r.bytes(n)?;
                 StreamFrame::Repair {
                     first,
@@ -454,6 +532,45 @@ fn parse_frames<'a>(
                     k,
                     seed,
                     coded,
+                    brief,
+                    uncut,
+                }
+            }
+            t if (F_LAST..=F_LAST | FLAG_FIN | FLAG_BRIEF).contains(&t) => {
+                let fin = (t & FLAG_FIN) != 0;
+                let brief = (t & FLAG_BRIEF) != 0;
+                let id = r.uv()?;
+                let off = r.uv()?;
+                if r.b.len() < LAST_TAIL {
+                    return Err(Error::StreamFrame);
+                }
+                let data = r.bytes(r.b.len() - LAST_TAIL)?;
+                let tail = r.bytes(LAST_TAIL)?;
+                out.push(StreamFrame::Stream { fin, id, off, data });
+                StreamFrame::Member {
+                    index: tail[0] as u64,
+                    off: u16::from_be_bytes([tail[1], tail[2]]) as u64,
+                    brief,
+                }
+            }
+            t if (F_LAST_REPAIR..=F_LAST_REPAIR | FLAG_UNCUT | FLAG_BRIEF).contains(&t) => {
+                let uncut = (t & FLAG_UNCUT) != 0;
+                let brief = (t & FLAG_BRIEF) != 0;
+                let h = r.bytes(8)?;
+                let back = ((h[0] as u64) << 16) | ((h[1] as u64) << 8) | (h[2] as u64);
+                let first = pn.saturating_sub(back);
+                let span = u16::from_be_bytes([h[3], h[4]]) as u64;
+                let k = (h[5] as u64) + 1;
+                let r_idx = u16::from_be_bytes([h[6], h[7]]) as usize;
+                let coded = r.bytes(r.b.len())?;
+                StreamFrame::Repair {
+                    first,
+                    span,
+                    k,
+                    seed: repair_seed(0, r_idx),
+                    coded,
+                    brief,
+                    uncut,
                 }
             }
             _ => return Err(Error::StreamFrame),
@@ -468,39 +585,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inline_frames_stay_inline_up_to_four_and_spill_above() {
-        for empty in [&[0u8, 0][..], &[1u8, 0][..]] {
-            let p = parse_packet(empty).unwrap();
-            assert!(p.reports.is_empty());
-            assert!(p.frames.is_empty());
-            assert!(p.frames.is_inline());
-        }
-        let mut rep = Vec::new();
-        crate::stream::tally::append_tally(
-            &mut rep,
-            &Tally {
-                largest: 5,
-                settled: 4,
-                next: 6,
-                stripes: Vec::new(),
-                more: false,
-            },
-        );
-        for count in 1..=12usize {
-            let mut pkt = Vec::new();
-            append_report_part(&mut pkt, &rep);
-            put_uv(&mut pkt, 7);
-            put_uv(&mut pkt, 1);
-            for i in 0..count {
-                append_datagram(&mut pkt, 3, &[i as u8]);
+    fn v312_last_and_last_repair_roundtrip() {
+        let mut pkt = Vec::new();
+        append_report_part(&mut pkt, &[F_COPY, F_AGAIN, 120]);
+        put_uv(&mut pkt, 50);
+        put_uv(&mut pkt, 10);
+        // Fused LAST (STREAM + MEMBER)
+        pkt.push(F_LAST | FLAG_FIN | FLAG_BRIEF);
+        put_uv(&mut pkt, 3);
+        put_uv(&mut pkt, 100);
+        pkt.extend_from_slice(b"hello-v312");
+        pkt.push(4);
+        pkt.extend_from_slice(&12u16.to_be_bytes());
+
+        let parsed = parse_packet(&pkt).unwrap();
+        assert_eq!(parsed.pn, 50);
+        assert_eq!(parsed.below, 10);
+        assert_eq!(parsed.reports.len(), 2);
+        assert_eq!(parsed.frames.len(), 2);
+        assert!(matches!(
+            parsed.frames[0],
+            StreamFrame::Stream { fin: true, id: 3, off: 100, data } if data == b"hello-v312"
+        ));
+        assert!(matches!(
+            parsed.frames[1],
+            StreamFrame::Member {
+                index: 4,
+                off: 12,
+                brief: true
             }
-            let parsed = parse_packet(&pkt).unwrap();
-            assert_eq!(parsed.pn, 7);
-            assert_eq!(parsed.below, 1);
-            assert_eq!(parsed.reports.len(), 1);
-            assert!(parsed.reports.is_inline());
-            assert_eq!(parsed.frames.len(), count);
-            assert_eq!(parsed.frames.is_inline(), count <= INLINE_FRAMES);
-        }
+        ));
+
+        // Fused LAST_REPAIR (uncut)
+        let mut rpkt = Vec::new();
+        put_uv(&mut rpkt, 100);
+        put_uv(&mut rpkt, 20);
+        append_last_repair(&mut rpkt, 15, 25, 8, false, true, 3, b"coded-sym");
+        let rparsed = parse_packet(&rpkt).unwrap();
+        assert_eq!(rparsed.frames.len(), 1);
+        assert!(matches!(
+            rparsed.frames[0],
+            StreamFrame::Repair {
+                first: 85,
+                span: 25,
+                k: 8,
+                seed,
+                coded,
+                brief: false,
+                uncut: true,
+            } if seed == repair_seed(0, 3) && coded == b"coded-sym"
+        ));
     }
 }

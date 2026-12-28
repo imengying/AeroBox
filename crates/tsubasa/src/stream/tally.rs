@@ -9,6 +9,7 @@ use crate::{Error, Result};
 const ARRIVAL_SPAN: usize = 4096;
 const LATE_SPAN: usize = 512;
 pub const MAX_STRIPES_NAMED: usize = 32;
+pub const MAX_STRIPES_ALL: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldStripe {
@@ -69,7 +70,8 @@ pub fn read_tally(r: &mut WireReader<'_>) -> Result<Tally> {
     let more = (n & 1) != 0;
     let count = (n >> 1) as usize;
 
-    let mut stripes = Vec::with_capacity(count);
+    let cap = if count <= r.b.len() / 2 { count } else { 0 };
+    let mut stripes = Vec::with_capacity(cap);
     let mut prev = largest;
     for i in 0..count {
         let gap = r.uv()?;

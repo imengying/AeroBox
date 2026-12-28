@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 
 use crate::stream::bbr::BbrMode;
 use crate::stream::stripe::{MAX_STRIPE_SPAN, STRIPE_MAX, STRIPE_QUIET, SenderStripe};
-use crate::stream::tally::{HeldStripe, MAX_STRIPES_NAMED, Tally, append_tally};
+use crate::stream::tally::{HeldStripe, MAX_STRIPES_ALL, MAX_STRIPES_NAMED, Tally, append_tally};
 use crate::stream::wire::{
     F_ACK_FREQ, F_DATAGRAM, F_MAX_DATA, F_OPEN, F_PING, F_REPAIR, F_RESET, F_STREAM, F_WINDOWS,
     MEMBER_ROOM, REPAIR_HEADER, STREAM_FRAME_OVERHEAD, append_ack_freq, append_datagram,
-    append_max_data, append_member, append_open, append_repair, append_report_part, append_reset,
-    append_stream_header, append_windows, put_uv, uv_len,
+    append_last_repair, append_max_data, append_member, append_open, append_repair,
+    append_report_part, append_reset, append_stream_header, append_windows, put_uv, uv_len,
 };
 
 use super::handle::StreamInner;
@@ -384,7 +384,12 @@ impl StreamConnDriver {
         self.arr.settle(now);
         let next = self.recv_next();
         self.sets_below(next);
-        let n = self.sets.len().min(MAX_STRIPES_NAMED);
+        let limit = if self.shared.cfg.reads_312 {
+            MAX_STRIPES_ALL
+        } else {
+            MAX_STRIPES_NAMED
+        };
+        let n = self.sets.len().min(limit);
         let stripes: Vec<HeldStripe> = self.sets[..n]
             .iter()
             .map(|s| HeldStripe {
@@ -417,6 +422,7 @@ impl StreamConnDriver {
         let head_len = uv_len(pn) + uv_len(pn - mark);
 
         let mut rep_idx = None;
+        let mut rep_nth = 0usize;
         let mut rep_seed = 0u32;
         let mut rep_sym = Vec::new();
         if with_data {
@@ -426,7 +432,8 @@ impl StreamConnDriver {
             }
             if let Some(idx) = rep_idx {
                 let due = self.stripe_due(&self.stripes[idx]);
-                let (seed, sym) = self.stripes[idx].next_repair_batched(due);
+                let (nth, seed, sym) = self.stripes[idx].next_repair_batched(due);
+                rep_nth = nth;
                 rep_seed = seed;
                 rep_sym = sym;
             }
@@ -476,7 +483,16 @@ impl StreamConnDriver {
 
         if let Some(idx) = rep_idx {
             let s = &self.stripes[idx];
-            append_repair(&mut b, s.first, s.span, s.k, rep_seed, &rep_sym);
+            let back = pn.saturating_sub(s.first);
+            if self.shared.cfg.reads_312 && back < (1 << 24) && rep_nth < (1 << 16) {
+                append_last_repair(
+                    &mut b, back, s.span, s.k, s.brief, s.uncut, rep_nth, &rep_sym,
+                );
+            } else {
+                append_repair(
+                    &mut b, s.first, s.span, s.k, s.brief, s.uncut, rep_seed, &rep_sym,
+                );
+            }
             frames.push(SentFrameInfo {
                 typ: F_REPAIR,
                 id: 0,
@@ -521,7 +537,7 @@ impl StreamConnDriver {
                     (pn, 0)
                 };
                 member_stripe_first = Some(first);
-                append_member(&mut b, index, pn - first);
+                append_member(&mut b, index, false, pn - first);
             }
         }
 
@@ -852,11 +868,23 @@ impl StreamConnDriver {
         for (id, consumed, high) in done_ids {
             self.conn_consumed_base += consumed;
             tbl.streams.remove(&id);
-            tbl.forgotten.insert(id, (now, high));
+            if tbl.forgotten.insert(id, (now, high)).is_none() {
+                tbl.gone_order.push_back(id);
+            }
         }
         if tbl.forgotten.len() > 1024 {
             let cut = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
-            tbl.forgotten.retain(|_, (at, _)| *at >= cut);
+            while let Some(&oldest_id) = tbl.gone_order.front() {
+                let expired = tbl
+                    .forgotten
+                    .get(&oldest_id)
+                    .is_none_or(|(at, _)| *at < cut);
+                if !expired {
+                    break;
+                }
+                tbl.gone_order.pop_front();
+                tbl.forgotten.remove(&oldest_id);
+            }
         }
     }
 }

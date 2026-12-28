@@ -1,9 +1,9 @@
 //! Two-halves SplitMix64 stripe FEC for Tsubasa's reliable stream layer.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::gf256::{FecBlock, Repair, rebuild_mixed};
+use crate::gf256::{FecBlock, Repair, rebuild_mixed_each};
 
 pub const STRIPE_MIN: usize = 64;
 pub const STRIPE_MAX: usize = 256;
@@ -92,6 +92,8 @@ pub struct SenderStripe {
     pub first: u64,
     pub span: u64,
     pub k: usize,
+    pub uncut: bool,
+    pub brief: bool,
     pub member_pns: Vec<u64>,
     pub member_bytes: Vec<Vec<u8>>,
     pub size: usize,
@@ -120,6 +122,8 @@ impl SenderStripe {
             first,
             span: 0,
             k: 0,
+            uncut: false,
+            brief: false,
             member_pns: Vec::new(),
             member_bytes: Vec::new(),
             size: 0,
@@ -147,8 +151,13 @@ impl SenderStripe {
         self.k.saturating_sub(self.fly + self.got)
     }
 
+    #[inline]
+    pub fn cut(&self) -> usize {
+        if self.uncut { 1 } else { 2 }
+    }
+
     pub fn need(&self) -> isize {
-        2 * (self.missing() as isize) - (self.rep_got as isize)
+        (self.cut() * self.missing()) as isize - (self.rep_got as isize)
     }
 
     pub fn sure_conf(&self) -> f64 {
@@ -171,25 +180,31 @@ impl SenderStripe {
 
     /// Lazily splits all member `ownPart` packets into two halves and generates the next repair,
     /// computing up to `batch` repairs in one pass over the sources (`v300.05` / `v301.01`).
-    pub fn next_repair_batched(&mut self, batch: usize) -> (u32, Vec<u8>) {
+    pub fn next_repair_batched(&mut self, batch: usize) -> (usize, u32, Vec<u8>) {
         if self.block.is_none() {
-            let mut halves = Vec::with_capacity(2 * self.member_bytes.len());
-            for p in &self.member_bytes {
-                let h = p.len().div_ceil(2);
-                halves.push(p[..h].to_vec());
-                halves.push(p[h..].to_vec());
-            }
-            self.block = Some(FecBlock::new(halves));
-            self.member_bytes.clear();
+            let src = if self.uncut {
+                std::mem::take(&mut self.member_bytes)
+            } else {
+                let mut halves = Vec::with_capacity(2 * self.member_bytes.len());
+                for p in &self.member_bytes {
+                    let h = p.len().div_ceil(2);
+                    halves.push(p[..h].to_vec());
+                    halves.push(p[h..].to_vec());
+                }
+                self.member_bytes.clear();
+                halves
+            };
+            self.block = Some(FecBlock::new(src));
         }
         if self.ready.is_empty() {
             let blk = self.block.as_ref().unwrap();
             let reps = blk.repairs(self.next_r, batch.max(1));
             self.ready.extend(reps);
         }
+        let nth = self.next_r;
         let rep = self.ready.pop_front().unwrap();
         self.next_r += 1;
-        (rep.seed, rep.coded)
+        (nth, rep.seed, rep.coded)
     }
 
     pub fn release(&mut self) {
@@ -389,29 +404,34 @@ pub struct RecvSet {
     pub k: usize,
     pub e: usize,
     pub got: usize,
+    pub brief: bool,
+    pub uncut: bool,
     pub whole: bool,
     pub repairs: Vec<Repair>,
 }
 
 impl RecvSet {
-    pub fn new(first: u64) -> Self {
+    pub fn new(first: u64, brief: bool) -> Self {
         Self {
             first,
             span: 0,
             k: 0,
             e: 0,
             got: 0,
+            brief,
+            uncut: false,
             whole: false,
             repairs: Vec::new(),
         }
     }
 
-    /// Attempts to rebuild missing packets of this stripe from `store`.
-    /// Returns `Some(rebuilt_packets)` if the stripe just completed (possibly empty if nothing was missing).
+    /// Attempts to rebuild missing packets of this stripe from `store`, supporting both
+    /// whole-packet (`uncut == true`) and two-halves (`uncut == false`) stripes.
     pub fn try_rebuild(&mut self, store: &mut RecvStore) -> Option<Vec<Vec<u8>>> {
         if self.k == 0 || self.whole {
             return None;
         }
+        let cut = if self.uncut { 1 } else { 2 };
         let mut have: Vec<Option<Vec<u8>>> = vec![None; self.k];
         let mut missing = self.k;
         for pn in self.first..=self.first + self.span {
@@ -430,27 +450,36 @@ impl RecvSet {
             self.mark_whole(store);
             return Some(Vec::new());
         }
-        if self.repairs.len() < 2 * missing {
+        if self.repairs.len() < cut * missing {
             return None;
         }
-        let mut halves_owned: Vec<Option<Vec<u8>>> = vec![None; 2 * self.k];
-        for (i, opt_b) in have.iter().enumerate() {
-            if let Some(b) = opt_b {
-                let h = b.len().div_ceil(2);
-                halves_owned[2 * i] = Some(b[..h].to_vec());
-                halves_owned[2 * i + 1] = Some(b[h..].to_vec());
+        let mut rebuilt: Vec<Vec<u8>> = Vec::with_capacity(missing);
+        let ok = if self.uncut {
+            let refs: Vec<Option<&[u8]>> = have.iter().map(|opt| opt.as_deref()).collect();
+            rebuild_mixed_each(&refs, &self.repairs, self.e, |_idx, sym| {
+                rebuilt.push(sym.to_vec());
+            })
+        } else {
+            let mut halves_refs: Vec<Option<&[u8]>> = vec![None; 2 * self.k];
+            for (i, opt_b) in have.iter().enumerate() {
+                if let Some(b) = opt_b {
+                    let h = b.len().div_ceil(2);
+                    halves_refs[2 * i] = Some(&b[..h]);
+                    halves_refs[2 * i + 1] = Some(&b[h..]);
+                }
             }
-        }
-        let halves_refs: Vec<Option<&[u8]>> =
-            halves_owned.iter().map(|opt| opt.as_deref()).collect();
-        let sol: HashMap<usize, Vec<u8>> = rebuild_mixed(&halves_refs, &self.repairs, self.e)?;
-        let mut rebuilt = Vec::with_capacity(missing);
-        for (i, opt_b) in have.iter().enumerate() {
-            if opt_b.is_none() {
-                let mut pkt = sol.get(&(2 * i))?.clone();
-                pkt.extend_from_slice(sol.get(&(2 * i + 1))?);
-                rebuilt.push(pkt);
-            }
+            rebuild_mixed_each(&halves_refs, &self.repairs, self.e, |idx, piece| {
+                if idx % 2 == 0 {
+                    let mut pkt = Vec::with_capacity(2 * piece.len());
+                    pkt.extend_from_slice(piece);
+                    rebuilt.push(pkt);
+                } else if let Some(pkt) = rebuilt.last_mut() {
+                    pkt.extend_from_slice(piece);
+                }
+            })
+        };
+        if !ok {
+            return None;
         }
         self.mark_whole(store);
         Some(rebuilt)

@@ -64,9 +64,6 @@ async fn run_e2e_case(
                 password: String::new(),
                 psk: Some(psk),
             }],
-            obfs,
-            obfs_mode,
-            look,
             look_site: None,
             fec,
             pq,
@@ -86,6 +83,7 @@ async fn run_e2e_case(
     let (client, driver) = TsubasaClient::connect(
         ClientConfig {
             server_addr: srv_addr,
+            also_addrs: Vec::new(),
             password: String::new(),
             psk: Some(psk),
             obfs,
@@ -204,9 +202,6 @@ async fn slow_probe_site_dial_does_not_stall_active_sessions() {
                 password: String::new(),
                 psk: Some(psk),
             }],
-            obfs: false,
-            obfs_mode: ObfsMode::Tls,
-            look: LookMode::Quic,
             look_site: Some("slow-probe.invalid:443".into()),
             fec: false,
             pq: true,
@@ -239,6 +234,7 @@ async fn slow_probe_site_dial_does_not_stall_active_sessions() {
         let (client, driver) = TsubasaClient::connect(
             ClientConfig {
                 server_addr: srv_addr,
+                also_addrs: Vec::new(),
                 password: String::new(),
                 psk: Some(psk),
                 obfs: false,
@@ -295,9 +291,6 @@ async fn aborting_client_driver_closes_client_and_unblocks_streams() {
                 password: String::new(),
                 psk: Some(psk),
             }],
-            obfs: true,
-            obfs_mode: ObfsMode::Tls,
-            look: LookMode::None,
             look_site: None,
             fec: false,
             pq: false,
@@ -316,6 +309,7 @@ async fn aborting_client_driver_closes_client_and_unblocks_streams() {
     let (client, driver) = TsubasaClient::connect(
         ClientConfig {
             server_addr: srv_addr,
+            also_addrs: Vec::new(),
             password: String::new(),
             psk: Some(psk),
             obfs: true,
@@ -380,9 +374,6 @@ async fn trigger_rekey_switches_session_without_breaking_active_stream() {
                 password: String::new(),
                 psk: Some(psk),
             }],
-            obfs: true,
-            obfs_mode: ObfsMode::Tls,
-            look: LookMode::None,
             look_site: None,
             fec: true,
             pq: true,
@@ -402,6 +393,7 @@ async fn trigger_rekey_switches_session_without_breaking_active_stream() {
         let (client, driver) = TsubasaClient::connect(
             ClientConfig {
                 server_addr: srv_addr,
+                also_addrs: Vec::new(),
                 password: String::new(),
                 psk: Some(psk),
                 obfs: true,
@@ -442,6 +434,111 @@ async fn trigger_rekey_switches_session_without_breaking_active_stream() {
     .await
     .unwrap();
 
+    srv_task.abort();
+    tcp_task.abort();
+}
+
+#[tokio::test]
+async fn single_auto_wire_server_serves_bare_obfs_and_quic_simultaneously() {
+    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_addr = tcp_listener.local_addr().unwrap();
+    let tcp_task = tokio::spawn(async move {
+        while let Ok((mut s, _)) = tcp_listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = s.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    if s.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let psk = [0x6Bu8; 32];
+    let srv = TsubasaServer::bind(
+        ServerConfig {
+            listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+            users: vec![ServerUser {
+                name: "multi".into(),
+                password: String::new(),
+                psk: Some(psk),
+            }],
+            look_site: None,
+            fec: true,
+            pq: true,
+            max_rate: 0,
+            max_wire: 0,
+        },
+        Arc::new(DefaultOutboundDialer),
+    )
+    .await
+    .unwrap();
+    let srv_addr = srv.local_addrs()[0];
+    let srv_task = tokio::spawn(async move {
+        let _ = srv.run().await;
+    });
+
+    let cases = [
+        ("bare", false, ObfsMode::Plain, LookMode::None, ""),
+        ("obfs-plain", true, ObfsMode::Plain, LookMode::None, ""),
+        ("obfs-tls", true, ObfsMode::Tls, LookMode::None, ""),
+        (
+            "quic-look",
+            false,
+            ObfsMode::Tls,
+            LookMode::Quic,
+            "www.cloudflare.com",
+        ),
+    ];
+
+    let mut handles = Vec::new();
+    for (label, obfs, obfs_mode, look, sni) in cases {
+        let (cli, drv) = TsubasaClient::connect(
+            ClientConfig {
+                server_addr: srv_addr,
+                also_addrs: Vec::new(),
+                password: String::new(),
+                psk: Some(psk),
+                obfs,
+                obfs_mode,
+                look,
+                sni: sni.into(),
+                fec: true,
+                paths: 1,
+                pq: true,
+                hop_secs: 0,
+                max_rate: 0,
+                max_wire: 0,
+            },
+            Arc::new(DefaultUdpSocketFactory),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{label} connect failed: {e}"));
+        let task = tokio::spawn(drv.run());
+        handles.push((label, cli, task));
+    }
+
+    for (label, cli, _) in &handles {
+        let mut st = cli.open_tcp(&tcp_addr.to_string()).unwrap();
+        let payload = format!("auto-wire-payload-{label}-{}", "x".repeat(4096));
+        st.write_all(payload.as_bytes()).await.unwrap();
+        st.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), st.read_to_end(&mut got))
+            .await
+            .expect("echo timeout")
+            .unwrap();
+        assert_eq!(got, payload.as_bytes(), "{label} echo mismatch");
+    }
+
+    for (_, cli, task) in handles {
+        cli.close();
+        task.abort();
+    }
     srv_task.abort();
     tcp_task.abort();
 }

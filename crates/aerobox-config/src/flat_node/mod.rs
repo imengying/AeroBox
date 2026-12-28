@@ -272,6 +272,7 @@ pub struct FlatNode {
     pub tsubasa_pq: Option<bool>,
     #[serde(default)]
     pub tsubasa_hop: Option<String>,
+    pub tsubasa_also: Option<String>,
     #[serde(default)]
     pub naive_protocol: Option<String>,
     #[serde(default)]
@@ -326,6 +327,7 @@ mod tests {
             tsubasa_paths: Some(2),
             tsubasa_pq: Some(true),
             tsubasa_hop: Some("5m".into()),
+            tsubasa_also: Some("198.51.100.2,2001:db8::1:8444".into()),
             tcp_fast_open: Some(true),
             connect_timeout: Some("5s".into()),
             ..FlatNode::default()
@@ -341,6 +343,10 @@ mod tests {
         assert_eq!(restored.tsubasa_look.as_deref(), Some("quic"));
         assert_eq!(restored.sni.as_deref(), Some("www.bing.com"));
         assert_eq!(restored.tsubasa_hop.as_deref(), Some("5m"));
+        assert_eq!(
+            restored.tsubasa_also.as_deref(),
+            Some("198.51.100.2,2001:db8::1:8444")
+        );
 
         let vless = FlatNode {
             name: "Reality".into(),

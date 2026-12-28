@@ -5,9 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aerobox_tsubasa::{
-    LookMode, ObfsMode, ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser,
-};
+use aerobox_tsubasa::{ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use shadowsocks_service::shadowsocks::{
@@ -70,10 +68,6 @@ enum Inbound {
         password: Option<String>,
         #[serde(default)]
         users: Vec<TsubasaUser>,
-        #[serde(default)]
-        obfs: bool,
-        obfs_mode: Option<String>,
-        look: Option<String>,
         look_site: Option<String>,
         #[serde(default)]
         fec: bool,
@@ -278,16 +272,13 @@ impl Listeners {
                 Inbound::Tsubasa {
                     password,
                     users,
-                    obfs,
-                    obfs_mode,
-                    look,
                     look_site,
                     fec,
                     pq,
                     max_rate,
                     ..
                 } => listeners.tsubasa.push(tsubasa(
-                    addresses, password, users, obfs, obfs_mode, look, look_site, fec, pq, max_rate,
+                    addresses, password, users, look_site, fec, pq, max_rate,
                 )?),
             }
         }
@@ -571,48 +562,23 @@ fn tsubasa(
     listen_addrs: Vec<SocketAddr>,
     password: Option<String>,
     users: Vec<TsubasaUser>,
-    obfs: bool,
-    obfs_mode: Option<String>,
-    look: Option<String>,
     look_site: Option<String>,
     fec: bool,
     pq: bool,
     max_rate: Option<String>,
 ) -> Result<TsubasaServerConfig> {
-    let obfs_mode = match obfs_mode.as_deref() {
-        None => ObfsMode::Tls,
-        Some(raw) => {
-            ObfsMode::parse(raw).context("无效的 Tsubasa obfs_mode（仅支持 plain 或 tls）")?
-        }
-    };
-    let look = match look.as_deref() {
-        None => LookMode::None,
-        Some(raw) => LookMode::parse(raw).context("无效的 Tsubasa look（仅支持 quic 或留空）")?,
-    };
     let look_site = look_site.and_then(|s| {
         let trimmed = s.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     });
-    if look == LookMode::Quic {
-        ensure!(!obfs, "Tsubasa look=quic 不能与 obfs 同时开启");
+    if let Some(site) = &look_site {
+        let (host, port) = site
+            .rsplit_once(':')
+            .context("Tsubasa look_site 必须为 host:port 格式")?;
+        let port: u16 = port.parse().context("无效的 Tsubasa look_site 端口")?;
         ensure!(
-            pq,
-            "Tsubasa look=quic 始终使用 1-RTT 混合后量子握手，不能关闭 pq"
-        );
-        if let Some(site) = &look_site {
-            let (host, port) = site
-                .rsplit_once(':')
-                .context("Tsubasa look_site 必须为 host:port 格式")?;
-            let port: u16 = port.parse().context("无效的 Tsubasa look_site 端口")?;
-            ensure!(
-                !host.trim().is_empty() && port > 0,
-                "无效的 Tsubasa look_site"
-            );
-        }
-    } else {
-        ensure!(
-            look_site.is_none(),
-            "Tsubasa look_site 仅在 look=quic 时生效"
+            !host.trim().is_empty() && port > 0,
+            "无效的 Tsubasa look_site"
         );
     }
     let max_rate = match max_rate.as_deref() {
@@ -652,9 +618,6 @@ fn tsubasa(
     Ok(TsubasaServerConfig {
         listen_addrs,
         users: resolved_users,
-        obfs,
-        obfs_mode,
-        look,
         look_site,
         fec,
         pq,

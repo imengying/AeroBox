@@ -1,7 +1,7 @@
 //! Section 8 QUIC look: 1-RTT hybrid ML-KEM-768 + X25519 handshake carried in
 //! RFC 9001 QUIC v1 Initial/Handshake packets with a Chrome-shaped TLS 1.3
-//! ClientHello, QUIC short-header data packet framing, and server-side HTTP/3
-//! active-probe fallback with RFC 9000 §8.1 anti-amplification enforcement.
+//! ClientHello, QUIC short-header + 0-RTT early data packet framing (`Cap312` & `CapBack`),
+//! and server-side HTTP/3 active-probe fallback with RFC 9000 §8.1 anti-amplification.
 
 mod handshake;
 mod quic;
@@ -14,16 +14,16 @@ use aes::cipher::{BlockEncrypt, generic_array::GenericArray};
 use hkdf::Hkdf;
 use sha2::Sha256;
 
-use crate::crypto::{HYBRID_KEM_CIPHER_SIZE, HYBRID_KEM_KEY_SIZE};
+use crate::crypto::{HEADER_SIZE, HYBRID_KEM_CIPHER_SIZE, HYBRID_KEM_KEY_SIZE};
 use crate::{Error, Result};
 
 pub use handshake::{AcceptOutcome, QuicAcceptor, QuicClientHandshake};
-pub use quic::{QuicDataShaper, parse_long_header_cids};
+pub use quic::{QuicDataShaper, is_quic_long_header, parse_long_header_cids};
 
 /// Outer wire mode for Tsubasa UDP tunnels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LookMode {
-    /// Standard Tsubasa wire (bare or Section 7 AES-256-CTR obfuscation).
+    /// Standard Tsubasa wire (bare or Section 7 AES-256 obfuscation).
     #[default]
     None,
     /// Section 8 QUIC look (Chrome HTTP/3 Initial + 1-RTT hybrid PQ + QUIC short headers).
@@ -53,9 +53,12 @@ pub const DEFAULT_HANDSHAKE_DATAGRAM: usize = 1250;
 pub const DATA_OVERHEAD_CLIENT: usize = 1 + CONN_ID_LEN;
 /// Overhead added to a server-to-client data packet (`first[1]`).
 pub const DATA_OVERHEAD_SERVER: usize = 1;
+/// Extra overhead of a 0-RTT early packet over a regular client short-header data packet.
+pub const EARLY_OVERHEAD: usize = EARLY_HEADER - DATA_OVERHEAD_CLIENT;
 
 pub(super) const CONN_ID_LEN: usize = 8;
-pub(super) const SHORT_HDR_INNER: usize = 12;
+pub(super) const EARLY_HEADER: usize = 1 + 4 + 1 + CONN_ID_LEN + 1 + 2; // 17
+pub(super) const SHORT_HDR_INNER: usize = HEADER_SIZE; // 12
 pub(super) const SHORT_SAMPLE: usize = 16;
 pub(super) const ECH_NONCE_LEN: usize = 12;
 pub(super) const ECH_PAYLOAD_LENS: [usize; 4] = [144, 176, 208, 240];
@@ -69,6 +72,9 @@ pub(super) const GROUP_X25519_MLKEM768: u16 = 0x11ec;
 pub(super) const HYBRID_CLIENT_SHARE_LEN: usize = HYBRID_KEM_KEY_SIZE + 32; // 1216
 pub(super) const HYBRID_SERVER_SHARE_LEN: usize = HYBRID_KEM_CIPHER_SIZE + 32; // 1120
 pub(super) const X25519_SHARE_LEN: usize = 32;
+
+pub(super) const EXT_PRE_SHARED_KEY: u16 = 0x0029;
+pub(super) const EXT_EARLY_DATA: u16 = 0x002a;
 
 pub(super) const OFFERED_CIPHER_SUITES: [u16; 3] = [0x1301, 0x1302, 0x1303];
 

@@ -1,5 +1,7 @@
 //! Pure-Rust native implementation of the Tsubasa UDP tunnel and multiplexed stream protocol.
 
+#![forbid(unsafe_code)]
+
 mod argon2id;
 mod client;
 mod crypto;
@@ -8,7 +10,6 @@ mod gf256;
 mod link;
 mod mimic;
 mod obfs;
-mod pq;
 mod server;
 mod sizing;
 mod stream;
@@ -42,6 +43,8 @@ pub enum Error {
     StaleHandshake,
     #[error("tsubasa: malformed handshake")]
     MalformedHandshake,
+    #[error("tsubasa: handshake piece accepted, waiting for more")]
+    More,
     #[error("tsubasa: replayed packet")]
     Replay,
     #[error("tsubasa: packet counter older than replay window")]
@@ -61,14 +64,6 @@ pub enum Error {
     Crypto,
     #[error("tsubasa: OS randomness failed")]
     RandomFailed,
-    #[error("tsubasa: session cannot be upgraded")]
-    NoUpgrade,
-    #[error("tsubasa: post-quantum exchange not finished")]
-    NotReady,
-    #[error("tsubasa: frame under wrong key phase")]
-    WrongKeyPhase,
-    #[error("tsubasa: post-quantum exchange failed: {0}")]
-    PqFailed(String),
     #[error("tsubasa: frame field out of bounds")]
     FrameBounds,
     #[error("tsubasa: invalid stream frame")]

@@ -253,6 +253,7 @@ pub(super) struct SharedTables {
     pub(super) peer_window: u64,
     pub(super) dg_out: VecDeque<OutDatagram>,
     pub(super) forgotten: HashMap<u64, (Instant, u64)>,
+    pub(super) gone_order: VecDeque<u64>,
 }
 
 impl ConnShared {

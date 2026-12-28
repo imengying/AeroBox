@@ -15,13 +15,14 @@ use crate::crypto::{HYBRID_REPLY_MIN, HybridInitiator, HybridReply, PathJoin, Re
 use crate::{Error, Result};
 
 use super::quic::{
-    InitialKeys, append_ack_frame, append_crypto_frame, build_handshake_packet, conn_id,
-    extract_crypto_frames, handshake_header_len, handshake_hp, hello_tail_mask,
+    InitialKeys, QuicDataShaper, append_ack_frame, append_crypto_frame, build_handshake_packet,
+    conn_id, extract_crypto_frames, flow_id, handshake_header_len, handshake_hp, hello_tail_mask,
     open_handshake_packet, parse_handshake_header, parse_initial_header, parse_long_header_cids,
+    path_conn_id,
 };
 use super::tls::{
-    ClientHelloParse, CryptoAssembler, build_client_hello, build_server_hello, parse_client_hello,
-    parse_server_hello,
+    ClientHelloParse, CryptoAssembler, build_client_hello, build_server_hello, given_before,
+    parse_client_hello, parse_server_hello,
 };
 use super::{
     ACCEPTOR_MAX_ENTRIES, ACCEPTOR_MAX_REJECTED, ACCEPTOR_TTL, CONN_ID_LEN,
@@ -29,9 +30,7 @@ use super::{
     MAX_HELD_INITIALS, random_bytes,
 };
 #[cfg(test)]
-use super::{
-    DATA_OVERHEAD_CLIENT, DATA_OVERHEAD_SERVER, QUIC_V1_SALT, QuicDataShaper, hkdf_expand_label,
-};
+use super::{DATA_OVERHEAD_CLIENT, DATA_OVERHEAD_SERVER, QUIC_V1_SALT, hkdf_expand_label};
 
 // ---- Client QUIC-Look Handshake Driver (`PROTOCOL.md` §8.2-8.3) ----
 
@@ -40,6 +39,8 @@ pub struct QuicClientHandshake {
     psk: Zeroizing<[u8; 32]>,
     initiator: HybridInitiator,
     dcid: [u8; CONN_ID_LEN],
+    token: Vec<u8>,
+    returns: bool,
     client_keys: InitialKeys,
     server_keys: InitialKeys,
     hello: Vec<u8>,
@@ -64,7 +65,13 @@ fn push_held(list: &mut Vec<Vec<u8>>, pkt: &[u8], max: usize) {
 }
 
 impl QuicClientHandshake {
-    pub fn new(psk: [u8; 32], caps: u64, sni: &str, path_join: Option<PathJoin>) -> Result<Self> {
+    pub fn new(
+        psk: [u8; 32],
+        caps: u64,
+        sni: &str,
+        path_join: Option<PathJoin>,
+        returns: bool,
+    ) -> Result<Self> {
         let mut initiator = HybridInitiator::new(psk, caps)?;
         if let Some(join) = path_join {
             initiator.for_path(join);
@@ -72,25 +79,52 @@ impl QuicClientHandshake {
         let len_pick = (random_bytes::<1>()?[0] as usize) % ECH_PAYLOAD_LENS.len();
         let ech_payload_len = ECH_PAYLOAD_LENS[len_pick];
         let hi = initiator.init(ech_payload_len - ECH_NONCE_LEN)?;
-        let hello = build_client_hello(sni, &hi.kem_key, &hi.x25519, &hi.nonce, &hi.sealed)?;
+        let hello =
+            build_client_hello(sni, &hi.kem_key, &hi.x25519, &hi.nonce, &hi.sealed, returns)?;
+        let mut token = Vec::new();
+        if returns {
+            let (_, token_len) = given_before(sni);
+            if token_len > 0 {
+                token.resize(token_len, 0);
+                getrandom::fill(&mut token).map_err(|_| Error::RandomFailed)?;
+            }
+        }
         let dcid = random_bytes::<CONN_ID_LEN>()?;
         let (client_keys, server_keys) = InitialKeys::derive_pair(&dcid);
         Ok(Self {
             psk: Zeroizing::new(psk),
             initiator,
             dcid,
+            token,
+            returns,
             client_keys,
             server_keys,
             hello,
-            next_pn: 0,
+            next_pn: 1,
             datagram_size: DEFAULT_HANDSHAKE_DATAGRAM,
             inits: Vec::new(),
             hs: Vec::new(),
             server_scid: Vec::new(),
             server_pn: 0,
-            suite: 0,
+            suite: 0x1301,
             reply_hp: None,
         })
+    }
+
+    pub fn early(&self, shaper: &QuicDataShaper, pkt: &[u8]) -> Result<Vec<u8>> {
+        shaper.wrap_early(&self.dcid, pkt)
+    }
+
+    pub fn flow_shaper(&self, short: bool) -> QuicDataShaper {
+        let mut d = QuicDataShaper::new(&self.psk, true);
+        if short {
+            d = d.with_short();
+        }
+        d.with_flow(flow_id(&self.psk, self.initiator.x25519_pub()))
+    }
+
+    pub fn gone(&self) -> bool {
+        self.initiator.gone()
     }
 
     /// Encodes the ClientHello into a fresh flight of 1250-byte QUIC v1 Initial datagrams
@@ -98,7 +132,9 @@ impl QuicClientHandshake {
     pub fn next_flight(&mut self) -> Result<Vec<Vec<u8>>> {
         // Initial header overhead with 8B DCID, 0B SCID, 0B token, 2B length, 4B PN, 16B tag:
         // 1 + 4 + 1 + 8 + 1 + 0 + 1 + 2 + 4 + 16 = 38 bytes.
-        let hdr_and_tag = 1 + 4 + 1 + self.dcid.len() + 1 + 1 + 2 + 4 + 16;
+        let tok_varint = if self.token.len() < 64 { 1 } else { 2 };
+        let hdr_and_tag =
+            1 + 4 + 1 + self.dcid.len() + 1 + tok_varint + self.token.len() + 2 + 4 + 16;
         let max_plain = self.datagram_size.saturating_sub(hdr_and_tag);
         let mut out = Vec::new();
         let mut off = 0usize;
@@ -113,7 +149,9 @@ impl QuicClientHandshake {
             }
             let pn = self.next_pn;
             self.next_pn = self.next_pn.wrapping_add(1);
-            let pkt = self.client_keys.seal_initial(&self.dcid, &[], pn, &plain)?;
+            let pkt = self
+                .client_keys
+                .seal_initial(&self.dcid, &[], &self.token, pn, &plain)?;
             debug_assert_eq!(pkt.len(), self.datagram_size);
             out.push(pkt);
             off += take;
@@ -249,8 +287,8 @@ impl QuicClientHandshake {
         Ok((None, true))
     }
 
-    /// Builds the browser-shaped client second flight (Initial ACK + Handshake ACK +
-    /// Handshake Finished) sent after the server's answer completes the handshake.
+    /// Builds the browser-shaped client second flight (Chrome 159: Initial ACK + Handshake ACK
+    /// + Handshake Finished, or single coalesced datagram when returning).
     pub fn second_flight(&mut self) -> Result<Vec<Vec<u8>>> {
         let Some(hp) = &self.reply_hp else {
             return Ok(Vec::new());
@@ -259,32 +297,47 @@ impl QuicClientHandshake {
         append_ack_frame(&mut ack, &[self.server_pn]);
 
         let hdr = handshake_header_len(&self.server_scid, &[]);
-        let ack_body_len = 8 + ((random_bytes::<1>()?[0] as usize) % 12) + 16;
-        let mut ack_body = vec![0u8; ack_body_len];
-        getrandom::fill(&mut ack_body).map_err(|_| Error::RandomFailed)?;
-        let hs_ack =
-            build_handshake_packet(hp, &self.server_scid, &[], 0, &ack_body, hdr + ack_body_len)?;
+        let build_hs = |pn: u32, frames: usize| -> Result<Vec<u8>> {
+            let body_len = frames + 16 - 3;
+            let mut body = vec![0u8; body_len];
+            getrandom::fill(&mut body).map_err(|_| Error::RandomFailed)?;
+            build_handshake_packet(hp, &self.server_scid, &[], pn, &body, hdr + body_len)
+        };
+        let init_hdr_and_tag =
+            1 + 4 + 1 + self.server_scid.len() + 1 + 1 + self.token.len() + 2 + 4 + 16;
+        let pn = self.next_pn;
+        self.next_pn = self.next_pn.wrapping_add(1);
 
-        let init_target = self.datagram_size.saturating_sub(hs_ack.len());
-        let init_hdr_and_tag = 1 + 4 + 1 + self.server_scid.len() + 1 + 1 + 2 + 4 + 16;
-        let target_plain = init_target.saturating_sub(init_hdr_and_tag).max(ack.len());
+        const HS_ACK_FRAMES: usize = 5;
+        let finished_frames = 3 + 4 + if self.suite == 0x1302 { 48 } else { 32 };
+
+        if self.returns {
+            let fin = build_hs(0, HS_ACK_FRAMES + finished_frames)?;
+            let init_target = self.datagram_size.saturating_sub(fin.len());
+            let target_plain = init_target.saturating_sub(init_hdr_and_tag).max(ack.len());
+            if ack.len() < target_plain {
+                ack.resize(target_plain, 0x00);
+            }
+            let mut dg =
+                self.client_keys
+                    .seal_initial(&self.server_scid, &[], &self.token, pn, &ack)?;
+            dg.extend_from_slice(&fin);
+            return Ok(vec![dg]);
+        }
+
+        let target_plain = self
+            .datagram_size
+            .saturating_sub(init_hdr_and_tag)
+            .max(ack.len());
         if ack.len() < target_plain {
             ack.resize(target_plain, 0x00);
         }
-        let pn = self.next_pn;
-        self.next_pn = self.next_pn.wrapping_add(1);
-        let mut dg1 = self
+        let first = self
             .client_keys
-            .seal_initial(&self.server_scid, &[], pn, &ack)?;
-        dg1.extend_from_slice(&hs_ack);
-
-        let hash_len = if self.suite == 0x1302 { 48 } else { 32 };
-        let fin_body_len = 4 + (4 + hash_len + 16) - 1;
-        let mut fin_body = vec![0u8; fin_body_len];
-        getrandom::fill(&mut fin_body).map_err(|_| Error::RandomFailed)?;
-        let dg2 =
-            build_handshake_packet(hp, &self.server_scid, &[], 1, &fin_body, hdr + fin_body_len)?;
-        Ok(vec![dg1, dg2])
+            .seal_initial(&self.server_scid, &[], &self.token, pn, &ack)?;
+        let second = build_hs(0, HS_ACK_FRAMES)?;
+        let fin = build_hs(1, finished_frames)?;
+        Ok(vec![first, second, fin])
     }
 }
 
@@ -294,17 +347,21 @@ impl QuicClientHandshake {
 pub enum AcceptOutcome {
     /// Waiting for more Initial packets to complete the ClientHello.
     Incomplete,
-    /// Authenticated Tsubasa session (or additional multipath `PathJoin`) accepted.
+    /// Authenticated Tsubasa session (or additional multipath / `Back` `PathJoin`) accepted.
     Accepted {
         replies: Vec<Vec<u8>>,
         session: Box<Session>,
         key_idx: usize,
         path_join: Option<PathJoin>,
+        server_name: String,
     },
     /// Retransmitted flight for an already-accepted handshake: resend cached reply (within 3x cap).
     Retransmit(Vec<Vec<u8>>),
-    /// Not a Tsubasa handshake: forward all buffered datagrams to the fallback HTTP/3 site.
-    NotOurs(Vec<Vec<u8>>),
+    /// Not a Tsubasa handshake: forward buffered datagrams to the fallback HTTP/3 site.
+    NotOurs {
+        buffered: Vec<Vec<u8>>,
+        server_name: String,
+    },
 }
 
 struct PendingFlight {
@@ -353,7 +410,7 @@ impl QuicAcceptor {
             .retain(|_, at| now.saturating_duration_since(*at) <= ACCEPTOR_TTL);
     }
 
-    fn reject_flight(&mut self, key: (SocketAddr, Vec<u8>)) -> AcceptOutcome {
+    fn reject_flight(&mut self, key: (SocketAddr, Vec<u8>), server_name: String) -> AcceptOutcome {
         let buffered = self
             .flights
             .remove(&key)
@@ -374,14 +431,28 @@ impl QuicAcceptor {
             }
         }
         self.rejected.insert(key, now);
-        AcceptOutcome::NotOurs(buffered)
+        AcceptOutcome::NotOurs {
+            buffered,
+            server_name,
+        }
     }
 
+    #[cfg(test)]
     pub fn feed(
         &mut self,
         peer: SocketAddr,
         datagram: &[u8],
         responder: &Responder,
+    ) -> AcceptOutcome {
+        self.feed_with_here(peer, datagram, responder, None)
+    }
+
+    pub fn feed_with_here(
+        &mut self,
+        peer: SocketAddr,
+        datagram: &[u8],
+        responder: &Responder,
+        here: Option<&dyn Fn(usize, u32) -> bool>,
     ) -> AcceptOutcome {
         if let Some((dcid, _)) = parse_long_header_cids(datagram)
             && dcid.len() == CONN_ID_LEN
@@ -394,16 +465,25 @@ impl QuicAcceptor {
             }
         }
         let Ok(hdr) = parse_initial_header(datagram) else {
-            return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+            return AcceptOutcome::NotOurs {
+                buffered: vec![datagram.to_vec()],
+                server_name: String::new(),
+            };
         };
         if hdr.dcid.len() < 8 {
-            return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+            return AcceptOutcome::NotOurs {
+                buffered: vec![datagram.to_vec()],
+                server_name: String::new(),
+            };
         }
 
         let key = (peer, hdr.dcid.to_vec());
         if let Some(&at) = self.rejected.get(&key) {
             if at.elapsed() <= ACCEPTOR_TTL {
-                return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+                return AcceptOutcome::NotOurs {
+                    buffered: vec![datagram.to_vec()],
+                    server_name: String::new(),
+                };
             }
             self.rejected.remove(&key);
         }
@@ -422,7 +502,10 @@ impl QuicAcceptor {
                 if let Some(victim) = victim {
                     self.flights.remove(&victim);
                 } else {
-                    return AcceptOutcome::NotOurs(vec![datagram.to_vec()]);
+                    return AcceptOutcome::NotOurs {
+                        buffered: vec![datagram.to_vec()],
+                        server_name: String::new(),
+                    };
                 }
             }
         }
@@ -456,25 +539,26 @@ impl QuicAcceptor {
         }
 
         let Ok(opened) = entry.client_keys.open_initial(datagram) else {
-            return self.reject_flight(key);
+            return self.reject_flight(key, String::new());
         };
         let client_scid = opened.scid.to_vec();
         if !entry.recv_pns.contains(&opened.pn) && entry.recv_pns.len() < 32 {
             entry.recv_pns.push(opened.pn);
         }
         let Ok(chunks) = extract_crypto_frames(&opened.plaintext) else {
-            return self.reject_flight(key);
+            return self.reject_flight(key, String::new());
         };
         for (off, data) in chunks {
             if !entry.assembler.push(off, data) {
-                return self.reject_flight(key);
+                return self.reject_flight(key, String::new());
             }
         }
 
         match parse_client_hello(entry.assembler.data()) {
             ClientHelloParse::Incomplete => AcceptOutcome::Incomplete,
-            ClientHelloParse::NotOurs => self.reject_flight(key),
+            ClientHelloParse::NotOurs => self.reject_flight(key, String::new()),
             ClientHelloParse::Ok(ch) => {
+                let server_name = ch.server_name.clone();
                 let server_scid_len = CONN_ID_LEN;
                 let hs_hdr = handshake_header_len(&client_scid, &[0u8; CONN_ID_LEN]);
                 let reply_sealed_len = self
@@ -483,16 +567,20 @@ impl QuicAcceptor {
                     .saturating_sub(HELLO_TAIL)
                     .saturating_sub(ECH_NONCE_LEN);
                 let Ok((reply, sess, key_idx, path_join)) =
-                    responder.accept_hybrid_path(&ch.init, None, reply_sealed_len)
+                    responder.accept_hybrid_path_with_here(&ch.init, None, reply_sealed_len, here)
                 else {
-                    return self.reject_flight(key);
+                    return self.reject_flight(key, server_name);
                 };
 
                 let Some(psk) = responder.psk_at(key_idx) else {
-                    return self.reject_flight(key);
+                    return self.reject_flight(key, server_name);
                 };
                 let server_scid = if let Some(pj) = path_join {
-                    conn_id(psk, pj.sid, pj.path)
+                    if pj.back {
+                        path_conn_id(psk, &ch.init.x25519, pj.sid, pj.path)
+                    } else {
+                        conn_id(psk, pj.sid, pj.path)
+                    }
                 } else {
                     conn_id(psk, sess.id(), 0)
                 };
@@ -503,11 +591,12 @@ impl QuicAcceptor {
                     ch.cipher_suite,
                     &reply.kem_cipher,
                     &reply.x25519,
+                    ch.returns,
                 ) else {
-                    return self.reject_flight(key);
+                    return self.reject_flight(key, String::new());
                 };
                 if sh_msg.len() < HELLO_TAIL {
-                    return self.reject_flight(key);
+                    return self.reject_flight(key, String::new());
                 }
 
                 // Datagram 1: QUIC v1 Initial carrying ACK + ServerHello.
@@ -523,9 +612,9 @@ impl QuicAcceptor {
                 let Ok(dg1) =
                     entry
                         .server_keys
-                        .seal_initial(&client_scid, &server_scid, 0, &init_plain)
+                        .seal_initial(&client_scid, &server_scid, &[], 0, &init_plain)
                 else {
-                    return self.reject_flight(key);
+                    return self.reject_flight(key, String::new());
                 };
 
                 // Datagram 2: QUIC v1 Handshake carrying nonce || sealed || masked(ServerHello tail).
@@ -547,7 +636,7 @@ impl QuicAcceptor {
                     &hs_payload,
                     self.datagram_size,
                 ) else {
-                    return self.reject_flight(key);
+                    return self.reject_flight(key, String::new());
                 };
 
                 let replies = vec![dg1, dg2];
@@ -566,6 +655,7 @@ impl QuicAcceptor {
                     session: Box::new(sess),
                     key_idx,
                     path_join,
+                    server_name,
                 }
             }
         }
@@ -575,7 +665,7 @@ impl QuicAcceptor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::CAPABILITIES_DEFAULT;
+    use crate::crypto::CAPABILITIES_ALL;
 
     #[test]
     fn rfc9001_initial_keys_match_appendix_a1() {
@@ -624,10 +714,10 @@ mod tests {
     #[test]
     fn quic_look_handshake_and_short_header_roundtrip() {
         let psk = [0x33u8; 32];
-        let resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
+        let resp = Responder::new(vec![psk], CAPABILITIES_ALL);
         let mut acceptor = QuicAcceptor::new();
         let mut cli =
-            QuicClientHandshake::new(psk, CAPABILITIES_DEFAULT, "www.cloudflare.com", None)
+            QuicClientHandshake::new(psk, CAPABILITIES_ALL, "www.cloudflare.com", None, false)
                 .unwrap();
 
         let flight = cli.next_flight().unwrap();
@@ -646,7 +736,9 @@ mod tests {
                 session,
                 key_idx,
                 path_join,
+                server_name,
             } => {
+                assert_eq!(server_name, "www.cloudflare.com");
                 assert_eq!(key_idx, 0);
                 assert!(path_join.is_none());
                 (replies, session)
@@ -670,8 +762,8 @@ mod tests {
         assert!(srv_sess.upgraded());
 
         // Short-header data packets both ways.
-        let c_shaper = QuicDataShaper::new(&psk, true);
-        let s_shaper = QuicDataShaper::new(&psk, false);
+        let c_shaper = QuicDataShaper::new(&psk, true).with_short();
+        let s_shaper = QuicDataShaper::new(&psk, false).with_short();
 
         let c_inner = cli_sess.seal(b"ping-from-client");
         let c_wire = c_shaper.wrap(&c_inner).unwrap();
@@ -697,7 +789,7 @@ mod tests {
     #[test]
     fn quic_acceptor_reject_flood_does_not_starve_genuine_clients() {
         let psk = [0x44u8; 32];
-        let resp = Responder::new(vec![psk], CAPABILITIES_DEFAULT);
+        let resp = Responder::new(vec![psk], CAPABILITIES_ALL);
         let mut acceptor = QuicAcceptor::new();
 
         // 1. Flood > ACCEPTOR_MAX_ENTRIES bogus QUIC Initials carrying non-ClientHello CRYPTO
@@ -709,11 +801,11 @@ mod tests {
             let dcid = (i as u64).to_be_bytes();
             let (client_keys, _) = InitialKeys::derive_pair(&dcid);
             let bogus = client_keys
-                .seal_initial(&dcid, &[], 0, &bogus_crypto)
+                .seal_initial(&dcid, &[], &[], 0, &bogus_crypto)
                 .unwrap();
             assert!(matches!(
                 acceptor.feed(attacker, &bogus, &resp),
-                AcceptOutcome::NotOurs(_)
+                AcceptOutcome::NotOurs { .. }
             ));
         }
 
@@ -722,7 +814,7 @@ mod tests {
             let dcid = (0x8000_0000_0000_0000u64 | i as u64).to_be_bytes();
             let (client_keys, _) = InitialKeys::derive_pair(&dcid);
             let incomplete = client_keys
-                .seal_initial(&dcid, &[], 0, &[0x00; 32])
+                .seal_initial(&dcid, &[], &[], 0, &[0x00; 32])
                 .unwrap();
             assert!(matches!(
                 acceptor.feed(attacker, &incomplete, &resp),
@@ -732,7 +824,7 @@ mod tests {
 
         // Genuine client must still complete handshake immediately.
         let mut cli =
-            QuicClientHandshake::new(psk, CAPABILITIES_DEFAULT, "www.cloudflare.com", None)
+            QuicClientHandshake::new(psk, CAPABILITIES_ALL, "www.cloudflare.com", None, false)
                 .unwrap();
         let flight = cli.next_flight().unwrap();
         let peer: SocketAddr = "127.0.0.1:45555".parse().unwrap();

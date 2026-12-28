@@ -27,8 +27,6 @@
       "listen": "127.0.0.1",
       "listen_port": 8444,
       "password": "<Password from generate tsubasa-password>",
-      "obfs": true,
-      "obfs_mode": "tls",
       "fec": false,
       "pq": true
     }

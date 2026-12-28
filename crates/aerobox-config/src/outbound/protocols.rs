@@ -353,6 +353,50 @@ pub(super) fn convert(kind: &str, f: &mut Fields, udp: bool, path: &str) -> Resu
             if hop_secs > 0 {
                 p["hop_secs"] = hop_secs.into();
             }
+            if let Some(also_val) = f.take("also") {
+                let mut items: Vec<String> = Vec::new();
+                match also_val {
+                    Value::String(text) => {
+                        for part in text.split(',') {
+                            let part = part.trim();
+                            if !part.is_empty() {
+                                items.push(part.to_string());
+                            }
+                        }
+                    }
+                    Value::Array(arr) => {
+                        for item in arr {
+                            let s = item.as_str().map(str::trim).ok_or_else(|| {
+                                error(format!("{path}.also"), "expected IP or IP:port strings")
+                            })?;
+                            if !s.is_empty() {
+                                items.push(s.to_string());
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(error(
+                            format!("{path}.also"),
+                            "expected comma-separated string or string array of IP / IP:port",
+                        ));
+                    }
+                }
+                for entry in &items {
+                    let valid = entry.parse::<std::net::IpAddr>().is_ok()
+                        || entry
+                            .parse::<std::net::SocketAddr>()
+                            .is_ok_and(|a| a.port() != 0);
+                    if !valid {
+                        return Err(error(
+                            format!("{path}.also"),
+                            format!("invalid address (expected IP or IP:port): {entry}"),
+                        ));
+                    }
+                }
+                if !items.is_empty() {
+                    p["also"] = json!(items);
+                }
+            }
             p
         }
         "naive" => {

@@ -1,4 +1,5 @@
-//! Established Tsubasa session state, data-plane AEAD, RFC 6479 replay filter, and phase-1 PQ upgrade.
+//! Established Tsubasa session state, data-plane AEAD (full 12B and `Cap312` 8B headers),
+//! and RFC 6479 anti-replay filter.
 
 use aes_gcm::{
     Aes256Gcm,
@@ -12,9 +13,9 @@ use zeroize::Zeroizing;
 use crate::{Error, Result};
 
 use super::{
-    CAP_PQ, MAX_PATHS, NUMBER_MASK, PATH_SHIFT, PacketHeader, PhaseKeys, REPLAY_BLOCK_BITS,
-    REPLAY_RING_BLOCKS, REPLAY_WINDOW_SIZE, TAG_SIZE, directional_keys, nonce_for_counter,
-    parse_counter,
+    CAP_312, CRYPTO_OVERHEAD, HEADER_SIZE, MAX_PATHS, NUMBER_MASK, PATH_SHIFT, PacketHeader,
+    PhaseKeys, REPLAY_BLOCK_BITS, REPLAY_RING_BLOCKS, REPLAY_WINDOW_SIZE, SHORT_HEADER,
+    SHORT_NUMBERS, SHORT_OVERHEAD, TAG_SIZE, directional_keys, nonce_for_counter, parse_counter,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,10 @@ impl ReplayWindow {
             init: false,
             got: 0,
         }
+    }
+
+    fn next(&self) -> u64 {
+        if self.init { self.last + 1 } else { 0 }
     }
 
     fn admit(&mut self, ctr: u64) -> ReplayVerdict {
@@ -88,19 +93,30 @@ impl ReplayWindow {
     }
 }
 
-struct SessionState {
-    phase: [Option<PhaseKeys>; 2],
-    send_num: [[u64; MAX_PATHS]; 2],
-    windows: [[Option<Box<ReplayWindow>>; MAX_PATHS]; 2],
-    upgraded: bool,
-    chain: Option<Zeroizing<[u8; 32]>>,
+/// Reconstructs the 56-bit packet number nearest to `next` whose low 24 bits equal `low`.
+#[inline]
+fn nearest(next: u64, low: u64) -> u64 {
+    let mut n = (next & !(SHORT_NUMBERS - 1)) | low;
+    if n + SHORT_NUMBERS / 2 < next {
+        n += SHORT_NUMBERS;
+    } else if n > next + SHORT_NUMBERS / 2 && n >= SHORT_NUMBERS {
+        n -= SHORT_NUMBERS;
+    }
+    n
 }
 
-/// Established, authenticated Tsubasa session supporting phase-0 and phase-1 (PQ) keys.
+struct SessionState {
+    send_num: [u64; MAX_PATHS],
+    windows: [Option<Box<ReplayWindow>>; MAX_PATHS],
+}
+
+/// Established, authenticated Tsubasa session.
 pub struct Session {
     id: u32,
-    initiator: bool,
     caps: u64,
+    peer_caps: u64,
+    upgraded: bool,
+    keys: PhaseKeys,
     state: Mutex<SessionState>,
 }
 
@@ -128,31 +144,67 @@ impl Session {
         let mut ctx = Vec::with_capacity(3 + transcript.len());
         ctx.extend_from_slice(b"v0|");
         ctx.extend_from_slice(&transcript);
-        let phase0 = directional_keys(&hk, &ctx, initiator)?;
-
-        let chain = if (caps & CAP_PQ) != 0 {
-            let mut chain_info = Vec::with_capacity(17 + 65 + 8);
-            chain_info.extend_from_slice(b"tsubasa chain v1|");
-            chain_info.extend_from_slice(&transcript);
-            chain_info.extend_from_slice(&caps.to_le_bytes());
-            let mut c = Zeroizing::new([0u8; 32]);
-            hk.expand(&chain_info, c.as_mut())
-                .map_err(|_| Error::Crypto)?;
-            Some(c)
-        } else {
-            None
-        };
+        let keys = directional_keys(&hk, &ctx, initiator)?;
 
         Ok(Self {
             id: sid,
-            initiator,
             caps,
+            peer_caps: peer,
+            upgraded: false,
+            keys,
             state: Mutex::new(SessionState {
-                phase: [Some(phase0), None],
-                send_num: [[0; MAX_PATHS]; 2],
-                windows: [const { [const { None }; MAX_PATHS] }; 2],
-                upgraded: false,
-                chain,
+                send_num: [0; MAX_PATHS],
+                windows: [const { None }; MAX_PATHS],
+            }),
+        })
+    }
+
+    /// Derives a 1-RTT post-quantum upgraded session directly from X25519 + ML-KEM-768 secrets.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_hybrid(
+        psk: &[u8; 32],
+        dh: &[u8; 32],
+        eph_c: &[u8; 32],
+        eph_s: &[u8; 32],
+        sid: u32,
+        initiator: bool,
+        version: u8,
+        mine: u64,
+        peer: u64,
+        shared: &[u8],
+        pq_transcript: &[u8],
+    ) -> Result<Self> {
+        let caps = mine & peer;
+        let hk0 = Hkdf::<Sha256>::new(Some(psk), dh);
+        let mut transcript = [0u8; 65];
+        transcript[..32].copy_from_slice(eph_c);
+        transcript[32..64].copy_from_slice(eph_s);
+        transcript[64] = version;
+
+        let mut chain_info = Vec::with_capacity(17 + 65 + 8);
+        chain_info.extend_from_slice(b"tsubasa chain v1|");
+        chain_info.extend_from_slice(&transcript);
+        chain_info.extend_from_slice(&caps.to_le_bytes());
+        let mut chain = Zeroizing::new([0u8; 32]);
+        hk0.expand(&chain_info, chain.as_mut())
+            .map_err(|_| Error::Crypto)?;
+
+        let hk1 = Hkdf::<Sha256>::new(Some(chain.as_ref()), shared);
+        let h: [u8; 32] = Sha256::digest(pq_transcript).into();
+        let mut ctx = Vec::with_capacity(6 + 32);
+        ctx.extend_from_slice(b"pq v1|");
+        ctx.extend_from_slice(&h);
+        let keys = directional_keys(&hk1, &ctx, initiator)?;
+
+        Ok(Self {
+            id: sid,
+            caps,
+            peer_caps: peer,
+            upgraded: true,
+            keys,
+            state: Mutex::new(SessionState {
+                send_num: [0; MAX_PATHS],
+                windows: [const { None }; MAX_PATHS],
             }),
         })
     }
@@ -165,111 +217,142 @@ impl Session {
         (self.caps & cap) == cap
     }
 
+    pub fn peer_announced(&self, cap: u64) -> bool {
+        (self.peer_caps & cap) == cap
+    }
+
+    /// Reports whether this session uses `Cap312` 8-byte short data packet headers.
+    pub fn short(&self) -> bool {
+        self.has(CAP_312)
+    }
+
+    #[cfg(test)]
+    pub fn header_size(&self) -> usize {
+        if self.short() {
+            SHORT_HEADER
+        } else {
+            HEADER_SIZE
+        }
+    }
+
+    pub fn overhead(&self) -> usize {
+        if self.short() {
+            SHORT_OVERHEAD
+        } else {
+            CRYPTO_OVERHEAD
+        }
+    }
+
+    #[cfg(test)]
     pub fn upgraded(&self) -> bool {
-        self.state.lock().upgraded
+        self.upgraded
     }
 
-    pub(super) fn drop_phase0_keys(&self) {
-        self.state.lock().phase[0] = None;
-    }
-
-    /// Upgrades the session to phase-1 post-quantum keys using `shared` (32B ML-KEM
-    /// shared secret) and `transcript` (`ek[1184] || ct[1088]`).
-    pub fn upgrade(&self, shared: &[u8], transcript: &[u8]) -> Result<()> {
-        let mut st = self.state.lock();
-        let Some(chain) = st.chain.take() else {
-            return Err(Error::NoUpgrade);
-        };
-        // CRITICAL: salt = chain, ikm = shared
-        let hk = Hkdf::<Sha256>::new(Some(chain.as_ref()), shared);
-        let h: [u8; 32] = Sha256::digest(transcript).into();
-        let mut ctx = Vec::with_capacity(6 + 32);
-        ctx.extend_from_slice(b"pq v1|");
-        ctx.extend_from_slice(&h);
-        let phase1 = directional_keys(&hk, &ctx, self.initiator)?;
-        st.phase[1] = Some(phase1);
-        st.upgraded = true;
-        Ok(())
-    }
-
-    /// Seals an inner frame on path 0 under the session's current keys.
+    /// Seals an inner frame on path 0 under the session's keys.
+    #[cfg(test)]
     pub fn seal(&self, frame: &[u8]) -> Vec<u8> {
-        self.seal_inner(0, false, frame)
+        self.seal_path_with_ctr(0, frame).0
     }
 
-    /// Seals an inner frame on `path` (`0..MAX_PATHS`) under the current keys.
+    /// Seals an inner frame on `path` (`0..MAX_PATHS`) under the session's keys.
+    #[cfg(test)]
     pub fn seal_path(&self, path: u8, frame: &[u8]) -> Vec<u8> {
-        self.seal_inner(path, false, frame)
+        self.seal_path_with_ctr(path, frame).0
     }
 
-    /// Seals an inner frame on path 0 under phase-0 keys (used for PQ KEM exchange).
-    pub fn seal_initial(&self, frame: &[u8]) -> Vec<u8> {
-        self.seal_inner(0, true, frame)
-    }
-
-    fn seal_inner(&self, path: u8, initial: bool, frame: &[u8]) -> Vec<u8> {
+    /// Seals an inner frame on `path`, returning both the sealed packet and full 64-bit counter.
+    pub fn seal_path_with_ctr(&self, path: u8, frame: &[u8]) -> (Vec<u8>, u64) {
         assert!((path as usize) < MAX_PATHS, "tsubasa: path out of range");
-        let mut st = self.state.lock();
-        let ph = usize::from(st.upgraded && !initial);
-        let num = st.send_num[ph][path as usize];
-        assert!(num <= NUMBER_MASK, "tsubasa: packet numbers exhausted");
-        st.send_num[ph][path as usize] = num + 1;
-        let ctr = ((ph as u64) << 63) | ((path as u64) << PATH_SHIFT) | num;
+        let short = self.short();
+        let hdr_len = if short { SHORT_HEADER } else { HEADER_SIZE };
+        let num = {
+            let mut st = self.state.lock();
+            let n = st.send_num[path as usize];
+            assert!(n <= NUMBER_MASK, "tsubasa: packet numbers exhausted");
+            st.send_num[path as usize] = n + 1;
+            n
+        };
+        let ph = u64::from(self.upgraded);
+        let ctr = (ph << 63) | ((path as u64) << PATH_SHIFT) | num;
+        let ctr_be = ctr.to_be_bytes();
 
-        let mut out = Vec::with_capacity(12 + frame.len() + TAG_SIZE);
+        let mut out = Vec::with_capacity(hdr_len + frame.len() + TAG_SIZE);
         out.extend_from_slice(&self.id.to_be_bytes());
-        out.extend_from_slice(&ctr.to_be_bytes());
+        if short {
+            out.push(ctr_be[0]);
+            out.extend_from_slice(&ctr_be[5..8]);
+        } else {
+            out.extend_from_slice(&ctr_be);
+        }
         out.extend_from_slice(frame);
 
-        let cipher = &st.phase[ph]
-            .as_ref()
-            .expect("tsubasa: missing phase keys")
-            .send;
         let nonce = nonce_for_counter(ctr);
-        let (aad, payload) = out.split_at_mut(12);
-        let tag = cipher
+        let (aad, payload) = out.split_at_mut(hdr_len);
+        let tag = self
+            .keys
+            .send
             .encrypt_in_place_detached(Nonce::<Aes256Gcm>::from_slice(&nonce), aad, payload)
             .expect("AES-256-GCM encrypt");
         out.extend_from_slice(tag.as_slice());
-        out
+        (out, ctr)
     }
 
     /// Authenticates and decrypts a wire data packet, enforcing RFC 6479 replay protection.
     pub fn open_packet(&self, wire: &[u8]) -> Result<(Vec<u8>, PacketHeader)> {
-        if wire.len() < 12 + TAG_SIZE {
+        let short = self.short();
+        let hdr_len = if short { SHORT_HEADER } else { HEADER_SIZE };
+        if wire.len() < hdr_len + TAG_SIZE {
             return Err(Error::ShortPacket);
         }
         let id = u32::from_be_bytes([wire[0], wire[1], wire[2], wire[3]]);
         if id != self.id {
             return Err(Error::WrongSession);
         }
-        let ctr = u64::from_be_bytes(wire[4..12].try_into().unwrap());
-        let hdr = parse_counter(ctr);
-        if (hdr.path as usize) >= MAX_PATHS {
-            return Err(Error::AuthFailed);
-        }
-        let ph = usize::from(hdr.upgraded);
+
+        let (ctr, hdr) = if short {
+            let first = wire[4];
+            let upgraded = (first & 0x80) != 0;
+            let path = first & 0x7f;
+            if upgraded != self.upgraded || (path as usize) >= MAX_PATHS {
+                return Err(Error::AuthFailed);
+            }
+            let next = {
+                let st = self.state.lock();
+                st.windows[path as usize]
+                    .as_deref()
+                    .map_or(0, ReplayWindow::next)
+            };
+            let low24 = ((wire[5] as u64) << 16) | ((wire[6] as u64) << 8) | (wire[7] as u64);
+            let number = nearest(next, low24);
+            let ctr = (u64::from(upgraded) << 63) | ((path as u64) << PATH_SHIFT) | number;
+            (ctr, parse_counter(ctr))
+        } else {
+            let ctr = u64::from_be_bytes(wire[4..12].try_into().unwrap());
+            let hdr = parse_counter(ctr);
+            if hdr.upgraded != self.upgraded || (hdr.path as usize) >= MAX_PATHS {
+                return Err(Error::AuthFailed);
+            }
+            (ctr, hdr)
+        };
 
         let split = wire.len() - TAG_SIZE;
-        let mut pt = wire[12..split].to_vec();
+        let mut pt = wire[hdr_len..split].to_vec();
         let tag = Tag::<Aes256Gcm>::from_slice(&wire[split..]);
         let nonce = nonce_for_counter(ctr);
 
-        let mut st = self.state.lock();
-        let Some(keys) = st.phase[ph].as_ref() else {
-            return Err(Error::AuthFailed);
-        };
-        keys.recv
+        self.keys
+            .recv
             .decrypt_in_place_detached(
                 Nonce::<Aes256Gcm>::from_slice(&nonce),
-                &wire[..12],
+                &wire[..hdr_len],
                 &mut pt,
                 tag,
             )
             .map_err(|_| Error::AuthFailed)?;
 
+        let mut st = self.state.lock();
         let win =
-            st.windows[ph][hdr.path as usize].get_or_insert_with(|| Box::new(ReplayWindow::new()));
+            st.windows[hdr.path as usize].get_or_insert_with(|| Box::new(ReplayWindow::new()));
         match win.admit(hdr.number) {
             ReplayVerdict::Accepted => Ok((pt, hdr)),
             ReplayVerdict::Duplicate => Err(Error::Replay),

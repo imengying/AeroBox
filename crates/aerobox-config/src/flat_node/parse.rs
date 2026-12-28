@@ -467,6 +467,25 @@ pub fn canonical_outbound_to_flat(value: &Value) -> Result<FlatNode, String> {
         } else {
             None
         },
+        tsubasa_also: if node_type == "TSUBASA" {
+            match obj.get("also") {
+                Some(Value::String(s)) => {
+                    let t = s.trim();
+                    (!t.is_empty()).then(|| t.to_string())
+                }
+                Some(Value::Array(arr)) => {
+                    let parts: Vec<&str> = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::trim))
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    (!parts.is_empty()).then(|| parts.join(","))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        },
         naive_protocol,
         naive_extra_headers: if node_type == "NAIVE" {
             non_empty_json_object(obj.get("extra_headers").and_then(Value::as_object))

@@ -7,13 +7,12 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 
-use crate::crypto::{CAP_PQ, CRYPTO_OVERHEAD, MAX_PATHS, Session};
+use crate::crypto::{CAP_312, MAX_PATHS, Session};
 use crate::frame::{
     self, ACK_LEN, AckReport, FIELD_CARRY, FIELD_DECL_HI, FIELD_DECL_LO, FIELD_EVERY, FIELD_PLACE,
     FIELD_PORTS, FIELD_REPORT, FIELD_SEEN, FIELD_SHAPE, FLAG_WANT, Frame, KeepaliveBody, MAX_PORTS,
-    NUM_DECLS, ProbeSpec, STREAM_HDR, TYPE_NONE,
+    NUM_DECLS, ProbeSpec, STREAM_HDR, STREAM_SHORT_HDR, TYPE_NONE,
 };
-use crate::pq::PqState;
 use crate::sizing::{SizingParams, Window};
 use crate::{Error, Result};
 
@@ -34,13 +33,12 @@ pub enum LinkEvent {
     Keepalive {
         moved_sid: Option<u32>,
     },
-    Reply(Vec<Vec<u8>>),
     Stream {
         token: u32,
         data: Vec<u8>,
     },
     /// Peer declared `FIELD_CARRY` (most active paths; client -> server).
-    Carry(u8),
+    Carry,
     /// Peer declared `FIELD_PORTS` (server listening ports; server -> client).
     Ports(Vec<u16>),
     /// Peer declared `FIELD_PLACE` (sealed `KeepMoved` datagram from an older session).
@@ -120,6 +118,38 @@ impl Default for ControlState {
     }
 }
 
+#[derive(Default)]
+struct TokenRing {
+    items: Vec<u32>,
+}
+
+impl TokenRing {
+    fn has(&self, token: u32) -> bool {
+        self.items.contains(&token)
+    }
+
+    fn add(&mut self, token: u32) {
+        if token == 0 {
+            return;
+        }
+        if let Some(pos) = self.items.iter().position(|&t| t == token) {
+            if pos != 0 {
+                self.items.remove(pos);
+                self.items.insert(0, token);
+            }
+            return;
+        }
+        self.items.insert(0, token);
+        if self.items.len() > 8 {
+            self.items.truncate(8);
+        }
+    }
+
+    fn ending(&self, low: u8) -> Option<u32> {
+        self.items.iter().copied().find(|&t| (t as u8) == low)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct LinkParams {
     p: SizingParams,
@@ -130,10 +160,11 @@ struct LinkParams {
 pub struct Link {
     sess: Session,
     params: RwLock<LinkParams>,
-    pq: Option<PqState>,
     epoch: Instant,
     paths: Mutex<Vec<PathRx>>,
     ctl: Mutex<ControlState>,
+    said_tokens: Mutex<TokenRing>,
+    heard_tokens: Mutex<TokenRing>,
     owed: AtomicU32,
     due: AtomicU32,
     every_us: AtomicU64,
@@ -142,31 +173,28 @@ pub struct Link {
     active_paths: AtomicUsize,
     rr_cursor: AtomicUsize,
     hs_rtt_us: AtomicU64,
+    heard_ns: AtomicU64,
 }
 
 impl Link {
     pub fn new(sess: Session, win: Window, max_wire: usize, obfs_overhead: usize) -> Result<Self> {
         let p = SizingParams {
-            overhead: CRYPTO_OVERHEAD + obfs_overhead,
+            overhead: sess.overhead() + obfs_overhead,
             header: STREAM_HDR,
             max_wire,
             win,
         };
         p.validate()?;
-        let pq = if sess.has(CAP_PQ) && !sess.upgraded() {
-            Some(PqState::new())
-        } else {
-            None
-        };
         let epoch = Instant::now();
         let paths = (0..MAX_PATHS).map(|_| PathRx::new(epoch)).collect();
         Ok(Self {
             sess,
             params: RwLock::new(LinkParams { p, obfs_overhead }),
-            pq,
             epoch,
             paths: Mutex::new(paths),
             ctl: Mutex::new(ControlState::default()),
+            said_tokens: Mutex::new(TokenRing::default()),
+            heard_tokens: Mutex::new(TokenRing::default()),
             owed: AtomicU32::new(0),
             due: AtomicU32::new(0),
             every_us: AtomicU64::new(0),
@@ -175,6 +203,7 @@ impl Link {
             active_paths: AtomicUsize::new(1),
             rr_cursor: AtomicUsize::new(0),
             hs_rtt_us: AtomicU64::new(0),
+            heard_ns: AtomicU64::new(0),
         })
     }
 
@@ -186,30 +215,14 @@ impl Link {
         self.sess.has(cap)
     }
 
-    pub fn pq_pending(&self) -> bool {
-        self.pq.as_ref().is_some_and(|p| !p.is_done())
+    pub fn peer_announced(&self, cap: u64) -> bool {
+        self.sess.peer_announced(cap)
     }
 
-    pub fn pq_err(&self) -> Option<String> {
-        self.pq.as_ref().and_then(PqState::failed_reason)
+    pub fn short(&self) -> bool {
+        self.sess.short()
     }
 
-    pub fn pq_initiate(&self) -> Result<Vec<Vec<u8>>> {
-        let Some(pq) = &self.pq else {
-            return Ok(Vec::new());
-        };
-        pq.initiate(&self.sess)
-    }
-
-    pub fn pq_tick(&self) -> Vec<Vec<u8>> {
-        let Some(pq) = &self.pq else {
-            return Vec::new();
-        };
-        pq.tick(&self.sess)
-    }
-
-    /// Declares `FIELD_EVERY` so the peer sends periodic `FIELD_REPORT`s on active paths,
-    /// and enables sender-side RTT/loss tracking (`PROTOCOL.md` §5.3).
     pub fn want_reports(&self, interval: Duration) {
         let us = interval.as_micros().clamp(1, u32::MAX as u128) as u32;
         let mut ctl = self.ctl.lock();
@@ -242,22 +255,6 @@ impl Link {
         Duration::from_micros(self.hs_rtt_us.load(Ordering::Relaxed))
     }
 
-    pub fn min_rtt(&self) -> Duration {
-        let paths = self.paths.lock();
-        let active = self.active_paths().min(MAX_PATHS);
-        let min_us = paths[..active]
-            .iter()
-            .filter(|p| p.min_rtt_us > 0)
-            .map(|p| p.min_rtt_us)
-            .min()
-            .unwrap_or(0);
-        if min_us > 0 {
-            Duration::from_micros(min_us)
-        } else {
-            self.handshake_rtt()
-        }
-    }
-
     pub fn due(&self) -> bool {
         self.owed.load(Ordering::Relaxed) != 0 || self.due.load(Ordering::Relaxed) != 0
     }
@@ -280,7 +277,12 @@ impl Link {
         if lp.p.win.active() && lp.p.win.hi >= top {
             top = lp.p.win.lo.saturating_sub(1);
         }
-        top.saturating_sub(CRYPTO_OVERHEAD + lp.obfs_overhead + STREAM_HDR)
+        let hdr = if self.sess.has(CAP_312) {
+            STREAM_SHORT_HDR
+        } else {
+            STREAM_HDR
+        };
+        top.saturating_sub(self.sess.overhead() + lp.obfs_overhead + hdr)
     }
 
     fn declare(&self, tag: u8, val: &[u8]) -> bool {
@@ -319,7 +321,7 @@ impl Link {
 
     fn room_behind(&self, body_len: usize) -> usize {
         let lp = *self.params.read();
-        let ov = CRYPTO_OVERHEAD + lp.obfs_overhead;
+        let ov = self.sess.overhead() + lp.obfs_overhead;
         let mut room = lp.p.max_wire.saturating_sub(ov + body_len + 2);
         if lp.p.win.active() && ov + body_len < lp.p.win.lo {
             room = room.min(lp.p.win.lo.saturating_sub(1 + ov + body_len + 2));
@@ -441,7 +443,6 @@ impl Link {
     fn seal_with(&self, path: u8, pl: &[u8], flags: u8, traffic: bool) -> Vec<u8> {
         let mut buf: Vec<u8>;
         let payload: &[u8] = if traffic
-            && !self.pq_pending()
             && ((self.owed.load(Ordering::Relaxed) & (1u32 << path)) != 0
                 || self.due.load(Ordering::Relaxed) != 0)
         {
@@ -474,9 +475,8 @@ impl Link {
             pl
         };
 
-        let wire = self.sess.seal_path(path, payload);
-        if self.timed.load(Ordering::Relaxed) && wire.len() >= 12 {
-            let ctr = u64::from_be_bytes(wire[4..12].try_into().unwrap());
+        let (wire, ctr) = self.sess.seal_path_with_ctr(path, payload);
+        if self.timed.load(Ordering::Relaxed) {
             let now = Instant::now();
             let mut paths = self.paths.lock();
             let st = &mut paths[path as usize];
@@ -494,11 +494,8 @@ impl Link {
 
     /// Emits a standalone `TypeNone` datagram carrying pending fields on `path`, if any.
     pub fn tell_on(&self, path: u8) -> Option<Vec<u8>> {
-        if self.pq_pending() {
-            return None;
-        }
         let lp = *self.params.read();
-        let ov = CRYPTO_OVERHEAD + lp.obfs_overhead;
+        let ov = self.sess.overhead() + lp.obfs_overhead;
         let room = lp.p.max_wire.saturating_sub(ov + 1 + 2);
         let fields = self.gather(path, Instant::now(), room, true);
         if fields.is_empty() {
@@ -552,13 +549,26 @@ impl Link {
         out
     }
 
-    /// Encodes a stream-layer packet (`0x0F STREAM`), piggybacking due fields when room allows.
+    /// Encodes a stream-layer packet (`0x0F STREAM`, or `0x13` short form under `Cap312`),
+    /// piggybacking due fields when room allows.
     pub fn encode_stream(&self, token: u32, pkt: &[u8]) -> Result<(u8, Vec<u8>)> {
-        if self.pq_pending() {
-            return Err(Error::NotReady);
-        }
-        let pad_to = self.params.read().p.pad_to(pkt.len())?;
-        let inner = frame::build_stream(token, pkt, pad_to)?;
+        self.said_tokens.lock().add(token);
+        let use_short = self.sess.has(CAP_312) && self.heard_tokens.lock().has(token);
+        let lp = *self.params.read();
+        let inner = if use_short {
+            let mut sp = lp.p;
+            sp.header = STREAM_SHORT_HDR;
+            let pad_to = sp.pad_to(pkt.len())?;
+            if pad_to == STREAM_SHORT_HDR + pkt.len() {
+                frame::build_stream_short(token, pkt)
+            } else {
+                let full_pad = lp.p.pad_to(pkt.len())?;
+                frame::build_stream(token, pkt, full_pad)?
+            }
+        } else {
+            let pad_to = lp.p.pad_to(pkt.len())?;
+            frame::build_stream(token, pkt, pad_to)?
+        };
         let path = self.pick_path();
         Ok((path, self.seal_with(path, &inner, 0, true)))
     }
@@ -566,7 +576,7 @@ impl Link {
     pub fn encode_probe(&self, gen_id: u32, target_wire: usize) -> Result<Vec<u8>> {
         let lp = *self.params.read();
         let target = target_wire.min(u16::MAX as usize);
-        let ovh = CRYPTO_OVERHEAD + lp.obfs_overhead;
+        let ovh = self.sess.overhead() + lp.obfs_overhead;
         if target < ovh {
             return Err(Error::FrameBounds);
         }
@@ -636,29 +646,11 @@ impl Link {
         let sp = frame::split(&pt)?;
         let parsed = frame::parse(sp.body);
 
-        if let Some(pq) = &self.pq {
-            let is_kem = matches!(parsed, Ok(Frame::Kem { .. }));
-            if is_kem != !hdr.upgraded {
-                return Err(Error::WrongKeyPhase);
-            }
-            if let Ok(Frame::Kem {
-                kind,
-                n,
-                idx,
-                seed,
-                data,
-            }) = parsed
-            {
-                let reply = pq.handle(&self.sess, kind, n, idx, seed, data);
-                if !reply.is_empty() {
-                    return Ok((vec![LinkEvent::Reply(reply)], hdr.path, false));
-                }
-                return Ok((Vec::new(), hdr.path, false));
-            }
-            pq.confirm();
-        }
-
         let now = Instant::now();
+        self.heard_ns.store(
+            now.saturating_duration_since(self.epoch).as_nanos() as u64,
+            Ordering::Relaxed,
+        );
         let mut newest = false;
         {
             let mut paths = self.paths.lock();
@@ -792,7 +784,7 @@ impl Link {
                 },
                 max_wire: u16::from_be_bytes([v[4], v[5]]) as usize,
             }),
-            FIELD_CARRY if !v.is_empty() => Some(LinkEvent::Carry(v[0])),
+            FIELD_CARRY if !v.is_empty() => Some(LinkEvent::Carry),
             FIELD_PORTS => {
                 let mut ports = Vec::with_capacity((v.len() / 2).min(MAX_PORTS));
                 let mut rem = v;
@@ -854,11 +846,28 @@ impl Link {
                     moved_sid: Some(new_sid),
                 }],
             },
-            Frame::Stream { token, data } => vec![LinkEvent::Stream {
-                token,
-                data: data.to_vec(),
-            }],
-            Frame::None | Frame::Kem { .. } | Frame::Ignored => Vec::new(),
+            Frame::Stream { token, data, short } => {
+                let full_token = if short {
+                    let low = token as u8;
+                    let resolved = self
+                        .said_tokens
+                        .lock()
+                        .ending(low)
+                        .or_else(|| self.heard_tokens.lock().ending(low));
+                    match resolved {
+                        Some(t) => t,
+                        None => return Vec::new(),
+                    }
+                } else {
+                    token
+                };
+                self.heard_tokens.lock().add(full_token);
+                vec![LinkEvent::Stream {
+                    token: full_token,
+                    data: data.to_vec(),
+                }]
+            }
+            Frame::None | Frame::Ignored => Vec::new(),
         }
     }
 }
@@ -871,7 +880,7 @@ mod tests {
 
     fn pair() -> (Link, Link) {
         let psk = [0x99u8; 32];
-        let init = Initiator::new(psk, CAP_STREAM).unwrap();
+        let mut init = Initiator::new(psk, CAP_STREAM).unwrap();
         let resp = Responder::new(vec![psk], CAP_STREAM);
         let hello = init.hello().unwrap();
         let (resp_wire, srv_sess, _) = resp.accept_key(&hello, None).unwrap();
@@ -898,7 +907,7 @@ mod tests {
             evs.iter()
                 .any(|e| matches!(e, LinkEvent::Stream { token: 7, data } if data == b"payload"))
         );
-        assert!(evs.iter().any(|e| matches!(e, LinkEvent::Carry(3))));
+        assert!(evs.iter().any(|e| matches!(e, LinkEvent::Carry)));
         assert!(evs.iter().any(|e| matches!(e, LinkEvent::Answer(0))));
 
         // Server declares its ports and answers immediately via TypeNone.

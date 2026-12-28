@@ -1,4 +1,4 @@
-//! QUIC v1 Initial/Handshake packet protection, short-header data shaper, and frame codecs.
+//! QUIC v1 Initial/Handshake packet protection, short-header + 0-RTT data shaper, and frame codecs.
 
 use aes::Aes128;
 use aes::cipher::KeyInit as BlockKeyInit;
@@ -11,14 +11,15 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+use crate::crypto::{HEADER_SIZE, SHORT_HEADER};
 use crate::{Error, Result};
 
 use super::{
-    CONN_ID_LEN, DATA_OVERHEAD_CLIENT, DATA_OVERHEAD_SERVER, HELLO_TAIL, QUIC_V1_SALT,
-    SHORT_HDR_INNER, SHORT_SAMPLE, aes128_encrypt_block, hkdf_expand_label, random_bytes,
+    CONN_ID_LEN, DATA_OVERHEAD_CLIENT, DATA_OVERHEAD_SERVER, EARLY_HEADER, HELLO_TAIL,
+    QUIC_V1_SALT, SHORT_HDR_INNER, SHORT_SAMPLE, aes128_encrypt_block, hkdf_expand_label,
 };
 
-// ---- QUIC Short-Header Data Shaper (`PROTOCOL.md` §8.4) ----
+// ---- QUIC Short-Header & 0-RTT Data Shaper (`PROTOCOL.md` §8.4, §8.7) ----
 
 /// Computes the deterministic 8-byte QUIC connection ID for `(sid, path)` under `psk`.
 pub fn conn_id(psk: &[u8; 32], sid: u32, path: u8) -> [u8; CONN_ID_LEN] {
@@ -33,11 +34,56 @@ pub fn conn_id(psk: &[u8; 32], sid: u32, path: u8) -> [u8; CONN_ID_LEN] {
     shaper.conn_id_from_hdr(&hdr)
 }
 
-/// Wraps and unwraps Tsubasa data packets in QUIC short-header form (`PROTOCOL.md` §8.4).
+/// Computes the 4-byte flow discriminator derived from `(psk, ephC)` (`CapBack`).
+pub(super) fn flow_id(psk: &[u8; 32], x25519: &[u8; 32]) -> [u8; 4] {
+    let hk = Hkdf::<Sha256>::from_prk(psk).expect("32-byte PRK");
+    let mut info = Vec::with_capacity(18 + 32);
+    info.extend_from_slice(b"tsubasa quic flow|");
+    info.extend_from_slice(x25519);
+    let mut out = [0u8; 4];
+    hk.expand(&info, &mut out).expect("4-byte HKDF expand");
+    out
+}
+
+/// Computes the 8-byte QUIC connection ID for a `Back` flow (`CapBack`).
+pub(super) fn path_conn_id(
+    psk: &[u8; 32],
+    x25519: &[u8; 32],
+    sid: u32,
+    path: u8,
+) -> [u8; CONN_ID_LEN] {
+    let shaper = QuicDataShaper::new(psk, false);
+    let hdr = [
+        (sid >> 24) as u8,
+        (sid >> 16) as u8,
+        (sid >> 8) as u8,
+        sid as u8,
+        path & 0x7f,
+    ];
+    let fid = flow_id(psk, x25519);
+    shaper.flow_conn_id(&fid, &hdr)
+}
+
+/// Reports whether `b` is a QUIC v1 0-RTT early data packet carried behind a `Back` hello.
+#[inline]
+pub fn is_early(b: &[u8]) -> bool {
+    b.len() > EARLY_HEADER
+        && (b[0] & 0xf0) == 0xd0
+        && u32::from_be_bytes([b[1], b[2], b[3], b[4]]) == 1
+        && b[5] == CONN_ID_LEN as u8
+        && b[6 + CONN_ID_LEN] == 0
+        && (u16::from_be_bytes([b[EARLY_HEADER - 2], b[EARLY_HEADER - 1]]) as usize)
+            == (0x4000 | (b.len() - EARLY_HEADER))
+}
+
+/// Wraps and unwraps Tsubasa data packets in QUIC short-header (and 0-RTT early) form.
+#[derive(Clone)]
 pub struct QuicDataShaper {
     hp: Aes128,
     cid: Aes128,
     client: bool,
+    flow: Option<[u8; 4]>,
+    inner: usize,
 }
 
 impl QuicDataShaper {
@@ -52,7 +98,23 @@ impl QuicDataShaper {
             hp: derive(b"tsubasa quic data hp v1"),
             cid: derive(b"tsubasa quic data cid v1"),
             client,
+            flow: None,
+            inner: SHORT_HDR_INNER,
         }
+    }
+
+    /// Returns a copy configured for `Cap312` 8-byte short data packet headers.
+    pub fn with_short(&self) -> Self {
+        let mut s = self.clone();
+        s.inner = SHORT_HEADER;
+        s
+    }
+
+    /// Returns a copy configured with a per-flow CID discriminator (`CapBack`).
+    pub(super) fn with_flow(&self, flow: [u8; 4]) -> Self {
+        let mut s = self.clone();
+        s.flow = Some(flow);
+        s
     }
 
     pub fn overhead(&self) -> usize {
@@ -63,18 +125,37 @@ impl QuicDataShaper {
         }
     }
 
-    fn header_at(&self) -> usize {
-        if self.client { 1 } else { 1 + CONN_ID_LEN }
-    }
-
-    fn conn_id_from_hdr(&self, hdr: &[u8]) -> [u8; CONN_ID_LEN] {
+    fn id_block(&self, hdr: &[u8], flow: Option<&[u8; 4]>) -> [u8; 16] {
         let mut blk = [0u8; 16];
         blk[..4].copy_from_slice(&hdr[..4]);
         blk[4] = hdr[4] & 0x7f;
-        let enc = aes128_encrypt_block(&self.cid, &blk);
+        if let Some(f) = flow {
+            blk[5] = 1;
+            blk[6..10].copy_from_slice(f);
+        }
+        aes128_encrypt_block(&self.cid, &blk)
+    }
+
+    fn conn_id_from_hdr(&self, hdr: &[u8]) -> [u8; CONN_ID_LEN] {
+        let enc = self.id_block(hdr, None);
         let mut id = [0u8; CONN_ID_LEN];
         id.copy_from_slice(&enc[..CONN_ID_LEN]);
         id
+    }
+
+    fn flow_conn_id(&self, flow: &[u8; 4], hdr: &[u8]) -> [u8; CONN_ID_LEN] {
+        let enc = self.id_block(hdr, Some(flow));
+        let mut id = [0u8; CONN_ID_LEN];
+        id[..4].copy_from_slice(flow);
+        id[4..8].copy_from_slice(&enc[..4]);
+        id
+    }
+
+    fn known(&self, id: &[u8], hdr: &[u8]) -> bool {
+        let a = self.conn_id_from_hdr(hdr);
+        let flow: [u8; 4] = id[..4].try_into().unwrap();
+        let b = self.flow_conn_id(&flow, hdr);
+        (a.ct_eq(id).unwrap_u8() | b.ct_eq(id).unwrap_u8()) == 1
     }
 
     fn mask(&self, sample: &[u8]) -> [u8; 16] {
@@ -82,64 +163,89 @@ impl QuicDataShaper {
         aes128_encrypt_block(&self.hp, &blk)
     }
 
-    /// Wraps a sealed Tsubasa data packet (`sid[4] | counter[8] | sealed[>=16]`).
+    /// Wraps a sealed Tsubasa data packet (`header[inner] | sealed[>=16]`).
     pub fn wrap(&self, pkt: &[u8]) -> Result<Vec<u8>> {
-        if pkt.len() < SHORT_HDR_INNER + SHORT_SAMPLE {
+        if pkt.len() < self.inner + SHORT_SAMPLE {
             return Err(Error::ShortPacket);
         }
-        let first = random_bytes::<1>()?[0];
+        let m = self.mask(&pkt[self.inner..self.inner + SHORT_SAMPLE]);
         let mut out = Vec::with_capacity(self.overhead() + pkt.len());
-        out.push(0x40 | (first & 0x3f));
+        out.push(0x40 | (m[self.inner] & 0x1f));
         if self.client {
-            out.extend_from_slice(&self.conn_id_from_hdr(pkt));
+            let id = match &self.flow {
+                Some(f) => self.flow_conn_id(f, pkt),
+                None => self.conn_id_from_hdr(pkt),
+            };
+            out.extend_from_slice(&id);
         }
         let at = out.len();
         out.extend_from_slice(pkt);
-        let m = self.mask(&out[at + SHORT_HDR_INNER..at + SHORT_HDR_INNER + SHORT_SAMPLE]);
-        for i in 0..SHORT_HDR_INNER {
+        for i in 0..self.inner {
             out[at + i] ^= m[i];
         }
         Ok(out)
     }
 
-    /// Unwraps a QUIC short-header data packet, verifying the fixed bit and (on server)
-    /// the deterministic connection ID in constant time.
-    pub fn unwrap(&self, wire: &[u8]) -> Result<Vec<u8>> {
-        let at = self.header_at();
-        if wire.len() < at + SHORT_HDR_INNER + SHORT_SAMPLE || (wire[0] & 0xc0) != 0x40 {
+    /// Wraps a sealed Tsubasa data packet as a 0-RTT early packet behind a `Back` ClientHello.
+    pub fn wrap_early(&self, dcid: &[u8; CONN_ID_LEN], pkt: &[u8]) -> Result<Vec<u8>> {
+        if pkt.len() < self.inner + SHORT_SAMPLE || pkt.len() > 0x3fff {
             return Err(Error::ShortPacket);
         }
-        let mut out = wire[at..].to_vec();
-        let m = self.mask(&out[SHORT_HDR_INNER..SHORT_HDR_INNER + SHORT_SAMPLE]);
-        for i in 0..SHORT_HDR_INNER {
-            out[i] ^= m[i];
-        }
-        if !self.client {
-            let expected = self.conn_id_from_hdr(&out);
-            if expected.ct_eq(&wire[1..1 + CONN_ID_LEN]).unwrap_u8() != 1 {
-                return Err(Error::AuthFailed);
-            }
+        let m = self.mask(&pkt[self.inner..self.inner + SHORT_SAMPLE]);
+        let mut out = Vec::with_capacity(EARLY_HEADER + pkt.len());
+        out.push(0xd0 | (m[self.inner] & 0x0f));
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.push(CONN_ID_LEN as u8);
+        out.extend_from_slice(dcid);
+        out.push(0);
+        out.extend_from_slice(&(0x4000u16 | pkt.len() as u16).to_be_bytes());
+        let at = out.len();
+        out.extend_from_slice(pkt);
+        for i in 0..self.inner {
+            out[at + i] ^= m[i];
         }
         Ok(out)
     }
 
-    /// Peeks the 32-bit session ID of a short-header data packet without unwrapping it.
-    pub fn peek_sid(&self, wire: &[u8]) -> Option<u32> {
-        let at = self.header_at();
-        if wire.len() < at + SHORT_HDR_INNER + SHORT_SAMPLE || (wire[0] & 0xc0) != 0x40 {
+    fn header_at(&self, wire: &[u8]) -> Option<usize> {
+        let at = if !self.client && is_early(wire) {
+            EARLY_HEADER
+        } else if wire.is_empty() || (wire[0] & 0xc0) != 0x40 {
             return None;
-        }
-        let m = self.mask(&wire[at + SHORT_HDR_INNER..at + SHORT_HDR_INNER + SHORT_SAMPLE]);
-        let mut hdr = [0u8; 5];
-        for i in 0..5 {
+        } else if self.client {
+            1
+        } else {
+            DATA_OVERHEAD_CLIENT
+        };
+        (wire.len() >= at + self.inner + SHORT_SAMPLE).then_some(at)
+    }
+
+    fn unmasked_header(&self, wire: &[u8]) -> Option<([u8; HEADER_SIZE], usize)> {
+        let at = self.header_at(wire)?;
+        let m = self.mask(&wire[at + self.inner..at + self.inner + SHORT_SAMPLE]);
+        let mut hdr = [0u8; HEADER_SIZE];
+        for i in 0..self.inner {
             hdr[i] = wire[at + i] ^ m[i];
         }
-        if !self.client {
-            let expected = self.conn_id_from_hdr(&hdr);
-            if expected.ct_eq(&wire[1..1 + CONN_ID_LEN]).unwrap_u8() != 1 {
-                return None;
-            }
+        if at == DATA_OVERHEAD_CLIENT && !self.known(&wire[1..at], &hdr) {
+            return None;
         }
+        Some((hdr, at))
+    }
+
+    /// Unwraps a QUIC short-header (or server-side 0-RTT early) data packet.
+    pub fn unwrap(&self, wire: &[u8]) -> Result<Vec<u8>> {
+        let Some((hdr, at)) = self.unmasked_header(wire) else {
+            return Err(Error::AuthFailed);
+        };
+        let mut out = wire[at..].to_vec();
+        out[..self.inner].copy_from_slice(&hdr[..self.inner]);
+        Ok(out)
+    }
+
+    /// Peeks the 32-bit session ID of a short-header (or 0-RTT early) data packet.
+    pub fn peek_sid(&self, wire: &[u8]) -> Option<u32> {
+        let (hdr, _) = self.unmasked_header(wire)?;
         Some(u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]))
     }
 }
@@ -195,18 +301,20 @@ impl InitialKeys {
         &self,
         dcid: &[u8],
         scid: &[u8],
+        token: &[u8],
         pn: u32,
         payload: &[u8],
     ) -> Result<Vec<u8>> {
         // Always use a 4-byte packet number so the HP sample starts right after pn.
-        let mut pkt = Vec::with_capacity(64 + payload.len());
+        let mut pkt = Vec::with_capacity(64 + token.len() + payload.len());
         pkt.push(0xc3);
         pkt.extend_from_slice(&1u32.to_be_bytes());
         pkt.push(dcid.len() as u8);
         pkt.extend_from_slice(dcid);
         pkt.push(scid.len() as u8);
         pkt.extend_from_slice(scid);
-        pkt.push(0); // token length = 0
+        append_quic_varint(&mut pkt, token.len() as u64);
+        pkt.extend_from_slice(token);
         append_quic_varint_2(&mut pkt, (4 + payload.len() + 16) as u64);
         let pn_off = pkt.len();
         pkt.extend_from_slice(&pn.to_be_bytes());
@@ -329,6 +437,11 @@ pub(super) fn parse_initial_header(b: &[u8]) -> Result<InitialHeader<'_>> {
         pn_off: p,
         end: p + length,
     })
+}
+
+/// Reports whether a datagram begins with a valid QUIC v1 long header.
+pub fn is_quic_long_header(b: &[u8]) -> bool {
+    parse_long_header_cids(b).is_some()
 }
 
 /// Extracts `(dcid, scid)` from any QUIC v1 long header packet (used by active-probe relay).
