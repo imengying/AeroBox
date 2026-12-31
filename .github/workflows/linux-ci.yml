@@ -72,7 +72,7 @@ jobs:
             -p aerobox-subscription \
             -p aerobox-net-common \
             -p aerobox-tls-cert-policy \
-            -p aerobox-tsubasa \
+            -p shoes \
             -p aerobox-for-linux \
             -p aerobox-xtask \
             -- --check
@@ -81,7 +81,6 @@ jobs:
             -p aerobox-subscription \
             -p aerobox-net-common \
             -p aerobox-tls-cert-policy \
-            -p aerobox-tsubasa \
             --all-targets -- -D warnings
           cargo clippy --no-deps --locked \
             -p aerobox-for-linux \
@@ -90,8 +89,7 @@ jobs:
           cargo test --locked \
             -p aerobox-config \
             -p aerobox-subscription \
-            -p aerobox-net-common \
-            -p aerobox-tsubasa
+            -p aerobox-net-common
       - name: Check network task ownership and fuzz formatting
         run: cargo xtask network
       - name: Test workspace and process recovery contracts
@@ -99,6 +97,7 @@ jobs:
           cargo test --locked -p aerobox-for-linux -p aerobox-xtask \
             --features "$AEROBOX_TEST_FEATURES" -- --test-threads=1 --skip package::tests::
           cargo test --locked -p shoes-test-support
+          cargo test --locked -p shoes --lib --features network-fixtures tsubasa:: -- --test-threads=2
           cargo test --locked -p shoes --features network-fixtures \
             --test process_contract --test quinn_pacing --test rule_allocation \
             --test retention_allocation --test matcher_invariants --test rule_properties \

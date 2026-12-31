@@ -374,9 +374,8 @@ async fn vless_blocks_loopback_targets_by_default() {
 
 #[tokio::test]
 async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
-    use aerobox_tsubasa::{
-        ClientConfig, DefaultUdpSocketFactory, LookMode, ObfsMode,
-        ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser, TsubasaClient,
+    use shoes::tsubasa::{
+        ClientConfig, DefaultUdpSocketFactory, LookMode, ObfsMode, TsubasaClient,
     };
 
     timeout(Duration::from_secs(15), async {
@@ -405,18 +404,13 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
 
         // 1. With allow_loopback = true, TCP & UDP echo succeed cleanly.
         let srv_allow = TsubasaServer::bind(
-            TsubasaServerConfig {
+            tsubasa::ServerConfig {
                 listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
-                users: vec![TsubasaServerUser {
-                    name: "u".into(),
-                    password: String::new(),
-                    psk: Some(psk),
-                }],
+                credentials: vec![tsubasa::ServerCredential::Psk(psk)],
                 look_site: None,
                 fec: false,
                 pq: true,
                 max_rate: 0,
-                max_wire: 0,
             },
             Arc::new(ServerOutboundDialer::new(SsrfPolicy::new(true, false))),
         )
@@ -432,8 +426,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
             ClientConfig {
                 server_addr: allow_addr,
                 also_addrs: Vec::new(),
-                password: String::new(),
-                psk: Some(psk),
+                psk,
                 obfs: true,
                 obfs_mode: ObfsMode::Tls,
                 look: LookMode::None,
@@ -442,8 +435,6 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 paths: 1,
                 pq: true,
                 hop_secs: 0,
-                max_rate: 0,
-                max_wire: 0,
             },
             Arc::new(DefaultUdpSocketFactory),
         )
@@ -467,18 +458,13 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
 
         // 2. With allow_loopback = false (default), both 127.0.0.1 and localhost are refused.
         let srv_deny = TsubasaServer::bind(
-            TsubasaServerConfig {
+            tsubasa::ServerConfig {
                 listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
-                users: vec![TsubasaServerUser {
-                    name: "u".into(),
-                    password: String::new(),
-                    psk: Some(psk),
-                }],
+                credentials: vec![tsubasa::ServerCredential::Psk(psk)],
                 look_site: None,
                 fec: false,
                 pq: true,
                 max_rate: 0,
-                max_wire: 0,
             },
             Arc::new(ServerOutboundDialer::new(SsrfPolicy::default())),
         )
@@ -494,8 +480,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
             ClientConfig {
                 server_addr: deny_addr,
                 also_addrs: Vec::new(),
-                password: String::new(),
-                psk: Some(psk),
+                psk,
                 obfs: false,
                 obfs_mode: ObfsMode::Tls,
                 look: LookMode::Quic,
@@ -504,8 +489,6 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
                 paths: 1,
                 pq: true,
                 hop_secs: 0,
-                max_rate: 0,
-                max_wire: 0,
             },
             Arc::new(DefaultUdpSocketFactory),
         )

@@ -5,7 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aerobox_tsubasa::{ServerConfig as TsubasaServerConfig, ServerUser as TsubasaServerUser};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use shadowsocks_service::shadowsocks::{
@@ -19,6 +18,7 @@ use shoes::{
         TlsServerConfig, vless::VlessEncryptionSetting,
     },
     dial_options::DialDuration,
+    tsubasa,
 };
 use uuid::Uuid;
 
@@ -147,7 +147,7 @@ pub struct Listeners {
     pub log_level: log::LevelFilter,
     pub vless: Vec<Config>,
     pub shadowsocks: Vec<ServerConfig>,
-    pub tsubasa: Vec<TsubasaServerConfig>,
+    pub tsubasa: Vec<tsubasa::ServerConfig>,
 }
 
 impl Listeners {
@@ -212,9 +212,9 @@ impl Listeners {
                     for &port in listen_ports {
                         if !all_ports.contains(&port) {
                             ensure!(
-                                all_ports.len() < aerobox_tsubasa::MAX_PORTS,
+                                all_ports.len() < tsubasa::MAX_PORTS,
                                 "Tsubasa 监听端口数量不能超过 {}",
-                                aerobox_tsubasa::MAX_PORTS
+                                tsubasa::MAX_PORTS
                             );
                             all_ports.push(port);
                         }
@@ -567,7 +567,7 @@ fn tsubasa(
     fec: bool,
     pq: bool,
     max_rate: Option<String>,
-) -> Result<TsubasaServerConfig> {
+) -> Result<tsubasa::ServerConfig> {
     let look_site = look_site.and_then(|s| {
         let trimmed = s.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -591,15 +591,7 @@ fn tsubasa(
         name: "default".into(),
         password,
     });
-    let resolved_users: Vec<_> = default_user
-        .into_iter()
-        .chain(users)
-        .map(|user| TsubasaServerUser {
-            name: user.name,
-            password: user.password,
-            psk: None,
-        })
-        .collect();
+    let resolved_users: Vec<_> = default_user.into_iter().chain(users).collect();
     ensure!(
         !resolved_users.is_empty(),
         "Tsubasa 入站需要设置 password 或至少一个用户"
@@ -612,14 +604,16 @@ fn tsubasa(
         );
         ensure!(seen.insert(user.password.as_str()), "Tsubasa 用户密码重复");
     }
-    Ok(TsubasaServerConfig {
+    Ok(tsubasa::ServerConfig {
         listen_addrs,
-        users: resolved_users,
+        credentials: resolved_users
+            .into_iter()
+            .map(|user| tsubasa::ServerCredential::Password(user.password))
+            .collect(),
         look_site,
         fec,
         pq,
         max_rate,
-        max_wire: 0,
     })
 }
 
@@ -788,6 +782,31 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn tsubasa_combines_default_and_named_users_and_rejects_duplicate_passwords() {
+        let config = |password: &str| {
+            tsubasa(
+                vec!["127.0.0.1:8444".parse().unwrap()],
+                Some("default-secret".into()),
+                vec![PasswordUser {
+                    name: "phone".into(),
+                    password: password.into(),
+                }],
+                None,
+                false,
+                true,
+                None,
+            )
+        };
+        use tsubasa::ServerCredential::Password;
+        assert!(matches!(
+            config("phone-secret").unwrap().credentials.as_slice(),
+            [Password(first), Password(second)]
+                if first == "default-secret" && second == "phone-secret"
+        ));
+        assert!(config("default-secret").is_err());
     }
 
     #[test]

@@ -22,7 +22,7 @@ fi
 run_unit_tests() {
     cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml -- --test-threads=1
     cargo test --locked --manifest-path ../crates/shoes/Cargo.toml --lib -- \
-        diagnostics:: control::flows:: copy_bidirectional:: network_tasks:: resolver::tests:: vless::vless_response_stream:: vmess:: packet_encoding:: xudp::client_stream:: tls_client_handler:: anytls:: ss_plugin:: \
+        diagnostics:: control::flows:: copy_bidirectional:: network_tasks:: resolver::tests:: vless::vless_response_stream:: vmess:: tsubasa:: packet_encoding:: xudp::client_stream:: tls_client_handler:: anytls:: ss_plugin:: \
         quic_client::tuic_uot_tests quic_client::hop:: quic_client::hysteria2:: quic_client::gecko:: \
         quic_client::early_tests ech:: tls_fragment:: tcp::fast_open:: dial_options:: crypto:: \
         config:: uuid_util:: client_proxy_chain:: tcp::chain_builder:: http_handler:: xhttp:: \
@@ -45,16 +45,20 @@ test_output=$CARGO_TARGET_DIR/protocol-peers
 mkdir -p "$test_output"
 test_output=$(cd "$test_output" && pwd)
 
-export TSUBASA_GO_INTEROP_BIN="$test_output/interopcheck"
-CGO_ENABLED=0 go -C ../crates/tsubasa/tests/interopcheck build -mod=readonly -trimpath -o "$TSUBASA_GO_INTEROP_BIN" .
-cargo test --locked -p aerobox-tsubasa --test go_interop -- --include-ignored --test-threads=2
+build_peer() {
+    CGO_ENABLED=0 GOMAXPROCS=1 go -C "../crates/shoes/tests/fixtures/$1-peer" \
+        build -mod=readonly -trimpath -p 1 -o "$test_output/$1-peer" .
+}
+
+build_peer tsubasa
+export AEROBOX_TSUBASA_PEER="$test_output/tsubasa-peer"
 if [ "$mode" = --tsubasa ]; then
+    cargo test --locked -p shoes --lib tsubasa:: -- --include-ignored --test-threads=2
     exit 0
 fi
 
 for peer in vmess obfs tuic ech tls-profile naive; do
-    (cd "../crates/shoes/tests/fixtures/$peer-peer" &&
-        CGO_ENABLED=0 GOMAXPROCS=1 go build -mod=readonly -p 1 -o "$test_output/$peer-peer" .)
+    build_peer "$peer"
 done
 export AEROBOX_VMESS_PEER="$test_output/vmess-peer"
 export AEROBOX_OBFS_PEER="$test_output/obfs-peer"
@@ -75,7 +79,7 @@ cargo test --locked --manifest-path ../crates/aerobox-crypto/Cargo.toml \
     --test chrome155_layout --test chrome155_tls12 --test tls12_renegotiation \
     -- --ignored --test-threads=1
 cargo test --locked --manifest-path ../crates/shoes/Cargo.toml --lib -- \
-    vmess::interop_tests ss_plugin:: quic_client::tuic_uot_tests \
+    vmess::interop_tests tsubasa::interop_tests ss_plugin:: quic_client::tuic_uot_tests \
     quic_client::early_tests ech:: tls_fragment:: tcp::socket_connector_impl::early_tests rustls_config_util::browser:: \
     --ignored --nocapture --test-threads=1
 # P-384 forces HelloRetryRequest for the default and both browser profiles.

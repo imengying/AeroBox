@@ -8,7 +8,6 @@ compile_error!("AeroBox Server supports Linux x86_64/aarch64 with glibc or musl"
 mod config;
 
 use aerobox_net_common::ssrf::SsrfPolicy;
-use aerobox_tsubasa::{AsyncStream, DialTcpFuture, DialUdpFuture, OutboundDialer, TsubasaServer};
 use anyhow::{Context, Result, bail};
 use base64::{
     Engine,
@@ -17,6 +16,9 @@ use base64::{
 use shadowsocks_service::server::ServerBuilder;
 use shadowsocks_service::shadowsocks::ServerConfig;
 use shoes::embedding::EmbeddedCore;
+use shoes::tsubasa::{
+    self, AsyncStream, DialTcpFuture, DialUdpFuture, OutboundDialer, TsubasaServer,
+};
 use std::{
     ffi::OsString,
     io,
@@ -387,7 +389,7 @@ impl RunningListeners {
 
 async fn spawn_non_vless_workers(
     shadowsocks: Vec<ServerConfig>,
-    tsubasa: Vec<aerobox_tsubasa::ServerConfig>,
+    tsubasa: Vec<tsubasa::ServerConfig>,
     ssrf_policy: SsrfPolicy,
 ) -> Result<(watch::Sender<bool>, JoinSet<Result<()>>)> {
     let mut ss_servers = Vec::with_capacity(shadowsocks.len());

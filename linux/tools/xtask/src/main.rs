@@ -84,7 +84,7 @@ fn run() -> Result<()> {
                 "-p",
                 "aerobox-tls-cert-policy",
                 "-p",
-                "aerobox-tsubasa",
+                "shoes",
                 "-p",
                 "aerobox-for-linux",
                 "-p",
@@ -101,8 +101,6 @@ fn run() -> Result<()> {
                 "aerobox-subscription",
                 "-p",
                 "aerobox-net-common",
-                "-p",
-                "aerobox-tsubasa",
                 "--all-targets",
                 "--locked",
                 "--",
@@ -117,8 +115,6 @@ fn run() -> Result<()> {
                 "aerobox-subscription",
                 "-p",
                 "aerobox-net-common",
-                "-p",
-                "aerobox-tsubasa",
                 "--locked",
             ])?;
             cargo(&[
@@ -149,6 +145,18 @@ fn run() -> Result<()> {
                 "--test-threads=1",
             ])?;
             cargo(&["test", "-p", "shoes-test-support", "--locked"])?;
+            cargo(&[
+                "test",
+                "-p",
+                "shoes",
+                "--lib",
+                "--features",
+                "network-fixtures",
+                "--locked",
+                "tsubasa::",
+                "--",
+                "--test-threads=2",
+            ])?;
             cargo(&[
                 "test",
                 "-p",

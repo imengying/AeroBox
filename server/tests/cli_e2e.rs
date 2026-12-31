@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aerobox_tsubasa::{
+use shoes::tsubasa::{
     ClientConfig, DefaultUdpSocketFactory, LookMode, ObfsMode, TsubasaClient, derive_psk,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -145,8 +145,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         let obfs_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_obfs)),
             also_addrs: Vec::new(),
-            password: String::new(),
-            psk: Some(psk_initial),
+            psk: psk_initial,
             obfs: true,
             obfs_mode: ObfsMode::Tls,
             look: LookMode::None,
@@ -155,8 +154,6 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
             paths: 1,
             pq: true,
             hop_secs: 0,
-            max_rate: 0,
-            max_wire: 0,
         };
         let (cli, drv) = connect_with_retry(obfs_cfg).await;
         let mut st = cli.open_tcp(&tcp_dest.to_string()).unwrap();
@@ -185,8 +182,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         let quic_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_quic)),
             also_addrs: Vec::new(),
-            password: String::new(),
-            psk: Some(psk_initial),
+            psk: psk_initial,
             obfs: false,
             obfs_mode: ObfsMode::Tls,
             look: LookMode::Quic,
@@ -195,8 +191,6 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
             paths: 1,
             pq: true,
             hop_secs: 0,
-            max_rate: 0,
-            max_wire: 0,
         };
         let (cli, drv) = connect_with_retry(quic_cfg).await;
         let mut st = cli.open_tcp(&tcp_dest.to_string()).unwrap();
@@ -227,8 +221,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         let reloaded_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_obfs)),
             also_addrs: Vec::new(),
-            password: String::new(),
-            psk: Some(psk_reloaded),
+            psk: psk_reloaded,
             obfs: true,
             obfs_mode: ObfsMode::Tls,
             look: LookMode::None,
@@ -237,8 +230,6 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
             paths: 1,
             pq: true,
             hop_secs: 0,
-            max_rate: 0,
-            max_wire: 0,
         };
         let (cli, drv) = connect_with_retry(reloaded_cfg).await;
         let mut st = cli.open_tcp(&tcp_dest.to_string()).unwrap();

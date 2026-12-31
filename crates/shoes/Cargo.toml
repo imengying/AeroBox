@@ -115,9 +115,10 @@ required-features = ["stress-tests"]
 aerobox-config.workspace = true
 aerobox-net-common.workspace = true
 aerobox-tls-cert-policy.workspace = true
-aerobox-tsubasa.workspace = true
 aerobox-primitives.workspace = true
 aerobox-crypto.workspace = true
+aes = { version = "0.8", features = ["zeroize"] }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
 aho-corasick.workspace = true
 async-trait.workspace = true
 base64.workspace = true
@@ -125,6 +126,7 @@ blake2.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+ctr = "0.9"
 dashmap = { workspace = true, optional = true }
 digest.workspace = true
 etherparse = { workspace = true, optional = true }
@@ -134,10 +136,12 @@ ruzstd.workspace = true
 prost.workspace = true
 yamux.workspace = true
 yaml-rust2.workspace = true
+getrandom.workspace = true
 h2.workspace = true
 h3 = { workspace = true, features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
 h3-quinn.workspace = true
 hickory-resolver = { workspace = true, features = ["tokio", "tls-rustcrypto", "https-rustcrypto", "h3-rustcrypto"] }
+hkdf = "0.12"
 http.workspace = true
 http-body-util.workspace = true
 httparse.workspace = true
@@ -168,11 +172,13 @@ rustls = { workspace = true, features = ["std", "tls12", "brotli-decompress", "z
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde_yaml.workspace = true
+sha2 = "0.10"
 shake.workspace = true
 smoltcp = { workspace = true, optional = true, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "auto-icmp-echo-reply", "socket-udp", "socket-tcp", "socket-tcp-cubic", "phy-tuntap_interface", "assembler-max-segment-count-32", "segmentation-offload"] }
 socket2.workspace = true
 sntpc.workspace = true
 subtle.workspace = true
+thiserror.workspace = true
 tokio = { workspace = true, features = [
     "fs",
     "io-util",
@@ -190,6 +196,7 @@ tun = { workspace = true, optional = true, features = ["async"] }
 url.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 x509-parser.workspace = true
 zeroize.workspace = true
 chacha20poly1305.workspace = true
@@ -197,7 +204,6 @@ chacha20poly1305.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 rcgen = { workspace = true, features = ["rustcrypto", "pem", "x509-parser"] }
-sha2.workspace = true
 shoes-test-support.workspace = true
 tempfile.workspace = true
 tokio-rustls = { workspace = true, features = ["tls12"] }
