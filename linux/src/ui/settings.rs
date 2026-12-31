@@ -1,7 +1,13 @@
 use super::{AppController, DialogState, FeedbackSlot, SettingsData, format};
 use aerobox_for_linux::{engine::Service, model::Settings};
 use anyhow::Context;
-use std::rc::Rc;
+use std::{process::Command, rc::Rc};
+
+fn run_opener(command: &mut Command) -> anyhow::Result<()> {
+    let status = command.status().context("无法启动 xdg-open")?;
+    anyhow::ensure!(status.success(), "xdg-open 打开目录失败（{status}）");
+    Ok(())
+}
 
 #[derive(Default)]
 pub struct SettingsState {
@@ -288,15 +294,18 @@ impl AppController {
     pub fn open_config_dir(&self) {
         self.clear_feedback(FeedbackSlot::SettingsOpenDir);
         let dir = self.service.dir();
-        match std::process::Command::new("xdg-open").arg(&dir).spawn() {
-            Ok(_) => self.flash_feedback(FeedbackSlot::SettingsOpenDir, 1),
-            Err(err) => self.flash_feedback_error(
-                FeedbackSlot::SettingsOpenDir,
-                "打开目录失败",
-                "打开目录失败",
-                &err.into(),
-            ),
-        }
+        Service::executor().spawn_blocking(move || {
+            let result = run_opener(Command::new("xdg-open").arg(dir));
+            Self::invoke_on_ui(move |ctrl| match result {
+                Ok(()) => ctrl.flash_feedback(FeedbackSlot::SettingsOpenDir, 1),
+                Err(err) => ctrl.flash_feedback_error(
+                    FeedbackSlot::SettingsOpenDir,
+                    "打开目录失败",
+                    "",
+                    &err,
+                ),
+            });
+        });
     }
 
     pub fn export_backup(self: &Rc<Self>) {
@@ -420,5 +429,16 @@ impl AppController {
                 );
             }),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_directory_requires_successful_exit() {
+        run_opener(&mut Command::new("true")).unwrap();
+        assert!(run_opener(&mut Command::new("false")).is_err());
     }
 }

@@ -138,6 +138,7 @@ fun ProxyNode.connectionFingerprint(includeName: Boolean = true): String =
         add(tsubasaPaths?.toString().identityValue())
         add(tsubasaPq?.toString().identityValue())
         add(tsubasaHop.identityValue())
+        add(tsubasaAlso.identityValue())
         add(naiveProtocol.normalizedTokenValue())
         add(naiveExtraHeaders.identityValue())
         add(naiveInsecureConcurrency?.toString().identityValue())

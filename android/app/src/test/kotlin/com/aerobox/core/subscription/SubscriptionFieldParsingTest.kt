@@ -2,6 +2,7 @@ package com.aerobox.core.subscription
 
 import com.aerobox.core.config.nodeOutbound
 import com.aerobox.data.model.ProxyType
+import com.aerobox.data.model.connectionFingerprint
 import com.aerobox.data.model.effectiveTlsFingerprint
 import java.io.File
 import java.util.Base64
@@ -441,6 +442,7 @@ class SubscriptionFieldParsingTest {
             obfs-mode: tls
             fec: true
             paths: 3
+            also: ["192.0.2.1", "[2001:db8::1]:443"]
             pq: false
             udp: false
         """).nodes.single()
@@ -449,6 +451,7 @@ class SubscriptionFieldParsingTest {
         assertEquals("tls", fromClash.tsubasaObfsMode)
         assertEquals(true, fromClash.tsubasaFec)
         assertEquals(3, fromClash.tsubasaPaths)
+        assertEquals("192.0.2.1,[2001:db8::1]:443", fromClash.tsubasaAlso)
         assertEquals(false, fromClash.tsubasaPq)
         assertEquals("tcp", fromClash.network)
 
@@ -457,6 +460,7 @@ class SubscriptionFieldParsingTest {
             "obfs_mode": "tls",
             "fec": true,
             "paths": 2,
+            "also": ["192.0.2.1:8443", "2001:db8::2"],
             "pq": true
         """).nodes.single()
         val exported = nodeOutbound(fromJson)
@@ -466,19 +470,23 @@ class SubscriptionFieldParsingTest {
         assertEquals("tls", exported.getString("obfs_mode"))
         assertEquals(true, exported.getBoolean("fec"))
         assertEquals(2, exported.getInt("paths"))
+        assertEquals("192.0.2.1:8443,2001:db8::2", exported.getString("also"))
         assertEquals(true, exported.getBoolean("pq"))
         assertFalse(exported.has("tls"))
 
         val quicUri = parse(
-            "tsubasa://secret@proxy.example:443?look=quic&sni=www.bing.com&hop=10m&paths=2#Tsubasa%20QUIC"
+            "tsubasa://secret@proxy.example:443?look=quic&sni=www.bing.com&hop=10m&paths=2&also=192.0.2.1:443#Tsubasa%20QUIC"
         ).nodes.single()
         assertEquals("quic", quicUri.tsubasaLook)
         assertEquals("www.bing.com", quicUri.sni)
         assertEquals("10m", quicUri.tsubasaHop)
+        assertEquals("192.0.2.1:443", quicUri.tsubasaAlso)
+        assertNotEquals(quicUri.connectionFingerprint(), quicUri.copy(tsubasaAlso = null).connectionFingerprint())
         val quicOut = nodeOutbound(quicUri)
         assertEquals("quic", quicOut.getString("look"))
         assertEquals("www.bing.com", quicOut.getString("sni"))
         assertEquals("10m", quicOut.getString("hop"))
+        assertEquals("192.0.2.1:443", quicOut.getString("also"))
         assertFalse(quicOut.has("tls"))
 
         val officialTls = parse(

@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +8,53 @@ use aerobox_tsubasa::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 
+async fn loopback_config(
+    obfs: bool,
+    obfs_mode: ObfsMode,
+    look: LookMode,
+    fec: bool,
+    pq: bool,
+    paths: u8,
+) -> (ClientConfig, TsubasaServer) {
+    // The password derivation has a separate test.
+    let psk = Some([0x5a; 32]);
+    let server = TsubasaServer::bind(
+        ServerConfig {
+            listen_addrs: vec!["127.0.0.1:0".parse().unwrap(); paths as usize],
+            users: vec![ServerUser {
+                name: "test".into(),
+                password: String::new(),
+                psk,
+            }],
+            look_site: None,
+            fec,
+            pq,
+            max_rate: 0,
+            max_wire: 0,
+        },
+        Arc::new(DefaultOutboundDialer),
+    )
+    .await
+    .unwrap();
+    let config = ClientConfig {
+        server_addr: server.local_addrs()[0],
+        also_addrs: Vec::new(),
+        password: String::new(),
+        psk,
+        obfs,
+        obfs_mode,
+        look,
+        sni: "local.test".into(),
+        fec,
+        paths,
+        pq,
+        hop_secs: 0,
+        max_rate: 0,
+        max_wire: 0,
+    };
+    (config, server)
+}
+
 async fn run_e2e_case(
     obfs: bool,
     obfs_mode: ObfsMode,
@@ -17,7 +63,7 @@ async fn run_e2e_case(
     pq: bool,
     paths: u8,
 ) {
-    // 1. Start a local TCP echo server.
+    // Start a local TCP echo server.
     let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tcp_addr = tcp_listener.local_addr().unwrap();
     let tcp_task = tokio::spawn(async move {
@@ -36,7 +82,7 @@ async fn run_e2e_case(
         }
     });
 
-    // 2. Start a local UDP echo server.
+    // Start a local UDP echo server.
     let udp_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let udp_addr = udp_sock.local_addr().unwrap();
     let udp_task = tokio::spawn(async move {
@@ -46,64 +92,14 @@ async fn run_e2e_case(
         }
     });
 
-    // 3. Start TsubasaServer (multi-port when paths > 1).
-    let listen_addrs: Vec<SocketAddr> = if paths > 1 {
-        vec![
-            "127.0.0.1:0".parse().unwrap(),
-            "127.0.0.1:0".parse().unwrap(),
-        ]
-    } else {
-        vec!["127.0.0.1:0".parse().unwrap()]
-    };
-    let psk = [0x5Au8; 32]; // Skip 64MiB Argon2id in fast test cases (Argon2id tested separately)
-    let srv = TsubasaServer::bind(
-        ServerConfig {
-            listen_addrs,
-            users: vec![ServerUser {
-                name: "test".into(),
-                password: String::new(),
-                psk: Some(psk),
-            }],
-            look_site: None,
-            fec,
-            pq,
-            max_rate: 0,
-            max_wire: 0,
-        },
-        Arc::new(DefaultOutboundDialer),
-    )
-    .await
-    .unwrap();
-    let srv_addr = srv.local_addrs()[0];
-    let srv_task = tokio::spawn(async move {
-        let _ = srv.run().await;
-    });
-
-    // 4. Connect TsubasaClient.
-    let (client, driver) = TsubasaClient::connect(
-        ClientConfig {
-            server_addr: srv_addr,
-            also_addrs: Vec::new(),
-            password: String::new(),
-            psk: Some(psk),
-            obfs,
-            obfs_mode,
-            look,
-            sni: "www.cloudflare.com".into(),
-            fec,
-            paths,
-            pq,
-            hop_secs: 0,
-            max_rate: 0,
-            max_wire: 0,
-        },
-        Arc::new(DefaultUdpSocketFactory),
-    )
-    .await
-    .unwrap();
+    let (cfg, server) = loopback_config(obfs, obfs_mode, look, fec, pq, paths).await;
+    let srv_task = tokio::spawn(server.run());
+    let (client, driver) = TsubasaClient::connect(cfg, Arc::new(DefaultUdpSocketFactory))
+        .await
+        .unwrap();
     let cli_task = tokio::spawn(driver.run());
 
-    // 5. Verify TCP stream echo (multi-chunk payload > MTU to exercise stream framing + flow control).
+    // Verify TCP stream echo (multi-chunk payload > MTU to exercise stream framing + flow control).
     let mut stream = client.open_tcp(&tcp_addr.to_string()).unwrap();
     let payload: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
     stream.write_all(&payload).await.unwrap();
@@ -116,7 +112,7 @@ async fn run_e2e_case(
         .unwrap();
     assert_eq!(echoed, payload);
 
-    // 6. Verify UDP datagram echo.
+    // Verify UDP datagram echo.
     let udp_flow = client.open_udp(&udp_addr.to_string()).unwrap();
     for i in 0..5u8 {
         let msg = vec![0xA0 + i; 200];
@@ -154,6 +150,72 @@ async fn e2e_obfs_plain_no_pq() {
 #[tokio::test]
 async fn e2e_quic_look_multipath_tcp_and_udp() {
     run_e2e_case(false, ObfsMode::Tls, LookMode::Quic, false, true, 2).await;
+}
+
+#[tokio::test]
+async fn unanswered_also_handshake_does_not_delay_primary_stream() {
+    let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = tcp.local_addr().unwrap();
+    let echo = tokio::spawn(async move {
+        let (mut conn, _) = tcp.accept().await.unwrap();
+        let (mut read, mut write) = conn.split();
+        tokio::io::copy(&mut read, &mut write).await.unwrap();
+    });
+    let (mut cfg, server) =
+        loopback_config(false, ObfsMode::Tls, LookMode::Quic, false, true, 2).await;
+    cfg.also_addrs = vec![silent.local_addr().unwrap()];
+    let server_task = tokio::spawn(server.run());
+    let (client, driver) = TsubasaClient::connect(cfg, Arc::new(DefaultUdpSocketFactory))
+        .await
+        .unwrap();
+    let driver_task = tokio::spawn(driver.run());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        // Observing the handshake also verifies that slot 1 used the extra address.
+        silent.recv_from(&mut [0u8; 1500]).await.unwrap();
+        let mut stream = client.open_tcp(&target.to_string()).unwrap();
+        stream.write_all(b"ping").await.unwrap();
+        let mut reply = [0; 4];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"ping");
+    })
+    .await
+    .expect("primary stream stalled or also address skipped");
+    client.close();
+    driver_task.abort();
+    server_task.abort();
+    echo.abort();
+}
+
+#[tokio::test]
+async fn expired_hop_does_not_keep_polling_during_rekey() {
+    let (mut cfg, server) =
+        loopback_config(false, ObfsMode::Plain, LookMode::None, false, false, 1).await;
+    cfg.hop_secs = 30;
+    // Keep the server bound but stop answering after the first connection.
+    let mut server = std::pin::pin!(server.run());
+    let (client, driver) = tokio::select! {
+        _ = &mut server => panic!("server exited before the handshake"),
+        result = TsubasaClient::connect(cfg, Arc::new(DefaultUdpSocketFactory)) => result.unwrap(),
+    };
+    tokio::time::pause();
+    let mut driver = Box::pin(driver.run());
+    let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&polls);
+    let task = tokio::spawn(std::future::poll_fn(move |cx| {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        driver.as_mut().poll(cx)
+    }));
+    tokio::task::yield_now().await;
+    // Jump past the maximum jittered hop deadline, then hold time fixed.
+    tokio::time::advance(Duration::from_secs(41)).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!task.is_finished());
+    assert!(polls.load(std::sync::atomic::Ordering::Relaxed) < 20);
+    client.close();
+    task.abort();
 }
 
 struct SlowProbeDialer {

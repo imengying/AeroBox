@@ -1,7 +1,7 @@
 //! Optional wire-level interoperability test against the official Go Tsubasa implementation.
 //!
-//! Runs when `TSUBASA_GO_INTEROP_BIN` points to a built `interopcheck` helper binary;
-//! otherwise passes immediately as a no-op so offline/pure-Rust CI never depends on Go.
+//! Set `TSUBASA_GO_INTEROP_BIN` to the built `interopcheck` helper and run
+//! `cargo test -p aerobox-tsubasa --test go_interop -- --ignored`.
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -16,15 +16,15 @@ use aerobox_tsubasa::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 
-fn go_bin() -> Option<String> {
+fn go_bin() -> String {
     std::env::var("TSUBASA_GO_INTEROP_BIN")
-        .ok()
-        .filter(|s| !s.is_empty())
+        .expect("set TSUBASA_GO_INTEROP_BIN to the interopcheck binary")
 }
 
 #[test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 fn argon2id_psk_matches_go_reference() {
-    let Some(bin) = go_bin() else { return };
+    let bin = go_bin();
     let password = "aerobox-tsubasa-interop-password-2026!";
     let out = Command::new(&bin)
         .args(["psk", password])
@@ -39,7 +39,7 @@ fn argon2id_psk_matches_go_reference() {
 }
 
 async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: LookMode, fec: bool) {
-    let Some(bin) = go_bin() else { return };
+    let bin = go_bin();
     let password = "aerobox-interop-secret";
     let psk = derive_psk(password.as_bytes());
 
@@ -171,7 +171,7 @@ async fn run_go_client_vs_rust_server(
     fec: bool,
     paths: u8,
 ) {
-    let Some(bin) = go_bin() else { return };
+    let bin = go_bin();
     let password = "aerobox-interop-secret";
     let psk = derive_psk(password.as_bytes());
 
@@ -282,31 +282,37 @@ async fn run_go_client_vs_rust_server(
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn rust_client_vs_go_server_plain_pq() {
     run_rust_client_vs_go_server(false, ObfsMode::Plain, LookMode::None, false).await;
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn rust_client_vs_go_server_obfs_tls_fec_pq() {
     run_rust_client_vs_go_server(true, ObfsMode::Tls, LookMode::None, true).await;
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn rust_client_vs_go_server_quic_look() {
     run_rust_client_vs_go_server(false, ObfsMode::Tls, LookMode::Quic, false).await;
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn go_client_vs_rust_server_plain_pq() {
     run_go_client_vs_rust_server(false, ObfsMode::Plain, LookMode::None, false, 1).await;
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn go_client_vs_rust_server_obfs_tls_fec_multipath_pq() {
     run_go_client_vs_rust_server(true, ObfsMode::Tls, LookMode::None, true, 2).await;
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn go_client_vs_rust_server_quic_look() {
     run_go_client_vs_rust_server(false, ObfsMode::Tls, LookMode::Quic, false, 1).await;
 }
@@ -448,8 +454,9 @@ async fn rust_quic_look_end_to_end_tcp_udp_and_probe_fallback() {
 }
 
 #[tokio::test]
+#[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn single_rust_server_serves_all_go_clients_simultaneously() {
-    let Some(bin) = go_bin() else { return };
+    let bin = go_bin();
     let password = "aerobox-interop-auto-wire-secret";
     let psk = derive_psk(password.as_bytes());
 

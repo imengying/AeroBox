@@ -157,6 +157,7 @@ internal object JsonNodeParser {
         tsubasaPaths = optInt(obj, "tsubasaPaths"),
         tsubasaPq = optBoolean(obj, "tsubasaPq"),
         tsubasaHop = optString(obj, "tsubasaHop"),
+        tsubasaAlso = optString(obj, "tsubasaAlso"),
         naiveProtocol = optString(obj, "naiveProtocol"),
         naiveExtraHeaders = optString(obj, "naiveExtraHeaders"),
         naiveInsecureConcurrency = optInt(obj, "naiveInsecureConcurrency"),

@@ -1,6 +1,7 @@
 package com.aerobox.core.subscription
 
 import com.aerobox.core.config.nodeOutbound
+import com.aerobox.core.`native`.RustCoreNative
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
 import com.aerobox.data.model.connectionFingerprint
@@ -12,6 +13,15 @@ import org.junit.Test
 class JsonNodeIdentityTest {
     private val node = ProxyNode(name = "香港 A", type = ProxyType.SHADOWSOCKS,
         server = "192.0.2.1", port = 443, password = "fixture-only", method = "aes-128-gcm")
+
+    @Test fun everyFieldInTheRustNodeHasAnAndroidCounterpart() {
+        // Rust serializes all FlatNode fields, including null options from other protocols.
+        val flat = RustCoreNative.parseCanonicalOutbounds(nodeOutbound(node).toString())
+            .getJSONArray("nodes").getJSONObject(0)
+        val androidFields = ProxyNode::class.java.declaredFields.map { it.name }.toSet()
+        val missing = flat.keys().asSequence().toSet() - androidFields
+        assertTrue("Missing ProxyNode fields: $missing", missing.isEmpty())
+    }
 
     @Test fun importingDistinctAliasesKeepsTheirNamesAndConnectionIdentities() {
         val original = listOf(node, node.copy(name = "香港 B"))

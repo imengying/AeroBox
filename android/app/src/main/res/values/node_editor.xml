@@ -160,6 +160,7 @@
     <string name="node_edit_tsubasa_obfs_mode">混淆模式</string>
     <string name="node_edit_tsubasa_fec">前向纠错（FEC）</string>
     <string name="node_edit_tsubasa_paths">并发路径数（1–16）</string>
+    <string name="node_edit_tsubasa_also">额外地址（IP 或 IP:端口，逗号分隔）</string>
     <string name="node_edit_tsubasa_hop">会话轮换间隔</string>
     <string name="node_edit_tsubasa_pq">后量子密钥升级（ML-KEM-768）</string>
     <string name="node_edit_invalid_tsubasa_paths">请输入 1–16 之间的整数，留空使用默认值 1。</string>

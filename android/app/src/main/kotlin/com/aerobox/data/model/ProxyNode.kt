@@ -165,6 +165,7 @@ data class ProxyNode(
     val tsubasaPaths: Int? = null,
     val tsubasaPq: Boolean? = null,
     val tsubasaHop: String? = null,
+    val tsubasaAlso: String? = null,
     // Naive-specific
     val naiveProtocol: String? = null,
     val naiveExtraHeaders: String? = null,

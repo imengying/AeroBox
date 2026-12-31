@@ -47,6 +47,9 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
         assertEquals(original.tsubasaFec, restored.tsubasaFec)
         assertEquals(original.tsubasaPaths, restored.tsubasaPaths)
         assertEquals(original.tsubasaPq, restored.tsubasaPq)
+        assertEquals(original.tsubasaLook, restored.tsubasaLook)
+        assertEquals(original.tsubasaHop, restored.tsubasaHop)
+        assertEquals(original.tsubasaAlso, restored.tsubasaAlso)
         val again = nodeOutbound(restored).toString()
         assertEquals(canonical(JSONObject(first)), canonical(JSONObject(again)))
         val twice = JsonNodeParser.parseJsonContent(again).nodes.single()
@@ -94,7 +97,7 @@ class ProtocolRoundTripTest(private val label: String, private val original: Pro
                 node(ProxyType.TSUBASA).copy(password = "fixture-psk", tsubasaObfs = true,
                     tsubasaObfsMode = "tls", tsubasaFec = true, tsubasaPaths = 4, tsubasaPq = true, tsubasaHop = "10m"),
                 node(ProxyType.TSUBASA).copy(password = "fixture-psk", tsubasaLook = "quic",
-                    sni = "www.bing.com", tsubasaPaths = 2, tsubasaHop = "5m"),
+                    sni = "www.bing.com", tsubasaPaths = 2, tsubasaHop = "5m", tsubasaAlso = "[2001:db8::1]:8443"),
                 node(ProxyType.SOCKS).copy(username = "fixture-user", password = "fixture"),
                 node(ProxyType.HTTP).copy(username = "fixture-user", password = "fixture", tls = true, sni = "example.invalid",
                     httpVersion = 0, httpDisableVersionFallback = true, httpIdleTimeout = "1.5s", httpPingTimeout = "250ms"),

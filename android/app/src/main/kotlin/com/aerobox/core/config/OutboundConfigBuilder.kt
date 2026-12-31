@@ -146,6 +146,7 @@ internal object OutboundConfigBuilder {
         putOpt("tsubasaPaths", node.tsubasaPaths)
         putOpt("tsubasaPq", node.tsubasaPq)
         putOpt("tsubasaHop", node.tsubasaHop)
+        putOpt("tsubasaAlso", node.tsubasaAlso)
         putOpt("naiveProtocol", node.naiveProtocol)
         putOpt("naiveExtraHeaders", node.naiveExtraHeaders)
         putOpt("naiveInsecureConcurrency", node.naiveInsecureConcurrency)

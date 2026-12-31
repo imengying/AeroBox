@@ -170,7 +170,8 @@ pub struct Link {
     every_us: AtomicU64,
     round_ns: AtomicU64,
     timed: AtomicBool,
-    active_paths: AtomicUsize,
+    // Path numbers are fixed at handshake time. Extra paths can finish out of order.
+    active_mask: AtomicU32,
     rr_cursor: AtomicUsize,
     hs_rtt_us: AtomicU64,
     heard_ns: AtomicU64,
@@ -200,7 +201,7 @@ impl Link {
             every_us: AtomicU64::new(0),
             round_ns: AtomicU64::new(0),
             timed: AtomicBool::new(false),
-            active_paths: AtomicUsize::new(1),
+            active_mask: AtomicU32::new(1),
             rr_cursor: AtomicUsize::new(0),
             hs_rtt_us: AtomicU64::new(0),
             heard_ns: AtomicU64::new(0),
@@ -234,16 +235,17 @@ impl Link {
         self.timed.store(true, Ordering::Relaxed);
     }
 
-    pub fn set_active_paths(&self, count: usize) {
-        let count = count.clamp(1, MAX_PATHS);
-        self.active_paths.store(count, Ordering::Relaxed);
-        if count > 1 {
-            self.want_reports(Duration::from_millis(50));
-        }
+    pub fn activate_path(&self, path: u8) {
+        self.active_mask.fetch_or(1 << path, Ordering::Relaxed);
     }
 
-    pub fn active_paths(&self) -> usize {
-        self.active_paths.load(Ordering::Relaxed)
+    pub fn reset_paths(&self) {
+        self.active_mask.store(1, Ordering::Relaxed);
+    }
+
+    pub fn active_paths(&self) -> impl Iterator<Item = u8> + use<> {
+        let mask = self.active_mask.load(Ordering::Relaxed);
+        (0..MAX_PATHS as u8).filter(move |i| mask & (1 << i) != 0)
     }
 
     pub fn set_handshake_rtt(&self, d: Duration) {
@@ -389,24 +391,25 @@ impl Link {
     }
 
     fn pick_path(&self) -> u8 {
-        let n = self.active_paths.load(Ordering::Relaxed).min(MAX_PATHS);
-        if n <= 1 {
+        let mask = self.active_mask.load(Ordering::Relaxed);
+        if mask == 1 {
             return 0;
         }
         let now = Instant::now();
         let paths = self.paths.lock();
         let mut live = [0usize; MAX_PATHS];
         let mut live_len = 0usize;
-        for (i, p) in paths.iter().enumerate().take(n) {
-            if p.last_ack_at
-                .is_some_and(|t| now.saturating_duration_since(t) <= Duration::from_secs(10))
+        for (i, p) in paths.iter().enumerate() {
+            if mask & (1 << i) != 0
+                && p.last_ack_at
+                    .is_some_and(|t| now.saturating_duration_since(t) <= Duration::from_secs(10))
             {
                 live[live_len] = i;
                 live_len += 1;
             }
         }
         if live_len == 0 {
-            return (self.rr_cursor.fetch_add(1, Ordering::Relaxed) % n) as u8;
+            return 0;
         }
         let cand = &live[..live_len];
         let mut best_loss = f64::INFINITY;
@@ -889,6 +892,18 @@ mod tests {
             Link::new(cli_sess, Window::default(), DEFAULT_MAX_WIRE, 0).unwrap(),
             Link::new(srv_sess, Window::default(), DEFAULT_MAX_WIRE, 0).unwrap(),
         )
+    }
+
+    #[test]
+    fn path_selection_skips_unfinished_paths_and_resets_on_resume() {
+        let (cli, _) = pair();
+        cli.activate_path(2);
+        assert_eq!(cli.active_paths().collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(cli.pick_path(), 0);
+        cli.paths.lock()[2].last_ack_at = Some(Instant::now());
+        assert_eq!(cli.pick_path(), 2);
+        cli.reset_paths();
+        assert_eq!(cli.pick_path(), 0);
     }
 
     #[test]
