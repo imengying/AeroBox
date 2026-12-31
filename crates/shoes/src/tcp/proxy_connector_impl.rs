@@ -616,7 +616,7 @@ mod tests {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert.cert.der().clone()).unwrap();
-        let server_config =
+        let mut server_config =
             rustls::ServerConfig::builder_with_provider(aerobox_crypto::shared_provider())
                 .with_safe_default_protocol_versions()
                 .unwrap()
@@ -627,13 +627,14 @@ mod tests {
                         .into(),
                 )
                 .unwrap();
-        let client_config = Arc::new(
+        server_config.alpn_protocols = vec![b"h2".to_vec()];
+        let mut client_config =
             rustls::ClientConfig::builder_with_provider(aerobox_crypto::shared_provider())
                 .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_root_certificates(roots)
-                .with_no_client_auth(),
-        );
+                .with_no_client_auth();
+        client_config.alpn_protocols = vec![b"h2".to_vec()];
         let (client, peer) = tokio::io::duplex(4096);
         let peer = tokio::spawn(async move {
             let tls = tokio_rustls::TlsAcceptor::from(Arc::new(server_config))
@@ -672,7 +673,7 @@ mod tests {
             native_udp: None,
             location: NetLocation::from_str("localhost:443", None).unwrap(),
             client_handler: Box::new(TlsClientHandler::new(
-                client_config,
+                Arc::new(client_config),
                 None,
                 "localhost".try_into().unwrap(),
                 Box::new(NaiveProxyTcpClientHandler::new("user", "pass", false)),

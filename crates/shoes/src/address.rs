@@ -340,6 +340,46 @@ impl From<NetLocation> for NetLocationPortRange {
     }
 }
 
+impl std::str::FromStr for NetLocationPortRange {
+    type Err = std::io::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        use std::io::{Error, ErrorKind::InvalidInput};
+
+        let (address, ports) = s
+            .rsplit_once(':')
+            .ok_or_else(|| Error::new(InvalidInput, "Missing port specification"))?;
+        let address = Address::from(address)?;
+        let parse_port = |s: &str| {
+            s.parse::<u16>()
+                .map_err(|e| Error::new(InvalidInput, format!("Invalid port number: {e}")))
+        };
+        let mut parsed = Vec::new();
+        for part in ports.split(',') {
+            if let Some((start, end)) = part.split_once('-') {
+                if end.contains('-') {
+                    return Err(Error::new(
+                        InvalidInput,
+                        format!("Invalid port range format: {part}"),
+                    ));
+                }
+                let start = parse_port(start)?;
+                let end = parse_port(end)?;
+                if start > end {
+                    return Err(Error::new(
+                        InvalidInput,
+                        format!("Invalid port range (start > end): {start}-{end}"),
+                    ));
+                }
+                parsed.extend(start..=end);
+            } else {
+                parsed.push(parse_port(part)?);
+            }
+        }
+        Self::new(address, parsed)
+    }
+}
+
 impl NetLocationPortRange {
     pub(crate) fn may_overlap_socket(&self, socket: SocketAddr) -> bool {
         self.ports.contains(&socket.port())
@@ -386,74 +426,6 @@ impl NetLocationPortRange {
             ));
         }
         Ok(Self { address, ports })
-    }
-
-    pub fn from_str(s: &str) -> std::io::Result<Self> {
-        // Split address and port specification
-        let (address_str, port_str) = match s.rfind(':') {
-            Some(i) => (&s[0..i], &s[i + 1..]),
-            None => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "Missing port specification",
-                ));
-            }
-        };
-
-        // Parse the address
-        let address = Address::from(address_str)?;
-
-        // Parse the port ranges
-        let mut ports = Vec::new();
-        for part in port_str.split(',') {
-            if part.contains('-') {
-                // Handle range like "1-5"
-                let range_parts: Vec<&str> = part.split('-').collect();
-                if range_parts.len() != 2 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("Invalid port range format: {part}"),
-                    ));
-                }
-
-                let start = range_parts[0].parse::<u16>().map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("Invalid port number: {e}"),
-                    )
-                })?;
-
-                let end = range_parts[1].parse::<u16>().map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("Invalid port number: {e}"),
-                    )
-                })?;
-
-                if start > end {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("Invalid port range (start > end): {start}-{end}"),
-                    ));
-                }
-
-                for port in start..=end {
-                    ports.push(port);
-                }
-            } else {
-                // Handle single port like "8"
-                let port = part.parse::<u16>().map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("Invalid port number: {e}"),
-                    )
-                })?;
-
-                ports.push(port);
-            }
-        }
-
-        Self::new(address, ports)
     }
 
     pub fn to_socket_addrs(&self) -> std::io::Result<Vec<SocketAddr>> {
@@ -807,7 +779,9 @@ mod tests {
             );
             assert!(NetLocation::from_str(&bracketed, None).is_err());
 
-            let range = NetLocationPortRange::from_str(&format!("{bracketed}:80,443-444")).unwrap();
+            let range = format!("{bracketed}:80,443-444")
+                .parse::<NetLocationPortRange>()
+                .unwrap();
             assert_eq!(range.address, address);
             assert_eq!(range.ports, [80, 443, 444]);
         }
@@ -818,8 +792,9 @@ mod tests {
         let ip: Ipv6Addr = "fe80::1".parse().unwrap();
         for scope_id in [0, 2, u32::MAX] {
             let address_str = format!("[{ip}%{scope_id}]");
-            let range =
-                NetLocationPortRange::from_str(&format!("{address_str}:8080-8081")).unwrap();
+            let range = format!("{address_str}:8080-8081")
+                .parse::<NetLocationPortRange>()
+                .unwrap();
             assert_eq!(range.address, Address::Hostname(address_str));
             assert_eq!(
                 range.to_socket_addrs().unwrap(),
@@ -850,7 +825,7 @@ mod tests {
                 "{authority}"
             );
             assert!(
-                NetLocationPortRange::from_str(&authority).is_err(),
+                authority.parse::<NetLocationPortRange>().is_err(),
                 "{authority}"
             );
         }

@@ -14,7 +14,7 @@ use super::ConfigWatches;
 #[cfg(feature = "tun")]
 use super::duplicate_embedded_tun_fds;
 use super::{
-    PreparedServers, RunningServers, load_candidate, prepare_tracking_mode, remote_rule_change,
+    PreparedServers, RunningServers, load_candidate, prepare_tracking, remote_rule_change,
     requests, validate_configs, wait_with_reconciliation,
 };
 
@@ -161,10 +161,9 @@ impl NetworkProcess {
                         source.discovered(paths, recovery, root)
                     };
                 let topology = network.topology();
-                let preparation = prepare_tracking_mode(
+                let preparation = prepare_tracking(
                     &source.paths,
                     configs.clone(),
-                    None,
                     None,
                     &mut discovered,
                     &mut control,
@@ -354,10 +353,9 @@ impl NetworkProcess {
         let mut discovered = |paths: &[PathBuf], recovery: &[PathBuf], root: Option<&Path>| {
             source.discovered(paths, recovery, root)
         };
-        let preparation = self.lifetime.scope(prepare_tracking_mode(
+        let preparation = self.lifetime.scope(prepare_tracking(
             &source.paths,
             configs.clone(),
-            Some(&self.prepared.dns),
             Some(&self.prepared),
             &mut discovered,
             &mut self.control,

@@ -14,8 +14,10 @@ use std::{
     time::Duration,
 };
 
-const CERT: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const CERT: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const KEY: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 const OTHER_CERT: &[u8] =
     include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-cert.der");
 
@@ -279,16 +281,13 @@ fn certificate_chain_pins_require_a_valid_issuer_chain_and_allow_alternative_pin
                 } else {
                     vec![]
                 };
-                aerobox_tls_options_check::try_create_client_config_with_options(
-                    false,
-                    leaf_pins,
-                    vec!["h2".into()],
-                    true,
-                    None,
-                    false,
-                    &Default::default(),
-                    &options,
-                )
+                aerobox_tls_options_check::TlsClientParams {
+                    verify_webpki: false,
+                    server_fingerprints: &leaf_pins,
+                    alpn_protocols: &["h2".into()],
+                    ..Default::default()
+                }
+                .build(&Default::default(), &options)
                 .unwrap()
             };
             let mut peer =

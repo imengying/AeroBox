@@ -117,55 +117,18 @@ impl Attempt {
 }
 
 impl SocketConnectorImpl {
-    pub(super) fn quic_endpoint(&self, address: SocketAddr) -> io::Result<Arc<QuicEndpoint>> {
-        let TransportConfig::Quic {
-            endpoints,
-            next_endpoint_index,
-            hopping,
-            network_endpoints,
-            naive,
-            ..
-        } = &self.transport
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "not a QUIC socket connector",
-            ));
-        };
-        if let Some(naive) = naive {
-            self.network
-                .udp(|binding| naive.open(address, self.bind_interface.clone(), binding))
-        } else if let Some(hopping) = hopping {
-            self.network
-                .udp(|binding| hopping.open(address, self.bind_interface.clone(), binding.cloned()))
-        } else if let Some(endpoints) = network_endpoints {
-            self.network
-                .udp(|binding| endpoints.open(address, binding.unwrap()))
-        } else {
-            let index =
-                next_endpoint_index.fetch_add(1, Ordering::Relaxed) as usize % endpoints.len();
-            Ok(endpoints[index].clone())
-        }
-    }
-
     pub(super) async fn connect_quic_early_candidates(
         &self,
         resolver: &Arc<dyn Resolver>,
         target: &ResolvedLocation,
         overall_deadline: Instant,
     ) -> io::Result<PendingQuicCarrier> {
-        let TransportConfig::Quic {
+        let QuicTransport {
             sni_hostname,
-            ech,
             handshake_timeout,
-            ..
-        } = &self.transport
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "not a QUIC socket connector",
-            ));
-        };
+            ech,
+            endpoints,
+        } = self.quic()?;
         let mut addresses = match target.resolved_addr() {
             Some(address) => vec![address],
             None => resolve_addresses(resolver, target.location()).await?,
@@ -187,7 +150,7 @@ impl SocketConnectorImpl {
                     "QUIC connect timed out",
                 ));
             }
-            let endpoint = match self.quic_endpoint(address) {
+            let endpoint = match endpoints.open(self, address) {
                 Ok(endpoint) => endpoint,
                 Err(error) => {
                     last_error = error;

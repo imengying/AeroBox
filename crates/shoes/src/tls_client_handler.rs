@@ -99,27 +99,25 @@ impl TlsClientHandler {
             {
                 Ok(mut stream) => {
                     stream.enable_kernel(self.kernel_tx, self.kernel_rx)?;
-                    if attempt == 1 {
-                        if let (Some((policy, _)), Some(previous), Some(prepared)) =
+                    if attempt == 1
+                        && let (Some((policy, _)), Some(previous), Some(prepared)) =
                             (&self.ech, &original, &prepared)
-                        {
-                            policy.accepted_retry(previous, prepared.mode.clone());
-                        }
+                    {
+                        policy.accepted_retry(previous, prepared.mode.clone());
                     }
                     return Ok(stream);
                 }
                 Err(error) => {
-                    if attempt == 0 {
-                        if let (Some(prepared_config), Some(reopen)) = (&prepared, &reopen) {
-                            if let Some(mode) = prepared_config.retry.take()? {
-                                prepared = Some(crate::ech::Prepared::new(
-                                    &self.client_config,
-                                    Arc::new(mode),
-                                )?);
-                                stream = reopen().await?;
-                                continue;
-                            }
-                        }
+                    if attempt == 0
+                        && let (Some(prepared_config), Some(reopen)) = (&prepared, &reopen)
+                        && let Some(mode) = prepared_config.retry.take()?
+                    {
+                        prepared = Some(crate::ech::Prepared::new(
+                            &self.client_config,
+                            Arc::new(mode),
+                        )?);
+                        stream = reopen().await?;
+                        continue;
                     }
                     return Err(error);
                 }

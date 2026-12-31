@@ -39,13 +39,20 @@ impl<T> NoneOrSome<T> {
         matches!(self, NoneOrSome::Unspecified)
     }
 
-    pub fn len(&self) -> usize {
+    pub fn as_slice(&self) -> &[T] {
         match self {
-            NoneOrSome::Unspecified => 0,
-            NoneOrSome::None => 0,
-            NoneOrSome::One(_) => 1,
-            NoneOrSome::Some(v) => v.len(),
+            Self::Unspecified | Self::None => &[],
+            Self::One(item) => std::slice::from_ref(item),
+            Self::Some(items) => items,
         }
+    }
+
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
     }
 
     pub fn into_vec(self) -> Vec<T> {
@@ -56,45 +63,15 @@ impl<T> NoneOrSome<T> {
         }
     }
 
-    pub fn into_iter(self) -> Box<dyn Iterator<Item = T> + Send>
-    where
-        T: Send + 'static,
-    {
-        match self {
-            NoneOrSome::Unspecified | NoneOrSome::None => Box::new(std::iter::empty()),
-            NoneOrSome::One(item) => Box::new(SingleItemIter(Some(item))),
-            NoneOrSome::Some(v) => Box::new(v.into_iter()),
-        }
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.as_slice().iter()
     }
 
-    pub fn iter<'a>(&'a self) -> Box<dyn Iterator<Item = &'a T> + Send + 'a>
-    where
-        T: Sync,
-    {
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         match self {
-            NoneOrSome::Unspecified | NoneOrSome::None => Box::new(std::iter::empty()),
-            NoneOrSome::One(item) => Box::new(SingleItemIter(Some(item))),
-            NoneOrSome::Some(v) => Box::new(v.iter()),
-        }
-    }
-
-    pub fn iter_mut<'a>(&'a mut self) -> Box<dyn Iterator<Item = &'a mut T> + Send + 'a>
-    where
-        T: Send,
-    {
-        match self {
-            NoneOrSome::Unspecified | NoneOrSome::None => Box::new(std::iter::empty()),
-            NoneOrSome::One(item) => Box::new(SingleItemIter(Some(item))),
-            NoneOrSome::Some(v) => Box::new(v.iter_mut()),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        match self {
-            NoneOrSome::Unspecified => true,
-            NoneOrSome::None => true,
-            NoneOrSome::One(_) => false,
-            NoneOrSome::Some(v) => v.is_empty(),
+            Self::Unspecified | Self::None => [].iter_mut(),
+            Self::One(item) => std::slice::from_mut(item).iter_mut(),
+            Self::Some(items) => items.iter_mut(),
         }
     }
 
@@ -108,6 +85,15 @@ impl<T> NoneOrSome<T> {
             NoneOrSome::One(item) => NoneOrSome::One(f(item)),
             NoneOrSome::Some(v) => NoneOrSome::Some(v.into_iter().map(f).collect()),
         }
+    }
+}
+
+impl<T> IntoIterator for NoneOrSome<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_vec().into_iter()
     }
 }
 
@@ -135,12 +121,19 @@ where
 }
 
 impl<T> OneOrSome<T> {
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
+    pub fn as_slice(&self) -> &[T] {
         match self {
-            OneOrSome::One(_) => 1,
-            OneOrSome::Some(v) => v.len(),
+            Self::One(item) => std::slice::from_ref(item),
+            Self::Some(items) => items,
         }
+    }
+
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
     }
 
     pub fn into_vec(self) -> Vec<T> {
@@ -150,44 +143,15 @@ impl<T> OneOrSome<T> {
         }
     }
 
-    pub fn iter<'a>(&'a self) -> Box<dyn Iterator<Item = &'a T> + Send + 'a>
-    where
-        T: Sync,
-    {
-        match self {
-            OneOrSome::One(item) => Box::new(SingleItemIter(Some(item))),
-            OneOrSome::Some(v) => Box::new(v.iter()),
-        }
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.as_slice().iter()
     }
 
-    pub fn iter_mut<'a>(&'a mut self) -> Box<dyn Iterator<Item = &'a mut T> + Send + 'a>
-    where
-        T: Send,
-    {
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         match self {
-            OneOrSome::One(item) => Box::new(SingleItemIter(Some(item))),
-            OneOrSome::Some(v) => Box::new(v.iter_mut()),
+            Self::One(item) => std::slice::from_mut(item).iter_mut(),
+            Self::Some(items) => items.iter_mut(),
         }
-    }
-
-    pub fn _contains(&self, x: &T) -> bool
-    where
-        T: PartialEq,
-    {
-        match self {
-            OneOrSome::One(item) => item == x,
-            OneOrSome::Some(v) => v.contains(x),
-        }
-    }
-}
-
-struct SingleItemIter<T>(Option<T>);
-
-impl<T> Iterator for SingleItemIter<T> {
-    type Item = T;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.take()
     }
 }
 

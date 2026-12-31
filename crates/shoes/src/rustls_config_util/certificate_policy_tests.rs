@@ -1,19 +1,16 @@
-use super::{create_dns_client_config as dns_config, try_create_client_config_with_options};
+use super::{TlsClientParams, create_dns_client_config as dns_config};
 use crate::config::tls::TlsClientOptions;
 
 fn client_builders() -> Vec<(&'static str, contract::ClientBuilder)> {
     // Linux Naive and QUIC use this same production TLS constructor.
     vec![("ordinary/Naive", |options, verify, quic, fingerprints| {
-        try_create_client_config_with_options(
-            verify,
-            fingerprints.to_vec(),
-            vec![],
-            true,
-            None,
-            quic,
-            &Default::default(),
-            options,
-        )
+        TlsClientParams {
+            verify_webpki: verify,
+            server_fingerprints: fingerprints,
+            tls13_only: quic,
+            ..Default::default()
+        }
+        .build(&Default::default(), options)
     })]
 }
 

@@ -417,8 +417,8 @@ impl DnsRegistry {
 
     fn get_or_create_default_raw(&mut self) -> Arc<dyn Resolver> {
         let forbidden = self.forbidden.clone();
-        let resolver = self
-            .default_resolver
+
+        self.default_resolver
             .get_or_insert_with(|| {
                 super::network::scoped(real_only(
                     Arc::new(SystemResolver::new(
@@ -429,8 +429,7 @@ impl DnsRegistry {
                     forbidden,
                 ))
             })
-            .clone();
-        resolver
+            .clone()
     }
 
     /// Gets the resolver for a compiled listener binding, or the underlying system resolver.

@@ -329,11 +329,11 @@ impl AsyncWrite for FragmentStream {
             this.initial
                 .extend_from_slice(&bytes[accepted..accepted + count]);
             accepted += count;
-            if this.initial.len() == end {
-                if let Err(error) = this.finish_initial(true) {
-                    this.fail(&error);
-                    return Poll::Ready(Err(error));
-                }
+            if this.initial.len() == end
+                && let Err(error) = this.finish_initial(true)
+            {
+                this.fail(&error);
+                return Poll::Ready(Err(error));
             }
         }
         Poll::Ready(Ok(accepted))

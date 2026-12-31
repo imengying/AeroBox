@@ -88,7 +88,7 @@ pub mod rule_set;
 pub mod rule_updater;
 pub mod rules;
 mod rustls_config_util;
-pub use rustls_config_util::try_create_client_config_with_options;
+pub use rustls_config_util::TlsClientParams;
 mod rustls_connection_util;
 pub mod session;
 

@@ -116,13 +116,11 @@ fn classical_provider() -> CryptoProvider {
 }
 
 fn chrome_template() -> ClientConfig {
-    aerobox_for_linux::net::try_create_client_config_with_options(
-        false,
-        vec![],
-        vec![],
-        true,
-        None,
-        false,
+    aerobox_for_linux::net::TlsClientParams {
+        verify_webpki: false,
+        ..Default::default()
+    }
+    .build(
         &Default::default(),
         &TlsClientOptions {
             fingerprint: Some(ClientHelloProfile::Chrome),

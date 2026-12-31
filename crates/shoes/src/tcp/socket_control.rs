@@ -19,9 +19,9 @@ impl TcpSocketControl {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             use std::os::fd::AsFd;
-            return Ok(Some(Self {
+            Ok(Some(Self {
                 fd: stream.as_fd().try_clone_to_owned()?,
-            }));
+            }))
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {

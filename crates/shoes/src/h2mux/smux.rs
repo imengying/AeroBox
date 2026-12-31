@@ -78,9 +78,7 @@ impl Session {
                     read.read_exact(&mut header).await?;
                     let len = u16::from_le_bytes([header[2], header[3]]) as usize;
                     let id = u32::from_le_bytes(header[4..].try_into().unwrap());
-                    if header[0] != 1
-                        || !matches!(header[1], 1 | 2 | 3)
-                        || (header[1] != 2 && len != 0)
+                    if header[0] != 1 || !matches!(header[1], 1..=3) || (header[1] != 2 && len != 0)
                     {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,

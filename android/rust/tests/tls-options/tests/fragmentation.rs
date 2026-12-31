@@ -1,8 +1,8 @@
 use aerobox_tls_options_check::{
+    TlsClientParams,
     async_stream::{AsyncPing, AsyncStream},
     fragmented,
     tls::{TlsClientOptions, TlsKeyExchangeGroups},
-    try_create_client_config_with_options,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustls::{ClientConnection, HandshakeKind, ServerConfig, ServerConnection};
@@ -16,8 +16,10 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::Instant;
 
-const CERT: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const CERT: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const KEY: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 
 struct Capture {
     bytes: Arc<Mutex<Vec<u8>>>,
@@ -68,23 +70,18 @@ impl AsyncStream for Capture {}
 
 fn peers(retry: bool) -> (ClientConnection, ServerConnection) {
     let groups: TlsKeyExchangeGroups = serde_json::from_str(r#"["X25519","SecP256r1"]"#).unwrap();
-    let client = try_create_client_config_with_options(
-        true,
-        vec![],
-        vec![],
-        true,
-        None,
-        false,
-        &groups,
-        &TlsClientOptions {
-            root_certificates: vec![format!(
-                "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
-                STANDARD.encode(CERT)
-            )],
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let client = TlsClientParams::default()
+        .build(
+            &groups,
+            &TlsClientOptions {
+                root_certificates: vec![format!(
+                    "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+                    STANDARD.encode(CERT)
+                )],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let mut provider = aerobox_crypto::provider();
     provider.kx_groups.retain(|g| {
         g.name()

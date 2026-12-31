@@ -94,10 +94,10 @@ pub(crate) async fn run(
             leaf_udp_support: Default::default(),
             probes: ProbeState::new(resolver, dns.forbidden_ranges().to_vec()),
         };
-        let result = crate::control::probes::request(&generation, GROUP, &query)
+
+        crate::control::probes::request(&generation, GROUP, &query)
             .await
-            .map(|(delay, _)| delay);
-        result
+            .map(|(delay, _)| delay)
     });
     let result = tokio::select! {
         biased;

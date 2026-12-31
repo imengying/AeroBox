@@ -472,6 +472,86 @@ impl AsyncPing for H2MuxUdpMessageStream {
 
 impl AsyncMessageStream for H2MuxUdpMessageStream {}
 
+impl std::fmt::Debug for H2MuxClientHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MuxClientHandler")
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
+}
+struct Entry {
+    key: RouteKey,
+    _route: Arc<dyn crate::tcp::carrier_dialer::CarrierDialer>,
+    session: Option<Session>,
+    lease: Arc<LeaseState>,
+}
+struct Reservation {
+    pool: Arc<parking_lot::Mutex<Vec<Entry>>>,
+    lease: Arc<LeaseState>,
+    committed: bool,
+}
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.pool
+                .lock()
+                .retain(|entry| !Arc::ptr_eq(&entry.lease, &self.lease));
+            self.lease.available.notify_waiters();
+        }
+    }
+}
+struct LeaseState {
+    active: AtomicUsize,
+    idle: parking_lot::Mutex<Instant>,
+    available: Arc<tokio::sync::Notify>,
+}
+struct Lease(Arc<LeaseState>);
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if self.0.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+            *self.0.idle.lock() = Instant::now();
+        }
+        self.0.available.notify_waiters();
+    }
+}
+struct LeasedStream {
+    stream: Box<dyn AsyncStream>,
+    _lease: Lease,
+}
+impl AsyncRead for LeasedStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        out: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, out)
+    }
+}
+impl AsyncWrite for LeasedStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        v: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, v)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+impl AsyncPing for LeasedStream {
+    fn supports_ping(&self) -> bool {
+        self.stream.supports_ping()
+    }
+    fn poll_write_ping(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<bool>> {
+        Pin::new(&mut self.stream).poll_write_ping(cx)
+    }
+}
+impl AsyncStream for LeasedStream {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,83 +644,3 @@ mod tests {
         assert_eq!(&bytes, b"\0\x03abc\0\x04defg");
     }
 }
-
-impl std::fmt::Debug for H2MuxClientHandler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MuxClientHandler")
-            .field("options", &self.options)
-            .finish_non_exhaustive()
-    }
-}
-struct Entry {
-    key: RouteKey,
-    _route: Arc<dyn crate::tcp::carrier_dialer::CarrierDialer>,
-    session: Option<Session>,
-    lease: Arc<LeaseState>,
-}
-struct Reservation {
-    pool: Arc<parking_lot::Mutex<Vec<Entry>>>,
-    lease: Arc<LeaseState>,
-    committed: bool,
-}
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        if !self.committed {
-            self.pool
-                .lock()
-                .retain(|entry| !Arc::ptr_eq(&entry.lease, &self.lease));
-            self.lease.available.notify_waiters();
-        }
-    }
-}
-struct LeaseState {
-    active: AtomicUsize,
-    idle: parking_lot::Mutex<Instant>,
-    available: Arc<tokio::sync::Notify>,
-}
-struct Lease(Arc<LeaseState>);
-impl Drop for Lease {
-    fn drop(&mut self) {
-        if self.0.active.fetch_sub(1, Ordering::AcqRel) == 1 {
-            *self.0.idle.lock() = Instant::now();
-        }
-        self.0.available.notify_waiters();
-    }
-}
-struct LeasedStream {
-    stream: Box<dyn AsyncStream>,
-    _lease: Lease,
-}
-impl AsyncRead for LeasedStream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        out: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_read(cx, out)
-    }
-}
-impl AsyncWrite for LeasedStream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        v: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, v)
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_flush(cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(cx)
-    }
-}
-impl AsyncPing for LeasedStream {
-    fn supports_ping(&self) -> bool {
-        self.stream.supports_ping()
-    }
-    fn poll_write_ping(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<bool>> {
-        Pin::new(&mut self.stream).poll_write_ping(cx)
-    }
-}
-impl AsyncStream for LeasedStream {}

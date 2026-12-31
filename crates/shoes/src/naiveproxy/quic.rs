@@ -152,13 +152,12 @@ impl Client {
             .handshake_data()
             .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
             && let Some(settings) = data.peer_application_settings.as_deref()
+            && let Err(error) = builder.peer_alps(settings)
         {
-            if let Err(error) = builder.peer_alps(settings) {
-                carrier
-                    .connection
-                    .close(0x109u32.into(), b"invalid HTTP/3 ALPS");
-                return Err(io::Error::other(error));
-            }
+            carrier
+                .connection
+                .close(0x109u32.into(), b"invalid HTTP/3 ALPS");
+            return Err(io::Error::other(error));
         }
         let (mut driver, sender) = builder
             .build(transport::Connection::new(carrier.connection.clone()))

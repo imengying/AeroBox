@@ -15,136 +15,145 @@ pub(crate) mod browser;
 pub(crate) mod naive;
 mod tls_options;
 
-pub fn try_create_client_config(
-    verify_webpki: bool,
-    server_fingerprints: Vec<String>,
-    alpn_protocols: Vec<String>,
-    enable_sni: bool,
-    client_key_and_cert: Option<(Vec<u8>, Vec<u8>)>,
-    tls13_only: bool,
-    key_exchange_groups: &TlsKeyExchangeGroups,
-) -> std::io::Result<rustls::ClientConfig> {
-    try_create_client_config_with_options(
-        verify_webpki,
-        server_fingerprints,
-        alpn_protocols,
-        enable_sni,
-        client_key_and_cert,
-        tls13_only,
-        key_exchange_groups,
-        &Default::default(),
-    )
+/// Per-connection TLS settings shared by TCP and QUIC clients.
+pub struct TlsClientParams<'a> {
+    pub verify_webpki: bool,
+    pub server_fingerprints: &'a [String],
+    pub alpn_protocols: &'a [String],
+    pub enable_sni: bool,
+    pub client_key_and_cert: Option<(Vec<u8>, Vec<u8>)>,
+    pub tls13_only: bool,
 }
 
-pub fn try_create_client_config_with_options(
-    verify_webpki: bool,
-    server_fingerprints: Vec<String>,
-    alpn_protocols: Vec<String>,
-    enable_sni: bool,
-    client_key_and_cert: Option<(Vec<u8>, Vec<u8>)>,
-    tls13_only: bool,
-    key_exchange_groups: &TlsKeyExchangeGroups,
-    options: &crate::config::tls::TlsClientOptions,
-) -> std::io::Result<rustls::ClientConfig> {
-    validate_alpn_protocols(&alpn_protocols)?;
-    let provider = tls_options::provider(key_exchange_groups, options)?;
-    let supported_algs = provider.signature_verification_algorithms;
-    let ech_enabled = options.ech.is_some();
-    if ech_enabled && (options.disable_sni || !enable_sni) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "ECH requires SNI",
-        ));
+impl Default for TlsClientParams<'_> {
+    fn default() -> Self {
+        Self {
+            verify_webpki: true,
+            server_fingerprints: &[],
+            alpn_protocols: &[],
+            enable_sni: true,
+            client_key_and_cert: None,
+            tls13_only: false,
+        }
     }
-    let tls13_required = tls13_only || key_exchange_groups.requires_hybrid() || ech_enabled;
-    let versions = tls_options::versions(options, tls13_required)?;
-    let roots = tls_options::roots(options)?;
-    let rejection_verifier = if ech_enabled {
-        Some(
-            rustls::client::WebPkiServerVerifier::builder_with_provider(
-                roots.clone(),
-                provider.clone(),
-            )
-            .build()
-            .map_err(std::io::Error::other)?,
-        )
-    } else {
-        None
-    };
-    let builder =
-        rustls::ClientConfig::builder_with_details(provider.clone(), crate::clock::time_provider())
-            .with_protocol_versions(&versions)
-            .map_err(std::io::Error::other)?;
+}
 
-    let webpki_verifier = if verify_webpki {
-        Some(
-            rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
+impl TlsClientParams<'_> {
+    pub fn build(
+        self,
+        key_exchange_groups: &TlsKeyExchangeGroups,
+        options: &crate::config::tls::TlsClientOptions,
+    ) -> std::io::Result<rustls::ClientConfig> {
+        let Self {
+            verify_webpki,
+            server_fingerprints,
+            alpn_protocols,
+            enable_sni,
+            client_key_and_cert,
+            tls13_only,
+        } = self;
+        validate_alpn_protocols(alpn_protocols)?;
+        let provider = tls_options::provider(key_exchange_groups, options)?;
+        let supported_algs = provider.signature_verification_algorithms;
+        let ech_enabled = options.ech.is_some();
+        if ech_enabled && (options.disable_sni || !enable_sni) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "ECH requires SNI",
+            ));
+        }
+        let tls13_required = tls13_only || key_exchange_groups.requires_hybrid() || ech_enabled;
+        let versions = tls_options::versions(options, tls13_required)?;
+        let roots = tls_options::roots(options)?;
+        let rejection_verifier = if ech_enabled {
+            Some(
+                rustls::client::WebPkiServerVerifier::builder_with_provider(
+                    roots.clone(),
+                    provider.clone(),
+                )
                 .build()
                 .map_err(std::io::Error::other)?,
-        )
-    } else {
-        None
-    };
-    let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> =
-        if let Some(verifier) = webpki_verifier {
-            verifier
+            )
         } else {
-            Arc::new(DisabledVerifier { supported_algs })
+            None
         };
-    let verifier = tls_options::pin_verifier(verifier, options, &server_fingerprints)?;
-    let verifier = tls_options::ech_verifier(verifier, rejection_verifier);
-    let verifier = aerobox_tls_cert_policy::wrap(verifier);
-    let builder = builder
-        .dangerous()
-        .with_custom_certificate_verifier(verifier);
+        let builder = rustls::ClientConfig::builder_with_details(
+            provider.clone(),
+            crate::clock::time_provider(),
+        )
+        .with_protocol_versions(&versions)
+        .map_err(std::io::Error::other)?;
 
-    let mut config = match client_key_and_cert {
-        Some((key_bytes, cert_bytes)) => {
-            // Parse all certificates from the PEM file (client cert + intermediates if any)
-            let certs: Vec<_> = rustls::pki_types::CertificateDer::pem_slice_iter(&cert_bytes)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(std::io::Error::other)?;
+        let webpki_verifier = if verify_webpki {
+            Some(
+                rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
+                    .build()
+                    .map_err(std::io::Error::other)?,
+            )
+        } else {
+            None
+        };
+        let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> =
+            if let Some(verifier) = webpki_verifier {
+                verifier
+            } else {
+                Arc::new(DisabledVerifier { supported_algs })
+            };
+        let verifier = tls_options::pin_verifier(verifier, options, server_fingerprints)?;
+        let verifier = tls_options::ech_verifier(verifier, rejection_verifier);
+        let verifier = aerobox_tls_cert_policy::wrap(verifier);
+        let builder = builder
+            .dangerous()
+            .with_custom_certificate_verifier(verifier);
 
-            let privkey = rustls::pki_types::PrivateKeyDer::from_pem_slice(&key_bytes)
-                .map_err(std::io::Error::other)?;
-            builder
-                .with_client_auth_cert(certs, privkey)
-                .map_err(std::io::Error::other)?
+        let mut config = match client_key_and_cert {
+            Some((key_bytes, cert_bytes)) => {
+                // Parse all certificates from the PEM file (client cert + intermediates if any)
+                let certs: Vec<_> = rustls::pki_types::CertificateDer::pem_slice_iter(&cert_bytes)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(std::io::Error::other)?;
+
+                let privkey = rustls::pki_types::PrivateKeyDer::from_pem_slice(&key_bytes)
+                    .map_err(std::io::Error::other)?;
+                builder
+                    .with_client_auth_cert(certs, privkey)
+                    .map_err(std::io::Error::other)?
+            }
+            None => builder.with_no_client_auth(),
+        };
+
+        config.alpn_protocols = alpn_protocols
+            .iter()
+            .map(|s| s.as_bytes().to_vec())
+            .collect();
+
+        config.enable_sni = enable_sni && !options.disable_sni;
+        // Enabling the Brotli implementation must not change ordinary TLS offers.
+        config.cert_compressors.clear();
+        config.cert_decompressors.clear();
+        tls_options::configure_legacy_versions(&mut config, options, tls13_required)?;
+        match options.fingerprint {
+            Some(crate::config::tls::TlsClientFingerprint::Chrome) => {
+                browser::configure(&mut config, false)?;
+            }
+            Some(crate::config::tls::TlsClientFingerprint::Firefox) => {
+                config.client_hello_profile = Some(rustls::client::ClientHelloProfile::Firefox);
+            }
+            None => {}
         }
-        None => builder.with_no_client_auth(),
-    };
-
-    config.alpn_protocols = alpn_protocols
-        .iter()
-        .map(|s| s.as_bytes().to_vec())
-        .collect();
-
-    config.enable_sni = enable_sni && !options.disable_sni;
-    // Enabling the Brotli implementation must not change ordinary TLS offers.
-    config.cert_compressors.clear();
-    config.cert_decompressors.clear();
-    tls_options::configure_legacy_versions(&mut config, options, tls13_required)?;
-    match options.fingerprint {
-        Some(crate::config::tls::TlsClientFingerprint::Chrome) => {
-            browser::configure(&mut config, false)?;
+        if let Some(options) = &options.ech {
+            let mut options = options.clone();
+            options.embed()?;
+            if let Some(ech) = options.static_config()? {
+                config.set_ech_config(ech).map_err(std::io::Error::other)?;
+            }
         }
-        Some(crate::config::tls::TlsClientFingerprint::Firefox) => {
-            config.client_hello_profile = Some(rustls::client::ClientHelloProfile::Firefox);
+        if key_exchange_groups.requires_hybrid() {
+            config.enable_early_data = false;
         }
-        None => {}
+        config.enable_secret_extraction = options.kernel_tx || options.kernel_rx;
+        Ok(config)
     }
-    if let Some(options) = &options.ech {
-        let mut options = options.clone();
-        options.embed()?;
-        if let Some(ech) = options.static_config()? {
-            config.set_ech_config(ech).map_err(std::io::Error::other)?;
-        }
-    }
-    if key_exchange_groups.requires_hybrid() {
-        config.enable_early_data = false;
-    }
-    config.enable_secret_extraction = options.kernel_tx || options.kernel_rx;
-    Ok(config)
 }
 
 pub(crate) fn validate_alpn_protocols(protocols: &[String]) -> std::io::Result<()> {
@@ -523,15 +532,11 @@ mod material_tests {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert.der().clone()).unwrap();
         let mut client = with_test_roots(roots, || {
-            try_create_client_config(
-                true,
-                vec![],
-                vec![],
-                true,
-                Some((key, pem)),
-                false,
-                &Default::default(),
-            )
+            TlsClientParams {
+                client_key_and_cert: Some((key, pem)),
+                ..Default::default()
+            }
+            .build(&Default::default(), &Default::default())
             .unwrap()
         });
         client.resumption = rustls::client::Resumption::disabled();
@@ -636,15 +641,13 @@ mod material_tests {
                 let mut roots = rustls::RootCertStore::empty();
                 roots.add(issuer.der().clone()).unwrap();
                 let client = Arc::new(with_test_roots(roots, || {
-                    try_create_client_config(
-                        verify,
-                        pins,
-                        vec![],
-                        true,
-                        None,
-                        true,
-                        &Default::default(),
-                    )
+                    TlsClientParams {
+                        verify_webpki: verify,
+                        server_fingerprints: &pins,
+                        tls13_only: true,
+                        ..Default::default()
+                    }
+                    .build(&Default::default(), &Default::default())
                     .unwrap()
                 }));
                 let (mut client, mut server) = connection_pair(&client, &server);
@@ -861,15 +864,12 @@ mod material_tests {
                 valid
             );
             assert_eq!(
-                try_create_client_config(
-                    false,
-                    vec![],
-                    vec![],
-                    true,
-                    Some((key.as_bytes().to_vec(), cert.as_bytes().to_vec())),
-                    false,
-                    &Default::default(),
-                )
+                TlsClientParams {
+                    verify_webpki: false,
+                    client_key_and_cert: Some((key.as_bytes().to_vec(), cert.as_bytes().to_vec())),
+                    ..Default::default()
+                }
+                .build(&Default::default(), &Default::default())
                 .is_ok(),
                 valid
             );

@@ -39,7 +39,7 @@ async fn prefix(tag: u8, tls: bool) -> Prefix {
     let tls = tls.then(|| {
         let cert = rcgen::generate_simple_self_signed(vec!["naive.invalid".into()]).unwrap();
         root_certificate = Some(cert.cert.pem());
-        Arc::new(
+        let mut server_config =
             rustls::ServerConfig::builder_with_provider(aerobox_crypto::shared_provider())
                 .with_safe_default_protocol_versions()
                 .unwrap()
@@ -49,8 +49,9 @@ async fn prefix(tag: u8, tls: bool) -> Prefix {
                     rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der())
                         .into(),
                 )
-                .unwrap(),
-        )
+                .unwrap();
+        server_config.alpn_protocols = vec![b"h2".to_vec()];
+        Arc::new(server_config)
     });
     let task = tokio::spawn(async move {
         let mut peers = tokio::task::JoinSet::new();

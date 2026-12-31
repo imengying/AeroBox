@@ -1,7 +1,6 @@
 use aerobox_tls_options_check::{
-    naive_config,
+    TlsClientParams, naive_config,
     tls::{TlsClientFingerprint, TlsClientOptions},
-    try_create_client_config_with_options,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustls::{
@@ -10,8 +9,10 @@ use rustls::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-const CERT: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const CERT: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
+const KEY: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 
 fn options(fingerprint: Option<TlsClientFingerprint>) -> TlsClientOptions {
     TlsClientOptions {
@@ -25,16 +26,11 @@ fn options(fingerprint: Option<TlsClientFingerprint>) -> TlsClientOptions {
 }
 
 fn config(fingerprint: Option<TlsClientFingerprint>, alpn: &[&str]) -> ClientConfig {
-    try_create_client_config_with_options(
-        true,
-        vec![],
-        alpn.iter().map(|s| (*s).to_owned()).collect(),
-        true,
-        None,
-        false,
-        &Default::default(),
-        &options(fingerprint),
-    )
+    TlsClientParams {
+        alpn_protocols: &alpn.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+        ..Default::default()
+    }
+    .build(&Default::default(), &options(fingerprint))
     .unwrap()
 }
 

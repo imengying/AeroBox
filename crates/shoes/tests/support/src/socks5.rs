@@ -325,41 +325,6 @@ pub fn decode_udp_datagram(input: &[u8]) -> io::Result<&[u8]> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn udp_datagrams_round_trip_all_address_types() {
-        let destinations = [
-            SocksDestination::Ip("127.0.0.1:53".parse().unwrap()),
-            SocksDestination::Ip("[::1]:53".parse().unwrap()),
-            SocksDestination::Hostname("resolver.test".to_string(), 53),
-        ];
-
-        for destination in destinations {
-            let datagram = encode_udp_datagram(&destination, b"payload").unwrap();
-            assert_eq!(decode_udp_datagram(&datagram).unwrap(), b"payload");
-        }
-    }
-
-    #[test]
-    fn udp_datagrams_reject_fragments_and_truncation() {
-        assert_eq!(
-            decode_udp_datagram(&[0, 0, 1, ATYP_IPV4, 127, 0, 0, 1, 0, 53])
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::Unsupported
-        );
-        assert_eq!(
-            decode_udp_datagram(&[0, 0, 0, ATYP_IPV6])
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::UnexpectedEof
-        );
-    }
-}
-
 pub async fn connect(entry: u16, target: SocketAddr) -> io::Result<tokio::net::TcpStream> {
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", entry)).await?;
     stream.write_all(&[5, 1, 0]).await?;
@@ -396,4 +361,39 @@ pub async fn connect(entry: u16, target: SocketAddr) -> io::Result<tokio::net::T
     };
     stream.read_exact(&mut vec![0; length + 2]).await?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn udp_datagrams_round_trip_all_address_types() {
+        let destinations = [
+            SocksDestination::Ip("127.0.0.1:53".parse().unwrap()),
+            SocksDestination::Ip("[::1]:53".parse().unwrap()),
+            SocksDestination::Hostname("resolver.test".to_string(), 53),
+        ];
+
+        for destination in destinations {
+            let datagram = encode_udp_datagram(&destination, b"payload").unwrap();
+            assert_eq!(decode_udp_datagram(&datagram).unwrap(), b"payload");
+        }
+    }
+
+    #[test]
+    fn udp_datagrams_reject_fragments_and_truncation() {
+        assert_eq!(
+            decode_udp_datagram(&[0, 0, 1, ATYP_IPV4, 127, 0, 0, 1, 0, 53])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Unsupported
+        );
+        assert_eq!(
+            decode_udp_datagram(&[0, 0, 0, ATYP_IPV6])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
 }

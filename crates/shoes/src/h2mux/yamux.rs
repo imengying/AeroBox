@@ -66,14 +66,14 @@ impl Session {
                         Poll::Pending => {}
                     }
                 }
-                if pending.is_some() {
-                    if let Poll::Ready(result) = connection.poll_new_outbound(cx) {
-                        let _ = pending
-                            .take()
-                            .unwrap()
-                            .send(result.map_err(io::Error::other));
-                        cx.waker().wake_by_ref();
-                    }
+                if pending.is_some()
+                    && let Poll::Ready(result) = connection.poll_new_outbound(cx)
+                {
+                    let _ = pending
+                        .take()
+                        .unwrap()
+                        .send(result.map_err(io::Error::other));
+                    cx.waker().wake_by_ref();
                 }
                 Poll::Pending
             });

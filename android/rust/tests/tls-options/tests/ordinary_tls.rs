@@ -1,6 +1,6 @@
 use aerobox_tls_options_check::{
+    TlsClientParams,
     tls::{TlsClientOptions, TlsVersion},
-    try_create_client_config_with_options,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustls::{ClientConfig, ClientConnection, ProtocolVersion};
@@ -14,10 +14,12 @@ use std::{
 
 const RSA_CERT: &[u8] =
     include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-cert.der");
-const RSA_KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-key.der");
+const RSA_KEY: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/rsa-key.der");
 const EC_CERT: &[u8] =
     include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-cert.der");
-const EC_KEY: &[u8] = include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
+const EC_KEY: &[u8] =
+    include_bytes!("../../../../../crates/aerobox-crypto/tests/fixtures/ecdsa-key.der");
 const PAYLOAD: usize = 16385;
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -40,16 +42,12 @@ fn client(
     verify: bool,
     tls13_only: bool,
 ) -> std::io::Result<ClientConfig> {
-    try_create_client_config_with_options(
-        verify,
-        vec![],
-        vec![],
-        true,
-        None,
+    TlsClientParams {
+        verify_webpki: verify,
         tls13_only,
-        &Default::default(),
-        options,
-    )
+        ..Default::default()
+    }
+    .build(&Default::default(), options)
 }
 
 fn options(min: TlsVersion, max: Option<TlsVersion>) -> TlsClientOptions {
@@ -317,16 +315,11 @@ fn ordinary_old_tls_authenticates_transfers_and_honors_client_certificates() {
                 pem("CERTIFICATE", &der).into_bytes(),
             ))
         };
-        let config = try_create_client_config_with_options(
-            true,
-            vec![],
-            vec![],
-            true,
-            credentials,
-            false,
-            &Default::default(),
-            &policy,
-        )
+        let config = TlsClientParams {
+            client_key_and_cert: credentials,
+            ..Default::default()
+        }
+        .build(&Default::default(), &policy)
         .unwrap();
         assert!(config.client_hello_layout.is_none());
         let connection =

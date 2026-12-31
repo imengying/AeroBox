@@ -253,21 +253,19 @@ pub(super) fn create_server_configs_with_memory(
     let mut default_dns_groups = HashSet::new();
 
     for config in server_configs.iter_mut() {
-        let identity = match &config.protocol {
-            _ => {
-                let bind = match &config.bind_location {
-                    BindLocation::Path(path) => format!(
-                        "path:{}",
-                        URL_SAFE_NO_PAD.encode(path.as_os_str().as_encoded_bytes())
-                    ),
-                    BindLocation::Address(_) => format!(
-                        "address:{}",
-                        URL_SAFE_NO_PAD.encode(config.bind_location.to_string())
-                    ),
-                    BindLocation::Unspecified {} => "no-listener".into(),
-                };
-                format!("server:{:?}:{bind}", config.transport)
-            }
+        let identity = {
+            let bind = match &config.bind_location {
+                BindLocation::Path(path) => format!(
+                    "path:{}",
+                    URL_SAFE_NO_PAD.encode(path.as_os_str().as_encoded_bytes())
+                ),
+                BindLocation::Address(_) => format!(
+                    "address:{}",
+                    URL_SAFE_NO_PAD.encode(config.bind_location.to_string())
+                ),
+                BindLocation::Unspecified {} => "no-listener".into(),
+            };
+            format!("server:{:?}:{bind}", config.transport)
         };
         extract_inline_dns(
             &mut config.dns,
@@ -651,16 +649,15 @@ pub(crate) fn validate_rule_bootstrap(
         ),
     )]);
     for config in configs {
-        if let Config::ClientConfigGroup(group) = config {
-            if raw
+        if let Config::ClientConfigGroup(group) = config
+            && raw
                 .insert(
                     group.client_group.clone(),
                     (group.group_type.clone(), group.client_chains.clone()),
                 )
                 .is_some()
-            {
-                return Err(invalid("duplicate bootstrap client group"));
-            }
+        {
+            return Err(invalid("duplicate bootstrap client group"));
         }
     }
     let clients = resolve_client_groups_topologically(raw)?;

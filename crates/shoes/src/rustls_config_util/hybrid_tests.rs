@@ -22,15 +22,13 @@ fn configs(
     server_groups: &str,
 ) -> (rustls::ClientConfig, rustls::ServerConfig) {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let client = try_create_client_config(
-        false,
-        vec![fingerprint(&cert.cert)],
-        vec!["hybrid-test".into()],
-        true,
-        None,
-        false,
-        &configured_groups(client_groups),
-    )
+    let client = TlsClientParams {
+        verify_webpki: false,
+        server_fingerprints: &[fingerprint(&cert.cert)],
+        alpn_protocols: &["hybrid-test".into()],
+        ..Default::default()
+    }
+    .build(&configured_groups(client_groups), &Default::default())
     .unwrap();
     let server = try_create_server_config(
         cert.cert.pem().as_bytes(),
@@ -211,10 +209,15 @@ fn provider_selection_is_local_and_ordered() {
     for provider in [
         get_crypto_provider(),
         create_dns_client_config().crypto_provider().clone(),
-        try_create_client_config(false, vec![], vec![], true, None, true, &Default::default())
-            .unwrap()
-            .crypto_provider()
-            .clone(),
+        TlsClientParams {
+            verify_webpki: false,
+            tls13_only: true,
+            ..Default::default()
+        }
+        .build(&Default::default(), &Default::default())
+        .unwrap()
+        .crypto_provider()
+        .clone(),
     ] {
         assert_eq!(
             provider
@@ -237,24 +240,22 @@ fn hybrid_exchange_preserves_mutual_authentication_and_pinning() {
             (false, true, false),
             (true, false, false),
         ] {
-            let client = try_create_client_config(
-                false,
-                vec![if pin_matches {
+            let client = TlsClientParams {
+                verify_webpki: false,
+                server_fingerprints: &[if pin_matches {
                     fingerprint(&server_cert.cert)
                 } else {
                     "00".repeat(32)
                 }],
-                vec![],
-                true,
-                client_auth.then(|| {
+                client_key_and_cert: client_auth.then(|| {
                     (
                         client_cert.signing_key.serialize_pem().into_bytes(),
                         client_cert.cert.pem().into_bytes(),
                     )
                 }),
-                false,
-                &configured_groups(group),
-            )
+                ..Default::default()
+            }
+            .build(&configured_groups(group), &Default::default())
             .unwrap();
             let server = try_create_server_config(
                 server_cert.cert.pem().as_bytes(),

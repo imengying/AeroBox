@@ -118,10 +118,10 @@ impl FlowOwner {
                 remaining,
             )
             .await;
-            if let (Some(owner), Some(state)) = (result, state.upgrade()) {
-                if !cancelled.is_cancelled() {
-                    *state.value.lock() = Some(owner);
-                }
+            if let (Some(owner), Some(state)) = (result, state.upgrade())
+                && !cancelled.is_cancelled()
+            {
+                *state.value.lock() = Some(owner);
             }
         });
         this

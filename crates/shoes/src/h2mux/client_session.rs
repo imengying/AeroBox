@@ -147,16 +147,16 @@ impl AsyncRead for ResponseStream {
                     self.status.clear();
                 }
                 1 => {
-                    if let Some((length, used)) = decode_error_length(&self.status[1..])? {
-                        if self.status.len() == 1 + used + length {
-                            return Poll::Ready(Err(io::Error::new(
-                                io::ErrorKind::ConnectionRefused,
-                                format!(
-                                    "mux upstream: {}",
-                                    String::from_utf8_lossy(&self.status[1 + used..])
-                                ),
-                            )));
-                        }
+                    if let Some((length, used)) = decode_error_length(&self.status[1..])?
+                        && self.status.len() == 1 + used + length
+                    {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::ConnectionRefused,
+                            format!(
+                                "mux upstream: {}",
+                                String::from_utf8_lossy(&self.status[1 + used..])
+                            ),
+                        )));
                     }
                 }
                 _ => {

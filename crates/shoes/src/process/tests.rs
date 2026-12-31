@@ -131,11 +131,11 @@ async fn ntp_initial_sync_precedes_deferred_certificate_binds() {
     let mut candidate = prepare_tracking(
         &paths,
         config::load_config_files(&paths).await.unwrap(),
-        Some(&previous.dns),
         Some(&previous),
         &mut |_, _, _| {},
         &mut None,
         &crate::desktop::NetworkSession::default().topology(),
+        false,
     )
     .await
     .unwrap();
@@ -649,7 +649,7 @@ async fn recovery_retry_restores_runtime_before_dns_bootstrap() {
             {"path":directory.path(), "protocol":{"type":"socks"}}
         ]).to_string()).unwrap();
         let fresh = crate::network_tasks::NetworkLifetime::default();
-        let mut candidate = fresh.scope(prepare(&paths, Some(&previous.dns))).await.unwrap();
+        let mut candidate = fresh.scope(prepare(&paths, Some(&previous))).await.unwrap();
         fresh.scope(running.start_retry(&mut candidate)).await.unwrap_err();
         ntp_task.await.unwrap();
         assert_eq!(resources::limits().quic_memory_bytes, Some(1));
@@ -717,10 +717,10 @@ async fn network_reset_keeps_controller_generation_and_explicit_selection() {
             &paths,
             configs,
             None,
-            None,
             &mut |_, _, _| {},
             &mut control,
             &network.topology(),
+            false,
         ))
         .await
         .unwrap();
@@ -1134,7 +1134,7 @@ async fn unchanged_tcp_socket_queues_connections_between_generations() {
         let mut previous = prepare(&paths, None).await.unwrap();
         let mut running = RunningServers::default();
         running.start(&mut previous).await.unwrap();
-        let mut next = prepare(&paths, Some(&previous.dns)).await.unwrap();
+        let mut next = prepare(&paths, Some(&previous)).await.unwrap();
         next.tcp = TcpListeners::prepare(&next.validated.configs, &previous.tcp, &[]).unwrap();
         running.stop().await;
         previous.tcp.retain_shared(&next.tcp);
@@ -1198,7 +1198,7 @@ async fn rejected_or_cancelled_activation_does_not_admit_candidate_dns_flows() {
                 .to_string(),
             )
             .unwrap();
-            let mut candidate = prepare(&paths, Some(&previous.dns)).await.unwrap();
+            let mut candidate = prepare(&paths, Some(&previous)).await.unwrap();
             let resolver =
                 std::sync::Arc::downgrade(&candidate.dns.get_by_name("candidate").unwrap());
             candidate.tcp =
@@ -1238,7 +1238,7 @@ async fn rejected_or_cancelled_activation_does_not_admit_candidate_dns_flows() {
             assert!(resolver.upgrade().is_none());
 
             // Queued clients stay open while the same persistent pool is acquired again.
-            let mut next = prepare(&paths, Some(&previous.dns)).await.unwrap();
+            let mut next = prepare(&paths, Some(&previous)).await.unwrap();
             running.stop().await;
             next.tcp = TcpListeners::prepare(&next.validated.configs, &previous.tcp, &[]).unwrap();
             running.start(&mut next).await.unwrap();
@@ -1462,7 +1462,7 @@ async fn fake_dns_rejected_reload_keeps_inherited_guards_without_freezing_live_p
     )
     .unwrap();
     load_validated(&paths, &mut |_, _, _| {}).await.unwrap();
-    let error = prepare(&paths, Some(&live.dns)).await.err().unwrap();
+    let error = prepare(&paths, Some(&live)).await.err().unwrap();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert!(
         error
@@ -1486,7 +1486,7 @@ async fn fake_dns_removed_context_rejects_forwarding_and_override_reload_targets
     .unwrap();
     let live = prepare(&paths, None).await.unwrap();
     std::fs::write(&path, "[]").unwrap();
-    let removed = prepare(&paths, Some(&live.dns)).await.unwrap();
+    let removed = prepare(&paths, Some(&live)).await.unwrap();
     assert!(!removed.dns.forbidden_ranges().is_empty());
 
     for server in [
@@ -1497,7 +1497,7 @@ async fn fake_dns_removed_context_rejects_forwarding_and_override_reload_targets
     ] {
         std::fs::write(&path, json!([server]).to_string()).unwrap();
         load_validated(&paths, &mut |_, _, _| {}).await.unwrap();
-        let error = prepare(&paths, Some(&removed.dns)).await.err().unwrap();
+        let error = prepare(&paths, Some(&removed)).await.err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(
             error
@@ -1538,7 +1538,7 @@ async fn fake_dns_retained_pools_reject_tun_endpoint_reload_collisions() {
         json!([]),
     ] {
         std::fs::write(&path, config.to_string()).unwrap();
-        let retained = prepare(&paths, Some(&live.dns)).await.unwrap();
+        let retained = prepare(&paths, Some(&live)).await.unwrap();
         for field in ["address", "destination"] {
             for (endpoint, allowed) in [
                 ("198.18.0.5", false),
@@ -1553,7 +1553,7 @@ async fn fake_dns_retained_pools_reject_tun_endpoint_reload_collisions() {
                 tun[field] = endpoint.into();
                 std::fs::write(&path, json!([tun]).to_string()).unwrap();
                 load_validated(&paths, &mut |_, _, _| {}).await.unwrap();
-                let result = prepare(&paths, Some(&retained.dns)).await;
+                let result = prepare(&paths, Some(&retained)).await;
                 if allowed {
                     result.unwrap();
                 } else {

@@ -1,7 +1,7 @@
 //! Independent Go PKI fixtures and OpenSSL TLS server, used only in tests.
 use aerobox_tls_options_check::{
+    TlsClientParams,
     tls::{TlsClientFingerprint, TlsClientOptions},
-    try_create_client_config_with_options,
 };
 use rustls::{
     ClientConnection, DigitallySignedStruct, RootCertStore, SignatureScheme,
@@ -280,13 +280,11 @@ fn ordinary_and_chrome_mldsa_handshakes_interoperate_with_independent_openssl() 
                 socket
                     .set_write_timeout(Some(Duration::from_secs(10)))
                     .unwrap();
-                let config = try_create_client_config_with_options(
-                    true,
-                    vec![],
-                    vec!["h2".into()],
-                    true,
-                    None,
-                    false,
+                let config = TlsClientParams {
+                    alpn_protocols: &["h2".into()],
+                    ..Default::default()
+                }
+                .build(
                     &Default::default(),
                     &TlsClientOptions {
                         fingerprint,

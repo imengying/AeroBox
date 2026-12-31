@@ -143,13 +143,11 @@ impl Config {
 }
 
 fn tls_config(roots: &[String]) -> io::Result<rustls::ClientConfig> {
-    crate::rustls_config_util::try_create_client_config_with_options(
-        true,
-        vec![],
-        vec!["http/1.1".into()],
-        true,
-        None,
-        false,
+    crate::rustls_config_util::TlsClientParams {
+        alpn_protocols: &["http/1.1".into()],
+        ..Default::default()
+    }
+    .build(
         &Default::default(),
         &crate::config::tls::TlsClientOptions {
             root_certificates: roots.to_vec(),

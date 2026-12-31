@@ -198,17 +198,9 @@ fn ech_requires_dns_identity_sni_and_tls13() {
         },
     ] {
         assert!(
-            crate::rustls_config_util::try_create_client_config_with_options(
-                true,
-                vec![],
-                vec![],
-                true,
-                None,
-                false,
-                &Default::default(),
-                &options
-            )
-            .is_err()
+            crate::rustls_config_util::TlsClientParams::default()
+                .build(&Default::default(), &options)
+                .is_err()
         );
     }
 }

@@ -317,13 +317,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn acme_offers_preserve_reality_forwarding_and_case_sensitive_routing() {
+    async fn acme_offers_match_tls_names_case_insensitively_and_preserve_reality_forwarding() {
         use crate::client_proxy_chain::{ClientProxyChain, InitialHopEntry};
         use crate::tcp::socket_connector_impl::SocketConnectorImpl;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            for uppercase in [false, true] {
+            for (name, mixed_alpn) in [
+                ("proxy.test", true),
+                ("PROXY.TEST", false),
+                ("unknown.test", false),
+            ] {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let dest = NetLocation::from_ip_addr(
                     listener.local_addr().unwrap().ip(),
@@ -356,7 +360,10 @@ mod tests {
                     ),
                 });
                 let mut targets = FxHashMap::default();
-                let default = if uppercase {
+                let default = if mixed_alpn {
+                    targets.insert("proxy.test".into(), reality);
+                    None
+                } else {
                     let cert =
                         rcgen::generate_simple_self_signed(vec!["proxy.test".into()]).unwrap();
                     targets.insert(
@@ -371,9 +378,6 @@ mod tests {
                         },
                     );
                     Some(reality)
-                } else {
-                    targets.insert("proxy.test".into(), reality);
-                    None
                 };
                 let handler = TlsServerHandler::new(
                     targets,
@@ -388,14 +392,9 @@ mod tests {
                         .with_root_certificates(rustls::RootCertStore::empty())
                         .with_no_client_auth();
                 config.alpn_protocols = vec![b"acme-tls/1".to_vec()];
-                if !uppercase {
+                if mixed_alpn {
                     config.alpn_protocols.push(b"h2".to_vec());
                 }
-                let name = if uppercase {
-                    "PROXY.TEST"
-                } else {
-                    "proxy.test"
-                };
                 let mut client =
                     rustls::ClientConnection::new(Arc::new(config), name.try_into().unwrap())
                         .unwrap();
@@ -403,15 +402,22 @@ mod tests {
                 client.write_tls(&mut hello).unwrap();
                 let (server, mut peer) = tokio::io::duplex(65536);
                 peer.write_all(&hello).await.unwrap();
-                let decoy = async {
-                    let (mut socket, _) = listener.accept().await.unwrap();
-                    let mut received = vec![0; hello.len()];
-                    socket.read_exact(&mut received).await.unwrap();
-                    assert_eq!(received, hello);
-                };
-                let (result, ()) =
-                    tokio::join!(handler.setup_server_stream(Box::new(server)), decoy);
+                let result = handler.setup_server_stream(Box::new(server)).await;
+                if name == "PROXY.TEST" {
+                    let Err(error) = result else {
+                        panic!("the named TLS target must take precedence over default REALITY");
+                    };
+                    assert_eq!(
+                        error.to_string(),
+                        "no pending TLS-ALPN-01 challenge for this SNI"
+                    );
+                    continue;
+                }
                 assert!(matches!(result.unwrap(), TcpServerSetupResult::Session(_)));
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut received = vec![0; hello.len()];
+                socket.read_exact(&mut received).await.unwrap();
+                assert_eq!(received, hello);
             }
         })
         .await

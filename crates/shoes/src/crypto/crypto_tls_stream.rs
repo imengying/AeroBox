@@ -123,14 +123,13 @@ impl futures::task::ArcWake for HandshakeWake {
         if let Some(reader) = &this.reader {
             reader.wake_by_ref();
         }
-        if let Some(writer) = &this.writer {
-            if !this
+        if let Some(writer) = &this.writer
+            && !this
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.will_wake(writer))
-            {
-                writer.wake_by_ref();
-            }
+        {
+            writer.wake_by_ref();
         }
     }
 }
@@ -370,15 +369,15 @@ impl<IO: AsyncStream> CryptoTlsStream<IO> {
                 .process_new_packets()
                 .map_err(|error| self.packet_error(error))?;
             if was_handshaking {
-                if plaintext_len > 0 {
-                    if let Some(reader) = self.reader_waker.take() {
-                        reader.wake();
-                    }
+                if plaintext_len > 0
+                    && let Some(reader) = self.reader_waker.take()
+                {
+                    reader.wake();
                 }
-                if !self.session.is_handshaking() {
-                    if let Some(writer) = self.writer_waker.take() {
-                        writer.wake();
-                    }
+                if !self.session.is_handshaking()
+                    && let Some(writer) = self.writer_waker.take()
+                {
+                    writer.wake();
                 }
             }
             log::trace!("TLS received {n} bytes, {plaintext_len} plaintext bytes available");
@@ -575,10 +574,10 @@ impl<IO: AsyncStream> AsyncRead for CryptoTlsStream<IO> {
                     let len = buf.remaining().min(available.len());
                     buf.put_slice(&available[..len]);
                     reader.consume(len);
-                    if this.session.is_handshaking() {
-                        if let Some(writer) = this.writer_waker.take() {
-                            writer.wake();
-                        }
+                    if this.session.is_handshaking()
+                        && let Some(writer) = this.writer_waker.take()
+                    {
+                        writer.wake();
                     }
                     return Poll::Ready(Ok(()));
                 }

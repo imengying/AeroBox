@@ -172,15 +172,18 @@ struct PreparedServers {
 }
 
 #[cfg(test)]
-async fn prepare(paths: &[String], previous: Option<&DnsRegistry>) -> io::Result<PreparedServers> {
+async fn prepare(
+    paths: &[String],
+    previous: Option<&PreparedServers>,
+) -> io::Result<PreparedServers> {
     prepare_tracking(
         paths,
         config::load_config_files(paths).await?,
         previous,
-        None,
         &mut |_, _, _| {},
         &mut None,
         &crate::desktop::NetworkSession::default().topology(),
+        false,
     )
     .await
 }
@@ -203,35 +206,13 @@ async fn build_runtime_dns(
 async fn prepare_tracking(
     paths: &[String],
     configs: Vec<Config>,
-    previous: Option<&DnsRegistry>,
-    previous_servers: Option<&PreparedServers>,
-    discovered: &mut DiscoverDependencies<'_>,
-    control: &mut Option<crate::control::runtime::ControlService>,
-    network: &crate::desktop::NetworkTopology,
-) -> io::Result<PreparedServers> {
-    prepare_tracking_mode(
-        paths,
-        configs,
-        previous,
-        previous_servers,
-        discovered,
-        control,
-        network,
-        false,
-    )
-    .await
-}
-
-async fn prepare_tracking_mode(
-    paths: &[String],
-    configs: Vec<Config>,
-    previous: Option<&DnsRegistry>,
     previous_servers: Option<&PreparedServers>,
     discovered: &mut DiscoverDependencies<'_>,
     control: &mut Option<crate::control::runtime::ControlService>,
     network: &crate::desktop::NetworkTopology,
     track_connections: bool,
 ) -> io::Result<PreparedServers> {
+    let previous = previous_servers.map(|servers| &servers.dns);
     let mut cache_lease = previous_servers.and_then(|previous| previous.cache_lease.clone());
     let (mut validated, snapshot, memory) = load_candidate(
         paths,

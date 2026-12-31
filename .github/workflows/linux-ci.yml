@@ -83,6 +83,8 @@ jobs:
             -p aerobox-tls-cert-policy \
             --all-targets -- -D warnings
           cargo clippy --no-deps --locked \
+            -p shoes \
+            -p shoes-test-support \
             -p aerobox-for-linux \
             -p aerobox-xtask \
             --all-targets --features "$AEROBOX_TEST_FEATURES" -- -D warnings

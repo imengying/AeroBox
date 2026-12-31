@@ -17,7 +17,7 @@ use crate::naiveproxy::NaiveProxyTcpClientHandler;
 use crate::port_forward_handler::PortForwardClientHandler;
 use crate::reality::RealityClientHandler;
 use crate::resolver::Resolver;
-use crate::rustls_config_util::try_create_client_config_with_options;
+use crate::rustls_config_util::TlsClientParams;
 use crate::shadowsocks::ShadowsocksTcpHandler;
 use crate::socks_handler::SocksTcpClientHandler;
 use crate::tcp::chain_builder::try_build_client_chain_group;
@@ -96,13 +96,9 @@ pub(crate) fn create_tls_client_handler(
         sni_hostname.into_option()
     };
 
-    let key_and_cert_bytes = key.zip(cert).map(|(key, cert)| {
-        // Certificates are already embedded as PEM data during config validation
-        let cert_bytes = cert.as_bytes().to_vec();
-        let key_bytes = key.as_bytes().to_vec();
-
-        (key_bytes, cert_bytes)
-    });
+    let key_and_cert_bytes = key
+        .zip(cert)
+        .map(|(key, cert)| (key.into_bytes(), cert.into_bytes()));
 
     let client_config = Arc::new(
         if matches!(
@@ -113,19 +109,18 @@ pub(crate) fn create_tls_client_handler(
                 &options,
                 false,
                 verify,
-                &server_fingerprints.into_vec(),
+                server_fingerprints.as_slice(),
             )?
         } else {
-            try_create_client_config_with_options(
-                verify,
-                server_fingerprints.into_vec(),
-                alpn_protocols.into_vec(),
-                sni_hostname.is_some(),
-                key_and_cert_bytes,
-                vision,
-                &key_exchange_groups,
-                &options,
-            )?
+            TlsClientParams {
+                verify_webpki: verify,
+                server_fingerprints: server_fingerprints.as_slice(),
+                alpn_protocols: alpn_protocols.as_slice(),
+                enable_sni: sni_hostname.is_some(),
+                client_key_and_cert: key_and_cert_bytes,
+                tls13_only: vision,
+            }
+            .build(&key_exchange_groups, &options)?
         },
     );
 

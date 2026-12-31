@@ -23,9 +23,7 @@ include!(concat!(env!("OUT_DIR"), "/production.rs"));
 #[path = "../../../../../crates/shoes/src/config/types/tls.rs"]
 pub mod tls;
 
-pub use rustls_config_util::{
-    create_dns_client_config, try_create_client_config_with_options, try_create_server_config,
-};
+pub use rustls_config_util::{TlsClientParams, create_dns_client_config, try_create_server_config};
 
 pub fn naive_config(
     options: &tls::TlsClientOptions,

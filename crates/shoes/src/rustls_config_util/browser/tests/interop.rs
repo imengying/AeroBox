@@ -84,16 +84,13 @@ fn production_profile(
             cert_pem.into_bytes(),
         )
     });
-    let mut config = try_create_client_config_with_options(
-        true,
-        vec![],
-        alpn,
-        true,
-        credentials,
-        tls13,
-        &Default::default(),
-        &options,
-    )
+    let mut config = TlsClientParams {
+        alpn_protocols: &alpn,
+        client_key_and_cert: credentials,
+        tls13_only: tls13,
+        ..Default::default()
+    }
+    .build(&Default::default(), &options)
     .unwrap();
     config.time_provider = Arc::new(FixedTime);
     config.max_fragment_size = Some(137);

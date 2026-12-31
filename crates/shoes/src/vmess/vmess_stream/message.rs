@@ -39,119 +39,45 @@ impl VmessStream {
     ) -> std::task::Poll<std::io::Result<()>> {
         let this = self.get_mut();
 
-        if this.processed_empty_message {
+        if this.processed_empty_message || this.processed_end_offset > 0 {
             return Poll::Ready(this.read_processed_message(buf));
         }
         if this.is_eof {
             return Poll::Ready(this.message_eof());
         }
 
-        if this.read_header_state != ReadHeaderState::Done && !this.is_eof {
-            loop {
-                let mut read_buf =
-                    ReadBuf::new(&mut this.unprocessed_buf[this.unprocessed_end_offset..]);
-                ready!(Pin::new(&mut this.stream).poll_read(cx, &mut read_buf))?;
-                let len = read_buf.filled().len();
-                if len == 0 {
-                    this.check_transport_eof()?;
-                    this.is_eof = true;
-                    return Poll::Ready(this.message_eof());
-                }
-                this.unprocessed_end_offset += len;
-                this.process_read_header()?;
-                if this.read_header_state == ReadHeaderState::Done {
-                    break;
-                }
-            }
-
-            // We probably already have some user data ready to be processed, so we need
-            // to do so immediately since we go straight to a poll_read below.
-            loop {
+        loop {
+            // The header and several datagrams may arrive in a single read.
+            // Deliver one datagram before polling the transport again.
+            if this.read_header_state == ReadHeaderState::Done {
                 match this.try_decrypt()? {
-                    DecryptState::NeedData => {
-                        break;
+                    DecryptState::Success | DecryptState::BufferFull => {
+                        return Poll::Ready(this.read_processed_message(buf));
                     }
                     DecryptState::ReceivedEof => {
                         this.is_eof = true;
-                        break;
+                        return Poll::Ready(this.message_eof());
                     }
-                    DecryptState::BufferFull => {
-                        assert!(this.processed_end_offset > 0);
-                        this.read_processed_message(buf)?;
-                        return Poll::Ready(Ok(()));
-                    }
-                    DecryptState::Success => break,
+                    DecryptState::NeedData => {}
                 }
             }
-        }
 
-        if this.processed_end_offset > 0 || this.processed_empty_message {
-            this.read_processed_message(buf)?;
-            return Poll::Ready(Ok(()));
-        }
-        if this.is_eof {
-            return Poll::Ready(this.message_eof());
-        }
-
-        match this.try_decrypt()? {
-            DecryptState::NeedData => {}
-            DecryptState::ReceivedEof => {
-                this.is_eof = true;
-            }
-            DecryptState::BufferFull => {
-                assert!(this.processed_end_offset > 0);
-                this.read_processed_message(buf)?;
-                return Poll::Ready(Ok(()));
-            }
-            DecryptState::Success => {
-                this.read_processed_message(buf)?;
-                return Poll::Ready(Ok(()));
-            }
-        }
-
-        if this.is_eof {
-            return Poll::Ready(this.message_eof());
-        }
-
-        loop {
             if this.unprocessed_end_offset == this.unprocessed_buf.len() {
                 this.reset_unprocessed_buf_offset();
                 assert!(this.unprocessed_end_offset < this.unprocessed_buf.len());
             }
-
             let mut read_buf =
                 ReadBuf::new(&mut this.unprocessed_buf[this.unprocessed_end_offset..]);
             ready!(Pin::new(&mut this.stream).poll_read(cx, &mut read_buf))?;
-
             let len = read_buf.filled().len();
-
             if len == 0 {
                 this.check_transport_eof()?;
                 this.is_eof = true;
-                if this.processed_end_offset > 0 {
-                    this.read_processed_message(buf)?;
-                    return Poll::Ready(Ok(()));
-                }
                 return Poll::Ready(this.message_eof());
             }
-
             this.unprocessed_end_offset += len;
-
-            match this.try_decrypt()? {
-                DecryptState::NeedData => {}
-                DecryptState::ReceivedEof => {
-                    this.is_eof = true;
-                    return Poll::Ready(this.message_eof());
-                }
-                DecryptState::BufferFull => {
-                    assert!(this.processed_end_offset > 0);
-                    this.read_processed_message(buf)?;
-                    return Poll::Ready(Ok(()));
-                }
-                DecryptState::Success => {
-                    this.read_processed_message(buf)?;
-                    return Poll::Ready(Ok(()));
-                }
+            if this.read_header_state != ReadHeaderState::Done {
+                this.process_read_header()?;
             }
         }
     }

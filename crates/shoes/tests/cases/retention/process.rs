@@ -167,7 +167,7 @@ async fn exercise() {
             s.connections == 2 && s.streams == 2
         })
         .await;
-        let mut candidate = prepare(&paths, Some(&prepared.dns)).await.unwrap();
+        let mut candidate = prepare(&paths, Some(&prepared)).await.unwrap();
         candidate.tcp =
             TcpListeners::prepare(&candidate.validated.configs, &prepared.tcp, &[]).unwrap();
         running.stop().await;

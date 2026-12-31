@@ -335,7 +335,7 @@ pub(crate) fn prepare(
         }),
     ));
     entries.push(global(dir));
-    entries.push(mixed(settings, local_port, rules.clone())?);
+    entries.push(mixed(settings, local_port, rules.clone()));
     if settings.tun_enabled {
         entries.push(tun(settings, rules));
     }

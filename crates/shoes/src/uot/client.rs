@@ -82,13 +82,13 @@ pub(crate) async fn frame(
     target: ResolvedLocation,
 ) -> io::Result<Box<dyn AsyncMessageStream>> {
     let mut stream = result.client_stream;
-    if let Some(bytes) = result.early_data {
-        if !bytes.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unexpected data before UoT request",
-            ));
-        }
+    if let Some(bytes) = result.early_data
+        && !bytes.is_empty()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected data before UoT request",
+        ));
     }
     if version == 2 {
         stream.write_u8(1).await?;

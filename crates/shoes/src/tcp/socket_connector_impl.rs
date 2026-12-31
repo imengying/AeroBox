@@ -21,9 +21,7 @@ use crate::config::{ClientQuicConfig, ResolvedClientConfig, Transport, quic_clie
 use crate::quic_endpoint::QuicEndpoint;
 use crate::quic_stream::QuicStream;
 use crate::resolver::{Resolver, resolve_addresses, resolve_location};
-#[cfg(test)]
-use crate::rustls_config_util::try_create_client_config;
-use crate::rustls_config_util::try_create_client_config_with_options;
+use crate::rustls_config_util::TlsClientParams;
 use crate::socket_util::{new_tcp_socket_on_network, new_udp_socket, new_udp_socket_on_network};
 use crate::thread_util::get_num_threads;
 
@@ -140,19 +138,51 @@ where
 
 #[derive(Debug)]
 enum TransportConfig {
-    Tcp {
-        no_delay: bool,
-    },
-    Quic {
-        handshake_timeout: std::time::Duration,
-        sni_hostname: Option<String>,
+    Tcp { no_delay: bool },
+    Quic(Box<QuicTransport>),
+}
+
+#[derive(Debug)]
+struct QuicTransport {
+    handshake_timeout: std::time::Duration,
+    sni_hostname: Option<String>,
+    ech: Option<QuicEch>,
+    endpoints: QuicEndpoints,
+}
+
+#[derive(Debug)]
+enum QuicEndpoints {
+    Fixed {
         endpoints: Vec<Arc<QuicEndpoint>>,
-        next_endpoint_index: AtomicU8,
-        hopping: Option<Box<HoppingEndpoint>>,
-        ech: Option<QuicEch>,
-        network_endpoints: Option<NetworkQuicEndpoints>,
-        naive: Option<Box<naive::Endpoints>>,
+        next: AtomicU8,
     },
+    Hopping(HoppingEndpoint),
+    Network(NetworkQuicEndpoints),
+    Naive(naive::Endpoints),
+}
+
+impl QuicEndpoints {
+    fn open(
+        &self,
+        connector: &SocketConnectorImpl,
+        address: SocketAddr,
+    ) -> std::io::Result<Arc<QuicEndpoint>> {
+        match self {
+            Self::Naive(naive) => connector
+                .network
+                .udp(|binding| naive.open(address, connector.bind_interface.clone(), binding)),
+            Self::Hopping(hopping) => connector.network.udp(|binding| {
+                hopping.open(address, connector.bind_interface.clone(), binding.cloned())
+            }),
+            Self::Network(endpoints) => connector
+                .network
+                .udp(|binding| endpoints.open(address, binding.unwrap())),
+            Self::Fixed { endpoints, next } => {
+                let index = next.fetch_add(1, Ordering::Relaxed) as usize % endpoints.len();
+                Ok(endpoints[index].clone())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -426,11 +456,9 @@ impl SocketConnectorImpl {
 
                 let tls13_suite = &aerobox_crypto::TLS13_AES_128_GCM_SHA256;
 
-                let key_and_cert_bytes = key.zip(cert).map(|(key, cert)| {
-                    let cert_bytes = cert.as_bytes().to_vec();
-                    let key_bytes = key.as_bytes().to_vec();
-                    (key_bytes, cert_bytes)
-                });
+                let key_and_cert_bytes = key
+                    .zip(cert)
+                    .map(|(key, cert)| (key.into_bytes(), cert.into_bytes()));
 
                 let is_xhttp = crate::xhttp::connector::contains(&config.protocol);
                 let is_native = config.protocol.is_native_quic() || plugin_quic.is_some();
@@ -458,19 +486,18 @@ impl SocketConnectorImpl {
                         &options,
                         true,
                         verify,
-                        &server_fingerprints.into_vec(),
+                        server_fingerprints.as_slice(),
                     )?
                 } else {
-                    try_create_client_config_with_options(
-                        verify,
-                        server_fingerprints.into_vec(),
-                        alpn_protocols,
-                        sni_hostname.is_some(),
-                        key_and_cert_bytes,
-                        true,
-                        &key_exchange_groups,
-                        &options,
-                    )?
+                    TlsClientParams {
+                        verify_webpki: verify,
+                        server_fingerprints: server_fingerprints.as_slice(),
+                        alpn_protocols: &alpn_protocols,
+                        enable_sni: sni_hostname.is_some(),
+                        client_key_and_cert: key_and_cert_bytes,
+                        tls13_only: true,
+                    }
+                    .build(&key_exchange_groups, &options)?
                 };
 
                 if let crate::config::ResolvedClientProxyConfig::Tuic(settings) = &config.protocol {
@@ -577,70 +604,72 @@ impl SocketConnectorImpl {
                     transport: transport_config,
                 });
 
-                let endpoints_len = if hopping.is_some() || network.enabled() || is_naive {
-                    0
-                } else if is_native {
-                    1
-                } else {
-                    std::cmp::min(get_num_threads(), MAX_QUIC_ENDPOINTS)
-                };
-                let mut endpoints = Vec::with_capacity(endpoints_len);
-
-                for _ in 0..endpoints_len {
-                    let udp_socket = if target_address.address().hostname().is_some() {
-                        crate::socket_util::new_hostname_udp_socket(bind_interface.clone())?
-                    } else {
-                        new_udp_socket(target_address.address().is_ipv6(), bind_interface.clone())?
-                    };
-                    let socket = wrap_quic_socket(
-                        udp_socket.into_std()?,
+                let endpoints = if is_naive {
+                    QuicEndpoints::Naive(naive::Endpoints::new(
+                        quinn_client_config,
+                        memory_bytes,
                         limits.quic_socket_buffer,
-                        obfs.as_ref(),
-                        &dial_options,
-                    )?;
-                    let mut endpoint =
-                        QuicEndpoint::with_abstract_socket(None, socket, memory_bytes, None)?;
-                    endpoint.set_default_client_config(quinn_client_config.clone());
-                    endpoints.push(Arc::new(endpoint));
-                }
-
-                let network_endpoints =
-                    (network.enabled() && !is_naive).then(|| NetworkQuicEndpoints {
-                        config: quinn_client_config.clone(),
-                        obfs: obfs.clone(),
+                        dial_options.clone(),
+                    ))
+                } else if let Some(settings) = hopping {
+                    QuicEndpoints::Hopping(HoppingEndpoint {
+                        settings,
+                        obfs,
+                        config: quinn_client_config,
+                        memory_bytes,
+                        socket_buffer: limits.quic_socket_buffer,
+                        dial_options: dial_options.clone(),
+                    })
+                } else if network.enabled() {
+                    QuicEndpoints::Network(NetworkQuicEndpoints {
+                        config: quinn_client_config,
+                        obfs,
                         memory_bytes,
                         socket_buffer: limits.quic_socket_buffer,
                         dial_options: dial_options.clone(),
                         cache: Default::default(),
-                    });
-                TransportConfig::Quic {
+                    })
+                } else {
+                    let endpoints_len = if is_native {
+                        1
+                    } else {
+                        std::cmp::min(get_num_threads(), MAX_QUIC_ENDPOINTS)
+                    };
+                    let mut endpoints = Vec::with_capacity(endpoints_len);
+
+                    for _ in 0..endpoints_len {
+                        let udp_socket = if target_address.address().hostname().is_some() {
+                            crate::socket_util::new_hostname_udp_socket(bind_interface.clone())?
+                        } else {
+                            new_udp_socket(
+                                target_address.address().is_ipv6(),
+                                bind_interface.clone(),
+                            )?
+                        };
+                        let socket = wrap_quic_socket(
+                            udp_socket.into_std()?,
+                            limits.quic_socket_buffer,
+                            obfs.as_ref(),
+                            &dial_options,
+                        )?;
+                        let mut endpoint =
+                            QuicEndpoint::with_abstract_socket(None, socket, memory_bytes, None)?;
+                        endpoint.set_default_client_config(quinn_client_config.clone());
+                        endpoints.push(Arc::new(endpoint));
+                    }
+                    QuicEndpoints::Fixed {
+                        endpoints,
+                        next: AtomicU8::new(0),
+                    }
+                };
+                TransportConfig::Quic(Box::new(QuicTransport {
                     handshake_timeout: crate::config::tls::handshake_timeout(
                         options.handshake_timeout_ms,
                     ),
-                    naive: is_naive.then(|| {
-                        Box::new(naive::Endpoints::new(
-                            quinn_client_config.clone(),
-                            memory_bytes,
-                            limits.quic_socket_buffer,
-                            dial_options.clone(),
-                        ))
-                    }),
-                    network_endpoints,
+                    endpoints,
                     ech,
                     sni_hostname,
-                    endpoints,
-                    next_endpoint_index: AtomicU8::new(0),
-                    hopping: hopping.map(|settings| {
-                        Box::new(HoppingEndpoint {
-                            settings,
-                            obfs,
-                            config: quinn_client_config,
-                            memory_bytes,
-                            socket_buffer: limits.quic_socket_buffer,
-                            dial_options: dial_options.clone(),
-                        })
-                    }),
-                }
+                }))
             }
         };
 
@@ -680,25 +709,29 @@ impl SocketConnectorImpl {
             .transpose()
             .map(|selected| selected.unwrap_or_else(|| resolver.clone()))
     }
+
+    fn quic(&self) -> std::io::Result<&QuicTransport> {
+        match &self.transport {
+            TransportConfig::Quic(quic) => Ok(quic),
+            TransportConfig::Tcp { .. } => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "not a QUIC socket connector",
+            )),
+        }
+    }
+
     async fn connect_quic_candidates<T>(
         &self,
         resolver: &Arc<dyn Resolver>,
         address: &ResolvedLocation,
         open: impl AsyncFn(super::carrier_dialer::QuicCarrier) -> std::io::Result<T>,
     ) -> std::io::Result<T> {
-        let TransportConfig::Quic {
+        let QuicTransport {
             sni_hostname,
             handshake_timeout,
             ech,
-            naive,
-            ..
-        } = &self.transport
-        else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "not a QUIC socket connector",
-            ));
-        };
+            endpoints,
+        } = self.quic()?;
         let mut addresses = match address.resolved_addr() {
             Some(address) => vec![address],
             None => resolve_addresses(resolver, address.location()).await?,
@@ -713,7 +746,7 @@ impl SocketConnectorImpl {
         let domain = sni_hostname.as_deref().unwrap_or(&verification_name);
         let mut last_error = std::io::Error::other("no resolved addresses succeeded");
         for address in addresses {
-            let mut endpoint = match self.quic_endpoint(address) {
+            let mut endpoint = match endpoints.open(self, address) {
                 Ok(endpoint) => endpoint,
                 Err(error) => {
                     debug!("QUIC socket creation for {address} failed: {error}");
@@ -746,25 +779,25 @@ impl SocketConnectorImpl {
                         .and_then(|r| r.map_err(std::io::Error::other)),
                     Err(error) => Err(error),
                 };
-                if result.is_err() && attempt == 0 {
-                    if let (Some(ech), Some(previous)) = (ech, &prepared) {
-                        if let Some(mode) = previous.retry.take()? {
-                            prepared = Some(crate::ech::Prepared::new(&ech.base, Arc::new(mode))?);
-                            if naive.is_some() {
-                                // A zero-CID endpoint belongs to exactly one QUIC connection,
-                                // including an authenticated ECH retry after a failed handshake.
-                                endpoint = self.quic_endpoint(address)?;
-                            }
-                            attempt += 1;
-                            continue;
-                        }
+                if result.is_err()
+                    && attempt == 0
+                    && let (Some(ech), Some(previous)) = (ech, &prepared)
+                    && let Some(mode) = previous.retry.take()?
+                {
+                    prepared = Some(crate::ech::Prepared::new(&ech.base, Arc::new(mode))?);
+                    if matches!(endpoints, QuicEndpoints::Naive(_)) {
+                        // A zero-CID endpoint belongs to exactly one QUIC connection,
+                        // including an authenticated ECH retry after a failed handshake.
+                        endpoint = endpoints.open(self, address)?;
                     }
+                    attempt += 1;
+                    continue;
                 }
-                if result.is_ok() && attempt == 1 {
-                    if let (Some(ech), Some(previous), Some(prepared)) = (ech, &original, &prepared)
-                    {
-                        ech.policy.accepted_retry(previous, prepared.mode.clone());
-                    }
+                if result.is_ok()
+                    && attempt == 1
+                    && let (Some(ech), Some(previous), Some(prepared)) = (ech, &original, &prepared)
+                {
+                    ech.policy.accepted_retry(previous, prepared.mode.clone());
                 }
                 break result;
             };
@@ -884,7 +917,7 @@ impl SocketConnector for SocketConnectorImpl {
                             })
                             .await
                     }
-                    TransportConfig::Quic { .. } => {
+                    TransportConfig::Quic(_) => {
                         self.connect_quic_candidates(&resolver, address, async |carrier| {
                             let (send, recv) = carrier
                                 .connection
@@ -1272,24 +1305,20 @@ mod tests {
             };
             let mut connector =
                 SocketConnectorImpl::from_config(&config, Some(&config.address)).unwrap();
-            let TransportConfig::Quic {
-                endpoints,
-                sni_hostname,
-                ..
-            } = &mut connector.transport
-            else {
+            let TransportConfig::Quic(quic) = &mut connector.transport else {
                 unreachable!()
             };
+            let QuicEndpoints::Fixed { endpoints, .. } = &mut quic.endpoints else {
+                unreachable!()
+            };
+            let sni_hostname = &quic.sni_hostname;
             assert_eq!(sni_hostname.as_deref(), expected_sni);
-            let mut client_tls = try_create_client_config(
-                true,
-                vec![],
-                vec!["h3".into()],
-                sni_hostname.is_some(),
-                None,
-                false,
-                &Default::default(),
-            )
+            let mut client_tls = TlsClientParams {
+                alpn_protocols: &["h3".into()],
+                enable_sni: sni_hostname.is_some(),
+                ..Default::default()
+            }
+            .build(&Default::default(), &Default::default())
             .unwrap();
             // Trusts the local test certificate without bypassing name verification.
             client_tls

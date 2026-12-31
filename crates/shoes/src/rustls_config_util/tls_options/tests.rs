@@ -1,5 +1,5 @@
 use super::*;
-use crate::rustls_config_util::{try_create_client_config_with_options, try_create_server_config};
+use crate::rustls_config_util::{TlsClientParams, try_create_server_config};
 
 fn fixture() -> (String, String, String) {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
@@ -16,16 +16,12 @@ fn client(
     verify: bool,
     quic: bool,
 ) -> io::Result<rustls::ClientConfig> {
-    try_create_client_config_with_options(
-        verify,
-        vec![],
-        vec![],
-        true,
-        None,
-        quic,
-        &Default::default(),
-        options,
-    )
+    TlsClientParams {
+        verify_webpki: verify,
+        tls13_only: quic,
+        ..Default::default()
+    }
+    .build(&Default::default(), options)
 }
 
 fn handshake(

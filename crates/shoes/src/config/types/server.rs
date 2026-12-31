@@ -222,7 +222,7 @@ impl<'de> serde::de::Deserialize<'de> for ServerConfig {
             .map(|v| serde_yaml::from_value(v.clone()))
             .transpose()
             .map_err(|e| Error::custom(format!("invalid transport: {e}")))?
-            .unwrap_or_else(|| Transport::default());
+            .unwrap_or_else(Transport::default);
 
         // Parse tcp_settings (optional, skip if null)
         let tcp_settings: Option<TcpConfig> = map
@@ -248,7 +248,7 @@ impl<'de> serde::de::Deserialize<'de> for ServerConfig {
             .map(|v| serde_yaml::from_value(v.clone()))
             .transpose()
             .map_err(|e| Error::custom(format!("invalid rules: {e}")))?
-            .unwrap_or_else(|| direct_allow_rule());
+            .unwrap_or_else(direct_allow_rule);
 
         // Parse dns (optional)
         let dns: Option<DnsConfig> = map

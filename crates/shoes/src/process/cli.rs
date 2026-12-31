@@ -229,7 +229,7 @@ pub(super) async fn run_inner(
     let mut prepared = tokio::select! {
         biased;
         _ = shutdown.recv() => return Ok(()),
-        result = Box::pin(lifetime.scope(prepare_tracking(&paths, configs, None, None, &mut discovered, control, &topology))) => result?,
+        result = Box::pin(lifetime.scope(prepare_tracking(&paths, configs, None, &mut discovered, control, &topology, false))) => result?,
     };
     network.prepare_network().await?;
     #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
@@ -451,7 +451,7 @@ pub(super) async fn run_inner(
             },
             result = wait_with_reconciliation(async {
                 let configs = config::load_config_files(&paths).await?;
-                lifetime.scope(prepare_tracking(&paths, configs, Some(&prepared.dns), Some(&prepared), &mut discovered, control, &topology)).await
+                lifetime.scope(prepare_tracking(&paths, configs, Some(&prepared), &mut discovered, control, &topology, false)).await
             }, network) => result,
         };
         let mut candidate = match candidate {

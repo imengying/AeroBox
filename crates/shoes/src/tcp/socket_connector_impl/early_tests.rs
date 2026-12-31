@@ -90,7 +90,8 @@ async fn quic_early_ech_accept_reject_rotate_failure_cancellation_and_deadline_w
             let network = crate::network_tasks::NetworkLifetime::default();
             let mut connector = network.scope(async { SocketConnectorImpl::from_config(&config, Some(&target)).unwrap() }).await;
             let tickets = Arc::new(Tickets { cache: rustls::client::ClientSessionMemoryCache::new(16), count: AtomicUsize::new(0), arrived: Default::default() });
-            let TransportConfig::Quic { ech: Some(ech), .. } = &mut connector.transport else { panic!("missing ECH"); };
+            let TransportConfig::Quic(quic) = &mut connector.transport else { panic!("missing QUIC"); };
+            let ech = quic.ech.as_mut().expect("missing ECH");
             Arc::make_mut(&mut ech.base).resumption = rustls::client::Resumption::store(tickets.clone());
             let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
             let target: ResolvedLocation = target.into();

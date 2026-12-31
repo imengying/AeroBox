@@ -400,16 +400,11 @@ impl ClientPems<'_> {
                     root_certificates: vec![cert.to_owned()],
                     ..Default::default()
                 };
-                crate::rustls_config_util::try_create_client_config_with_options(
-                    false,
-                    vec![],
-                    vec![],
-                    true,
-                    None,
-                    false,
-                    &Default::default(),
-                    &options,
-                )?;
+                crate::rustls_config_util::TlsClientParams {
+                    verify_webpki: false,
+                    ..Default::default()
+                }
+                .build(&Default::default(), &options)?;
             }
             if let Some(key) = key.filter(|value| !crate::config::pem::is_pem_file_path(value)) {
                 use rustls::pki_types::pem::PemObject;
@@ -516,16 +511,12 @@ pub(super) fn validate_client_parameters(
                 &quic_config.server_fingerprints.clone().into_vec(),
             )?;
         } else {
-            crate::rustls_config_util::try_create_client_config_with_options(
-                false,
-                vec![],
-                vec![],
-                true,
-                None,
-                true,
-                &quic_config.key_exchange_groups,
-                &options,
-            )?;
+            crate::rustls_config_util::TlsClientParams {
+                verify_webpki: false,
+                tls13_only: true,
+                ..Default::default()
+            }
+            .build(&quic_config.key_exchange_groups, &options)?;
         }
 
         let crate::config::types::ClientQuicConfig {
@@ -739,16 +730,13 @@ pub(super) fn validate_client_proxy_config(
                     &tls_config.server_fingerprints.clone().into_vec(),
                 )?;
             } else {
-                crate::rustls_config_util::try_create_client_config_with_options(
-                    false,
-                    vec![],
-                    tls_config.alpn_protocols.clone().into_vec(),
-                    true,
-                    None,
-                    tls_config.vision,
-                    &tls_config.key_exchange_groups,
-                    &options,
-                )?;
+                crate::rustls_config_util::TlsClientParams {
+                    verify_webpki: false,
+                    alpn_protocols: tls_config.alpn_protocols.as_slice(),
+                    tls13_only: tls_config.vision,
+                    ..Default::default()
+                }
+                .build(&tls_config.key_exchange_groups, &options)?;
             }
 
             if tls_config.cert.is_none() != tls_config.key.is_none() {
@@ -857,15 +845,12 @@ pub(super) fn validate_client_certificates(
     key: Option<&str>,
 ) -> std::io::Result<()> {
     if let (Some(cert), Some(key)) = (cert, key) {
-        crate::rustls_config_util::try_create_client_config(
-            false,
-            vec![],
-            vec![],
-            true,
-            Some((key.as_bytes().to_vec(), cert.as_bytes().to_vec())),
-            false,
-            &Default::default(),
-        )?;
+        crate::rustls_config_util::TlsClientParams {
+            verify_webpki: false,
+            client_key_and_cert: Some((key.as_bytes().to_vec(), cert.as_bytes().to_vec())),
+            ..Default::default()
+        }
+        .build(&Default::default(), &Default::default())?;
     }
     Ok(())
 }

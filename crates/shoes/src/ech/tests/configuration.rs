@@ -106,7 +106,10 @@ async fn compiler_embeds_ca_and_ech_files_before_connections_are_created() {
         let validated = compile(input).await.unwrap();
         let client = compiled_client(&validated);
         let options = tls_options(client);
-        assert_eq!(options.root_certificates, [certificate_pem.clone()]);
+        assert_eq!(
+            options.root_certificates,
+            std::slice::from_ref(&certificate_pem)
+        );
         let ech = options.ech.as_ref().unwrap();
         assert_eq!(ech.config.as_deref(), Some(ech_pem.as_str()));
         assert!(ech.config_path.is_none());
@@ -114,16 +117,11 @@ async fn compiler_embeds_ca_and_ech_files_before_connections_are_created() {
         // Deleting the originals must not turn runtime construction into file I/O.
         std::fs::remove_file(ca_path).unwrap();
         std::fs::remove_file(ech_path).unwrap();
-        let mut tls = crate::rustls_config_util::try_create_client_config_with_options(
-            true,
-            vec![],
-            vec![],
-            true,
-            None,
-            quic,
-            &Default::default(),
-            options,
-        )
+        let mut tls = crate::rustls_config_util::TlsClientParams {
+            tls13_only: quic,
+            ..Default::default()
+        }
+        .build(&Default::default(), options)
         .unwrap();
         tls.set_ech_config(ech.static_config().unwrap().unwrap())
             .unwrap();

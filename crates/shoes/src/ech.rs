@@ -36,33 +36,33 @@ pub struct EchOptions {
 impl EchOptions {
     /// Resolve files while loading configuration, not on a connection's hot path.
     pub(crate) fn embed(&mut self) -> io::Result<()> {
-        if self.config.as_ref().is_none_or(String::is_empty) {
-            if let Some(path) = self.config_path.as_ref().filter(|p| !p.is_empty()) {
-                let mut options = std::fs::OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
-                }
-                let file = options.open(path)?;
-                if !file.metadata()?.is_file() {
-                    return Err(invalid("ECH config path must be a regular file"));
-                }
-                let mut data = String::new();
-                file.take(MAX_PEM as u64 + 1).read_to_string(&mut data)?;
-                if data.len() > MAX_PEM {
-                    return Err(invalid("ECH config PEM exceeds 128 KiB"));
-                }
-                self.config = Some(data);
+        if self.config.as_ref().is_none_or(String::is_empty)
+            && let Some(path) = self.config_path.as_ref().filter(|p| !p.is_empty())
+        {
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
             }
+            let file = options.open(path)?;
+            if !file.metadata()?.is_file() {
+                return Err(invalid("ECH config path must be a regular file"));
+            }
+            let mut data = String::new();
+            file.take(MAX_PEM as u64 + 1).read_to_string(&mut data)?;
+            if data.len() > MAX_PEM {
+                return Err(invalid("ECH config PEM exceeds 128 KiB"));
+            }
+            self.config = Some(data);
         }
         self.config_path = None;
         self.static_config()?;
-        if let Some(name) = self.query_server_name.as_ref().filter(|n| !n.is_empty()) {
-            if crate::dns::canonical_hostname(name).is_none() {
-                return Err(invalid("ECH query_server_name requires a DNS hostname"));
-            }
+        if let Some(name) = self.query_server_name.as_ref().filter(|n| !n.is_empty())
+            && crate::dns::canonical_hostname(name).is_none()
+        {
+            return Err(invalid("ECH query_server_name requires a DNS hostname"));
         }
         Ok(())
     }
@@ -163,13 +163,12 @@ impl Policy {
         // and any in-flight DNS request; no detached query survives its caller.
         tokio::time::timeout_at(deadline, async {
             let mut cache = self.cache.lock().await;
-            if let Some(cached) = &*cache {
-                if cached
+            if let Some(cached) = &*cache
+                && cached
                     .expires
                     .is_none_or(|expires| expires > Instant::now())
-                {
-                    return Ok(cached.mode.clone());
-                }
+            {
+                return Ok(cached.mode.clone());
             }
             *cache = None;
             if let Some(mode) = &self.inline {

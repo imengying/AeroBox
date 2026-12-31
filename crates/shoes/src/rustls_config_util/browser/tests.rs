@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::tls::TlsClientFingerprint;
-use crate::rustls_config_util::try_create_client_config_with_options;
+use crate::rustls_config_util::TlsClientParams;
 use std::sync::Arc;
 
 fn options() -> TlsClientOptions {
@@ -10,16 +10,11 @@ fn options() -> TlsClientOptions {
     }
 }
 fn client(options: &TlsClientOptions, tls13: bool) -> io::Result<ClientConfig> {
-    try_create_client_config_with_options(
-        true,
-        vec![],
-        vec![],
-        true,
-        None,
-        tls13,
-        &Default::default(),
-        options,
-    )
+    TlsClientParams {
+        tls13_only: tls13,
+        ..Default::default()
+    }
+    .build(&Default::default(), options)
 }
 #[test]
 fn explicit_profile_preserves_default_tls_and_rejects_conflicting_policy() {
@@ -56,17 +51,9 @@ fn explicit_profile_preserves_default_tls_and_rejects_conflicting_policy() {
     }
     let groups = serde_json::from_str::<TlsKeyExchangeGroups>("[\"X25519\"]").unwrap();
     assert!(
-        try_create_client_config_with_options(
-            true,
-            vec![],
-            vec![],
-            true,
-            None,
-            false,
-            &groups,
-            &options()
-        )
-        .is_err()
+        TlsClientParams::default()
+            .build(&groups, &options())
+            .is_err()
     );
     assert!(serde_json::from_str::<TlsClientOptions>(r#"{"fingerprint":"chrome133"}"#).is_err());
     assert!(
@@ -108,8 +95,8 @@ fn pair(
         server.process_new_packets()?;
         wire.clear();
         server.write_tls(&mut wire).unwrap();
-        for chunk in wire.chunks(23) {
-            client.read_tls(&mut chunk.as_ref()).unwrap();
+        for mut chunk in wire.chunks(23) {
+            client.read_tls(&mut chunk).unwrap();
             client.process_new_packets()?;
         }
         if !client.is_handshaking() && !server.is_handshaking() {

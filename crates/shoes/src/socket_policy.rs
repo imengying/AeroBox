@@ -334,18 +334,21 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.to_string(), "controlled bootstrap failed");
         assert!(
-            crate::address::NetLocationPortRange::from_str("localhost:80")
+            "localhost:80"
+                .parse::<crate::address::NetLocationPortRange>()
                 .unwrap()
                 .to_socket_addrs()
                 .is_err()
         );
         assert!(
-            crate::address::NetLocationPortRange::from_str("127.0.0.1:80")
+            "127.0.0.1:80"
+                .parse::<crate::address::NetLocationPortRange>()
                 .unwrap()
                 .to_socket_addrs()
                 .is_ok()
         );
-        let scoped = crate::address::NetLocationPortRange::from_str("[fe80::1%2]:80-81")
+        let scoped = "[fe80::1%2]:80-81"
+            .parse::<crate::address::NetLocationPortRange>()
             .unwrap()
             .to_socket_addrs()
             .unwrap();

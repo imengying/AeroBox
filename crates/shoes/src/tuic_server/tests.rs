@@ -321,24 +321,26 @@ mod auth_tests {
         fragment: bool,
     ) -> Peer {
         let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
-        let mut rule = crate::config::ResolvedRuleConfig::default();
-        rule.action = crate::config::ResolvedRuleActionConfig::Allow {
-            override_address: None,
-            client_chains: crate::option_util::NoneOrSome::One(
-                crate::config::ResolvedClientChain {
-                    hops: crate::option_util::OneOrSome::One(
-                        crate::config::ResolvedClientHop::Single(
-                            crate::config::ResolvedClientConfig {
-                                dial_options: crate::dial_options::DialOptions {
-                                    udp_fragment: Some(fragment),
+        let rule = crate::config::ResolvedRuleConfig {
+            action: crate::config::ResolvedRuleActionConfig::Allow {
+                override_address: None,
+                client_chains: crate::option_util::NoneOrSome::One(
+                    crate::config::ResolvedClientChain {
+                        hops: crate::option_util::OneOrSome::One(
+                            crate::config::ResolvedClientHop::Single(
+                                crate::config::ResolvedClientConfig {
+                                    dial_options: crate::dial_options::DialOptions {
+                                        udp_fragment: Some(fragment),
+                                        ..Default::default()
+                                    },
                                     ..Default::default()
                                 },
-                                ..Default::default()
-                            },
+                            ),
                         ),
-                    ),
-                },
-            ),
+                    },
+                ),
+            },
+            ..Default::default()
         };
         let selector = Arc::new(create_test_selector(vec![rule], resolver.clone()).unwrap());
         connect_with_limits(selector, resolver, limits).await

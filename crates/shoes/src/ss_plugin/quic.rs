@@ -114,13 +114,13 @@ impl std::fmt::Debug for Pool {
 impl Drop for Pool {
     fn drop(&mut self) {
         for slot in self.slots.get_mut().iter() {
-            if let Ok(stored) = slot.session.try_lock() {
-                if let Some(session) = stored.as_ref() {
-                    session
-                        .0
-                        .connection
-                        .close(0u32.into(), b"plugin client stopped");
-                }
+            if let Ok(stored) = slot.session.try_lock()
+                && let Some(session) = stored.as_ref()
+            {
+                session
+                    .0
+                    .connection
+                    .close(0u32.into(), b"plugin client stopped");
             }
         }
     }

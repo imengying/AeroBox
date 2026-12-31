@@ -158,11 +158,7 @@ async fn naive_network_registry_rejects_stale_bindings_and_does_not_retain_endpo
         .udp(|binding| Ok(binding.unwrap().clone()))
         .unwrap();
     let connector = SocketConnectorImpl::from_config(&config, Some(&config.address)).unwrap();
-    let super::super::TransportConfig::Quic {
-        naive: Some(endpoints),
-        ..
-    } = &connector.transport
-    else {
+    let super::super::QuicEndpoints::Naive(endpoints) = &connector.quic().unwrap().endpoints else {
         panic!("missing Naive endpoint configuration");
     };
     let address = "127.0.0.1:443".parse().unwrap();

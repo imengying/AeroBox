@@ -144,13 +144,13 @@ pub(super) fn mixed(
     settings: &Settings,
     port: std::num::NonZeroU16,
     rules: Vec<ConfigSelection<RuleConfig>>,
-) -> Result<Config> {
-    Ok(Config::Server(ServerConfig {
+) -> Config {
+    Config::Server(ServerConfig {
         name: Some("mixed-in".into()),
         sniff: settings.sniff,
         dns_hijack: settings.dns_hijack,
         bind_location: BindLocation::Address(OneOrSome::One(
-            crate::net::address::NetLocationPortRange::from_str(&format!("127.0.0.1:{port}"))?,
+            NetLocation::from_ip_addr(std::net::Ipv4Addr::LOCALHOST.into(), port.get()).into(),
         )),
         protocol: ServerProxyConfig::Mixed {
             username: None,
@@ -162,7 +162,7 @@ pub(super) fn mixed(
         quic_settings: None,
         rules: NoneOrSome::Some(rules),
         dns: None,
-    }))
+    })
 }
 
 pub(super) fn tun(settings: &Settings, rules: Vec<ConfigSelection<RuleConfig>>) -> Config {

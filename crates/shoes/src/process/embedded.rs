@@ -11,7 +11,7 @@ use crate::tcp::tcp_server::TcpListeners;
 #[cfg(feature = "tun")]
 use super::duplicate_embedded_tun_fds;
 use super::{
-    PreparedServers, RunningServers, prepare_tracking_mode, remote_rule_change, validate_configs,
+    PreparedServers, RunningServers, prepare_tracking, remote_rule_change, validate_configs,
 };
 
 pub(crate) async fn check_embedded(configs: Vec<Config>) -> io::Result<()> {
@@ -96,10 +96,9 @@ impl EmbeddedProcess {
             _ = cancellation.cancelled() => Err(cancelled()),
             result = Box::pin(lifetime.scope(async {
                 platform.refresh_dns()?;
-                let mut prepared = prepare_tracking_mode(
+                let mut prepared = prepare_tracking(
                     &[],
                     configs.clone(),
-                    None,
                     None,
                     &mut |_, _, _| {},
                     &mut control,
@@ -190,10 +189,9 @@ impl EmbeddedProcess {
         };
         let mut candidate = self
             .lifetime
-            .scope(prepare_tracking_mode(
+            .scope(prepare_tracking(
                 &[],
                 configs.clone(),
-                Some(&self.prepared.dns),
                 Some(&self.prepared),
                 &mut |_, _, _| {},
                 &mut self.control,
