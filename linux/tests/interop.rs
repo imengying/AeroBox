@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
-    net::{TcpStream, UdpSocket},
+    net::TcpStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, atomic::Ordering},
@@ -210,12 +210,7 @@ fn aead_vmess_authentication_carries_tcp_and_udp_over_plain_tls_and_stream_trans
         let case = dir.path().join(name);
         fs::create_dir(&case).unwrap();
         let port = support::free_port();
-        let ready = loop {
-            let candidate = support::free_port();
-            if candidate != port {
-                break candidate;
-            }
-        };
+        let ready = support::free_port();
         let mut inbound = json!({"type":"vmess", "tag":"aead-vmess", "listen":"127.0.0.1", "listen_port":port, "users":[{"name":"fixture", "uuid":identity, "alterId":0}]});
         let mut node = json!({"type":"vmess", "tag":name, "server":"127.0.0.1", "server_port":port, "uuid":identity, "security":cipher});
         if tls {
@@ -356,21 +351,8 @@ fn android_protocols_exchange_payload_with_an_independent_server() {
         let case = dir.path().join(kind);
         fs::create_dir(&case).unwrap();
         let quic = matches!(kind, "hysteria2" | "tuic" | "tuic-quic" | "tuic-uot");
-        let port = if quic {
-            UdpSocket::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port()
-        } else {
-            support::free_port()
-        };
-        let ready = loop {
-            let ready = support::free_port();
-            if ready != port {
-                break ready;
-            }
-        };
+        let port = support::free_port();
+        let ready = support::free_port();
         let protocol = match kind {
             "ss2022" => "shadowsocks",
             "vmess-xudp" => "vmess",
@@ -615,12 +597,7 @@ fn subscription_transports_exchange_payload_with_an_independent_server() {
         let case = dir.path().join(&name);
         fs::create_dir(&case).unwrap();
         let port = support::free_port();
-        let ready = loop {
-            let ready = support::free_port();
-            if ready != port {
-                break ready;
-            }
-        };
+        let ready = support::free_port();
         let mut inbound =
             json!({"type":kind,"tag":"tested-protocol","listen":"127.0.0.1","listen_port":port});
         let mut node = json!({"type":kind,"tag":&name,"server":"127.0.0.1","server_port":port});
@@ -674,12 +651,7 @@ fn subscription_transports_exchange_payload_with_an_independent_server() {
             "route":{"final":"direct"}
         });
         if transport_name.starts_with("reality") {
-            let template_port = loop {
-                let candidate = support::free_port();
-                if candidate != port && candidate != ready {
-                    break candidate;
-                }
-            };
+            let template_port = support::free_port();
             config["inbounds"][0]["tls"] = json!({
                 "enabled":true,"server_name":"localhost",
                 "reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":template_port},"private_key":private_key,"short_id":["0123456789abcdef"]}

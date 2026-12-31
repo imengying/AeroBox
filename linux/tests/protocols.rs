@@ -7,7 +7,7 @@ use aerobox_for_linux::{protocol, subscription};
 use serde_json::json;
 use std::{
     io::{Read, Write},
-    net::{TcpListener, UdpSocket},
+    net::TcpListener,
     time::Duration,
 };
 
@@ -44,15 +44,7 @@ fn android_protocols_carry_tcp_and_udp_payloads_and_release_listeners() {
     ] {
         let inbound = support::free_port();
         let quic = matches!(kind, "hysteria2" | "tuic");
-        let peer = if quic {
-            UdpSocket::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port()
-        } else {
-            support::free_port()
-        };
+        let peer = support::free_port();
         let mut node =
             json!({"tag":"test-node","type":kind,"server":"127.0.0.1","server_port":peer});
         let mut server = json!({"address":format!("127.0.0.1:{peer}"),"rules":[{"conditions":{"any_destination":true},"action":"allow"}]});

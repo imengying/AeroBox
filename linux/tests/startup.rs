@@ -13,6 +13,16 @@ use std::{
 };
 use support::{App, Server, runtime_lock, socks_node};
 
+#[test]
+fn pending_listener_ports_are_distinct_and_excluded_from_automatic_allocation() {
+    let mut pending = std::collections::HashSet::new();
+    for _ in 0..128 {
+        let port = support::free_port();
+        assert!(!support::EPHEMERAL_PORTS.contains(&port));
+        assert!(pending.insert(port), "reissued pending port {port}");
+    }
+}
+
 type PendingRule = (Server, mpsc::Receiver<()>, mpsc::Sender<()>);
 fn pending_rule() -> PendingRule {
     pending_rule_body(include_bytes!("../resources/rules/geoip-cn.srs").to_vec())

@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Write},
-    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, LazyLock, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -26,12 +26,29 @@ pub fn runtime_lock() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+// Configured listeners bind later. A port obtained from :0 and released here
+// can be handed straight back to a fixture server or an outgoing connection.
+pub static EPHEMERAL_PORTS: LazyLock<std::ops::RangeInclusive<u16>> = LazyLock::new(|| {
+    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
+    let mut bounds = range.split_ascii_whitespace().map(|s| s.parse().unwrap());
+    bounds.next().unwrap()..=bounds.next().unwrap()
+});
+
 pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    // Offset each test binary by PID. An odd stride visits every port before wraparound.
+    static NEXT: LazyLock<AtomicU16> = LazyLock::new(|| AtomicU16::new(std::process::id() as u16));
+    for _ in 0..=u16::MAX {
+        let port = NEXT.fetch_add(7919, Ordering::Relaxed);
+        let addr = (Ipv4Addr::LOCALHOST, port);
+        if port >= 1024
+            && !EPHEMERAL_PORTS.contains(&port)
+            && TcpListener::bind(addr).is_ok()
+            && UdpSocket::bind(addr).is_ok()
+        {
+            return port;
+        }
+    }
+    panic!("no free loopback port outside the ephemeral range");
 }
 
 pub fn service(store: Store) -> Arc<Service> {
