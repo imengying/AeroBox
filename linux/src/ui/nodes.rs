@@ -1,5 +1,7 @@
 use super::{AppController, NodeItem};
-use aerobox_for_linux::{engine::Service, model::NodeSelection, net::session::CancellationToken};
+use aerobox_for_linux::{
+    engine::Service, model::NodeSelection, net::runtime::session::CancellationToken,
+};
 use slint::Model;
 use std::{
     collections::{HashMap, HashSet},

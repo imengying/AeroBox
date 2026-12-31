@@ -201,7 +201,7 @@ async fn representative_examples_pass_native_validation() {
             .await
             .unwrap_or_else(|error| panic!("{example}: {error}"));
         if validated.catalog.is_some() {
-            crate::control::validation::validate_resources(&validated)
+            crate::runtime::control::validation::validate_resources(&validated)
                 .unwrap_or_else(|error| panic!("{example}: {error}"));
         }
         assert!(!validated.configs.is_empty(), "{example}");

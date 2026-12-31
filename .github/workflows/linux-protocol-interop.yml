@@ -9,6 +9,7 @@ on:
       - "rust-toolchain.toml"
       - ".cargo/**"
       - "linux/**"
+      - "tools/**"
       - "crates/**"
       - "vendor/**"
       - "!vendor/softbuffer/**"
@@ -25,6 +26,7 @@ on:
       - "rust-toolchain.toml"
       - ".cargo/**"
       - "linux/**"
+      - "tools/**"
       - "crates/**"
       - "vendor/**"
       - "!vendor/softbuffer/**"
@@ -95,7 +97,7 @@ jobs:
       - name: Test against independent protocol implementations
         run: |
           set -o pipefail
-          scripts/test-protocols.sh 2>&1 | tee target/protocol-interop.log
+          ../tools/test-protocols.sh 2>&1 | tee target/protocol-interop.log
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

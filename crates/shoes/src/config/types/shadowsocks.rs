@@ -3,7 +3,7 @@
 use base64::engine::{Engine as _, general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 
-use crate::shadowsocks::ShadowsocksCipher;
+use crate::protocol::shadowsocks::ShadowsocksCipher;
 
 #[derive(Clone)]
 pub enum ShadowsocksConfig {

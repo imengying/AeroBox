@@ -63,7 +63,7 @@ impl Service {
                     if !next.same_config(previous)
                         || next.settings.dns_cache != previous.settings.dns_cache
                     {
-                        let cancelled = crate::net::session::CancellationToken::new();
+                        let cancelled = crate::net::runtime::session::CancellationToken::new();
                         *self.starting.lock().unwrap() = Some(cancelled.clone());
                         let _clear = DropGuard::new((), |()| {
                             self.starting.lock().unwrap().take();

@@ -119,7 +119,7 @@ pub struct ServerQuicConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate_source: Option<String>,
     #[serde(skip)]
-    pub certificate_binding: Option<std::sync::Arc<crate::certificates::Source>>,
+    pub certificate_binding: Option<std::sync::Arc<crate::runtime::certificates::Source>>,
     #[serde(
         default,
         skip_serializing_if = "super::tls::TlsKeyExchangeGroups::is_default"

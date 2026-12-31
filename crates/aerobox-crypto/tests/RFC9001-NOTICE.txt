@@ -1,5 +1,5 @@
 The packet test vectors in provider.rs and
-../validation/transport/tests/transport.rs are derived from RFC 9001,
+../../shoes/src/transport/crypto/transport_tests.rs are derived from RFC 9001,
 Appendix A (https://www.rfc-editor.org/rfc/rfc9001.html#appendix-A).
 
 Copyright (c) 2021 IETF Trust and the persons identified as the document

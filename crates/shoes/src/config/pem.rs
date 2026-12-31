@@ -21,8 +21,8 @@ use crate::config::ConfigSelection;
 pub async fn convert_cert_paths(
     mut all_configs: Vec<Config>,
 ) -> std::io::Result<(Vec<Config>, usize)> {
-    crate::rule_set::validate_remote_paths(&mut all_configs, &[])?;
-    crate::certificates::configure(&mut all_configs)?;
+    crate::network::rule_set::validate_remote_paths(&mut all_configs, &[])?;
+    crate::runtime::certificates::configure(&mut all_configs)?;
     let mut path_pem_names: HashMap<String, String> = HashMap::new();
     let mut data_configs = vec![];
     let mut load_count = 0usize;
@@ -157,12 +157,12 @@ fn pem_dependencies(
         if let Config::CertificateSource(source) = config {
             source.validate_file_paths()?;
             match &source.source {
-                crate::certificates::SourceConfig::Files { cert, key }
+                crate::runtime::certificates::SourceConfig::Files { cert, key }
                     if include_server_identities =>
                 {
                     paths.extend([cert.clone(), key.clone()]);
                 }
-                crate::certificates::SourceConfig::Acme(acme) => {
+                crate::runtime::certificates::SourceConfig::Acme(acme) => {
                     paths.extend(acme.ca_cert.iter().cloned());
                 }
                 _ => {}
@@ -188,7 +188,7 @@ fn pem_dependencies(
 }
 
 fn visit_config_pems(config: &mut Config, visitor: &mut PemVisitor<'_>) -> std::io::Result<()> {
-    crate::rule_set::visit_sources(std::slice::from_mut(config), &mut |source| {
+    crate::network::rule_set::visit_sources(std::slice::from_mut(config), &mut |source| {
         if let Some(download) = &mut source.download {
             for hop in download.client_chain.hops.iter_mut() {
                 gather_pem_file_paths_from_chain_hop(hop, visitor);

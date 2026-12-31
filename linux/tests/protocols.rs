@@ -2,7 +2,7 @@
 //! These local peers test framing, encryption, authentication and lifecycle;
 //! interoperability with independent implementations is tested separately.
 mod support;
-use aerobox_for_linux::net::session::Session;
+use aerobox_for_linux::net::runtime::session::Session;
 use aerobox_for_linux::{protocol, subscription};
 use serde_json::json;
 use std::{
@@ -241,10 +241,10 @@ fn android_protocols_carry_tcp_and_udp_payloads_and_release_listeners() {
 fn bundled_srs_rules_roundtrip_without_losing_conditions() {
     for rule in aerobox_for_linux::model::builtin_resources() {
         let bytes = aerobox_for_linux::model::builtin_seed(&rule.id).unwrap();
-        aerobox_for_linux::net::rule_set::validate_bytes(bytes, true).unwrap();
-        let source = aerobox_for_linux::net::rule_set::decompile_srs(bytes).unwrap();
+        aerobox_for_linux::net::network::rule_set::validate_bytes(bytes, true).unwrap();
+        let source = aerobox_for_linux::net::network::rule_set::decompile_srs(bytes).unwrap();
         let encoded = serde_json::to_vec(&source).unwrap();
-        aerobox_for_linux::net::rule_set::validate_bytes(&encoded, false).unwrap();
+        aerobox_for_linux::net::network::rule_set::validate_bytes(&encoded, false).unwrap();
         assert!(!source["rules"].as_array().unwrap().is_empty());
         let dir = tempfile::tempdir().unwrap();
         let binary_path = dir.path().join("original.srs");
@@ -253,9 +253,9 @@ fn bundled_srs_rules_roundtrip_without_losing_conditions() {
         std::fs::write(&json_path, encoded).unwrap();
         let compile = |path, format| {
             let input = serde_json::from_value(json!({"path":path,"format":format})).unwrap();
-            aerobox_for_linux::net::rule_set::load_source(
+            aerobox_for_linux::net::network::rule_set::load_source(
                 &input,
-                &mut aerobox_for_linux::net::rules::Compiler::default(),
+                &mut aerobox_for_linux::net::network::rules::Compiler::default(),
             )
             .unwrap()
         };

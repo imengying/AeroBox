@@ -6,6 +6,8 @@
 compile_error!("AeroBox Server supports Linux x86_64/aarch64 with glibc or musl");
 
 mod config;
+mod listeners;
+use listeners::run_server;
 
 use aerobox_net_common::ssrf::SsrfPolicy;
 use anyhow::{Context, Result, bail};
@@ -16,8 +18,8 @@ use base64::{
 use shadowsocks_service::server::ServerBuilder;
 use shadowsocks_service::shadowsocks::ServerConfig;
 use shoes::embedding::EmbeddedCore;
-use shoes::tsubasa::{
-    self, AsyncStream, DialTcpFuture, DialUdpFuture, OutboundDialer, TsubasaServer,
+use shoes::protocol::tsubasa::{
+    AsyncStream, DialTcpFuture, DialUdpFuture, OutboundDialer, TsubasaServer,
 };
 use std::{
     ffi::OsString,
@@ -29,8 +31,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::watch;
+
+#[cfg(test)]
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -298,250 +300,6 @@ async fn run_check(listeners: config::Listeners) -> Result<()> {
     }
     println!("配置有效");
     Ok(())
-}
-
-struct RunningListeners {
-    shutdown_tx: watch::Sender<bool>,
-    workers: JoinSet<Result<()>>,
-    vless: Option<EmbeddedCore>,
-}
-
-impl RunningListeners {
-    async fn start(listeners: config::Listeners, ssrf_policy: SsrfPolicy) -> Result<Self> {
-        let (shutdown_tx, workers) =
-            spawn_non_vless_workers(listeners.shadowsocks, listeners.tsubasa, ssrf_policy).await?;
-        let vless = if listeners.vless.is_empty() {
-            None
-        } else {
-            match EmbeddedCore::start_server(listeners.vless).await {
-                Ok(core) => Some(core),
-                Err(err) => {
-                    shutdown_workers(shutdown_tx, workers).await;
-                    return Err(err).context("启动 VLESS 入站");
-                }
-            }
-        };
-        Ok(Self {
-            shutdown_tx,
-            workers,
-            vless,
-        })
-    }
-
-    async fn reload(
-        &mut self,
-        new_listeners: config::Listeners,
-        ssrf_policy: SsrfPolicy,
-    ) -> Result<()> {
-        // Validate VLESS before stopping any live listener so malformed configs never interrupt service.
-        if !new_listeners.vless.is_empty() {
-            EmbeddedCore::check(new_listeners.vless.clone())
-                .await
-                .context("校验新 VLESS 配置")?;
-        }
-
-        // Stop old SS2022/Tsubasa workers and wait for all bound FDs to close before rebinding.
-        let (placeholder_tx, _) = watch::channel(false);
-        let old_tx = std::mem::replace(&mut self.shutdown_tx, placeholder_tx);
-        let old_workers = std::mem::take(&mut self.workers);
-        shutdown_workers(old_tx, old_workers).await;
-
-        let (shutdown_tx, workers) = spawn_non_vless_workers(
-            new_listeners.shadowsocks,
-            new_listeners.tsubasa,
-            ssrf_policy,
-        )
-        .await?;
-        self.shutdown_tx = shutdown_tx;
-        self.workers = workers;
-
-        match (&self.vless, new_listeners.vless.is_empty()) {
-            (Some(core), false) => {
-                core.reload(new_listeners.vless)
-                    .await
-                    .context("重载 VLESS 入站")?;
-            }
-            (Some(_), true) => {
-                if let Some(core) = self.vless.take() {
-                    shutdown_vless(core).await?;
-                }
-            }
-            (None, false) => {
-                self.vless = Some(
-                    EmbeddedCore::start_server(new_listeners.vless)
-                        .await
-                        .context("启动新 VLESS 入站")?,
-                );
-            }
-            (None, true) => {}
-        }
-        Ok(())
-    }
-
-    async fn shutdown(self) -> Result<()> {
-        shutdown_workers(self.shutdown_tx, self.workers).await;
-        if let Some(core) = self.vless {
-            shutdown_vless(core).await?;
-        }
-        Ok(())
-    }
-}
-
-async fn spawn_non_vless_workers(
-    shadowsocks: Vec<ServerConfig>,
-    tsubasa: Vec<tsubasa::ServerConfig>,
-    ssrf_policy: SsrfPolicy,
-) -> Result<(watch::Sender<bool>, JoinSet<Result<()>>)> {
-    let mut ss_servers = Vec::with_capacity(shadowsocks.len());
-    for config in shadowsocks {
-        let address = config.addr().to_string();
-        ss_servers.push(
-            shadowsocks_builder(config, OUTBOUND_CONNECT_TIMEOUT, ssrf_policy)
-                .build()
-                .await
-                .with_context(|| format!("监听 SS2022 {address}"))?,
-        );
-    }
-
-    let mut tsubasa_servers = Vec::with_capacity(tsubasa.len());
-    let tsubasa_dialer: Arc<dyn OutboundDialer> = Arc::new(ServerOutboundDialer::new(ssrf_policy));
-    for config in tsubasa {
-        let addr_desc = config
-            .listen_addrs
-            .first()
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        tsubasa_servers.push(
-            TsubasaServer::bind(config, Arc::clone(&tsubasa_dialer))
-                .await
-                .with_context(|| format!("监听 Tsubasa {addr_desc}"))?,
-        );
-    }
-
-    let (shutdown_tx, _) = watch::channel(false);
-    let mut workers: JoinSet<Result<()>> = JoinSet::new();
-    for server in ss_servers {
-        let mut rx = shutdown_tx.subscribe();
-        let rx_done = shutdown_tx.subscribe();
-        workers.spawn(async move {
-            server
-                .run_until(async move {
-                    let _ = rx.wait_for(|&stop| stop).await;
-                })
-                .await
-                .context("SS2022 监听失败")?;
-            if *rx_done.borrow() {
-                Ok(())
-            } else {
-                Err(anyhow::anyhow!("SS2022 监听已结束"))
-            }
-        });
-    }
-    for server in tsubasa_servers {
-        let mut rx = shutdown_tx.subscribe();
-        let rx_done = shutdown_tx.subscribe();
-        workers.spawn(async move {
-            server
-                .run_until(async move {
-                    let _ = rx.wait_for(|&stop| stop).await;
-                })
-                .await
-                .context("Tsubasa 监听失败")?;
-            if *rx_done.borrow() {
-                Ok(())
-            } else {
-                Err(anyhow::anyhow!("Tsubasa 监听已结束"))
-            }
-        });
-    }
-    Ok((shutdown_tx, workers))
-}
-
-async fn shutdown_workers(shutdown_tx: watch::Sender<bool>, mut workers: JoinSet<Result<()>>) {
-    let _ = shutdown_tx.send(true);
-    let drained = timeout(SHUTDOWN_TIMEOUT, async {
-        while workers.join_next().await.is_some() {}
-    })
-    .await;
-    if drained.is_err() {
-        log::warn!(
-            "listener shutdown timed out after {SHUTDOWN_TIMEOUT:?}; aborting remaining tasks"
-        );
-        workers.shutdown().await;
-    }
-}
-
-async fn shutdown_vless(core: EmbeddedCore) -> Result<()> {
-    match timeout(SHUTDOWN_TIMEOUT, core.shutdown()).await {
-        Ok(res) => res.context("停止 VLESS 入站"),
-        Err(_) => {
-            log::warn!("VLESS listener shutdown timed out after {SHUTDOWN_TIMEOUT:?}");
-            Ok(())
-        }
-    }
-}
-
-#[tokio::main]
-async fn run_server(
-    path: &Path,
-    listeners: config::Listeners,
-    ssrf_policy: SsrfPolicy,
-) -> Result<()> {
-    shoes::logging::init_multi_logger(
-        vec![Box::new(shoes::logging::StderrWriter)],
-        vec![shoes::logging::Directive {
-            name: None,
-            level: listeners.log_level,
-        }],
-    )
-    .map_err(|e| anyhow::anyhow!("初始化日志失败: {e}"))?;
-
-    let mut term = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut hup = signal(SignalKind::hangup())?;
-
-    let _ssrf_guard = shoes::embedding::install_server_ssrf_policy(ssrf_policy);
-    let mut running = RunningListeners::start(listeners, ssrf_policy).await?;
-
-    let result: Result<()> = loop {
-        tokio::select! {
-            _ = async {
-                if let Some(core) = &running.vless {
-                    core.closed().await;
-                }
-            }, if running.vless.is_some() => {
-                break Err(anyhow::anyhow!("VLESS 监听已结束"));
-            }
-            _ = term.recv() => break Ok(()),
-            _ = interrupt.recv() => break Ok(()),
-            _ = hup.recv() => {
-                match config::Listeners::load(path) {
-                    Ok(new_listeners) => {
-                        match running.reload(new_listeners, ssrf_policy).await {
-                            Ok(()) => log::info!("SIGHUP config reload succeeded"),
-                            Err(err) => {
-                                // Validation failures before port release leave old listeners intact;
-                                // if old workers were already stopped, exit with error so a supervisor can restart.
-                                if running.workers.is_empty() && running.vless.is_none() {
-                                    break Err(err.context("SIGHUP 配置重载失败"));
-                                }
-                                log::error!("SIGHUP config reload failed; keeping active config: {err:#}");
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        log::error!("SIGHUP config parse failed; keeping active config: {err:#}");
-                    }
-                }
-            }
-            Some(result) = running.workers.join_next(), if !running.workers.is_empty() => {
-                break result.context("监听任务异常").and_then(|r| r);
-            }
-        }
-    };
-
-    let shutdown_res = running.shutdown().await;
-    result.and(shutdown_res)
 }
 
 #[cfg(test)]

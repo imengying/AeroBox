@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     address::NetLocation,
-    control::flows::{FlowContext, FlowInfo, FlowRegistry},
+    runtime::control::flows::{FlowContext, FlowInfo, FlowRegistry},
 };
 use std::sync::{
     Condvar, Mutex as StdMutex,
@@ -220,7 +220,10 @@ async fn timeout_retains_blocking_capacity_and_cancelled_work_cannot_spawn_more(
     assert_eq!(platform.started.load(Ordering::SeqCst), MAX_PENDING + 1);
 }
 
-fn flow(context: &FlowContext, owner: Option<FlowOwner>) -> crate::control::flows::FlowGuard {
+fn flow(
+    context: &FlowContext,
+    owner: Option<FlowOwner>,
+) -> crate::runtime::control::flows::FlowGuard {
     context.register(
         "tcp",
         &NetLocation::from_str("real.example:8443", None)

@@ -9,6 +9,7 @@ use shadowsocks_service::shadowsocks::{
         udprelay::{ProxySocket, options::UdpSocketControlData},
     },
 };
+use shoes::protocol::tsubasa;
 use std::{io, net::SocketAddr};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -374,7 +375,7 @@ async fn vless_blocks_loopback_targets_by_default() {
 
 #[tokio::test]
 async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
-    use shoes::tsubasa::{
+    use shoes::protocol::tsubasa::{
         ClientConfig, DefaultUdpSocketFactory, LookMode, ObfsMode, TsubasaClient,
     };
 
@@ -628,4 +629,56 @@ fn ssrf_filter_enforces_loopback_and_private_policies() {
         assert!(strict.is_blocked(ip));
     }
     assert!(!strict.is_blocked("1.1.1.1".parse().unwrap()));
+}
+
+#[tokio::test]
+async fn mixed_reload_restores_workers_on_either_bind_failure() {
+    use crate::listeners::{ReloadError, RunningListeners};
+    let _owner = CORE.lock().await;
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let blocked = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let vless = tcp.local_addr().unwrap();
+    let old = udp.local_addr().unwrap();
+    let new = other.local_addr().unwrap();
+    let policy = SsrfPolicy::default();
+    let config = |tcp, udp| config::Listeners {
+        vless: vec![vless_config(tcp)],
+        log_level: log::LevelFilter::Off,
+        workers: config::WorkerConfig {
+            tsubasa: vec![tsubasa::ServerConfig {
+                listen_addrs: vec![udp],
+                credentials: vec![tsubasa::ServerCredential::Psk([7; 32])],
+                look_site: None,
+                fec: false,
+                pq: false,
+                max_rate: 0,
+            }],
+            ..Default::default()
+        },
+    };
+    drop((tcp, udp));
+    let mut active = RunningListeners::start(config(vless, old), policy)
+        .await
+        .unwrap();
+    let mut occupied = Some(other);
+    for target in [vless, blocked.local_addr().unwrap()] {
+        let err = active
+            .reload(config(target, new), policy)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ReloadError::Rejected(_)), "{err:?}");
+        assert_eq!(
+            UdpSocket::bind(old).await.unwrap_err().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        TcpStream::connect(vless).await.unwrap();
+        // Free the UDP candidate so the second failure occurs in VLESS.
+        drop(occupied.take());
+    }
+    active.reload(config(vless, new), policy).await.unwrap();
+    UdpSocket::bind(old).await.unwrap();
+    active.shutdown().await.unwrap();
+    UdpSocket::bind(new).await.unwrap();
 }

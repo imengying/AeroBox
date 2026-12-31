@@ -44,7 +44,7 @@ pub(super) async fn bind(configs: &[ClashApiConfig]) -> io::Result<Vec<Bound>> {
                         );
                     }
                     bound.push(Bound::Tcp(
-                        crate::socket_util::new_tcp_listener(socket, 1024, None)?,
+                        crate::network::socket_util::new_tcp_listener(socket, 1024, None)?,
                         config.clone(),
                     ));
                 }
@@ -151,7 +151,7 @@ pub(super) struct SocketOwner {
 impl SocketOwner {
     async fn bind(path: &std::path::Path) -> io::Result<(tokio::net::UnixListener, Self)> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-        let path = crate::control::store::absolute_path(path)?;
+        let path = crate::runtime::control::store::absolute_path(path)?;
         let parent = std::fs::metadata(path.parent().unwrap())?;
         let uid = unsafe { libc::geteuid() };
         if parent.uid() != uid || parent.mode() & 0o077 != 0 {
@@ -166,7 +166,7 @@ impl SocketOwner {
             .create(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(crate::control::store::lock_path(&path))?;
+            .open(crate::runtime::control::store::lock_path(&path))?;
         let metadata = lock.metadata()?;
         if !metadata.is_file() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
             return Err(io::Error::new(

@@ -31,7 +31,7 @@ fn create_test_rule_config() -> RuleConfig {
     RuleConfig {
         criteria: super::super::rules::RuleCriteria {
             description: None,
-            expression: crate::rules::Expression::Legacy(OneOrSome::Some(vec![
+            expression: crate::network::rules::Expression::Legacy(OneOrSome::Some(vec![
                 NetLocationMask::from("192.168.0.0/16:80").unwrap(),
                 NetLocationMask::from("10.0.0.0/8:443").unwrap(),
             ])),
@@ -192,7 +192,7 @@ fn policy_and_source_groups_are_explicit_and_roundtrip() {
 
 #[test]
 fn source_group_mask_leaf_round_trips_without_becoming_a_file() {
-    use crate::rules::{Compiler, Outcome};
+    use crate::network::rules::{Compiler, Outcome};
 
     let group: RuleSourceGroup =
         serde_yaml::from_str("rule_source_group: addresses\nrules: {masks: example.com}").unwrap();
@@ -651,7 +651,7 @@ fn test_rejects_unknown_field_in_rule_config_group() {
 
 #[test]
 fn test_example_files_load_and_validate() {
-    use crate::thread_util;
+    use crate::runtime::thread_util;
     use std::path::{Path, PathBuf};
 
     // Initialize thread count for the test environment if not already set
@@ -710,9 +710,9 @@ fn test_example_files_load_and_validate() {
             }
         };
 
-        let mut compiler = crate::rules::Compiler::default();
-        let compiled = crate::rule_set::anchor(&mut configs, example_file)
-            .and_then(|()| crate::rule_set::load(&mut configs, &mut compiler))
+        let mut compiler = crate::network::rules::Compiler::default();
+        let compiled = crate::network::rule_set::anchor(&mut configs, example_file)
+            .and_then(|()| crate::network::rule_set::load(&mut configs, &mut compiler))
             .and_then(|()| crate::config::rule_visit::compile(&mut configs, &mut compiler));
         if let Err(error) = compiled {
             failures.push(format!("- {file_name}: invalid rules: {error}"));

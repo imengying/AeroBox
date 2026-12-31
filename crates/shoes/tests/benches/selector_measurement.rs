@@ -8,7 +8,7 @@ use std::time::Instant;
 struct CountedResolver(AtomicU64);
 
 impl Resolver for CountedResolver {
-    fn resolve_location(&self, _: &NetLocation) -> crate::net::resolver::ResolveFuture {
+    fn resolve_location(&self, _: &NetLocation) -> crate::net::network::resolver::ResolveFuture {
         self.0.fetch_add(1, Relaxed);
         Box::pin(async { Ok(vec!["203.0.113.7:443".parse().unwrap()]) })
     }
@@ -75,7 +75,7 @@ fn selector_measurement() {
         vec![NetLocationMask::ANY],
         ConnectAction::new_allow(
             None,
-            crate::net::tcp::chain_builder::build_direct_chain_group(resolver.clone()),
+            crate::net::transport::tcp::chain_builder::build_direct_chain_group(resolver.clone()),
         ),
     ));
     let cache_enabled = mode == "warm" || mode == "cold";

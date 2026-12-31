@@ -80,7 +80,7 @@ pub(crate) fn invalid(message: &str) -> io::Error {
 }
 
 fn validate_path_and_host(path: &str, host: Option<&str>) -> io::Result<()> {
-    crate::xhttp::wire::Path::new(path)?;
+    crate::transport::xhttp::wire::Path::new(path)?;
     if let Some(host) = host.filter(|host| !host.is_empty()) {
         host.parse::<http::uri::Authority>()
             .map_err(io::Error::other)?;
@@ -222,7 +222,7 @@ impl XhttpLimits {
     }
 
     pub(crate) fn request_limit(&self) -> usize {
-        self.request_limit_with(crate::resources::limits())
+        self.request_limit_with(crate::runtime::resources::limits())
     }
 
     pub(crate) fn request_limit_with(&self, global_limits: GlobalLimits) -> usize {

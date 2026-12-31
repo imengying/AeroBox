@@ -10,7 +10,7 @@ members = [
     "crates/shoes/tests/support",
     "crates/tls-cert-policy",
     "linux",
-    "linux/tools/xtask",
+    "tools/xtask",
     "server",
     "android/rust/crates/aerobox-android",
 ]
@@ -23,17 +23,12 @@ default-members = [
     "crates/shoes",
     "crates/tls-cert-policy",
     "linux",
-    "linux/tools/xtask",
+    "tools/xtask",
     "server",
     "android/rust/crates/aerobox-android",
 ]
 exclude = [
-    "linux/tools/xtask/fuzz",
-    "android/rust/tests/http2-transport",
-    "android/rust/tests/tls-options",
-    "crates/aerobox-crypto/validation/reality",
-    "crates/aerobox-crypto/validation/tls-stream",
-    "crates/aerobox-crypto/validation/transport",
+    "tools/xtask/fuzz",
     "vendor",
 ]
 

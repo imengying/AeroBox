@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::types::rules::ClientChain;
-use crate::dns::IpStrategy;
+use crate::network::dns::IpStrategy;
 use crate::option_util::NoneOrSome;
 
 /// Default timeout for DNS resolution in seconds.
@@ -192,10 +192,13 @@ pub struct DnsConfigGroup {
     pub dns_group: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<DnsRoutingConfig>,
-    #[serde(default, skip_serializing_if = "crate::dns::StaticHosts::is_empty")]
-    pub hosts: crate::dns::StaticHosts,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::network::dns::StaticHosts::is_empty"
+    )]
+    pub hosts: crate::network::dns::StaticHosts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fake_ip: Option<crate::dns::fake_ip::FakeIpConfig>,
+    pub fake_ip: Option<crate::network::dns::fake_ip::FakeIpConfig>,
     #[serde(default)]
     pub dns_servers: NoneOrSome<DnsServerSpec>,
 }
@@ -206,10 +209,13 @@ pub struct DnsConfigGroup {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DnsConfig {
-    #[serde(default, skip_serializing_if = "crate::dns::StaticHosts::is_empty")]
-    pub hosts: crate::dns::StaticHosts,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::network::dns::StaticHosts::is_empty"
+    )]
+    pub hosts: crate::network::dns::StaticHosts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fake_ip: Option<crate::dns::fake_ip::FakeIpConfig>,
+    pub fake_ip: Option<crate::network::dns::fake_ip::FakeIpConfig>,
     #[serde(default, alias = "server")]
     pub servers: NoneOrSome<DnsServerSpec>,
 }
@@ -258,9 +264,9 @@ pub struct ExpandedDnsSpec {
 pub struct ExpandedDnsGroup {
     pub name: String,
     pub routing: Option<DnsRoutingConfig>,
-    pub hosts: crate::dns::StaticHosts,
+    pub hosts: crate::network::dns::StaticHosts,
     pub specs: Vec<ExpandedDnsSpec>,
-    pub fake_ip: Option<crate::dns::fake_ip::FakeIpOptions>,
+    pub fake_ip: Option<crate::network::dns::fake_ip::FakeIpOptions>,
     pub use_default_resolver: bool,
 }
 
@@ -282,7 +288,7 @@ pub struct DnsRoutingConfig {
 #[serde(deny_unknown_fields)]
 pub struct DnsRoutingRule {
     #[serde(deserialize_with = "deserialize_dns_conditions")]
-    pub conditions: crate::rules::Expression,
+    pub conditions: crate::network::rules::Expression,
     /// Reuse a routing rule set only where the query name alone proves a match.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub domain_only: bool,
@@ -295,13 +301,13 @@ pub struct DnsRoutingRule {
     #[serde(default)]
     pub fake_ip: bool,
     #[serde(skip)]
-    pub compiled: Option<std::sync::Arc<crate::rules::Predicate>>,
+    pub compiled: Option<std::sync::Arc<crate::network::rules::Predicate>>,
 }
 
 fn deserialize_dns_conditions<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<crate::rules::Expression, D::Error> {
-    crate::rules::Expression::from_config(serde_json::Value::deserialize(deserializer)?)
+) -> Result<crate::network::rules::Expression, D::Error> {
+    crate::network::rules::Expression::from_config(serde_json::Value::deserialize(deserializer)?)
         .map_err(serde::de::Error::custom)
 }
 
@@ -326,30 +332,30 @@ impl DnsRoutingConfig {
                 + usize::from(rule.fake_ip)
                 != 1
             {
-                return Err(crate::rules::invalid(
+                return Err(crate::network::rules::invalid(
                     "DNS rule requires exactly one of server, rcode, or fake_ip",
                 ));
             }
             if rule.rcode.is_some_and(|code| code > 15) || rule.query_types.contains(&0) {
-                return Err(crate::rules::invalid(
+                return Err(crate::network::rules::invalid(
                     "invalid DNS response code or query type",
                 ));
             }
             if rule.fake_ip && !fake_ip {
-                return Err(crate::rules::invalid(
+                return Err(crate::network::rules::invalid(
                     "DNS fake_ip rule requires a fake_ip pool on its group",
                 ));
             }
             let predicate = rule
                 .compiled
                 .as_ref()
-                .ok_or_else(|| crate::rules::invalid("uncompiled DNS rule"))?;
+                .ok_or_else(|| crate::network::rules::invalid("uncompiled DNS rule"))?;
             if !rule.domain_only
                 && (predicate.dependencies.ip
                     || predicate.dependencies.network
                     || predicate.dependencies.protocol)
             {
-                return Err(crate::rules::invalid(
+                return Err(crate::network::rules::invalid(
                     "DNS rules must match query names, not destination IPs or transport protocols",
                 ));
             }

@@ -45,7 +45,7 @@ struct SerializedConnections {
 }
 
 impl SerializedConnections {
-    fn new(snapshot: crate::control::flows::ConnectionsSnapshot) -> Self {
+    fn new(snapshot: crate::runtime::control::flows::ConnectionsSnapshot) -> Self {
         Self {
             sequence: snapshot.sequence,
             bytes: json_bytes(&snapshot).map_err(Arc::new),
@@ -56,7 +56,7 @@ impl SerializedConnections {
 }
 
 async fn snapshot(
-    flows: Arc<crate::control::flows::FlowRegistry>,
+    flows: Arc<crate::runtime::control::flows::FlowRegistry>,
     gate: Arc<tokio::sync::Semaphore>,
     rss: u64,
 ) -> io::Result<SerializedConnections> {
@@ -194,12 +194,12 @@ impl Subscription {
 }
 
 struct Source {
-    runtime: Arc<crate::control::runtime::ControlRuntime>,
+    runtime: Arc<crate::runtime::control::runtime::ControlRuntime>,
     first: bool,
     last_sequence: u64,
     subscription: Subscription,
     samples: watch::Receiver<Sample>,
-    logs: Option<tokio::sync::broadcast::Receiver<crate::control::logs::LogEvent>>,
+    logs: Option<tokio::sync::broadcast::Receiver<crate::runtime::control::logs::LogEvent>>,
     interval: tokio::time::Interval,
     snapshots: Arc<tokio::sync::Semaphore>,
 }
@@ -232,7 +232,9 @@ impl Source {
             Kind::Logs => loop {
                 match self.logs.as_mut().expect("log subscription").recv().await {
                     Ok(event) if event.level.to_level_filter() <= self.subscription.level => {
-                        let level = crate::control::logs::level_name(event.level.to_level_filter());
+                        let level = crate::runtime::control::logs::level_name(
+                            event.level.to_level_filter(),
+                        );
                         return json_bytes(&if self.subscription.structured {
                             json!({"time":event.time,"level":level,"message":event.message,"fields":[]})
                         } else {
@@ -383,13 +385,13 @@ pub async fn http(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::flows::{FlowContext, FlowInfo};
-    use crate::control::runtime::ControlService;
+    use crate::runtime::control::flows::{FlowContext, FlowInfo};
+    use crate::runtime::control::runtime::ControlService;
     use futures::FutureExt;
 
     #[tokio::test]
     async fn connection_notes_reach_http_and_websocket_snapshots() {
-        use crate::control::connection_notes::Phase;
+        use crate::runtime::control::connection_notes::Phase;
         tokio::time::timeout(Duration::from_secs(3), async {
             for enabled in [false, true] {
                 let config = crate::config::ControlConfig {

@@ -122,16 +122,16 @@ fn mixed_masks_round_trip_without_reinterpreting_strings() {
         assert!(matches!(rule.action, RuleActionConfig::Allow { .. }));
         let encoded = serde_yaml::to_string(&rule).unwrap();
         let mut rule: RuleConfig = serde_yaml::from_str(&encoded).unwrap();
-        rule.compile(&mut crate::rules::Compiler::default())
+        rule.compile(&mut crate::network::rules::Compiler::default())
             .unwrap();
         let predicate = rule.criteria.compiled.unwrap();
         assert_eq!(
             predicate.evaluate(Some("child.blocked"), None, 443),
-            crate::rules::Outcome::Match
+            crate::network::rules::Outcome::Match
         );
         assert_ne!(
             predicate.evaluate(Some("other.example"), None, 443),
-            crate::rules::Outcome::Match
+            crate::network::rules::Outcome::Match
         );
     }
 }
@@ -142,7 +142,7 @@ fn typed_rule_round_trip_and_validation() {
     let rule: RuleConfig = serde_yaml::from_str(input).unwrap();
     let encoded = serde_yaml::to_string(&rule).unwrap();
     let mut rule: RuleConfig = serde_yaml::from_str(&encoded).unwrap();
-    rule.compile(&mut crate::rules::Compiler::default())
+    rule.compile(&mut crate::network::rules::Compiler::default())
         .unwrap();
     assert_eq!(
         rule.criteria
@@ -150,7 +150,7 @@ fn typed_rule_round_trip_and_validation() {
             .as_ref()
             .unwrap()
             .evaluate(Some("example.com"), None, 443),
-        crate::rules::Outcome::Match
+        crate::network::rules::Outcome::Match
     );
     assert!(serde_yaml::to_string(&rule).is_err());
     for input in [
@@ -174,7 +174,7 @@ fn typed_rule_round_trip_and_validation() {
 
 #[test]
 fn conditions_and_masks_share_grammar_and_round_trip_decisions() {
-    use crate::rules::Compiler;
+    use crate::network::rules::Compiler;
     use serde_json::json;
 
     for expression in [
@@ -246,7 +246,7 @@ fn conditions_and_masks_share_grammar_and_round_trip_decisions() {
 
 #[test]
 fn conditions_serialize_address_leaves_explicitly_and_keep_simple_masks_compact() {
-    use crate::rules::{Compiler, Outcome};
+    use crate::network::rules::{Compiler, Outcome};
     use serde_json::json;
 
     for masks in [json!("example.com"), json!(["example.com", "192.0.2.0/24"])] {

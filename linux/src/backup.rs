@@ -26,7 +26,7 @@ fn validate_counts(subscriptions: usize, rulesets: usize) -> Result<()> {
 
 fn validate_rule(bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() as u64 <= MAX_BYTES, "备份文件不能超过 32 MiB");
-    crate::net::rule_set::validate_bytes(bytes, true)
+    crate::net::network::rule_set::validate_bytes(bytes, true)
         .map_err(|error| anyhow::anyhow!("SRS 规则数据无效：{error}"))
 }
 

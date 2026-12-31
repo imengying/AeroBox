@@ -4,7 +4,7 @@
 //! The runtime owns duplicates of supplied TUN descriptors. Call `shutdown`
 //! before destroying the Tokio runtime so connection cleanup can finish.
 
-use crate::{config::Config, resolver::Resolver};
+use crate::{config::Config, network::resolver::Resolver};
 use std::{
     io,
     net::SocketAddr,
@@ -23,10 +23,10 @@ pub use owner::{ConnectionOwner, ConnectionOwnerQuery};
 mod probe;
 pub(crate) use probe::run as run_probe_document;
 mod standalone;
-pub use crate::control::flows::{ConnectionSnapshot, ConnectionsSnapshot, Stats};
-pub use crate::reality::generate_keypair as generate_reality_keypair;
-pub use crate::socket_policy::{ServerSsrfPolicyGuard, install_server_ssrf_policy};
-pub use crate::vless::encryption::generator::generate as generate_vless_encryption;
+pub use crate::network::socket_policy::{ServerSsrfPolicyGuard, install_server_ssrf_policy};
+pub use crate::protocol::reality::generate_keypair as generate_reality_keypair;
+pub use crate::protocol::vless::encryption::generator::generate as generate_vless_encryption;
+pub use crate::runtime::control::flows::{ConnectionSnapshot, ConnectionsSnapshot, Stats};
 pub use standalone::StandaloneProbes;
 
 /// Exact physical-network identity for an asynchronous system DNS query.
@@ -65,7 +65,7 @@ pub trait Platform: Send + Sync + 'static {
     fn exchange_system_dns(
         self: Arc<Self>,
         _query: PlatformDnsQuery,
-    ) -> crate::resolver::DnsExchangeFuture {
+    ) -> crate::network::resolver::DnsExchangeFuture {
         Box::pin(async {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -95,7 +95,7 @@ pub trait Platform: Send + Sync + 'static {
     }
 }
 
-// Stats is re-exported from crate::control::flows::Stats above.
+// Stats is re-exported from crate::runtime::control::flows::Stats above.
 
 type Reply<T> = oneshot::Sender<io::Result<T>>;
 pub(crate) enum Command {
@@ -136,7 +136,7 @@ impl EmbeddedCore {
     }
 
     pub async fn check(configs: Vec<Config>) -> io::Result<()> {
-        crate::process::check_embedded(configs).await
+        crate::runtime::process::check_embedded(configs).await
     }
 
     pub async fn check_json(json: &str) -> io::Result<()> {
@@ -146,7 +146,7 @@ impl EmbeddedCore {
     /// Validate configuration and local files without fetching remote rules.
     /// Returned remote identifiers are fully validated only during start.
     pub async fn check_document(configs: Vec<Config>) -> io::Result<Vec<String>> {
-        crate::process::check_embedded_document(configs).await
+        crate::runtime::process::check_embedded_document(configs).await
     }
 
     pub async fn start_json(json: &str, platform: Option<Arc<dyn Platform>>) -> io::Result<Self> {
@@ -184,7 +184,7 @@ impl EmbeddedCore {
         let context = PlatformContext::acquire(platform)?;
         // JNI callers may have only a 1 MiB stack. Keep the nested preparation
         // and actor futures on the heap before entering their polling frames.
-        let process = Box::pin(crate::process::EmbeddedProcess::start(
+        let process = Box::pin(crate::runtime::process::EmbeddedProcess::start(
             configs,
             &context,
             &cancellation,
@@ -313,11 +313,11 @@ pub(crate) fn platform_dns_endpoints() -> Option<Vec<SocketAddr>> {
 }
 
 pub(crate) struct PlatformContext {
-    networks: Option<Arc<crate::network_dial::PlatformNetworks>>,
+    networks: Option<Arc<crate::network::network_dial::PlatformNetworks>>,
     owners: Option<Arc<owner::OwnerContext>>,
     platform: Option<Arc<dyn Platform>>,
     #[cfg(any(target_os = "android", feature = "embedded-platform"))]
-    protector: Arc<dyn crate::tun::SocketProtector>,
+    protector: Arc<dyn crate::platform::tun::SocketProtector>,
     _lease: OwnedSemaphorePermit,
 }
 
@@ -350,19 +350,19 @@ impl PlatformContext {
             })?;
         let networks = platform
             .clone()
-            .map(crate::network_dial::PlatformNetworks::install)
+            .map(crate::network::network_dial::PlatformNetworks::install)
             .transpose()?;
         #[cfg(any(target_os = "android", feature = "embedded-platform"))]
-        let protector: Arc<dyn crate::tun::SocketProtector> = {
+        let protector: Arc<dyn crate::platform::tun::SocketProtector> = {
             let platform = platform.clone();
-            Arc::new(crate::tun::FnSocketProtector::new(move |fd| {
+            Arc::new(crate::platform::tun::FnSocketProtector::new(move |fd| {
                 platform
                     .as_ref()
                     .map_or(Ok(()), |platform| platform.protect(fd))
             }))
         };
         #[cfg(any(target_os = "android", feature = "embedded-platform"))]
-        crate::tun::set_global_socket_protector(protector.clone());
+        crate::platform::tun::set_global_socket_protector(protector.clone());
         let owners = platform.clone().map(owner::OwnerContext::install);
         Ok(Self {
             networks,
@@ -383,7 +383,7 @@ impl PlatformContext {
             // The platform owns its DNS transport, including Private DNS. It
             // does not need plain port-53 endpoints, even during disconnection.
             (
-                crate::dns::platform::resolver(platform.clone())?,
+                crate::network::dns::platform::resolver(platform.clone())?,
                 Vec::new(),
             )
         } else {
@@ -400,7 +400,10 @@ impl PlatformContext {
                     "physical network has no usable DNS endpoints",
                 ));
             }
-            (crate::dns::controlled_bootstrap(&endpoints)?, endpoints)
+            (
+                crate::network::dns::controlled_bootstrap(&endpoints)?,
+                endpoints,
+            )
         };
         let old = BOOTSTRAP.write().replace(Bootstrap {
             resolver,
@@ -426,6 +429,6 @@ impl Drop for PlatformContext {
             previous.resolver.retire();
         }
         #[cfg(any(target_os = "android", feature = "embedded-platform"))]
-        crate::tun::clear_global_socket_protector_if_current(&self.protector);
+        crate::platform::tun::clear_global_socket_protector_if_current(&self.protector);
     }
 }

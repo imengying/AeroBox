@@ -155,7 +155,7 @@ pub fn validate_rules_json(text: &str) -> Result<Value> {
         obj.get("rules").and_then(Value::as_array).is_some(),
         "规则缺少 rules 数组"
     );
-    aerobox_for_linux::net::rule_set::validate_bytes(text.as_bytes(), false)?;
+    aerobox_for_linux::net::network::rule_set::validate_bytes(text.as_bytes(), false)?;
     Ok(value)
 }
 

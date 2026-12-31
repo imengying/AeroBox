@@ -727,7 +727,7 @@ mod buffered_logs_tests {
         for level in [log::Level::Info, log::Level::Warn, log::Level::Error] {
             writer.write_log(
                 &log::Record::builder().level(level).build(),
-                &format!("[2026-11-28T16:00:00.000 {level} shoes::tun] message"),
+                &format!("[2026-11-28T16:00:00.000 {level} shoes::platform::tun] message"),
             );
         }
         let retained = lines.lock().unwrap();
@@ -740,7 +740,7 @@ mod buffered_logs_tests {
         );
         assert_eq!(
             retained[2],
-            "ERROR [2026-11-28T16:00:00.000 ERROR shoes::tun] message",
+            "ERROR [2026-11-28T16:00:00.000 ERROR shoes::platform::tun] message",
         );
     }
 

@@ -320,7 +320,7 @@ pub struct RealityServerRecord<P, R, H> {
     /// Valid values: "TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"
     /// If empty or not specified, the default set is used.
     #[serde(alias = "cipher_suite", default)]
-    pub cipher_suites: NoneOrSome<crate::reality::CipherSuite>,
+    pub cipher_suites: NoneOrSome<crate::protocol::reality::CipherSuite>,
 
     /// Enable XTLS-Vision protocol for TLS-in-TLS optimization.
     /// When enabled, the inner protocol MUST be VLESS.
@@ -350,7 +350,7 @@ pub struct TlsServerRecord<P, R> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate_source: Option<String>,
     #[serde(skip)]
-    pub certificate_binding: Option<std::sync::Arc<crate::certificates::Source>>,
+    pub certificate_binding: Option<std::sync::Arc<crate::runtime::certificates::Source>>,
     #[serde(
         default,
         skip_serializing_if = "super::tls::TlsKeyExchangeGroups::is_default"
@@ -407,7 +407,7 @@ pub struct WebsocketServerRecord<P, R> {
     pub matching_path: Option<String>,
     #[serde(default)]
     pub matching_headers: Option<HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "crate::websocket::is_zero")]
+    #[serde(default, skip_serializing_if = "crate::transport::websocket::is_zero")]
     pub max_early_data: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early_data_header_name: Option<String>,

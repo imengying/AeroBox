@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use shoes::tsubasa::{
+use shoes::protocol::tsubasa::{
     ClientConfig, DefaultUdpSocketFactory, LookMode, ObfsMode, TsubasaClient, derive_psk,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

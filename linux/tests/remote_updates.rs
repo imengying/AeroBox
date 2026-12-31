@@ -1,7 +1,7 @@
 mod support;
 
 use aerobox_for_linux::model::RuleSet;
-use aerobox_for_linux::net::session::Session;
+use aerobox_for_linux::net::runtime::session::Session;
 use serde_json::json;
 use std::{
     fs,

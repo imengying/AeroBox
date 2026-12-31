@@ -1,8 +1,8 @@
-use shoes::rules::{Compiler, Expression, Outcome};
+use shoes::network::rules::{Compiler, Expression, Outcome};
 
 #[test]
 fn traffic_sets_and_composites_match_membership_with_and_without_traffic() {
-    use shoes::rules::{Network, Protocol, Traffic};
+    use shoes::network::rules::{Network, Protocol, Traffic};
     for networks in [
         vec![],
         vec![Network::Tcp],

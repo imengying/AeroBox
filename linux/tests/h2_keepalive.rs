@@ -3,7 +3,7 @@
 //! the peer itself handles framing, PING ACKs and gRPC envelopes by hand.
 mod support;
 
-use aerobox_for_linux::net::session::Session;
+use aerobox_for_linux::net::runtime::session::Session;
 use aerobox_for_linux::{protocol, subscription};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};

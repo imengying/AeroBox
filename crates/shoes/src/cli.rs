@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::runtime::Builder;
 
-use crate::reality::generate_keypair;
-use crate::shadowsocks::ShadowsocksCipher;
-use crate::thread_util::set_num_threads;
-use crate::{logging, process, uuid_util};
+use crate::protocol::reality::generate_keypair;
+use crate::protocol::shadowsocks::ShadowsocksCipher;
+use crate::runtime::thread_util::set_num_threads;
+use crate::{logging, runtime::process, uuid_util};
 
 fn print_usage_and_exit(arg0: String) -> ! {
     eprintln!("{arg0} [OPTIONS] <config.yaml> [config.yaml...]");
@@ -159,7 +159,7 @@ fn run(mode: Mode) -> i32 {
         writers: Vec::new(),
     };
     #[cfg(feature = "clash-api")]
-    writers.push(Box::new(crate::control::logs::Writer));
+    writers.push(Box::new(crate::runtime::control::logs::Writer));
 
     if log_files.is_empty() || log_files.iter().any(|p| p == "-") {
         writers.push(Box::new(logging::StderrWriter));
@@ -190,7 +190,7 @@ fn run(mode: Mode) -> i32 {
         .first()
         .is_some_and(|s| s == "generate-vless-encryption")
     {
-        match crate::vless::encryption::generator::generate(&args[1..]) {
+        match crate::protocol::vless::encryption::generator::generate(&args[1..]) {
             Ok((encryption, decryption)) => {
                 println!("encryption: {encryption}");
                 println!("decryption: {}", *decryption);
@@ -204,7 +204,7 @@ fn run(mode: Mode) -> i32 {
     }
 
     if args.iter().any(|s| s == "generate-reality-mldsa65-keypair") {
-        match crate::reality::generate_mldsa65_keypair() {
+        match crate::protocol::reality::generate_mldsa65_keypair() {
             Ok((seed, verify)) => {
                 println!("mldsa65_seed: {seed}");
                 println!("mldsa65_verify: {verify}");
@@ -350,7 +350,7 @@ fn run(mode: Mode) -> i32 {
     let result = runtime.block_on(async {
         #[cfg(all(feature = "desktop-linux", target_os = "linux"))]
         if !dry_run && args.len() == 1 && args[0] == "cleanup-tun" {
-            return crate::desktop::cleanup().await;
+            return crate::platform::desktop::linux::cleanup().await;
         }
         match mode {
             Mode::Standalone => process::run(args, dry_run, no_reload).await,

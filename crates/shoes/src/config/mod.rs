@@ -81,7 +81,7 @@ fn parse_config_yaml(config_str: &str) -> Result<Vec<Config>, serde_yaml::Error>
 pub async fn load_configs(args: &[String]) -> std::io::Result<Vec<Config>> {
     let mut configs = load_config_files(args).await?;
     let files: Vec<_> = args.iter().map(std::path::PathBuf::from).collect();
-    crate::rule_set::validate_remote_paths(&mut configs, &files)?;
+    crate::network::rule_set::validate_remote_paths(&mut configs, &files)?;
     Ok(configs)
 }
 
@@ -120,7 +120,7 @@ pub(crate) async fn load_config_files(args: &[String]) -> std::io::Result<Vec<Co
                 ));
             }
         };
-        crate::rule_set::anchor(&mut configs, std::path::Path::new(config_filename))?;
+        crate::network::rule_set::anchor(&mut configs, std::path::Path::new(config_filename))?;
         all_configs.append(&mut configs)
     }
 
@@ -133,7 +133,7 @@ pub async fn compile_configs(configs: Vec<Config>) -> std::io::Result<ValidatedC
 
 pub(crate) async fn compile_configs_with_memory(
     configs: Vec<Config>,
-    memory: Option<crate::rule_set::MemorySources>,
+    memory: Option<crate::network::rule_set::MemorySources>,
 ) -> std::io::Result<ValidatedConfigs> {
     blocking_compile(move || validate::create_server_configs_with_memory(configs, memory)).await
 }

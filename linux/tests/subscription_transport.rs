@@ -540,7 +540,7 @@ fn transport_runtime(
     runtime: &tokio::runtime::Runtime,
     node: Value,
     server: Value,
-) -> (aerobox_for_linux::net::session::Session, u16) {
+) -> (aerobox_for_linux::net::runtime::session::Session, u16) {
     let port = support::free_port();
     let tag = node["tag"].clone();
     let config = json!([protocol::convert_outbound(node,"test").unwrap(),server,
@@ -548,7 +548,7 @@ fn transport_runtime(
          "rules":[{"conditions":{"any_destination":true},"action":"allow","client_chain":tag}]}]);
     (
         runtime
-            .block_on(aerobox_for_linux::net::session::Session::start(
+            .block_on(aerobox_for_linux::net::runtime::session::Session::start(
                 serde_json::from_value(config).unwrap(),
             ))
             .unwrap(),

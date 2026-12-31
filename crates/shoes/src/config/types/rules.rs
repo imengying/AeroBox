@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::address::{NetLocation, NetLocationMask};
+use crate::network::rules::Expression;
 use crate::option_util::{NoneOrSome, OneOrSome};
-use crate::rules::Expression;
 
 use super::client::ClientConfig;
 use super::selection::ConfigSelection;
@@ -19,10 +19,10 @@ pub type RuleConfig = RuleRecord<ClientChain>;
 
 #[derive(Debug, Clone)]
 pub struct RuleCriteria {
-    pub description: Option<std::sync::Arc<crate::control::catalog::RuleDescription>>,
+    pub description: Option<std::sync::Arc<crate::runtime::control::catalog::RuleDescription>>,
     pub expression: Expression,
     pub no_resolve: bool,
-    pub compiled: Option<std::sync::Arc<crate::rules::Predicate>>,
+    pub compiled: Option<std::sync::Arc<crate::network::rules::Predicate>>,
 }
 
 impl Default for RuleCriteria {
@@ -37,7 +37,10 @@ impl Default for RuleCriteria {
 }
 
 impl<C> RuleRecord<C> {
-    pub(crate) fn compile(&mut self, compiler: &mut crate::rules::Compiler) -> std::io::Result<()> {
+    pub(crate) fn compile(
+        &mut self,
+        compiler: &mut crate::network::rules::Compiler,
+    ) -> std::io::Result<()> {
         if self.criteria.compiled.is_some() {
             return Ok(());
         }

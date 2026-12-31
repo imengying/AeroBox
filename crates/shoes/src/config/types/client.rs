@@ -24,7 +24,14 @@ use super::transport::{ClientQuicConfig, TcpConfig, Transport};
 /// Custom deserializer for ClientProxyConfig::Shadowsocks
 fn deserialize_shadowsocks_client<'de, D>(
     deserializer: D,
-) -> Result<(ShadowsocksConfig, bool, Option<crate::ss_plugin::Config>), D::Error>
+) -> Result<
+    (
+        ShadowsocksConfig,
+        bool,
+        Option<crate::protocol::ss_plugin::Config>,
+    ),
+    D::Error,
+>
 where
     D: serde::Deserializer<'de>,
 {
@@ -38,7 +45,7 @@ where
         #[serde(default = "default_true")]
         udp_enabled: bool,
         #[serde(default)]
-        plugin: Option<crate::ss_plugin::Config>,
+        plugin: Option<crate::protocol::ss_plugin::Config>,
     }
 
     let temp = ShadowsocksClientTemp::deserialize(deserializer)?;
@@ -52,7 +59,7 @@ where
 pub(super) fn serialize_shadowsocks_client<S>(
     config: &ShadowsocksConfig,
     udp_enabled: &bool,
-    plugin: &Option<crate::ss_plugin::Config>,
+    plugin: &Option<crate::protocol::ss_plugin::Config>,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
@@ -82,7 +89,7 @@ where
     #[serde(deny_unknown_fields)]
     struct TlsClientConfigTemp {
         #[serde(default)]
-        fragmentation: crate::tls_fragment::TlsFragmentOptions,
+        fragmentation: crate::transport::tls_fragment::TlsFragmentOptions,
         #[serde(default)]
         options: super::tls::TlsClientOptions,
         #[serde(default)]
@@ -138,7 +145,7 @@ pub struct ClientRecord<P> {
     #[serde(skip)]
     pub name: Option<String>,
     #[serde(skip)]
-    pub control: Option<crate::control::catalog::MemberOrigin>,
+    pub control: Option<crate::runtime::control::catalog::MemberOrigin>,
     #[serde(default, skip_serializing_if = "NoneOrOne::is_unspecified")]
     pub bind_interface: NoneOrOne<String>,
     #[serde(
@@ -150,9 +157,9 @@ pub struct ClientRecord<P> {
     pub domain_resolver: Option<super::dns::DomainResolverConfig>,
     #[serde(
         default,
-        skip_serializing_if = "crate::dial_options::DialOptions::is_default"
+        skip_serializing_if = "crate::network::dial_options::DialOptions::is_default"
     )]
-    pub dial_options: crate::dial_options::DialOptions,
+    pub dial_options: crate::network::dial_options::DialOptions,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub tcp_enabled: bool,
     pub protocol: P,
@@ -185,7 +192,7 @@ impl<'de> Deserialize<'de> for ClientConfig {
             #[serde(default)]
             domain_resolver: Option<super::dns::DomainResolverConfig>,
             #[serde(default)]
-            dial_options: crate::dial_options::DialOptions,
+            dial_options: crate::network::dial_options::DialOptions,
             #[serde(default = "default_true")]
             tcp_enabled: bool,
             protocol: ClientProxyConfig,
@@ -199,7 +206,7 @@ impl<'de> Deserialize<'de> for ClientConfig {
             if fields.protocol.is_tsubasa() {
                 Transport::Udp
             } else if fields.protocol.is_native_quic()
-                || crate::ss_plugin::quic::source(&fields.protocol).is_some()
+                || crate::protocol::ss_plugin::quic::source(&fields.protocol).is_some()
             {
                 Transport::Quic
             } else {
@@ -283,7 +290,7 @@ pub enum ClientProxyConfig {
     Tsubasa(TsubasaClientConfig),
     Http {
         #[serde(default)]
-        settings: crate::http_handler::HttpClientOptions,
+        settings: crate::protocol::http_handler::HttpClientOptions,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         username: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,7 +319,7 @@ pub enum ClientProxyConfig {
     Shadowsocks {
         config: ShadowsocksConfig,
         udp_enabled: bool,
-        plugin: Option<crate::ss_plugin::Config>,
+        plugin: Option<crate::protocol::ss_plugin::Config>,
     },
 
     Vless {
@@ -362,9 +369,9 @@ pub enum ClientProxyConfig {
         alpn_protocols: NoneOrSome<String>,
         #[serde(
             default,
-            skip_serializing_if = "crate::tls_fragment::TlsFragmentOptions::is_default"
+            skip_serializing_if = "crate::transport::tls_fragment::TlsFragmentOptions::is_default"
         )]
-        fragmentation: crate::tls_fragment::TlsFragmentOptions,
+        fragmentation: crate::transport::tls_fragment::TlsFragmentOptions,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mldsa65_verify: Option<String>,
         public_key: String,
@@ -381,7 +388,7 @@ pub enum ClientProxyConfig {
             default,
             skip_serializing_if = "NoneOrSome::is_unspecified"
         )]
-        cipher_suites: NoneOrSome<crate::reality::CipherSuite>,
+        cipher_suites: NoneOrSome<crate::protocol::reality::CipherSuite>,
 
         /// Enable XTLS-Vision protocol for TLS-in-TLS optimization.
         /// When enabled, the inner protocol MUST be VLESS.
@@ -411,9 +418,9 @@ pub enum ClientProxyConfig {
     #[serde(alias = "ws")]
     Websocket(WebsocketClientConfig),
     #[serde(rename = "stream_transport")]
-    StreamTransport(crate::stream_transport::Config<ClientProxyConfig>),
+    StreamTransport(crate::transport::stream_transport::Config<ClientProxyConfig>),
     #[serde(rename = "udp_over_tcp")]
-    Uot(crate::uot::client::Config<ClientProxyConfig>),
+    Uot(crate::transport::uot::client::Config<ClientProxyConfig>),
     Multiplex(MultiplexConfig<ClientProxyConfig>),
     #[serde(alias = "splithttp")]
     Xhttp(super::xhttp::XhttpClientConfig),
@@ -448,7 +455,7 @@ pub enum ClientProxyConfig {
     #[serde(alias = "naive")]
     Naiveproxy {
         #[serde(default)]
-        settings: crate::naiveproxy::options::Options,
+        settings: crate::protocol::naiveproxy::options::Options,
         #[serde(default = "default_true", skip_serializing_if = "is_true")]
         udp_enabled: bool,
         /// Username for Basic Auth

@@ -11,7 +11,7 @@ permissions:
 defaults:
   run:
     shell: bash
-    working-directory: linux
+    working-directory: .
 
 concurrency:
   group: linux-protocol-fuzz
@@ -30,18 +30,18 @@ jobs:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: linux/tools/xtask/fuzz -> ../../../target/protocol-fuzz
+          workspaces: tools/xtask/fuzz -> ../../../target/protocol-fuzz
       - name: Fuzz Vision framing
         run: |
           mkdir -p target
-          scripts/fuzz-vision.sh 120 2>&1 | tee target/protocol-fuzz.log
+          tools/fuzz-vision.sh 120 2>&1 | tee target/protocol-fuzz.log
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: linux-vision-fuzz-inputs
           path: |
-            linux/target/protocol-fuzz.log
-            linux/target/protocol-fuzz/artifacts/
-            linux/target/protocol-fuzz/corpus/
+            target/protocol-fuzz.log
+            target/protocol-fuzz/artifacts/
+            target/protocol-fuzz/corpus/
           if-no-files-found: ignore
           retention-days: 3

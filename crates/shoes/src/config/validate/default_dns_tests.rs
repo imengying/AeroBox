@@ -82,7 +82,7 @@ async fn default_dns_inline_fake_pool_is_shared_and_system_never_inherits_itself
         for config in &result.configs {
             assert_eq!(dns(config).unwrap().resolved_group(), Some(name.as_str()));
         }
-        let mut registry = crate::dns::build_dns_registry(result.dns_groups)
+        let mut registry = crate::network::dns::build_dns_registry(result.dns_groups)
             .await
             .unwrap();
         let first = registry.get_for_server(dns(&result.configs[0]));
@@ -150,9 +150,12 @@ async fn default_dns_reserves_raw_bootstrap_ranges_and_state_paths() {
         {"global_settings": {"default_dns": default}}
     ]))
     .unwrap();
-    let registry =
-        crate::dns::DnsRegistry::for_rule_bootstrap(&configs, &[], GlobalLimits::default())
-            .unwrap();
+    let registry = crate::network::dns::DnsRegistry::for_rule_bootstrap(
+        &configs,
+        &[],
+        GlobalLimits::default(),
+    )
+    .unwrap();
     assert!(registry.rule_bootstrap("udp://198.18.0.5").await.is_err());
     assert!(registry.rule_bootstrap("udp://192.0.2.53").await.is_ok());
     assert!(!state.exists());

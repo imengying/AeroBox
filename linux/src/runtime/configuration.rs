@@ -3,9 +3,9 @@
 use super::*;
 use crate::net::{
     config::{self, *},
-    dns::IpStrategy,
+    network::dns::IpStrategy,
+    network::rules::Expression,
     option_util::{NoneOrSome, OneOrSome},
-    rules::Expression,
 };
 
 pub(super) fn chain(name: &str) -> ClientChain {

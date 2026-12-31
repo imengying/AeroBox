@@ -1,22 +1,21 @@
 use super::*;
 use crate::config::composition;
 use crate::config::pem::convert_cert_paths;
-use crate::dns::IpStrategy;
+use crate::network::dns::IpStrategy;
 
 #[test]
 fn websocket_early_data_validation_reaches_clients_and_every_server_target() {
-    use crate::tcp::{
+    use crate::transport::tcp::{
         tcp_client_handler_factory::create_tcp_client_handler,
         tcp_server_handler_factory::create_tcp_server_handler,
     };
     use serde_json::json;
     use std::sync::Arc;
 
-    let resolver: Arc<dyn crate::resolver::Resolver> =
-        Arc::new(crate::resolver::NativeResolver::new());
-    let selector = Arc::new(crate::client_proxy_selector::ClientProxySelector::new(
-        vec![],
-    ));
+    let resolver: Arc<dyn crate::network::resolver::Resolver> =
+        Arc::new(crate::network::resolver::NativeResolver::new());
+    let selector =
+        Arc::new(crate::network::client_proxy_selector::ClientProxySelector::new(vec![]));
     for server in [false, true] {
         for (options, expected) in [
             (json!({}), None),
@@ -276,7 +275,7 @@ fn server_secrets_must_be_nonempty() {
 #[test]
 fn shadowsocks_identity_keys_validate_programmatic_clients_and_reject_servers() {
     for cipher in ["aes-128-gcm", "aes-256-gcm", "chacha20-poly1305"] {
-        let cipher: crate::shadowsocks::ShadowsocksCipher = cipher.try_into().unwrap();
+        let cipher: crate::protocol::shadowsocks::ShadowsocksCipher = cipher.try_into().unwrap();
         let required = cipher.key_len();
         for (user_len, identity_len) in [
             (required, 0),
@@ -501,7 +500,7 @@ fn reality_sni_defaults_only_at_the_outer_client_layer() {
 
 #[test]
 fn reality_mldsa_client_key_validation() {
-    let (_, valid) = crate::reality::generate_mldsa65_keypair().unwrap();
+    let (_, valid) = crate::protocol::reality::generate_mldsa65_keypair().unwrap();
     for (key, expected) in [
         (None, true),
         (Some(valid.as_str()), true),
@@ -528,7 +527,7 @@ fn reality_mldsa_client_key_validation() {
 
 #[tokio::test]
 async fn reality_mldsa_server_seed_validation() {
-    let (valid, _) = crate::reality::generate_mldsa65_keypair().unwrap();
+    let (valid, _) = crate::protocol::reality::generate_mldsa65_keypair().unwrap();
     for (seed, expected) in [
         (None, true),
         (Some(valid.as_str()), true),

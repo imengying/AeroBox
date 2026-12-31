@@ -5,14 +5,14 @@ use crate::config::{
     resolved::ResolvedClientChain,
     types::{DnsConfig, DnsConfigGroup, DnsServerSpec, ExpandedDnsSpec, GlobalLimits},
 };
-use crate::dns::ParsedDnsUrl;
+use crate::network::dns::ParsedDnsUrl;
 use crate::option_util::NoneOrSome;
 
 use super::graph::topological_sort;
 
 pub(super) struct ComposedDnsGroup {
     pub(super) specs: Vec<DnsServerSpec>,
-    pub(super) hosts: crate::dns::StaticHosts,
+    pub(super) hosts: crate::network::dns::StaticHosts,
     pub(super) routing: Option<crate::config::types::dns::DnsRoutingConfig>,
 }
 
@@ -67,7 +67,7 @@ pub(super) fn expand_dns_groups_composition(
                 Some(ref_name) => {
                     let referenced = expanded.get(ref_name).unwrap();
                     if referenced.routing.is_some() {
-                        return Err(crate::rules::invalid(
+                        return Err(crate::network::rules::invalid(
                             "DNS routing groups must be referenced directly, not expanded into fallback lists",
                         ));
                     }
@@ -280,8 +280,8 @@ pub(super) fn expand_dns_specs(
                 ParsedDnsUrl::Udp { .. } | ParsedDnsUrl::Quic { .. } | ParsedDnsUrl::H3 { .. }
             ) {
                 for chain in &expanded_chains {
-                    if !crate::tcp::chain_builder::supports_udp_offline(chain)? {
-                        return Err(crate::rules::invalid(
+                    if !crate::transport::tcp::chain_builder::supports_udp_offline(chain)? {
+                        return Err(crate::network::rules::invalid(
                             "UDP/QUIC DNS requires a UDP-capable client chain",
                         ));
                     }

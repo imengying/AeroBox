@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use shoes::rules::{Compiler, Expression, Outcome, Predicate};
+use shoes::network::rules::{Compiler, Expression, Outcome, Predicate};
 use shoes_test_support::measure::{Allocations, CountingAllocator};
 
 #[global_allocator]

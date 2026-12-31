@@ -11,11 +11,11 @@ use crate::option_util::OneOrSome;
 use super::ValidatedConfigs;
 
 pub(super) fn direct_client(
-    catalog: Option<&crate::control::catalog::CatalogDraft>,
+    catalog: Option<&crate::runtime::control::catalog::CatalogDraft>,
 ) -> ClientConfig {
     let mut direct = ClientConfig::default();
     if let Some(catalog) = catalog {
-        direct.control = Some(crate::control::catalog::MemberOrigin {
+        direct.control = Some(crate::runtime::control::catalog::MemberOrigin {
             name: std::sync::Arc::from("DIRECT"),
             path: Vec::new(),
             selection: catalog.selection.clone(),
@@ -27,7 +27,7 @@ pub(super) fn direct_client(
 pub(crate) fn refresh_catalog_clients(
     validated: &mut ValidatedConfigs,
     groups: &compiler::Groups,
-    catalog: &mut Option<crate::control::catalog::CatalogDraft>,
+    catalog: &mut Option<crate::runtime::control::catalog::CatalogDraft>,
 ) -> std::io::Result<()> {
     if let Some(catalog) = catalog {
         for group in groups.values() {
@@ -90,7 +90,7 @@ pub(super) fn resolve_client_groups_topologically(
         let mut members = Vec::new();
         let mut budget = compiler::NodeBudget::default();
         for (index, member) in raw_members.into_vec().into_iter().enumerate() {
-            let label = crate::control::catalog::group_member_name(&member)
+            let label = crate::runtime::control::catalog::group_member_name(&member)
                 .unwrap_or_else(|| format!("{name}-chain-{}", index + 1));
             let chain = member.into_chain();
             let mut chain = compiler::expand(chain.hops, &resolved, &mut budget)?;

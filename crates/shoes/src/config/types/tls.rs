@@ -38,7 +38,7 @@ pub struct TlsClientOptions {
     pub disable_sni: bool,
     /// Encrypt ClientHello using an inline ECH CONFIGS PEM or HTTPS DNS records.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ech: Option<crate::ech::EchOptions>,
+    pub ech: Option<crate::transport::ech::EchOptions>,
 }
 
 pub(crate) fn is_zero_timeout(value: &u32) -> bool {
@@ -99,7 +99,7 @@ impl TlsKeyExchangeGroup {
     }
 
     pub fn rustls_group(self) -> &'static dyn rustls::crypto::SupportedKxGroup {
-        use crate::crypto::rustcrypto_kx::group;
+        use crate::transport::crypto::rustcrypto_kx::group;
         use rustls::NamedGroup;
         match self {
             Self::X25519MLKEM768 => group(NamedGroup::X25519MLKEM768),

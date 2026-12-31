@@ -12,7 +12,7 @@ use crate::config::{
     },
 };
 use crate::option_util::{NoneOrSome, OneOrSome};
-use crate::thread_util::get_num_threads;
+use crate::runtime::thread_util::get_num_threads;
 use crate::uuid_util::parse_uuid;
 
 use super::{
@@ -36,7 +36,9 @@ pub(super) fn resolve_server_config(
         server_config.bind_location,
         crate::config::BindLocation::Unspecified {}
     ) {
-        return Err(crate::rules::invalid("server requires an address or path"));
+        return Err(crate::network::rules::invalid(
+            "server requires an address or path",
+        ));
     }
 
     crate::config::types::xhttp::validate_server_transport(
@@ -304,7 +306,7 @@ pub(super) fn validate_server_proxy_scalars(
             padding_scheme: Some(lines),
             ..
         } => {
-            crate::anytls::PaddingFactory::new(lines.join("\n").as_bytes())
+            crate::protocol::anytls::PaddingFactory::new(lines.join("\n").as_bytes())
                 .map_err(std::io::Error::other)?;
         }
         ServerProxyConfig::Naiveproxy { .. } if context != ServerProtocolContext::Tls => {
@@ -337,7 +339,7 @@ pub(super) fn validate_server_proxy_scalars(
                         "Native VLESS decryption does not support fallback",
                     ));
                 }
-                crate::vless::encryption::ServerEncryption::new(
+                crate::protocol::vless::encryption::ServerEncryption::new(
                     decryption.as_str(),
                     encryption_limits.unwrap_or_default(),
                 )?;
@@ -406,7 +408,7 @@ pub(super) fn resolve_server_proxy_config(
         }
         ServerProxyConfig::Websocket { targets } => {
             let targets = plan_ops::map_one(*targets, &mut |config| {
-                crate::websocket::validate_early_data(
+                crate::transport::websocket::validate_early_data(
                     config.matching_path.as_deref(),
                     config.matching_headers.as_ref(),
                     config.max_early_data,
@@ -478,7 +480,7 @@ pub(super) fn resolve_server_proxy_config(
 
                 validate_reality_private_key(&config.private_key, &name)?;
                 if let Some(seed) = &config.mldsa65_seed {
-                    crate::reality::decode_mldsa65_seed(seed)?;
+                    crate::protocol::reality::decode_mldsa65_seed(seed)?;
                 }
                 validate_reality_server_short_ids(&config.short_ids, &name)?;
                 let dest_client_chain = if config.dest_client_chain.is_empty() {
@@ -652,7 +654,9 @@ pub(super) fn resolve_tls_server(
     pems: &HashMap<String, String>,
     limits: GlobalLimits,
 ) -> std::io::Result<ResolvedTlsServerConfig> {
-    crate::rustls_config_util::validate_alpn_protocols(&config.alpn_protocols.clone().into_vec())?;
+    crate::transport::rustls_config_util::validate_alpn_protocols(
+        &config.alpn_protocols.clone().into_vec(),
+    )?;
     config.key_exchange_groups.validate_vision(config.vision)?;
     validate_server_vision(config.vision, &config.protocol)?;
     embed_pem_from_map(&mut config.cert, pems);

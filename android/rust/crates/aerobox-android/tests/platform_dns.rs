@@ -6,7 +6,7 @@ use shoes::{
         EmbeddedCore, PhysicalNetwork, PhysicalNetworkKind, PhysicalNetworkSnapshot, Platform,
         PlatformDnsQuery, PlatformNetwork, StandaloneProbes,
     },
-    resolver::DnsExchangeFuture,
+    network::resolver::DnsExchangeFuture,
 };
 use std::{
     io,

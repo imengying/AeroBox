@@ -454,7 +454,7 @@ impl NetLocationPortRange {
                         result.push(address);
                         continue;
                     }
-                    crate::socket_policy::check_native_hostname()?;
+                    crate::network::socket_policy::check_native_hostname()?;
                     let addr_iter = address.to_socket_addrs()?;
                     for addr in addr_iter {
                         result.push(addr);

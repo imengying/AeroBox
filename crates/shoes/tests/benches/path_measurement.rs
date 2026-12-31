@@ -56,7 +56,7 @@ fn fixture(case: &str) -> String {
 fn prepare(source: &str) -> (crate::net::config::ValidatedConfigs, Vec<ClientProxyChain>) {
     let validated =
         crate::net::config::create_server_configs(serde_json::from_str(source).unwrap()).unwrap();
-    let resolver: Arc<dyn Resolver> = Arc::new(crate::net::resolver::NativeResolver::new());
+    let resolver: Arc<dyn Resolver> = Arc::new(crate::net::network::resolver::NativeResolver::new());
     let mut chains = Vec::new();
     for config in &validated.configs {
         let RuntimeConfig::Server(server) = config else {
@@ -68,7 +68,7 @@ fn prepare(source: &str) -> (crate::net::config::ValidatedConfigs, Vec<ClientPro
             };
             for chain in client_chains.iter() {
                 chains.push(
-                    crate::net::tcp::chain_builder::try_build_client_proxy_chain(
+                    crate::net::transport::tcp::chain_builder::try_build_client_proxy_chain(
                         chain.hops.clone(),
                         resolver.clone(),
                     )
@@ -152,7 +152,7 @@ fn path_measurement() {
         #[cfg(debug_assertions)]
         {
             let (_, counts) =
-                crate::net::control::connection_notes_allocation_tests::measure(|| {
+                crate::net::runtime::control::connection_notes_allocation_tests::measure(|| {
                     for _ in 0..128 {
                         select(&chains[0], udp);
                     }
@@ -167,9 +167,9 @@ fn path_measurement() {
     #[cfg(debug_assertions)]
     {
         let (prepared, counts) =
-            crate::net::control::connection_notes_allocation_tests::measure(|| prepare(&source));
+            crate::net::runtime::control::connection_notes_allocation_tests::measure(|| prepare(&source));
         let (_, dropped) =
-            crate::net::control::connection_notes_allocation_tests::measure(|| drop(prepared));
+            crate::net::runtime::control::connection_notes_allocation_tests::measure(|| drop(prepared));
         assert_eq!(
             counts.live_bytes + dropped.live_bytes,
             0,

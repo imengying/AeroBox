@@ -1,5 +1,5 @@
 use super::{Platform, PlatformContext, probe};
-use crate::{config::Config, network_tasks::NetworkLifetime};
+use crate::{config::Config, runtime::network_tasks::NetworkLifetime};
 use std::{io, sync::Arc};
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;

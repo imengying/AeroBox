@@ -132,7 +132,7 @@ pub(crate) fn visit_source_configs(
             _ => {}
         }
     }
-    crate::rule_set::visit_sources(configs, &mut |rule_source| {
+    crate::network::rule_set::visit_sources(configs, &mut |rule_source| {
         if let Some(download) = &mut rule_source.download {
             visit_chain(&mut download.client_chain, visitor)?;
         }

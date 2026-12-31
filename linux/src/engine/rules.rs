@@ -57,7 +57,7 @@ impl Service {
             let bytes = self
                 .rule_bytes(saved)
                 .context("缺少 SRS 数据，请填写规则来源")?;
-            crate::net::rule_set::validate_bytes(&bytes, true)?;
+            crate::net::network::rule_set::validate_bytes(&bytes, true)?;
             if !saved.source.is_empty() {
                 downloaded = Some(bytes);
             }
@@ -127,7 +127,7 @@ impl Service {
             read_bounded_local_file(Path::new(&rule.source), 32 * 1024 * 1024)
                 .context("无法读取规则文件")?
         };
-        crate::net::rule_set::validate_bytes(&bytes, rule.binary)?;
+        crate::net::network::rule_set::validate_bytes(&bytes, rule.binary)?;
         if !rule.binary {
             rule.content = serde_json::from_slice(&bytes)?;
             ensure!(rule.content["rules"].is_array(), "规则集缺少 rules 数组");
@@ -209,10 +209,12 @@ impl Service {
         if !rule.binary {
             return Ok(pretty(&serde_json::from_slice::<Value>(&bytes)?));
         }
-        Ok(pretty(&crate::net::rule_set::decompile_srs(&bytes)?))
+        Ok(pretty(&crate::net::network::rule_set::decompile_srs(
+            &bytes,
+        )?))
     }
     pub fn save_rule_source(&self, original: &RuleSet, text: &str) -> Result<()> {
-        crate::net::rule_set::validate_bytes(text.as_bytes(), false)?;
+        crate::net::network::rule_set::validate_bytes(text.as_bytes(), false)?;
         let mut rule = original.clone();
         rule.binary = false;
         rule.source.clear();
@@ -223,7 +225,7 @@ impl Service {
     pub(super) async fn fetch_missing_rules(
         &self,
         prepared: &Prepared,
-        cancelled: &crate::net::session::CancellationToken,
+        cancelled: &crate::net::runtime::session::CancellationToken,
     ) -> Result<()> {
         network::ensure_tls_provider();
         let mut builder = reqwest::Client::builder()
@@ -244,7 +246,7 @@ impl Service {
             })
             .flatten()
             .filter_map(|entry| match entry {
-                crate::net::rules::Expression::Source(source) if source.url.is_some() => {
+                crate::net::network::rules::Expression::Source(source) if source.url.is_some() => {
                     Some(source)
                 }
                 _ => None,
@@ -254,7 +256,7 @@ impl Service {
             if path.exists() {
                 continue;
             }
-            let binary = source.format == Some(crate::net::rule_set::Format::Srs);
+            let binary = source.format == Some(crate::net::network::rule_set::Format::Srs);
             let request = async {
                 let mut response = client
                     .get(source.url.as_deref().unwrap())
@@ -274,7 +276,7 @@ impl Service {
                     );
                     bytes.extend_from_slice(&chunk);
                 }
-                crate::net::rule_set::validate_bytes(&bytes, binary)?;
+                crate::net::network::rule_set::validate_bytes(&bytes, binary)?;
                 atomic_write(path, &bytes, 0o600)
             };
             tokio::select! {
@@ -300,9 +302,9 @@ impl Service {
                 (state.lease.context("网络运行未持有规则缓存")?, state.paths)
             } else {
                 let cache = dir.join("rules/cache");
-                crate::net::rule_updater::create_cache_directory(&cache)?;
+                crate::net::network::rule_updater::create_cache_directory(&cache)?;
                 (
-                    Arc::new(crate::net::rule_updater::cache_lease(&cache)?),
+                    Arc::new(crate::net::network::rule_updater::cache_lease(&cache)?),
                     vec![],
                 )
             };

@@ -1,8 +1,8 @@
 use super::*;
 
 struct Cleanup {
-    lifetime: Option<crate::network_tasks::NetworkLifetime>,
-    parent: Option<crate::network_tasks::NetworkTasks>,
+    lifetime: Option<crate::runtime::network_tasks::NetworkLifetime>,
+    parent: Option<crate::runtime::network_tasks::NetworkTasks>,
 }
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -23,7 +23,7 @@ pub(crate) async fn run(
     url: String,
     timeout_ms: u64,
 ) -> io::Result<u16> {
-    use crate::control::{
+    use crate::runtime::control::{
         probes::{ProbeQuery, ProbeState},
         runtime::Generation,
         selection::SelectionOwner,
@@ -59,7 +59,7 @@ pub(crate) async fn run(
         {"client_group":GROUP,"type":"selector","client_chains":[{"chain":[name]}]},
         {"address":"127.0.0.1:0","protocol":{"type":"socks"},"rules":[{"conditions":{"any_destination":true},"client_chain":GROUP}]}
     ])).map_err(io::Error::other)?);
-    let parent = crate::network_tasks::NetworkTasks::current();
+    let parent = crate::runtime::network_tasks::NetworkTasks::current();
     let cleanup = Cleanup {
         lifetime: Some(Default::default()),
         parent: parent.clone(),
@@ -70,7 +70,7 @@ pub(crate) async fn run(
         let mut validated = crate::config::compile_configs(configs).await?;
 
         validated.refresh_catalog()?;
-        let mut dns = crate::dns::build_dns_registry_with_limits(
+        let mut dns = crate::network::dns::build_dns_registry_with_limits(
             std::mem::take(&mut validated.dns_groups),
             validated.global_limits,
         )
@@ -88,14 +88,14 @@ pub(crate) async fn run(
         let generation = Generation {
             id: 0,
             catalog,
-            #[cfg(any(test, feature = "clash-api"))]
+            #[cfg(feature = "clash-api")]
             rules: Vec::new(),
-            #[cfg(any(test, feature = "clash-api"))]
+            #[cfg(feature = "clash-api")]
             leaf_udp_support: Default::default(),
             probes: ProbeState::new(resolver, dns.forbidden_ranges().to_vec()),
         };
 
-        crate::control::probes::request(&generation, GROUP, &query)
+        crate::runtime::control::probes::request(&generation, GROUP, &query)
             .await
             .map(|(delay, _)| delay)
     });

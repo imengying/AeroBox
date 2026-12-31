@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-#[path = "../../shoes/src/crypto/rustcrypto_kx.rs"]
+#[path = "../../shoes/src/transport/crypto/rustcrypto_kx.rs"]
 mod production_hybrid;
 
 struct Peer {

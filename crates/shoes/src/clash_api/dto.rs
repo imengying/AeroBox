@@ -2,13 +2,13 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 use crate::config::{ConfigSelection, GroupType};
-use crate::control::catalog::{CatalogNode, api_group, protocol_type};
-use crate::control::runtime::Generation;
-use crate::control::selection::Choices;
-use crate::control::url_test::AutomaticGroup;
+use crate::runtime::control::catalog::{CatalogNode, api_group, protocol_type};
+use crate::runtime::control::runtime::Generation;
+use crate::runtime::control::selection::Choices;
+use crate::runtime::control::url_test::AutomaticGroup;
 
 #[cfg(test)]
-pub use crate::control::catalog::leaf_udp_support;
+pub use crate::runtime::control::catalog::leaf_udp_support;
 
 pub fn proxy(generation: &Generation, choices: &Choices, name: &str) -> Option<Value> {
     let node = generation.catalog.nodes.get(name)?;
@@ -21,7 +21,7 @@ pub fn proxy(generation: &Generation, choices: &Choices, name: &str) -> Option<V
             let all: Vec<_> = chain
                 .hops
                 .iter()
-                .map(crate::control::catalog::hop_target)
+                .map(crate::runtime::control::catalog::hop_target)
                 .collect();
             json!({"name":name,"type":"Relay","all":all,"udp":udp})
         }
@@ -150,7 +150,7 @@ pub fn groups(generation: &Generation) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::selection::SelectionOwner;
+    use crate::runtime::control::selection::SelectionOwner;
     use std::sync::Arc;
 
     #[test]
@@ -187,7 +187,7 @@ mod tests {
             catalog,
             rules: Vec::new(),
             probes: super::super::probes::ProbeState::new(
-                Arc::new(crate::resolver::NativeResolver::new()),
+                Arc::new(crate::network::resolver::NativeResolver::new()),
                 Vec::new(),
             ),
         };
@@ -239,7 +239,7 @@ mod tests {
             catalog,
             rules: Vec::new(),
             probes: super::super::probes::ProbeState::new(
-                Arc::new(crate::resolver::NativeResolver::new()),
+                Arc::new(crate::network::resolver::NativeResolver::new()),
                 Vec::new(),
             ),
         };
@@ -288,7 +288,7 @@ mod tests {
             catalog,
             rules: Vec::new(),
             probes: super::super::probes::ProbeState::new(
-                Arc::new(crate::resolver::NativeResolver::new()),
+                Arc::new(crate::network::resolver::NativeResolver::new()),
                 Vec::new(),
             ),
         };

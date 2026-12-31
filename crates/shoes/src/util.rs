@@ -1,6 +1,6 @@
 use tokio::io::AsyncWriteExt;
 
-use crate::async_stream::AsyncShutdownMessageExt;
+use crate::transport::async_stream::AsyncShutdownMessageExt;
 
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const STREAM_SETUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -10,17 +10,21 @@ pub(crate) async fn shutdown_stream<T: AsyncWriteExt + Unpin + ?Sized>(stream: &
 }
 
 pub(crate) async fn shutdown_stream_pair<
-    A: crate::async_stream::AsyncStream + ?Sized,
-    B: crate::async_stream::AsyncStream + ?Sized,
+    A: crate::transport::async_stream::AsyncStream + ?Sized,
+    B: crate::transport::async_stream::AsyncStream + ?Sized,
 >(
     a: &mut A,
     b: &mut B,
 ) {
     let a_flow = a.flow().cloned();
     let b_flow = b.flow().cloned();
-    crate::control::tracked_stream::finish_shutdown(a_flow.as_deref(), b_flow.as_deref(), async {
-        futures::join!(shutdown_stream(a), shutdown_stream(b));
-    })
+    crate::runtime::control::tracked_stream::finish_shutdown(
+        a_flow.as_deref(),
+        b_flow.as_deref(),
+        async {
+            futures::join!(shutdown_stream(a), shutdown_stream(b));
+        },
+    )
     .await;
 }
 

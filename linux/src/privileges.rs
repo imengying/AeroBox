@@ -137,7 +137,7 @@ pub fn available() -> io::Result<bool> {
 struct LinuxPrivileges;
 
 #[async_trait::async_trait]
-impl shoes::privileges::Privileges for LinuxPrivileges {
+impl shoes::platform::privileges::Privileges for LinuxPrivileges {
     fn delegated(&self) -> bool {
         delegated()
     }
@@ -171,7 +171,7 @@ impl shoes::privileges::Privileges for LinuxPrivileges {
 pub(crate) fn install_shoes_privileges() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
-        shoes::privileges::install(Arc::new(LinuxPrivileges));
+        shoes::platform::privileges::install(Arc::new(LinuxPrivileges));
     });
 }
 
@@ -385,7 +385,7 @@ pub(crate) fn dns_admission(socket: socket2::SockRef<'_>, blocked: bool) -> io::
         request(Request::DnsAdmission { blocked }, Some(socket.as_fd()))?;
         Ok(())
     } else {
-        shoes::privileges::apply_dns_admission(socket, blocked)
+        shoes::platform::privileges::apply_dns_admission(socket, blocked)
     }
 }
 
@@ -475,7 +475,7 @@ pub(crate) async fn clear_dns(mark: u32, mask: u32) -> io::Result<()> {
         request_async(Request::ClearDns { mark, mask }, None).await?;
         Ok(())
     } else {
-        crate::net::desktop::linux::conntrack::clear_dns(mark, mask).await
+        crate::net::platform::desktop::linux::conntrack::clear_dns(mark, mask).await
     }
 }
 

@@ -1,7 +1,7 @@
 //! Exercise the public embedded server with independently encoded Trojan UDP.
 //! Only this local wire-format fixture omits TLS; application Trojan nodes still
 //! require TLS and have separate end-to-end interoperability coverage.
-use aerobox_for_linux::net::session::Session;
+use aerobox_for_linux::net::runtime::session::Session;
 use serde_json::json;
 use std::{
     io::{self, Read, Write},

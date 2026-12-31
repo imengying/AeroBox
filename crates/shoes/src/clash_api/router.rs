@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ApiState, Body, auth, dto, error, full, no_content, probes, streams};
 use crate::config::{ClashApiConfig, GroupType};
-use crate::control::catalog::CatalogNode;
+use crate::runtime::control::catalog::CatalogNode;
 
 pub async fn serve(
     mut request: Request<Incoming>,
@@ -206,7 +206,7 @@ async fn route(
         ),
         (&Method::GET, ["configs"]) => super::json(
             StatusCode::OK,
-            &json!({"mode":"rule","mode-list":["rule"],"log-level":crate::control::logs::level_name(crate::logging::default_level())}),
+            &json!({"mode":"rule","mode-list":["rule"],"log-level":crate::runtime::control::logs::level_name(crate::logging::default_level())}),
         ),
         (&Method::GET, ["proxies"]) => super::json(StatusCode::OK, &dto::proxies(&generation)),
         (&Method::GET, ["group"]) => super::json(StatusCode::OK, &dto::groups(&generation)),

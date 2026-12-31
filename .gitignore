@@ -123,10 +123,10 @@
 # crates/aerobox-config
 /crates/aerobox-config/target
 
-# linux/tools/xtask/fuzz
-/linux/tools/xtask/fuzz/artifacts/
-/linux/tools/xtask/fuzz/corpus/
-/linux/tools/xtask/fuzz/coverage/
+# tools/xtask/fuzz
+/tools/xtask/fuzz/artifacts/
+/tools/xtask/fuzz/corpus/
+/tools/xtask/fuzz/coverage/
 
 # linux/vendor/h3
 /linux/vendor/h3/**/Cargo.lock

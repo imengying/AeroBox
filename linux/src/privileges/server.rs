@@ -381,7 +381,7 @@ async fn dispatch(
             return Ok((serde_json::to_vec(&value).map_err(io::Error::other)?, None));
         }
         Request::ClearDns { mark, mask } => {
-            crate::net::desktop::linux::conntrack::clear_dns(mark, mask).await?;
+            crate::net::platform::desktop::linux::conntrack::clear_dns(mark, mask).await?;
         }
         Request::Tun { name, offload } => {
             if !is_aerobox_interface(&name) {
@@ -390,7 +390,7 @@ async fn dispatch(
                     "TUN creation is restricted to AeroBox interface names",
                 ));
             }
-            let device = crate::net::tun::RetainedDevice::create(&name, offload)?;
+            let device = crate::net::platform::tun::RetainedDevice::create(&name, offload)?;
             return Ok((vec![u8::from(device.offload)], Some(device.duplicate()?)));
         }
         Request::Mark(value) => {
@@ -399,7 +399,10 @@ async fn dispatch(
         }
         Request::DnsAdmission { blocked } => {
             let socket = fd.unwrap();
-            shoes::privileges::apply_dns_admission(socket2::SockRef::from(&socket), blocked)?;
+            shoes::platform::privileges::apply_dns_admission(
+                socket2::SockRef::from(&socket),
+                blocked,
+            )?;
         }
         Request::Route(bytes) => {
             let mut packet = NetlinkMessage::<RouteNetlinkMessage>::deserialize(&bytes)
@@ -420,9 +423,9 @@ async fn dispatch(
             let args: Vec<_> = args.iter().map(String::as_str).collect();
             validate_nft_request(&args, &input)?;
             let lease = fd.unwrap();
-            let output = crate::net::desktop::linux::command::run(
+            let output = crate::net::platform::desktop::linux::command::run(
                 lease.as_fd(),
-                &crate::net::desktop::linux::command::executable("nft")?,
+                &crate::net::platform::desktop::linux::command::executable("nft")?,
                 &args,
                 &input,
             )

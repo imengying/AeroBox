@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-#[path = "../../shoes/src/crypto/rustcrypto_kx.rs"]
+#[path = "../../shoes/src/transport/crypto/rustcrypto_kx.rs"]
 mod production_hybrid;
 #[derive(Debug)]
 struct FixedTime;

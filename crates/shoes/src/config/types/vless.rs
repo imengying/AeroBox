@@ -40,7 +40,7 @@ pub fn validate_client_encryption(value: &str) -> io::Result<()> {
     if matches!(value, "" | "none") {
         return Ok(());
     }
-    crate::vless::encryption::ClientEncryption::new(value).map(|_| ())
+    crate::protocol::vless::encryption::ClientEncryption::new(value).map(|_| ())
 }
 
 impl From<String> for VlessEncryptionSetting {

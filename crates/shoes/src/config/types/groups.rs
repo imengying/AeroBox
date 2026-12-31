@@ -228,7 +228,7 @@ impl UrlTestConfig {
                 "url-test interval must be 1..86400 seconds; timeout 1..60000 ms and no longer than interval",
             ));
         }
-        crate::control::probes::ProbeQuery::parse(
+        crate::runtime::control::probes::ProbeQuery::parse(
             &std::collections::HashMap::from([
                 ("url".into(), self.url.clone()),
                 ("timeout".into(), self.timeout.to_string()),
@@ -484,12 +484,12 @@ pub struct RuleSourceGroup {
         deserialize_with = "source_rules",
         serialize_with = "serialize_source_rules"
     )]
-    pub rules: Vec<crate::rules::Expression>,
+    pub rules: Vec<crate::network::rules::Expression>,
 }
 
 fn source_rules<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Vec<crate::rules::Expression>, D::Error> {
+) -> Result<Vec<crate::network::rules::Expression>, D::Error> {
     use serde::de::Error;
     use serde_json::Value;
     let value = Value::deserialize(deserializer)?;
@@ -505,10 +505,10 @@ fn source_rules<'de, D: serde::Deserializer<'de>>(
         .into_iter()
         .enumerate()
         .map(|(index, value)| match value {
-            Value::String(path) => Ok(crate::rules::Expression::Source(
-                crate::rule_set::RuleSource::from_path(path.into()),
+            Value::String(path) => Ok(crate::network::rules::Expression::Source(
+                crate::network::rule_set::RuleSource::from_path(path.into()),
             )),
-            value => crate::rules::Expression::from_config(value).map_err(|error| {
+            value => crate::network::rules::Expression::from_config(value).map_err(|error| {
                 if is_list {
                     Error::custom(format!("rules[{index}]: {error}"))
                 } else {
@@ -520,7 +520,7 @@ fn source_rules<'de, D: serde::Deserializer<'de>>(
 }
 
 fn serialize_source_rules<S: serde::Serializer>(
-    rules: &[crate::rules::Expression],
+    rules: &[crate::network::rules::Expression],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serde_json::to_value(rules)
@@ -647,7 +647,7 @@ impl Serialize for NamedPem {
 pub enum Config {
     ClashApi(super::ClashApiConfig),
     CacheFile(super::CacheFileConfig),
-    CertificateSource(crate::certificates::NamedSource),
+    CertificateSource(crate::runtime::certificates::NamedSource),
     GlobalSettings(GlobalSettings),
     Server(ServerConfig),
     /// TUN device server - accepts IP packets from a TUN device.

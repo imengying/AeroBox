@@ -35,7 +35,7 @@ pub enum ResolvedClientProxyConfig {
     Tsubasa(TsubasaClientConfig),
     Http {
         #[serde(default)]
-        settings: crate::http_handler::HttpClientOptions,
+        settings: crate::protocol::http_handler::HttpClientOptions,
         #[serde(skip_serializing_if = "Option::is_none")]
         username: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,7 +56,7 @@ pub enum ResolvedClientProxyConfig {
     Shadowsocks {
         config: ShadowsocksConfig,
         udp_enabled: bool,
-        plugin: Option<crate::ss_plugin::Config>,
+        plugin: Option<crate::protocol::ss_plugin::Config>,
     },
 
     Vless {
@@ -96,9 +96,9 @@ pub enum ResolvedClientProxyConfig {
         alpn_protocols: NoneOrSome<String>,
         #[serde(
             default,
-            skip_serializing_if = "crate::tls_fragment::TlsFragmentOptions::is_default"
+            skip_serializing_if = "crate::transport::tls_fragment::TlsFragmentOptions::is_default"
         )]
-        fragmentation: crate::tls_fragment::TlsFragmentOptions,
+        fragmentation: crate::transport::tls_fragment::TlsFragmentOptions,
         #[serde(skip_serializing_if = "Option::is_none")]
         mldsa65_verify: Option<String>,
         public_key: String,
@@ -107,7 +107,7 @@ pub enum ResolvedClientProxyConfig {
         sni_hostname: Option<String>,
 
         #[serde(skip_serializing_if = "NoneOrSome::is_unspecified")]
-        cipher_suites: NoneOrSome<crate::reality::CipherSuite>,
+        cipher_suites: NoneOrSome<crate::protocol::reality::CipherSuite>,
 
         #[serde(skip_serializing_if = "is_false")]
         vision: bool,
@@ -132,9 +132,9 @@ pub enum ResolvedClientProxyConfig {
     },
     Websocket(crate::config::resolved::ResolvedWebsocketClientConfig),
     #[serde(rename = "stream_transport")]
-    StreamTransport(crate::stream_transport::Config<ResolvedClientProxyConfig>),
+    StreamTransport(crate::transport::stream_transport::Config<ResolvedClientProxyConfig>),
     #[serde(rename = "udp_over_tcp")]
-    Uot(crate::uot::client::Config<ResolvedClientProxyConfig>),
+    Uot(crate::transport::uot::client::Config<ResolvedClientProxyConfig>),
     Multiplex(MultiplexConfig<ResolvedClientProxyConfig>),
     Xhttp(crate::config::resolved::ResolvedXhttpClientConfig),
 
@@ -155,7 +155,7 @@ pub enum ResolvedClientProxyConfig {
     },
     Naiveproxy {
         #[serde(default)]
-        settings: crate::naiveproxy::options::Options,
+        settings: crate::protocol::naiveproxy::options::Options,
         #[serde(skip_serializing_if = "is_true")]
         udp_enabled: bool,
         username: String,

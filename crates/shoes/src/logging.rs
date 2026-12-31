@@ -388,9 +388,9 @@ mod tests {
             name: None,
             level: LevelFilter::Error,
         }]);
-        assert!(logger.matches(Level::Error, "shoes::tcp"));
-        assert!(!logger.matches(Level::Warn, "shoes::tcp"));
-        assert!(!logger.matches(Level::Info, "shoes::tcp"));
+        assert!(logger.matches(Level::Error, "shoes::transport::tcp"));
+        assert!(!logger.matches(Level::Warn, "shoes::transport::tcp"));
+        assert!(!logger.matches(Level::Info, "shoes::transport::tcp"));
         assert!(logger.matches(Level::Error, "quinn::connection"));
     }
 
@@ -402,8 +402,8 @@ mod tests {
         }]);
         assert!(logger.matches(Level::Error, "shoes"));
         assert!(logger.matches(Level::Warn, "quinn"));
-        assert!(logger.matches(Level::Info, "shoes::tcp"));
-        assert!(!logger.matches(Level::Debug, "shoes::tcp"));
+        assert!(logger.matches(Level::Info, "shoes::transport::tcp"));
+        assert!(!logger.matches(Level::Debug, "shoes::transport::tcp"));
     }
 
     #[test]
@@ -413,7 +413,7 @@ mod tests {
             name: Some("shoes".into()),
             level: LevelFilter::Info,
         }]);
-        assert!(logger.matches(Level::Info, "shoes::tcp"));
+        assert!(logger.matches(Level::Info, "shoes::transport::tcp"));
         assert!(logger.matches(Level::Error, "shoes"));
         assert!(!logger.matches(Level::Info, "quinn::connection"));
         assert!(!logger.matches(Level::Error, "rustls"));
@@ -423,7 +423,7 @@ mod tests {
     fn matches_blanket_plus_override() {
         // warn,shoes=debug → shoes gets debug, everything else gets warn
         let logger = logger_from(parse_directives("warn,shoes=debug"));
-        assert!(logger.matches(Level::Debug, "shoes::tcp"));
+        assert!(logger.matches(Level::Debug, "shoes::transport::tcp"));
         assert!(logger.matches(Level::Info, "shoes"));
         assert!(logger.matches(Level::Warn, "quinn"));
         assert!(!logger.matches(Level::Info, "quinn"));
@@ -433,10 +433,10 @@ mod tests {
 
     #[test]
     fn matches_longest_prefix_wins() {
-        // shoes=warn,shoes::tcp=debug → shoes::tcp gets debug, shoes gets warn
-        let logger = logger_from(parse_directives("shoes=warn,shoes::tcp=debug"));
-        assert!(logger.matches(Level::Debug, "shoes::tcp"));
-        assert!(logger.matches(Level::Debug, "shoes::tcp::handler"));
+        // shoes=warn,shoes::transport::tcp=debug → shoes::transport::tcp gets debug, shoes gets warn
+        let logger = logger_from(parse_directives("shoes=warn,shoes::transport::tcp=debug"));
+        assert!(logger.matches(Level::Debug, "shoes::transport::tcp"));
+        assert!(logger.matches(Level::Debug, "shoes::transport::tcp::handler"));
         assert!(!logger.matches(Level::Debug, "shoes::config"));
         assert!(logger.matches(Level::Warn, "shoes::config"));
         assert!(!logger.matches(Level::Info, "shoes::config"));

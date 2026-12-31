@@ -32,12 +32,12 @@ pub(crate) fn validate(hops: &OneOrSome<ClientChainHop>) -> io::Result<()> {
 
 pub(super) fn validate_position(client: &ClientConfig, offset: usize) -> io::Result<()> {
     client.validate_quic_key_exchange(offset == 0)?;
-    crate::quic_client::validate_resolved(client, offset == 0)?;
-    crate::tsubasa::validate_resolved(client, offset == 0)?;
+    crate::transport::quic_client::validate_resolved(client, offset == 0)?;
+    crate::protocol::tsubasa::validate_resolved(client, offset == 0)?;
     validate_position_flags(
         client.protocol.is_direct(),
         client.transport == super::Transport::Quic
-            && crate::xhttp::connector::contains(&client.protocol),
+            && crate::transport::xhttp::connector::contains(&client.protocol),
         offset,
     )
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::net::session::CancellationToken;
+use crate::net::runtime::session::CancellationToken;
 use futures::{StreamExt, stream};
 
 const CONCURRENCY: usize = 4;
@@ -299,7 +299,7 @@ async fn measure(node: &ProbeNode, settings: &Settings) -> Result<u64> {
             .await?
     } else {
         let configs = runtime::prepare_probe(&node.source, settings)?;
-        crate::net::session::probe_outbound(
+        crate::net::runtime::session::probe_outbound(
             configs,
             "probe-node",
             &settings.test_url,

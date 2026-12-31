@@ -106,7 +106,7 @@ impl FlowOwner {
         let state = Arc::downgrade(&this.state);
         let cancelled = this.state.cancelled.clone();
         let deadline = Instant::now() + TIMEOUT;
-        crate::network_tasks::spawn(async move {
+        crate::runtime::network_tasks::spawn(async move {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 return;
             };

@@ -4,7 +4,7 @@ mod support;
 #[path = "support/udp_policy.rs"]
 mod udp_policy;
 
-use aerobox_for_linux::net::session::Session;
+use aerobox_for_linux::net::runtime::session::Session;
 use aerobox_for_linux::protocol;
 use serde_json::{Value, json};
 use std::{net::TcpListener, path::Path, time::Duration};

@@ -4,8 +4,8 @@
 pub use aerobox_config::tsubasa::{TsubasaClientConfig, TsubasaLookMode, TsubasaObfsMode};
 use serde::{Deserialize, Serialize};
 
-use crate::h2mux::{H2MuxOptions, MuxProtocol};
 use crate::option_util::{NoneOrOne, NoneOrSome};
+use crate::transport::h2mux::{H2MuxOptions, MuxProtocol};
 
 use super::ClientProxyConfig;
 use crate::config::types::common::{is_false, is_true};
@@ -37,7 +37,7 @@ pub struct H2MuxConfig {
     #[serde(default, skip_serializing_if = "is_false")]
     pub padding: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brutal: Option<crate::h2mux::brutal::BrutalConfig>,
+    pub brutal: Option<crate::transport::h2mux::brutal::BrutalConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -110,9 +110,9 @@ pub enum HttpVersion {
 pub struct TlsClientRecord<P> {
     #[serde(
         default,
-        skip_serializing_if = "crate::tls_fragment::TlsFragmentOptions::is_default"
+        skip_serializing_if = "crate::transport::tls_fragment::TlsFragmentOptions::is_default"
     )]
-    pub fragmentation: crate::tls_fragment::TlsFragmentOptions,
+    pub fragmentation: crate::transport::tls_fragment::TlsFragmentOptions,
     #[serde(default, skip_serializing_if = "TlsClientOptions::is_default")]
     pub options: TlsClientOptions,
     #[serde(default, skip_serializing_if = "TlsKeyExchangeGroups::is_default")]
@@ -152,8 +152,8 @@ pub struct WebsocketClientRecord<P> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matching_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matching_headers: Option<crate::naiveproxy::options::Headers>,
-    #[serde(default, skip_serializing_if = "crate::websocket::is_zero")]
+    pub matching_headers: Option<crate::protocol::naiveproxy::options::Headers>,
+    #[serde(default, skip_serializing_if = "crate::transport::websocket::is_zero")]
     pub max_early_data: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early_data_header_name: Option<String>,

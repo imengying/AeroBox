@@ -9,7 +9,7 @@ use crate::config::{
     },
 };
 use crate::option_util::{NoneOrOne, NoneOrSome, OneOrSome};
-use crate::reality::{decode_private_key, decode_short_id};
+use crate::protocol::reality::{decode_private_key, decode_short_id};
 
 // This profile is a stream TLS policy, not Naive's own browser transport.
 pub(super) fn source_contains_naive(protocol: &ClientProxyConfig) -> bool {
@@ -51,7 +51,9 @@ pub(super) fn normalize_fingerprints(
     if fingerprints.iter().any(|fp| fp == "any") {
         *fingerprints = NoneOrSome::Unspecified;
     } else {
-        crate::rustls_config_util::process_fingerprints(&fingerprints.clone().into_vec())?;
+        crate::transport::rustls_config_util::process_fingerprints(
+            &fingerprints.clone().into_vec(),
+        )?;
     }
 
     Ok(())
@@ -275,7 +277,7 @@ pub(super) fn validate_client_proxy_structure(config: &ClientProxyConfig) -> std
         _ => None,
     };
     if let Some(inner) = inner {
-        if crate::ss_plugin::quic::source(inner).is_some()
+        if crate::protocol::ss_plugin::quic::source(inner).is_some()
             && !matches!(
                 config,
                 ClientProxyConfig::Multiplex(_) | ClientProxyConfig::Uot(_)
@@ -400,7 +402,7 @@ impl ClientPems<'_> {
                     root_certificates: vec![cert.to_owned()],
                     ..Default::default()
                 };
-                crate::rustls_config_util::TlsClientParams {
+                crate::transport::rustls_config_util::TlsClientParams {
                     verify_webpki: false,
                     ..Default::default()
                 }
@@ -439,8 +441,8 @@ pub(super) fn validate_client_parameters(
     )?;
 
     client_config.validate_quic_key_exchange(true)?;
-    crate::quic_client::validate(client_config, true)?;
-    crate::tsubasa::validate(client_config, true)?;
+    crate::transport::quic_client::validate(client_config, true)?;
+    crate::protocol::tsubasa::validate(client_config, true)?;
 
     if let Some(tcp_settings) = &client_config.tcp_settings {
         tcp_settings.validate()?;
@@ -457,7 +459,7 @@ pub(super) fn validate_client_parameters(
         if let Some(transport) = &quic_config.transport {
             let overhead = match &client_config.protocol {
                 ClientProxyConfig::Hysteria2(settings) if settings.obfs.is_some() => {
-                    crate::quic_client::salamander::OVERHEAD
+                    crate::transport::quic_client::salamander::OVERHEAD
                 }
                 _ => 0,
             };
@@ -504,14 +506,14 @@ pub(super) fn validate_client_parameters(
         pems.prepare_credentials(&mut quic_config.cert, &mut quic_config.key);
         let options = pems.tls_options(&mut quic_config.options);
         if matches!(client_config.protocol, ClientProxyConfig::Naiveproxy { .. }) {
-            crate::rustls_config_util::naive::create_config(
+            crate::transport::rustls_config_util::naive::create_config(
                 &options,
                 true,
                 quic_config.verify,
                 &quic_config.server_fingerprints.clone().into_vec(),
             )?;
         } else {
-            crate::rustls_config_util::TlsClientParams {
+            crate::transport::rustls_config_util::TlsClientParams {
                 verify_webpki: false,
                 tls13_only: true,
                 ..Default::default()
@@ -554,10 +556,10 @@ pub(in crate::config) fn resolve_client_config(
     validate_client_parameters(&mut client_config, ClientPems::Prepared(named_pems))?;
 
     let client_config = crate::config::lower::client(client_config);
-    if crate::xhttp::connector::contains(&client_config.protocol) {
-        crate::xhttp::connector::build_with_limits(
+    if crate::transport::xhttp::connector::contains(&client_config.protocol) {
+        crate::transport::xhttp::connector::build_with_limits(
             &client_config,
-            std::sync::Arc::new(crate::resolver::NativeResolver::new()),
+            std::sync::Arc::new(crate::network::resolver::NativeResolver::new()),
             global_limits,
         )?;
     }
@@ -632,7 +634,7 @@ pub(super) fn validate_client_proxy_config(
                         "Native VLESS Vision does not support H2MUX",
                     ));
                 }
-                crate::vless::encryption::ClientEncryption::new(encryption.as_str())?;
+                crate::protocol::vless::encryption::ClientEncryption::new(encryption.as_str())?;
             }
         }
 
@@ -647,7 +649,9 @@ pub(super) fn validate_client_proxy_config(
             protocol,
             ..
         } => {
-            crate::rustls_config_util::validate_alpn_protocols(&alpn_protocols.clone().into_vec())?;
+            crate::transport::rustls_config_util::validate_alpn_protocols(
+                &alpn_protocols.clone().into_vec(),
+            )?;
             if fingerprint.is_some() && source_contains_naive(protocol) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
@@ -655,14 +659,15 @@ pub(super) fn validate_client_proxy_config(
                 ));
             }
             if let Some(profile) = fingerprint {
-                crate::reality::validate_profile_suites(
+                crate::protocol::reality::validate_profile_suites(
                     &cipher_suites.clone().into_vec(),
                     *profile,
                 )?;
             }
-            crate::reality::decode_public_key(public_key).map_err(std::io::Error::other)?;
+            crate::protocol::reality::decode_public_key(public_key)
+                .map_err(std::io::Error::other)?;
             if let Some(key) = mldsa65_verify {
-                crate::reality::decode_mldsa65_verify(key)?;
+                crate::protocol::reality::decode_mldsa65_verify(key)?;
             }
             let sni = sni_hostname.as_deref().or(default_sni).ok_or_else(|| {
                 std::io::Error::new(
@@ -670,7 +675,7 @@ pub(super) fn validate_client_proxy_config(
                     "REALITY client requires sni_hostname",
                 )
             })?;
-            crate::reality::parse_server_name(sni)?;
+            crate::protocol::reality::parse_server_name(sni)?;
             validate_reality_client_short_id(short_id)?;
 
             if short_id == DEFAULT_REALITY_SHORT_ID {
@@ -723,14 +728,14 @@ pub(super) fn validate_client_proxy_config(
                 tls_config.protocol.as_ref(),
                 ClientProxyConfig::Naiveproxy { .. }
             ) {
-                crate::rustls_config_util::naive::create_config(
+                crate::transport::rustls_config_util::naive::create_config(
                     &options,
                     false,
                     tls_config.verify,
                     &tls_config.server_fingerprints.clone().into_vec(),
                 )?;
             } else {
-                crate::rustls_config_util::TlsClientParams {
+                crate::transport::rustls_config_util::TlsClientParams {
                     verify_webpki: false,
                     alpn_protocols: tls_config.alpn_protocols.as_slice(),
                     tls13_only: tls_config.vision,
@@ -774,7 +779,7 @@ pub(super) fn validate_client_proxy_config(
             validate_client_proxy_config(&mut config.protocol, pems, None)?;
         }
         ClientProxyConfig::Websocket(ws_config) => {
-            crate::websocket::validate_client_early_data(
+            crate::transport::websocket::validate_client_early_data(
                 ws_config.matching_path.as_deref(),
                 ws_config.matching_headers.as_ref(),
                 ws_config.max_early_data,
@@ -792,9 +797,9 @@ pub(super) fn validate_client_proxy_config(
             padding_scheme,
             ..
         } => {
-            crate::anytls::validate_client_metadata(client_metadata)?;
+            crate::protocol::anytls::validate_client_metadata(client_metadata)?;
             if let Some(lines) = padding_scheme {
-                crate::anytls::PaddingFactory::new(lines.join("\n").as_bytes())
+                crate::protocol::anytls::PaddingFactory::new(lines.join("\n").as_bytes())
                     .map_err(std::io::Error::other)?;
             }
         }
@@ -805,7 +810,10 @@ pub(super) fn validate_client_proxy_config(
 }
 
 pub(super) fn validate_ech_identity(sni: Option<&str>) -> std::io::Result<()> {
-    if sni.and_then(crate::dns::canonical_hostname).is_none() {
+    if sni
+        .and_then(crate::network::dns::canonical_hostname)
+        .is_none()
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "ECH requires an enabled DNS server name",
@@ -826,9 +834,9 @@ pub(super) fn validate_server_certificates(
     cert: &str,
     key: &str,
     ca: &NoneOrSome<String>,
-    source: Option<&std::sync::Arc<crate::certificates::Source>>,
+    source: Option<&std::sync::Arc<crate::runtime::certificates::Source>>,
 ) -> std::io::Result<()> {
-    crate::rustls_config_util::try_create_server_config_with_source(
+    crate::transport::rustls_config_util::try_create_server_config_with_source(
         cert.as_bytes(),
         key.as_bytes(),
         ca.iter().map(|pem| pem.as_bytes().to_vec()).collect(),
@@ -845,7 +853,7 @@ pub(super) fn validate_client_certificates(
     key: Option<&str>,
 ) -> std::io::Result<()> {
     if let (Some(cert), Some(key)) = (cert, key) {
-        crate::rustls_config_util::TlsClientParams {
+        crate::transport::rustls_config_util::TlsClientParams {
             verify_webpki: false,
             client_key_and_cert: Some((key.as_bytes().to_vec(), cert.as_bytes().to_vec())),
             ..Default::default()
@@ -856,5 +864,5 @@ pub(super) fn validate_client_certificates(
 }
 
 pub(super) fn validate_vmess_cipher(cipher: &str) -> std::io::Result<()> {
-    crate::vmess::DataCipher::try_from(cipher).map(|_| ())
+    crate::protocol::vmess::DataCipher::try_from(cipher).map(|_| ())
 }

@@ -1,8 +1,8 @@
 use std::io;
 
 use super::{Config, ConfigSelection, RuleConfig, ServerProxyConfig};
+use crate::network::rules::Compiler;
 use crate::option_util::NoneOrSome;
-use crate::rules::Compiler;
 
 fn rules(
     rules: &mut NoneOrSome<ConfigSelection<RuleConfig>>,
@@ -120,7 +120,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("uncompiled validation-generated rule: {rules}"));
             assert_eq!(
                 predicate.evaluate(Some("example.com"), None, 443),
-                crate::rules::Outcome::Match,
+                crate::network::rules::Outcome::Match,
                 "rules: {rules}"
             );
         }

@@ -90,7 +90,7 @@ async fn closed(stream: &mut TcpStream) {
 #[test]
 fn repeated_setup_cancellation_reload_and_owner_drop_restore_resources() {
     // Global budgets and /proc/self/fd cannot be measured alongside other libtests.
-    const NAME: &str = "process::retention_tests::repeated_setup_cancellation_reload_and_owner_drop_restore_resources";
+    const NAME: &str = "runtime::process::retention_tests::repeated_setup_cancellation_reload_and_owner_drop_restore_resources";
     if std::env::var_os("SHOES_RETENTION_CHILD").is_none() {
         shoes_test_support::isolated::run_isolated(NAME, "SHOES_RETENTION_CHILD", "1");
         return;
@@ -200,8 +200,12 @@ async fn exercise() {
         // SO_REUSEADDR allows TCP TIME_WAIT, not another live listener.
         for port in [forward, socks] {
             drop(
-                crate::socket_util::new_tcp_listener(([0, 0, 0, 0], port).into(), 128, None)
-                    .unwrap(),
+                crate::network::socket_util::new_tcp_listener(
+                    ([0, 0, 0, 0], port).into(),
+                    128,
+                    None,
+                )
+                .unwrap(),
             );
         }
     }

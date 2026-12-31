@@ -42,34 +42,22 @@ abstract class RustNativeBuild : Exec() {
     abstract val jniDirectory: DirectoryProperty
 }
 
+// Both JNI tasks compile the same workspace sources, including modules named build/.
+val rustSources = rootProject.fileTree("..") {
+    include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**")
+    include("android/rust/**", "crates/**", "vendor/**")
+    exclude("**/target/**", "**/.git/**", "**/*.md")
+    exclude("android/rust/tests/**", "android/rust/android/tests/**", "android/rust/scripts/test-*.sh")
+    exclude("android/rust/crates/*/tests/**", "android/rust/crates/*/validation/**")
+    exclude("crates/*/tests/**", "crates/*/validation/**", "crates/shoes/benches/**")
+    exclude("vendor/softbuffer/**", "vendor/shadowsocks-service/**")
+}
+
 val buildRustNative = tasks.register<RustNativeBuild>("buildRustNative") {
     group = "build"
     description = "Build the in-repository Rust JNI library for Android arm64-v8a"
     workingDir(rootProject.file("rust"))
-    inputs.files(
-        rootProject.file("../Cargo.toml"),
-        rootProject.file("../Cargo.lock"),
-        rootProject.file("../rust-toolchain.toml"),
-    )
-    inputs.files(rootProject.fileTree("rust") {
-        exclude("**/target/**", "**/.git/**", "**/build/**", "**/*.md")
-        // Host tests and fixtures do not participate in the Android library.
-        exclude("tests/**", "android/tests/**", "scripts/test-*.sh")
-        exclude("crates/*/tests/**", "crates/*/validation/**")
-    })
-    inputs.files(rootProject.fileTree("../crates") {
-        exclude(
-            "**/target/**",
-            "**/.git/**",
-            "**/build/**",
-            "**/*.md",
-            "*/tests/**",
-            "*/validation/**",
-            "shoes/benches/**",
-            "shoes/examples/**",
-            "shoes/scripts/**",
-        )
-    })
+    inputs.files(rustSources)
     inputs.property("abis", rustAbis)
     inputs.property("profile", rustProfile)
     jniDirectory.set(rustJniDirectory)
@@ -196,27 +184,7 @@ val buildHostRustNative = tasks.register<Exec>("buildHostRustNative") {
     group = "build"
     description = "Build the host Rust JNI library for JVM unit tests"
     workingDir(rootProject.file("rust"))
-    inputs.files(
-        rootProject.file("../Cargo.toml"),
-        rootProject.file("../Cargo.lock"),
-        rootProject.file("../rust-toolchain.toml"),
-    )
-    inputs.files(rootProject.fileTree("rust/crates/aerobox-android") {
-        exclude("**/target/**", "**/tests/**", "**/validation/**")
-    })
-    inputs.files(rootProject.fileTree("../crates") {
-        exclude(
-            "**/target/**",
-            "**/.git/**",
-            "**/build/**",
-            "**/*.md",
-            "*/tests/**",
-            "*/validation/**",
-            "shoes/benches/**",
-            "shoes/examples/**",
-            "shoes/scripts/**",
-        )
-    })
+    inputs.files(rustSources)
     outputs.file(rootProject.file("../target/debug/libaerobox.so"))
     environment("CARGO_TARGET_DIR", rootProject.file("../target").absolutePath)
     commandLine(

@@ -1,5 +1,5 @@
 use super::{CLEANUP, Snapshot, restored, sample};
-use crate::quic_endpoint::QuicEndpoint;
+use crate::transport::quic_endpoint::QuicEndpoint;
 use std::sync::Arc;
 use tokio::time::timeout;
 

@@ -1,8 +1,8 @@
 //! Reclaim generated rules only after a successful application transaction.
 use super::*;
 use crate::net::{
-    rule_set::{CACHE_LOCK_SUFFIX, CACHE_STAGE_SUFFIX},
-    rule_updater::{self, CacheLease},
+    network::rule_set::{CACHE_LOCK_SUFFIX, CACHE_STAGE_SUFFIX},
+    network::rule_updater::{self, CacheLease},
 };
 use std::{collections::HashSet, path::PathBuf};
 

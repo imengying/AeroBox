@@ -24,7 +24,7 @@ impl Service {
         }
         let directory = self.network_state_dir();
         runtime::executor()
-            .block_on(crate::net::desktop::linux::cleanup_in(&directory))
+            .block_on(crate::net::platform::desktop::linux::cleanup_in(&directory))
             .with_context(|| format!("恢复虚拟网卡状态失败（{}）", directory.display()))
     }
 
@@ -132,9 +132,9 @@ impl Service {
                 "应用所在目录不能由其他用户修改"
             );
         }
-        let pkexec = crate::net::desktop::linux::command::executable("pkexec")
+        let pkexec = crate::net::platform::desktop::linux::command::executable("pkexec")
             .context("请先安装 polkit 授权工具")?;
-        let setcap = crate::net::desktop::linux::command::executable("setcap")
+        let setcap = crate::net::platform::desktop::linux::command::executable("setcap")
             .context("请先安装 libcap 工具")?;
         self.wait_for_authorization(
             Command::new(pkexec)

@@ -3,13 +3,13 @@
 use super::*;
 use crate::{
     address::{NetLocation, NetLocationMask},
-    client_proxy_selector::{ClientProxySelector, ConnectAction, ConnectRule},
-    control::{
+    network::client_proxy_selector::{ClientProxySelector, ConnectAction, ConnectRule},
+    network::dns::{DnsContext, fake_ip::FakeIpOptions},
+    network::resolver::{ResolveFuture, Resolver},
+    runtime::control::{
         catalog::RuleDescription,
         flows::{FlowContext, FlowRegistry},
     },
-    dns::{DnsContext, fake_ip::FakeIpOptions},
-    resolver::{ResolveFuture, Resolver},
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::{
@@ -129,7 +129,7 @@ fn make_fixture(endpoint: SocketAddr, ipv6: bool) -> Fixture {
     .parse()
     .unwrap();
     let registry = Arc::new(FlowRegistry::default());
-    let chain = crate::tcp::chain_builder::build_direct_chain_group(resolver.clone())
+    let chain = crate::transport::tcp::chain_builder::build_direct_chain_group(resolver.clone())
         .with_description(Some(Arc::new(RuleDescription {
             payload: "restored-host".into(),
             proxy: "DIRECT".into(),
@@ -204,7 +204,7 @@ async fn tun_fakeip_owner_starts_before_dns_and_non_tun_remains_unknown() {
             let fixture = make_fixture(listener.local_addr().unwrap(), ipv6);
             let (mut app, inbound) = tokio::io::duplex(256);
             let handler = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
-                crate::tun::handle_tcp_connection(
+                crate::platform::tun::handle_tcp_connection(
                     inbound,
                     fixture.original.clone(),
                     fixture.selector.clone(),
@@ -247,7 +247,7 @@ async fn tun_fakeip_owner_starts_before_dns_and_non_tun_remains_unknown() {
             let destination = fixture.original.clone();
             let source = fixture.source;
             let connecting = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
-                crate::routing::ingress::connect_tun_udp_packet(
+                crate::network::routing::ingress::connect_tun_udp_packet(
                     &selector,
                     destination,
                     &resolver,
@@ -294,7 +294,7 @@ async fn tun_fakeip_owner_starts_before_dns_and_non_tun_remains_unknown() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fixture = make_fixture(listener.local_addr().unwrap(), false);
         fixture.held.released.cancel();
-        let setup = crate::tcp::ingress::PreparedTcp::new(
+        let setup = crate::transport::tcp::ingress::PreparedTcp::new(
             &fixture.selector,
             fixture.original.clone(),
             vec![],
@@ -322,7 +322,7 @@ async fn tun_fakeip_owner_starts_before_dns_and_non_tun_remains_unknown() {
         let exit = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let fixture = make_fixture(exit.local_addr().unwrap(), false);
         fixture.held.released.cancel();
-        let stream = crate::routing::ingress::connect_udp_packet(
+        let stream = crate::network::routing::ingress::connect_udp_packet(
             &fixture.selector,
             fixture.original.clone(),
             &fixture.resolver,

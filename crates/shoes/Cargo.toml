@@ -21,6 +21,7 @@ crate-type = ["rlib"]
 [[bin]]
 name = "shoes"
 path = "src/main.rs"
+required-features = ["standalone"]
 
 [[bin]]
 name = "shoes-fixture"
@@ -28,13 +29,14 @@ path = "src/bin/shoes-fixture.rs"
 required-features = ["network-fixtures"]
 
 [features]
-default = ["tun", "desktop-linux", "clash-api", "quic-server"]
+standalone = []
+default = ["standalone", "tun", "desktop-linux", "clash-api", "quic-server"]
 tun = ["dep:tun", "dep:smoltcp", "dep:etherparse"]
 desktop-linux = ["tun", "dep:rtnetlink"]
 clash-api = ["dep:hyper-tungstenite", "dep:memory-stats"]
 quic-server = ["dep:dashmap"]
 embedded-platform = ["tun"]  # Enable Android platform callbacks in Linux host tests
-network-fixtures = ["desktop-linux", "clash-api", "quic-server"]   # Development-only protocol process fixture driver
+network-fixtures = ["standalone", "desktop-linux", "clash-api", "quic-server"]   # Development-only protocol process fixture driver
 integration-tests = ["network-fixtures"]
 optional-peer-tests = ["integration-tests"]
 external-network-tests = ["integration-tests"]

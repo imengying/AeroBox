@@ -20,8 +20,8 @@ fn hy2_defaults_and_validation() {
             .unwrap();
     assert_eq!(config.transport, Transport::Quic);
     assert!(!format!("{config:?}").contains("secret"));
-    assert!(crate::quic_client::validate(&config, true).is_ok());
-    assert!(crate::quic_client::validate(&config, false).is_err());
+    assert!(crate::transport::quic_client::validate(&config, true).is_ok());
+    assert!(crate::transport::quic_client::validate(&config, false).is_err());
     for field in ["zero_rtt: true", "typo: true"] {
         assert!(
             serde_yaml::from_str::<ClientConfig>(&format!(
@@ -36,7 +36,7 @@ fn hy2_defaults_and_validation() {
         ))
         .unwrap();
         assert!(
-            crate::quic_client::validate(&config, true).is_err(),
+            crate::transport::quic_client::validate(&config, true).is_err(),
             "{rate}"
         );
     }
@@ -47,7 +47,7 @@ fn tuic_defaults_and_strict_uuid_validation() {
     let base = "address: '127.0.0.1:443'\nprotocol: {type: tuic, password: secret-password, uuid: '01234567-89ab-1def-0123-456789abcdef'}";
     let config: ClientConfig = serde_yaml::from_str(base).unwrap();
     assert_eq!(config.transport, Transport::Quic);
-    assert!(crate::quic_client::validate(&config, true).is_ok());
+    assert!(crate::transport::quic_client::validate(&config, true).is_ok());
     assert!(!format!("{config:?}").contains("secret-password"));
     assert!(!format!("{config:?}").contains("01234567"));
     for invalid in [
@@ -55,7 +55,7 @@ fn tuic_defaults_and_strict_uuid_validation() {
         base.replace("type: tuic", "type: tuic, heartbeat_interval_ms: 0"),
     ] {
         let config = serde_yaml::from_str(&invalid).unwrap();
-        assert!(crate::quic_client::validate(&config, true).is_err());
+        assert!(crate::transport::quic_client::validate(&config, true).is_err());
     }
 }
 

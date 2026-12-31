@@ -2,8 +2,8 @@
 mod cache;
 mod configuration;
 use crate::net::config::{RuleSourceGroup, dns::DnsRoutingConfig};
-use crate::net::rule_set::{Download, Format, RuleSource};
-use crate::net::rules::Expression;
+use crate::net::network::rule_set::{Download, Format, RuleSource};
+use crate::net::network::rules::Expression;
 pub(crate) use cache::collect_rules;
 use configuration::*;
 
@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-pub(crate) use crate::net::session::Session;
+pub(crate) use crate::net::runtime::session::Session;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Node {
@@ -127,7 +127,7 @@ pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
     static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     EXECUTOR.get_or_init(|| {
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
-        crate::net::thread_util::set_num_threads(threads);
+        crate::net::runtime::thread_util::set_num_threads(threads);
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(threads)
             .thread_name("aerobox-network")
@@ -170,7 +170,7 @@ pub(crate) fn configure_logging(settings: &Settings, logs: &Arc<crate::logs::Log
 
 pub(crate) fn configure(settings: &Settings, logs: &Arc<crate::logs::Logs>) {
     configure_logging(settings, logs);
-    crate::net::session::set_dns_cache(settings.dns_cache);
+    crate::net::runtime::session::set_dns_cache(settings.dns_cache);
 }
 
 pub(crate) fn parse(config: &Value) -> Result<Vec<crate::net::config::Config>> {

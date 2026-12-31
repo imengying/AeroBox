@@ -4,23 +4,16 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -29,20 +22,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,9 +38,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -70,21 +55,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aerobox.viewmodel.AppViewModelFactory
@@ -92,27 +68,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aerobox.R
 import com.aerobox.data.model.Subscription
 import com.aerobox.data.model.isLocalGroup
-import com.aerobox.data.repository.ImportGroupTarget
 import com.aerobox.imports.ExternalImportParser
 import com.aerobox.imports.ExternalImportRequest
 import com.aerobox.ui.components.AppSnackbarHost
 import com.aerobox.ui.components.GroupPickerDialog
-import com.aerobox.ui.components.GroupPickerSection
 import com.aerobox.ui.components.AppDialog
 import com.aerobox.ui.components.DialogActions
-import com.aerobox.ui.components.rememberGroupPickerState
 import com.aerobox.ui.scanner.AeroBoxQrCaptureActivity
-import com.aerobox.utils.NetworkUtils
 import com.aerobox.viewmodel.SubscriptionViewModel
-import com.aerobox.viewmodel.SubscriptionEditorInput
-import com.aerobox.viewmodel.SubscriptionEditorState
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -572,455 +539,3 @@ private fun buildQrScanOptions(prompt: String): ScanOptions {
         setOrientationLocked(false)
     }
 }
-
-@Composable
-private fun NodeImportDialog(
-    localGroups: List<Subscription>,
-    onDismiss: () -> Unit,
-    onConfirm: (content: String, target: ImportGroupTarget) -> Unit
-) {
-    var content by remember { mutableStateOf("") }
-    val holder = rememberGroupPickerState(
-        suggestedName = ""
-    )
-    val defaultLocalGroupName = stringResource(R.string.local_group_label)
-
-    AppDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.width(320.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.add_via_nodes),
-                style = MaterialTheme.typography.titleMedium
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text(stringResource(R.string.node_content)) },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                GroupPickerSection(
-                    holder = holder,
-                    localGroups = localGroups
-                )
-            }
-            DialogActions {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-                TextButton(
-                    onClick = {
-                        val target = holder.state.toTarget(
-                            fallbackName = "",
-                            defaultName = defaultLocalGroupName
-                        )
-                        onConfirm(content.trim(), target)
-                    },
-                    enabled = content.isNotBlank()
-                ) {
-                    Text(stringResource(R.string.add))
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SubscriptionItem(
-    subscription: Subscription,
-    onOpen: () -> Unit,
-    onEdit: () -> Unit,
-    onUpdate: () -> Unit,
-    onDelete: () -> Unit,
-    isLoading: Boolean,
-    isDragging: Boolean,
-    draggingOffsetY: Float,
-    onMove: (Float) -> Unit,
-    onDragStart: () -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit
-) {
-    val isLocalGroup = subscription.isLocalGroup()
-    val containerColor by animateColorAsState(
-        targetValue = if (isDragging) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        label = "subscription_drag_color"
-    )
-    val trafficText = if (!isLocalGroup && subscription.trafficBytes > 0) {
-        "${stringResource(R.string.subscription_traffic)} ${NetworkUtils.formatBytes(subscription.trafficBytes)}"
-    } else {
-        null
-    }
-    val expiryText = if (!isLocalGroup && subscription.expireTimestamp > 0) {
-        "${stringResource(R.string.subscription_expire)} ${formatSubscriptionDate(subscription.expireTimestamp)}"
-    } else {
-        null
-    }
-    val localGroupSubtitle = if (isLocalGroup) {
-        val label = stringResource(R.string.local_group_label)
-        val suffix = pluralStringResource(
-            R.plurals.group_node_count_suffix,
-            subscription.nodeCount,
-            subscription.nodeCount
-        )
-        "$label · $suffix"
-    } else {
-        null
-    }
-
-    Card(
-        onClick = onOpen,
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = draggingOffsetY
-                shadowElevation = if (isDragging) 24f else 0f
-            }
-            .scale(if (isDragging) 1.01f else 1f)
-            .zIndex(if (isDragging) 1f else 0f)
-            .animateContentSize(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = containerColor
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = subscription.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    if (!isLocalGroup) {
-                        Text(
-                            text = relativeTimeText(subscription.updateTime),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                }
-
-                if (localGroupSubtitle != null || trafficText != null || expiryText != null) {
-                    Spacer(Modifier.height(6.dp))
-                }
-
-                localGroupSubtitle?.let { infoText ->
-                    Text(
-                        text = infoText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                trafficText?.let { infoText ->
-                    Text(
-                        text = infoText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                expiryText?.let { infoText ->
-                    Text(
-                        text = infoText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            Text(
-                text = "⋮⋮",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (isDragging) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outline
-                },
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .pointerInput(subscription.id, isLoading) {
-                        if (!isLoading) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    onDragStart()
-                                },
-                                onDragEnd = {
-                                    onDragEnd()
-                                },
-                                onDragCancel = {
-                                    onDragCancel()
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    onMove(dragAmount.y)
-                                }
-                            )
-                        }
-                    }
-            )
-
-            Spacer(Modifier.width(4.dp))
-
-            if (!isLocalGroup) {
-                IconButton(onClick = onUpdate, enabled = !isLoading) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-            IconButton(onClick = onEdit, enabled = !isLoading) {
-                Icon(
-                    Icons.Filled.Edit,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UngroupedCard(
-    nodeCount: Int,
-    onClick: () -> Unit
-) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.group_ungrouped),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = pluralStringResource(
-                    R.plurals.group_node_count_suffix,
-                    nodeCount,
-                    nodeCount
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-private fun formatSubscriptionDate(timestampMs: Long): String {
-    return SimpleDateFormat("yyyy-MM-dd", Locale.SIMPLIFIED_CHINESE).format(Date(timestampMs))
-}
-
-@Composable
-private fun relativeTimeText(timestampMs: Long): String {
-    if (timestampMs <= 0L) return stringResource(R.string.never_updated)
-    val diff = System.currentTimeMillis() - timestampMs
-    val seconds = diff / 1000
-    if (seconds < 60) return stringResource(R.string.just_updated)
-    val minutes = seconds / 60
-    if (minutes < 60) return stringResource(R.string.minutes_ago_format, minutes.toInt())
-    val hours = minutes / 60
-    if (hours < 24) return stringResource(R.string.hours_ago_format, hours.toInt())
-    val days = hours / 24
-    return stringResource(R.string.days_ago_format, days.toInt())
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SubscriptionEditorDialog(
-    title: String,
-    confirmText: String,
-    isLocalGroup: Boolean = false,
-    initialName: String = "",
-    initialUrl: String = "",
-    initialAutoUpdate: Boolean = true,
-    initialUpdateInterval: Long = DEFAULT_INTERVAL_MINUTES * 60_000L,
-    onDismiss: () -> Unit,
-    onConfirm: suspend (name: String, url: String, autoUpdate: Boolean, updateInterval: Long) -> String?
-) {
-    val largeText = LocalDensity.current.fontScale >= 1.5f
-    val scope = rememberCoroutineScope()
-    val editor = remember(isLocalGroup, initialName, initialUrl, initialAutoUpdate, initialUpdateInterval) {
-        SubscriptionEditorState(isLocalGroup, SubscriptionEditorInput(
-            initialName, initialUrl, initialAutoUpdate,
-            (initialUpdateInterval / 60_000L).coerceAtLeast(MIN_INTERVAL_MINUTES).toString()
-        ))
-    }
-    val input = editor.input
-    val nameLabel = stringResource(
-        if (isLocalGroup) R.string.group_new_name_hint else R.string.subscription_name_optional
-    )
-
-    AppDialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(Modifier.height(14.dp))
-
-            OutlinedTextField(
-                value = input.name,
-                onValueChange = { value -> editor.edit { it.copy(name = value) } },
-                label = { Text(nameLabel) },
-                enabled = !editor.submitting,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (!isLocalGroup) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = input.url,
-                    textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                        textDirection = androidx.compose.ui.text.style.TextDirection.Ltr,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Left
-                    ),
-                    onValueChange = { value -> editor.edit { it.copy(url = value) } },
-                    label = { Text(stringResource(R.string.subscription_url)) },
-                    enabled = !editor.submitting,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.subscription_auto_update),
-                        modifier = if (largeText) Modifier.fillMaxWidth()
-                            else Modifier.weight(1f).padding(end = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Switch(
-                        checked = input.autoUpdate,
-                        enabled = !editor.submitting,
-                        onCheckedChange = { value -> editor.edit { it.copy(autoUpdate = value) } }
-                    )
-                }
-                if (input.autoUpdate) {
-                    Spacer(Modifier.height(8.dp))
-                    val intervalLabel = stringResource(R.string.subscription_update_interval_minutes)
-                    if (largeText) {
-                        Text(intervalLabel, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    OutlinedTextField(
-                        value = input.intervalMinutes,
-                        onValueChange = { value ->
-                            editor.edit { it.copy(intervalMinutes = value.filter(Char::isDigit)) }
-                        },
-                        enabled = !editor.submitting,
-                        label = if (largeText) null else { { Text(intervalLabel) } },
-                        supportingText = {
-                            Text(
-                                text = if (editor.intervalValid) {
-                                    stringResource(R.string.subscription_update_interval_hint)
-                                } else {
-                                    stringResource(R.string.subscription_auto_update_invalid_interval)
-                                }
-                            )
-                        },
-                        isError = !editor.intervalValid,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth().semantics {
-                            if (largeText) contentDescription = intervalLabel
-                        }
-                    )
-                }
-            }
-
-            editor.error?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(12.dp))
-            DialogActions {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            if (editor.submit(onConfirm)) onDismiss()
-                        }
-                    },
-                    enabled = editor.canSubmit
-                ) {
-                    if (editor.submitting) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else Text(confirmText)
-                }
-            }
-        }
-    }
-}
-
-private const val MIN_INTERVAL_MINUTES = 15L
-private const val DEFAULT_INTERVAL_MINUTES = 24L * 60L

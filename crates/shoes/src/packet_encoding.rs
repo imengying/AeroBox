@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use tokio::io::ReadBuf;
 
 use crate::address::{Address, NetLocation, ResolvedLocation};
-use crate::async_stream::{
+use crate::network::resolver::Resolver;
+use crate::transport::async_stream::{
     AsyncFlushMessage, AsyncMessageStream, AsyncPing, AsyncReadMessage, AsyncShutdownMessage,
     AsyncWriteMessage,
 };
-use crate::resolver::Resolver;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PacketEncoding {
@@ -225,7 +225,7 @@ impl AsyncMessageStream for PacketAddrStream {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vless::VlessMessageStream;
+    use crate::protocol::vless::VlessMessageStream;
     use futures::future::poll_fn;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

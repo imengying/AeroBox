@@ -11,7 +11,7 @@ fn main() {
 fn check() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 2 && args[0] == "--check-rules" {
-        shoes::rule_set::validate_file(std::path::Path::new(&args[1]), true)?;
+        shoes::network::rule_set::validate_file(std::path::Path::new(&args[1]), true)?;
         println!("{{\"ok\":true}}");
         return Ok(());
     }

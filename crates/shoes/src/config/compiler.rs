@@ -40,7 +40,9 @@ impl DraftClient {
         }
     }
 
-    pub(super) fn origin_mut(&mut self) -> &mut Option<crate::control::catalog::MemberOrigin> {
+    pub(super) fn origin_mut(
+        &mut self,
+    ) -> &mut Option<crate::runtime::control::catalog::MemberOrigin> {
         match self {
             Self::Pending { source, .. } => &mut source.control,
             Self::Ready(client) => &mut client.control,
@@ -206,8 +208,8 @@ fn validate_position(client: &DraftClient, offset: usize) -> io::Result<()> {
         DraftClient::Ready(client) => super::composition::validate_position(client, offset),
         DraftClient::Pending { source, .. } => {
             source.validate_quic_key_exchange(offset == 0)?;
-            crate::quic_client::validate(source, offset == 0)?;
-            crate::tsubasa::validate(source, offset == 0)?;
+            crate::transport::quic_client::validate(source, offset == 0)?;
+            crate::protocol::tsubasa::validate(source, offset == 0)?;
             super::composition::validate_position_flags(
                 source.protocol.is_direct(),
                 source.transport == super::Transport::Quic

@@ -159,7 +159,7 @@ fn protocol(ranges: &[IpNetwork], config: &ResolvedServerProxyConfig) -> io::Res
 
 pub(super) fn validate(
     config: &mut ValidatedConfigs,
-    selection: Option<&crate::control::selection::SelectionView>,
+    selection: Option<&crate::runtime::control::selection::SelectionView>,
 ) -> io::Result<()> {
     let pool_ranges: Result<Vec<IpNetwork>, _> = config
         .dns_groups
@@ -211,7 +211,7 @@ impl ValidatedConfigs {
     fn validate_network_endpoints_with_selection(
         &mut self,
         ranges: &[IpNetwork],
-        selection: Option<&crate::control::selection::SelectionView>,
+        selection: Option<&crate::runtime::control::selection::SelectionView>,
     ) -> io::Result<()> {
         if let Some(ntp) = &self.ntp {
             target(ranges, &ntp.server, "NTP server")?;

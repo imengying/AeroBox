@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use tokio::sync::watch;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::control::runtime::ControlRuntime;
+use crate::runtime::control::runtime::ControlRuntime;
 
 pub type Body = http_body_util::combinators::UnsyncBoxBody<Bytes, io::Error>;
 

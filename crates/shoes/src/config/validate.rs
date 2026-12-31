@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-use crate::dns::ParsedDnsUrl;
+use crate::network::dns::ParsedDnsUrl;
 use crate::option_util::{NoneOrSome, OneOrSome};
 
 use super::compiler::{self, DraftClient};
@@ -51,9 +51,9 @@ use server::{resolve_server_config, resolve_tun_config};
 /// Result of config validation containing server configs and expanded DNS groups.
 /// DNS resolvers are built at runtime from the expanded groups.
 pub struct ValidatedConfigs {
-    pub catalog: Option<crate::control::catalog::Catalog>,
+    pub catalog: Option<crate::runtime::control::catalog::Catalog>,
     pub control: super::ControlConfig,
-    pub certificates: Vec<std::sync::Arc<crate::certificates::Source>>,
+    pub certificates: Vec<std::sync::Arc<crate::runtime::certificates::Source>>,
     pub reload_files: Vec<std::path::PathBuf>,
     pub global_limits: GlobalLimits,
     pub ntp: Option<super::NtpConfig>,
@@ -61,7 +61,7 @@ pub struct ValidatedConfigs {
     /// Expanded DNS groups in topological order (bootstrap deps first).
     pub dns_groups: Vec<ExpandedDnsGroup>,
 
-    pub(crate) remote_rules: Vec<crate::rule_set::ResolvedRuleSource>,
+    pub(crate) remote_rules: Vec<crate::network::rule_set::ResolvedRuleSource>,
     pub(crate) rule_cache_dir: Option<std::path::PathBuf>,
 }
 
@@ -80,20 +80,21 @@ pub fn create_server_configs(all_configs: Vec<Config>) -> std::io::Result<Valida
 
 pub(super) fn create_server_configs_with_memory(
     mut all_configs: Vec<Config>,
-    memory: Option<crate::rule_set::MemorySources>,
+    memory: Option<crate::network::rule_set::MemorySources>,
 ) -> std::io::Result<ValidatedConfigs> {
-    crate::rule_set::validate_remote_paths(&mut all_configs, &[])?;
-    let rule_cache_dir = crate::rule_set::cache_directory(&all_configs)?;
+    crate::network::rule_set::validate_remote_paths(&mut all_configs, &[])?;
+    let rule_cache_dir = crate::network::rule_set::cache_directory(&all_configs)?;
 
-    let certificates = crate::certificates::configure(&mut all_configs)?;
-    let mut catalog = crate::control::catalog::CatalogDraft::capture(&mut all_configs)?;
+    let certificates = crate::runtime::certificates::configure(&mut all_configs)?;
+    let mut catalog = crate::runtime::control::catalog::CatalogDraft::capture(&mut all_configs)?;
     let mut control = super::ControlConfig::default();
-    let mut compiler = crate::rules::Compiler::default();
+    let mut compiler = crate::network::rules::Compiler::default();
     compiler.memory = memory.or_else(|| rule_cache_dir.is_none().then(Default::default));
-    let mut reload_files = crate::rule_set::dependencies(&mut all_configs)?;
+    let mut reload_files = crate::network::rule_set::dependencies(&mut all_configs)?;
     reload_files.extend(super::pem_reload_dependencies(&mut all_configs)?);
-    let remote_rules = crate::rule_set::normalize_sources(&mut all_configs, &mut compiler)?;
-    crate::rule_set::load(&mut all_configs, &mut compiler)?;
+    let remote_rules =
+        crate::network::rule_set::normalize_sources(&mut all_configs, &mut compiler)?;
+    crate::network::rule_set::load(&mut all_configs, &mut compiler)?;
     super::rule_visit::compile(&mut all_configs, &mut compiler)?;
     let mut global_limits = None;
     let mut global_default_dns = None;
@@ -315,7 +316,7 @@ pub(super) fn create_server_configs_with_memory(
             if let Some(binding) = &client.resolved().domain_resolver
                 && !dns_names.contains(&binding.server)
             {
-                return Err(crate::rules::invalid(format!(
+                return Err(crate::network::rules::invalid(format!(
                     "unknown domain_resolver '{}'",
                     binding.server
                 )));
@@ -330,14 +331,14 @@ pub(super) fn create_server_configs_with_memory(
         let policy = group.fake_ip.as_ref().and_then(|config| config.options());
         if let Some(routing) = &group.routing {
             if !group.dns_servers.is_empty() {
-                return Err(crate::rules::invalid(
+                return Err(crate::network::rules::invalid(
                     "DNS routing group cannot also declare dns_servers",
                 ));
             }
             routing.validate(policy.is_some())?;
             for dependency in routing.dependencies() {
                 if !dns_groups.contains_key(dependency) {
-                    return Err(crate::rules::invalid(format!(
+                    return Err(crate::network::rules::invalid(format!(
                         "DNS routing group '{name}' references unknown group '{dependency}'"
                     )));
                 }
@@ -440,7 +441,7 @@ pub(super) fn create_server_configs_with_memory(
             {
                 if let Some(binding) = &client.domain_resolver {
                     if !group_names.contains(binding.server.as_str()) {
-                        return Err(crate::rules::invalid(format!(
+                        return Err(crate::network::rules::invalid(format!(
                             "unknown domain_resolver '{}'",
                             binding.server
                         )));
@@ -494,7 +495,7 @@ pub(super) fn create_server_configs_with_memory(
         validate_dns_group_ref(&dns, &group_names, "server config")?;
         result.push(ResolvedConfig::TunServer(config));
     }
-    crate::desktop::validate_config(&result)?;
+    crate::platform::desktop::validate_config(&result)?;
     if result
         .iter()
         .any(|config| matches!(config, ResolvedConfig::TunServer(tun) if tun.auto_route))
@@ -520,14 +521,12 @@ pub(super) fn create_server_configs_with_memory(
 
     let mut evaluation_work = 0usize;
     for rule in super::resolved_visit::rules(&result) {
-        let predicate = rule
-            .criteria
-            .compiled
-            .as_ref()
-            .ok_or_else(|| crate::rules::invalid("rule is missing its compiled predicate"))?;
+        let predicate = rule.criteria.compiled.as_ref().ok_or_else(|| {
+            crate::network::rules::invalid("rule is missing its compiled predicate")
+        })?;
         evaluation_work = evaluation_work.saturating_add(predicate.evaluation_work);
-        if evaluation_work > crate::rules::MAX_ENTRIES {
-            return Err(crate::rules::invalid(
+        if evaluation_work > crate::network::rules::MAX_ENTRIES {
+            return Err(crate::network::rules::invalid(
                 "expanded rule evaluation budget exceeded",
             ));
         }
@@ -550,7 +549,7 @@ pub(super) fn create_server_configs_with_memory(
         if let Some(binding) = &client.domain_resolver
             && !group_names.contains(binding.server.as_str())
         {
-            return Err(crate::rules::invalid(format!(
+            return Err(crate::network::rules::invalid(format!(
                 "unknown domain_resolver '{}'",
                 binding.server
             )));
@@ -574,12 +573,12 @@ pub(super) fn create_server_configs_with_memory(
 }
 
 fn resolve_rule_downloads(
-    sources: Vec<crate::rule_set::RuleSource>,
+    sources: Vec<crate::network::rule_set::RuleSource>,
     clients: &compiler::Groups,
     pems: &HashMap<String, String>,
     dns_names: &HashSet<&str>,
     limits: GlobalLimits,
-) -> std::io::Result<Vec<crate::rule_set::ResolvedRuleSource>> {
+) -> std::io::Result<Vec<crate::network::rule_set::ResolvedRuleSource>> {
     sources
         .into_iter()
         .map(|source| {
@@ -588,10 +587,11 @@ fn resolve_rule_downloads(
             let download = source.download.as_ref().expect("remote source checked");
 
             if !dns_names.contains(download.bootstrap_url.as_str()) {
-                let parsed = ParsedDnsUrl::parse(&download.bootstrap_url)
-                    .map_err(|_| crate::rules::invalid("invalid rule download bootstrap_url"))?;
+                let parsed = ParsedDnsUrl::parse(&download.bootstrap_url).map_err(|_| {
+                    crate::network::rules::invalid("invalid rule download bootstrap_url")
+                })?;
                 if parsed.has_hostname() {
-                    return Err(crate::rules::invalid(
+                    return Err(crate::network::rules::invalid(
                         "rule download bootstrap_url requires an IP URL, system, or DNS group",
                     ));
                 }
@@ -604,9 +604,12 @@ fn resolve_rule_downloads(
 #[cfg(unix)]
 pub(crate) fn validate_rule_bootstrap(
     configs: &[Config],
-    sources: Vec<crate::rule_set::RuleSource>,
-) -> std::io::Result<(GlobalLimits, Vec<crate::rule_set::ResolvedRuleSource>)> {
-    use crate::rules::invalid;
+    sources: Vec<crate::network::rule_set::RuleSource>,
+) -> std::io::Result<(
+    GlobalLimits,
+    Vec<crate::network::rule_set::ResolvedRuleSource>,
+)> {
+    use crate::network::rules::invalid;
 
     let mut limits = None;
     let mut pems = HashMap::new();
@@ -704,7 +707,7 @@ pub(super) fn resolve_rule_config(
     named_pems: &HashMap<String, String>,
     global_limits: GlobalLimits,
 ) -> std::io::Result<ResolvedRuleConfig> {
-    rule.compile(&mut crate::rules::Compiler::default())?;
+    rule.compile(&mut crate::network::rules::Compiler::default())?;
     let action = match rule.action {
         RuleActionConfig::Block => ResolvedRuleActionConfig::Block,
         RuleActionConfig::Allow {
