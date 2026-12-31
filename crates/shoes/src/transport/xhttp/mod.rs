@@ -1,7 +1,6 @@
 mod carrier;
 pub(crate) mod client;
 pub(crate) mod connector;
-pub(crate) mod h3;
 mod server;
 mod stream;
 pub(crate) mod wire;

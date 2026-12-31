@@ -81,7 +81,6 @@ pub(crate) async fn bind_tcp_and_udp() -> (tokio::net::TcpListener, tokio::net::
 
 #[cfg(test)]
 pub use builder::build_dns_registry;
-#[allow(unused_imports)]
 pub use builder::{
     DnsRegistry, DnsSnapshotTask, build_dns_registry_for_runtime, build_dns_registry_reusing,
     build_dns_registry_with_limits,

@@ -34,7 +34,7 @@ class AeroBoxTileService : TileService() {
         fun requestTileRefresh(context: android.content.Context) {
             runCatching {
                 requestListeningState(context, ComponentName(context, AeroBoxTileService::class.java))
-            }
+            }.onFailure { Log.w(TAG, "Unable to refresh VPN tile", it) }
         }
     }
 

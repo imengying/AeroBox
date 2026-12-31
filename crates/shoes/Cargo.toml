@@ -9,7 +9,7 @@ autobenches = false
 license.workspace = true
 description = "A multi-protocol proxy server."
 repository = "https://github.com/cfal/shoes/"
-readme = "README.md"
+readme = "../../README.md"
 keywords = ["proxy", "proxy-server", "shadowsocks", "v2ray", "vmess"]
 categories = ["command-line-utilities", "network-programming"]
 

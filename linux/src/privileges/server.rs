@@ -240,16 +240,7 @@ pub(super) fn apply_sysctl(interface: &str, ipv6: bool) -> io::Result<()> {
             "sysctl mutations are restricted to AeroBox TUN interfaces",
         ));
     }
-    let (family, setting, value) = if ipv6 {
-        ("ipv6", "disable_ipv6", "0")
-    } else {
-        ("ipv4", "rp_filter", "2")
-    };
-    let path = format!("/proc/sys/net/{family}/conf/{interface}/{setting}");
-    if std::fs::read_to_string(&path)?.trim() != value {
-        std::fs::write(path, value)?;
-    }
-    Ok(())
+    shoes::platform::privileges::apply_sysctl(interface, ipv6)
 }
 
 /// Internal entry point, reached before GUI initialization. The only channel

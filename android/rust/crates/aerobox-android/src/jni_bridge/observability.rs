@@ -26,7 +26,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeConnect
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
 ) -> JString<'local> {
-    emit_serialized(&mut env, || runtime()?.connections())
+    emit(&mut env, || runtime()?.connections())
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeDrainLogs<'local>(
@@ -107,22 +107,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeUrlTest
     let config = read_string(&mut env, &config);
     let name = read_string(&mut env, &name);
     let url = read_string(&mut env, &url);
-    let platform = match env
-        .with_env(|env| -> jni::errors::Result<io::Result<AndroidPlatform>> {
-            match AndroidPlatform::new(env, callbacks) {
-                Ok(platform) => Ok(Ok(platform)),
-                Err(error) => {
-                    env.exception_clear();
-                    Ok(Err(io::Error::other(error.to_string())))
-                }
-            }
-        })
-        .into_outcome()
-    {
-        Outcome::Ok(platform) => platform,
-        Outcome::Err(error) => Err(io::Error::other(error.to_string())),
-        Outcome::Panic(_) => Err(io::Error::other("JNI callback conversion failed")),
-    };
+    let platform = read_platform(&mut env, callbacks);
     emit(&mut env, || {
         let request_id = u64::try_from(request_id)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative probe ID"))?;

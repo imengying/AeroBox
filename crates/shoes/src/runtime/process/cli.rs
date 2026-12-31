@@ -23,7 +23,6 @@ pub(super) struct ConfigWatches {
     watcher: Option<RecommendedWatcher>,
     recovery_watcher: Option<RecommendedWatcher>,
     tx: mpsc::Sender<()>,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) recovery_tx: mpsc::Sender<()>,
     pub(super) recovery_changes: mpsc::Receiver<()>,
     disabled: bool,

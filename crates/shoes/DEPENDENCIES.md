@@ -1,16 +1,11 @@
-# Dependency Maintenance
+# Shoes dependency history
 
-This file preserves upstream dependency history and source provenance. It is not
-an upgrade plan for the AeroBox Android fork. The current manifest and lockfile
-define the retained dependencies; GotaTun and rust-argon2 have been removed, and
-the remaining dependency versions are unchanged by protocol trimming.
+AeroBox resolves the shared core in the [root workspace](../../Cargo.toml).
+The [lockfile](../../Cargo.lock) and [vendored crate inventory](../../vendor/README.md)
+describe the current build. See the [test guide](tests/README.md) for validation.
 
-Refresh registry dependencies and maintained build tools without changing peer
-fixtures. Change supported Rust/platform floors only when explicitly requested.
-Use targeted Cargo updates and inspect source changes as well as versions.
-Existing wildcard requirements are intentional; narrower requirements must be
-reconsidered when upstream advances.
-Regenerate [dependency notices](THIRD_PARTY_NOTICES.md) after lockfile changes.
+The following upstream notes record the origins of older dependency patches.
+Their build instructions and platform lists describe the upstream releases.
 
 ## Protected Sources
 
@@ -424,17 +419,3 @@ Its exact oxc-types 0.156 requirement explains that apparent downgrade too.
 Starlight retains satteri 0.10.5 alongside Astro's 0.11.7; newer incompatible
 transitives are not forced through overrides. i18next 27's changed defaults are
 mediated by Starlight's explicit fallback locale and filtered dictionaries.
-
-## Validation
-
-Use [the test guide](tests/README.md) and current workflows for exact commands.
-In addition to formatting, strict clippy, unit/process and license checks, run
-the pinned REALITY/Vision, VLESS Encryption, XHTTP/H3, Shadowsocks, DNS and
-WireGuard suites. Preserve binary-context vectors, H3 empty-DATA/idle-stream
-cancellation, TLS authentication and TUN/WireGuard loss-recovery regressions.
-Require nonzero test counts and verify that requested peers actually execute.
-
-Hosted macOS watcher/rootless-TUN tests, desktop builds, Android arm64/armv7 and
-iOS device/simulator builds remain required. Cross-compilation is not device
-runtime coverage; Windows and mobile-device execution are not covered by these
-workflows. Do not claim those platforms passed runtime tests.

@@ -54,7 +54,7 @@ impl NaiveClientSession {
     /// Create a new client session from an established TLS stream.
     ///
     /// Performs H2 handshake and spawns the connection driver.
-    #[allow(dead_code, reason = "Used by crate tests and http2-transport harness")]
+    #[cfg(test)]
     pub async fn new(stream: Box<dyn AsyncStream>) -> io::Result<Self> {
         Self::with_options(stream, &Options::default()).await
     }
@@ -114,7 +114,7 @@ impl NaiveClientSession {
     /// Open a new CONNECT stream to the specified target.
     ///
     /// Returns a stream wrapped with padding if enabled.
-    #[allow(dead_code, reason = "Used by crate tests and http2-transport harness")]
+    #[cfg(test)]
     pub async fn open_stream(
         &mut self,
         target: &NetLocation,

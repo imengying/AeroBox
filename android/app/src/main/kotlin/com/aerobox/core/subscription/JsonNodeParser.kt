@@ -3,7 +3,6 @@ package com.aerobox.core.subscription
 import com.aerobox.core.`native`.RustCoreNative
 import com.aerobox.data.model.ProxyNode
 import com.aerobox.data.model.ProxyType
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class NodeParseBatch(
@@ -20,28 +19,12 @@ internal object JsonNodeParser {
     internal fun parseJsonContent(content: String): NodeParseBatch =
         decodeFlatBatch(RustCoreNative.parseCanonicalOutbounds(content))
 
-    internal fun fromFlatJsonArray(array: JSONArray, ignored: JSONObject? = null): NodeParseBatch {
-        val nodes = ArrayList<ProxyNode>(array.length())
-        for (index in 0 until array.length()) {
-            val flat = array.optJSONObject(index) ?: continue
-            nodes += decodeFlatNode(flat)
-        }
-        return NodeParseBatch(nodes = nodes, diagnostics = decodeDiagnostics(ignored))
-    }
-
-    private fun decodeFlatBatch(batch: JSONObject): NodeParseBatch =
-        fromFlatJsonArray(batch.getJSONArray("nodes"), batch.optJSONObject("ignored"))
-
-    private fun decodeDiagnostics(ignored: JSONObject?): ParseDiagnostics {
-        var diagnostics = ParseDiagnostics()
-        if (ignored != null) {
-            val keys = ignored.keys()
-            while (keys.hasNext()) {
-                val reason = keys.next()
-                diagnostics = diagnostics.withIgnored(reason, ignored.optInt(reason, 0))
-            }
-        }
-        return diagnostics
+    internal fun decodeFlatBatch(batch: JSONObject): NodeParseBatch {
+        val array = batch.getJSONArray("nodes")
+        val nodes = List(array.length()) { index -> decodeFlatNode(array.getJSONObject(index)) }
+        val ignored = batch.getJSONObject("ignored")
+        val counts = ignored.keys().asSequence().associateWith { ignored.getInt(it) }
+        return NodeParseBatch(nodes, ParseDiagnostics(counts))
     }
 
     private fun decodeFlatNode(obj: JSONObject): ProxyNode = ProxyNode(

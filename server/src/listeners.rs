@@ -97,7 +97,7 @@ impl RunningListeners {
 
 struct Workers {
     shutdown_tx: watch::Sender<bool>,
-    workers: JoinSet<Result<()>>,
+    workers: JoinSet<Result<&'static str>>,
 }
 
 impl Workers {
@@ -129,40 +129,21 @@ impl Workers {
             );
         }
 
-        let (shutdown_tx, _) = watch::channel(false);
-        let mut workers: JoinSet<Result<()>> = JoinSet::new();
+        // All sockets must bind before any worker starts accepting connections.
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let mut workers = JoinSet::new();
         for server in ss_servers {
-            let mut rx = shutdown_tx.subscribe();
-            let rx_done = shutdown_tx.subscribe();
+            let stop = wait_for_shutdown(shutdown_rx.clone());
             workers.spawn(async move {
-                server
-                    .run_until(async move {
-                        let _ = rx.wait_for(|&stop| stop).await;
-                    })
-                    .await
-                    .context("SS2022 监听失败")?;
-                if *rx_done.borrow() {
-                    Ok(())
-                } else {
-                    Err(anyhow::anyhow!("SS2022 监听已结束"))
-                }
+                server.run_until(stop).await.context("SS2022 监听失败")?;
+                Ok("SS2022")
             });
         }
         for server in tsubasa_servers {
-            let mut rx = shutdown_tx.subscribe();
-            let rx_done = shutdown_tx.subscribe();
+            let stop = wait_for_shutdown(shutdown_rx.clone());
             workers.spawn(async move {
-                server
-                    .run_until(async move {
-                        let _ = rx.wait_for(|&stop| stop).await;
-                    })
-                    .await
-                    .context("Tsubasa 监听失败")?;
-                if *rx_done.borrow() {
-                    Ok(())
-                } else {
-                    Err(anyhow::anyhow!("Tsubasa 监听已结束"))
-                }
+                server.run_until(stop).await.context("Tsubasa 监听失败")?;
+                Ok("Tsubasa")
             });
         }
         Ok(Self {
@@ -189,6 +170,11 @@ impl Workers {
         }
     }
 }
+
+async fn wait_for_shutdown(mut rx: watch::Receiver<bool>) {
+    let _ = rx.wait_for(|&stop| stop).await;
+}
+
 async fn shutdown_vless(core: EmbeddedCore) -> Result<()> {
     match timeout(SHUTDOWN_TIMEOUT, core.shutdown()).await {
         Ok(res) => res.context("停止 VLESS 入站"),
@@ -247,7 +233,11 @@ pub(super) async fn run_server(
                 }
             }
             Some(result) = running.active.workers.join_next(), if !running.active.workers.is_empty() => {
-                break result.context("监听任务异常").and_then(|r| r);
+                // Intentional shutdowns drain the set in Workers::shutdown.
+                break result.context("监听任务异常").and_then(|r| {
+                    let protocol = r?;
+                    bail!("{protocol} 监听已结束")
+                });
             }
         }
     };

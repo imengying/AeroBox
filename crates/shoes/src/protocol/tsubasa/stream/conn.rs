@@ -44,6 +44,8 @@ pub const RESET_TARGET: u8 = 3;
 pub const RESET_STOPPED: u8 = 4;
 
 const ACK_EVERY: usize = 8;
+// Bound standalone feedback on a fast path with a narrow return channel.
+const ACK_SPREAD: u32 = 16;
 const IN_QUEUE: usize = 4096;
 const MAX_PTO_PROBES: usize = 2;
 const MAX_SHORT_BURST: usize = 256 << 10;
@@ -184,6 +186,7 @@ impl StreamConn {
             af_delay: Duration::ZERO,
             ack_due: None,
             ack_now: false,
+            last_ack: None,
             conn_peer_max: DEFAULT_CONN_WINDOW,
             conn_told: false,
             windows_due,
@@ -215,6 +218,7 @@ impl StreamConn {
             tell_whole: 0,
             out_batch: Vec::new(),
             ready_streams: Vec::new(),
+            halved_at: now,
             writers: Vec::new(),
         };
 
@@ -340,6 +344,7 @@ pub struct StreamConnDriver {
     af_delay: Duration,
     ack_due: Option<Instant>,
     ack_now: bool,
+    last_ack: Option<Instant>,
 
     conn_peer_max: u64,
     conn_told: bool,
@@ -376,8 +381,14 @@ pub struct StreamConnDriver {
     tell_whole: usize,
 
     out_batch: Vec<Vec<u8>>,
-    ready_streams: Vec<Arc<StreamInner>>,
+    ready_streams: Vec<ReadyStream>,
+    halved_at: Instant,
     writers: Vec<std::task::Waker>,
+}
+
+struct ReadyStream {
+    stream: Arc<StreamInner>,
+    recent: u64,
 }
 
 impl Drop for StreamConnDriver {
@@ -422,7 +433,6 @@ impl StreamConnDriver {
                 break;
             }
             self.send_all(now);
-            self.ready_streams.clear();
             self.reap(now);
 
             // Wake writers before the first await so cancellation cannot lose a waker.
@@ -436,6 +446,17 @@ impl StreamConnDriver {
     }
 
     // ---- Receiving ----
+
+    fn request_ack(&mut self, now: Instant) {
+        if let Some(last) = self.last_ack {
+            let due = last + self.ack_delay / ACK_SPREAD;
+            if now < due {
+                self.ack_due = Some(self.ack_due.map_or(due, |pending| pending.min(due)));
+                return;
+            }
+        }
+        self.ack_now = true;
+    }
 
     fn on_packet(&mut self, p: &[u8], now: Instant) {
         let Ok(parsed) = parse_packet(p) else {
@@ -506,20 +527,17 @@ impl StreamConnDriver {
         let prev_top = self.arr.top;
         let prev_settled = self.arr.settled;
         self.arr.add(pn, now, !dup);
-        if pn > prev_top {
-            if self.arr.settle(now) {
-                self.ack_now = true;
-            }
-        } else if eliciting && pn < prev_settled {
-            self.ack_now = true;
-        }
+        let changed = if pn > prev_top {
+            self.arr.settle(now)
+        } else {
+            eliciting && pn < prev_settled
+        };
         if eliciting {
             self.elicited_no_ack += 1;
-            if self.elicited_no_ack >= self.ack_thresh {
-                self.ack_now = true;
-            } else if self.ack_due.is_none() {
-                self.ack_due = Some(now + self.ack_delay);
-            }
+            self.ack_due.get_or_insert(now + self.ack_delay);
+        }
+        if changed || self.elicited_no_ack >= self.ack_thresh {
+            self.request_ack(now);
         }
         if dup {
             return;
@@ -716,6 +734,10 @@ impl StreamConnDriver {
                 st.write_off();
                 return;
             }
+            // A fresh request on an idle stream starts a new response.
+            if !data.is_empty() && st.send_q.is_empty() && end > st.recv_high {
+                st.recent_sent = 0;
+            }
             let slack = DEFAULT_STREAM_WINDOW.max(self.shared.cfg.stream_window)
                 - self.shared.cfg.stream_window;
             if end > st.recv_max.saturating_add(slack) {
@@ -845,10 +867,70 @@ mod tests {
         assert_eq!(remote.inner.state.lock().send_q.capacity(), 0);
         driver.queue_window_updates(now);
         assert_eq!(driver.ready_streams.len(), 1);
-        assert_eq!(driver.ready_streams[0].id, active.id());
+        assert_eq!(driver.ready_streams[0].stream.id, active.id());
         assert_eq!(driver.backlog, 4096);
         driver.send_all(now);
         assert!(active.inner.state.lock().send_next > 0);
+    }
+
+    #[test]
+    fn ack_bursts_share_a_report_without_postponing_the_deadline() {
+        use crate::protocol::tsubasa::stream::wire::F_PING;
+
+        let (_, mut driver, _) = StreamConn::new(
+            StreamConfig::server(Duration::ZERO, false),
+            Arc::new(DummyTransport),
+        );
+        let now = Instant::now();
+        driver.ack_thresh = 1;
+        driver.on_packet(&[1, 0, F_PING], now);
+        assert!(driver.ack_now);
+        driver.send_all(now);
+        assert_eq!(driver.last_ack, Some(now));
+        driver.out_batch.clear();
+
+        let gap = driver.ack_delay / ACK_SPREAD;
+        for pn in 2..=16 {
+            driver.on_packet(&[pn, 0, F_PING], now + gap / 2);
+        }
+        driver.send_all(now + gap / 2);
+        assert!(driver.out_batch.is_empty());
+        assert_eq!(driver.ack_due, Some(now + gap));
+        driver.on_timers(now + gap);
+        driver.send_all(now + gap);
+        assert_eq!(driver.out_batch.len(), 1);
+        assert!(driver.ack_due.is_none());
+
+        driver.ack_delay = Duration::ZERO;
+        driver.on_packet(&[17, 0, F_PING], now + gap);
+        assert!(driver.ack_now);
+    }
+
+    #[tokio::test]
+    async fn short_responses_get_a_turn_before_an_active_download() {
+        use tokio::io::AsyncWriteExt;
+
+        let (conn, mut driver, _) = StreamConn::new(
+            StreamConfig::client(Duration::from_millis(40), false),
+            Arc::new(DummyTransport),
+        );
+        let mut download = conn.open("large.test:80").unwrap();
+        let mut page = conn.open("small.test:80").unwrap();
+        download.write_all(&vec![1; 256 << 10]).await.unwrap();
+        page.write_all(&[2; 512]).await.unwrap();
+        let now = Instant::now();
+        driver.send_all(now);
+        let sent = download.inner.state.lock().send_next;
+        assert!(sent > 512);
+        assert_eq!(page.inner.state.lock().send_next, 512);
+
+        driver.on_stream_data(&page.inner, 0, b"next", false);
+        assert_eq!(page.inner.state.lock().recent_sent, 0);
+        page.write_all(&[3; 512]).await.unwrap();
+        driver.queue_window_updates(now);
+        assert_eq!(driver.ready_streams.last().unwrap().stream.id, page.id());
+        driver.queue_window_updates(now + Duration::from_secs(1));
+        assert!(download.inner.state.lock().recent_sent < sent);
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use parking_lot::Mutex;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
@@ -16,24 +18,65 @@ impl Connection {
         let inner = h3_quinn::Connection::new(connection);
         let opener = Opener {
             inner: <h3_quinn::Connection as quic::Connection<Bytes>>::opener(&inner),
+            reserved: None,
         };
         Self { inner, opener }
+    }
+
+    /// XHTTP reserves capacity before submitting headers to h3. Other carriers
+    /// open streams directly and need no shared slot or lock.
+    pub fn with_reservations(connection: quinn::Connection) -> (Self, Reserver) {
+        let mut connection = Self::new(connection);
+        let reserver = Reserver {
+            inner: connection.opener.inner.clone(),
+            reserved: Arc::new(Mutex::new(None)),
+        };
+        connection.opener.reserved = Some(Arc::clone(&reserver.reserved));
+        (connection, reserver)
     }
 }
 
 #[derive(Clone)]
 pub struct Opener {
     inner: h3_quinn::OpenStreams,
+    reserved: Option<Arc<Mutex<Option<Bidi>>>>,
 }
 
-impl Opener {
+#[derive(Clone)]
+pub struct Reserver {
+    reserved: Arc<Mutex<Option<Bidi>>>,
+    inner: h3_quinn::OpenStreams,
+}
+
+impl Reserver {
     pub fn poll_reserve(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Bidi, StreamErrorIncoming>> {
-        <h3_quinn::OpenStreams as OpenStreams<Bytes>>::poll_open_bidi(&mut self.inner, cx)
-            .map_ok(Bidi::new)
+        poll_bidi(&mut self.inner, cx)
     }
+
+    // The carrier serializes request headers while this handoff is installed.
+    pub fn install(&self, stream: Bidi) -> Handoff<'_> {
+        let previous = self.reserved.lock().replace(stream);
+        assert!(previous.is_none());
+        Handoff(&self.reserved)
+    }
+}
+
+pub struct Handoff<'a>(&'a Mutex<Option<Bidi>>);
+
+impl Drop for Handoff<'_> {
+    fn drop(&mut self) {
+        self.0.lock().take();
+    }
+}
+
+fn poll_bidi(
+    inner: &mut h3_quinn::OpenStreams,
+    cx: &mut Context<'_>,
+) -> Poll<Result<Bidi, StreamErrorIncoming>> {
+    <h3_quinn::OpenStreams as OpenStreams<Bytes>>::poll_open_bidi(inner, cx).map_ok(Bidi::new)
 }
 
 impl OpenStreams<Bytes> for Opener {
@@ -41,7 +84,12 @@ impl OpenStreams<Bytes> for Opener {
     type SendStream = h3_quinn::SendStream<Bytes>;
 
     fn poll_open_bidi(&mut self, cx: &mut Context<'_>) -> Poll<Result<Bidi, StreamErrorIncoming>> {
-        self.poll_reserve(cx)
+        if let Some(slot) = &self.reserved
+            && let Some(stream) = slot.lock().take()
+        {
+            return Poll::Ready(Ok(stream));
+        }
+        poll_bidi(&mut self.inner, cx)
     }
 
     fn poll_open_send(

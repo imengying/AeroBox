@@ -16,8 +16,7 @@ use std::task::{Context, Poll};
 use futures::ready;
 use tokio::io::ReadBuf;
 
-use super::socks_addr::{parse_socks_packet_address, write_socks_packet_address};
-use super::uot_common::{parse_uot_address, write_uot_address};
+use super::packet_address::{AddressCodec, SOCKS, UOT};
 use crate::address::NetLocation;
 use crate::transport::async_stream::{
     AsyncFlushMessage, AsyncPing, AsyncReadTargetedMessage, AsyncShutdownMessage, AsyncStream,
@@ -28,23 +27,6 @@ use crate::util::allocate_vec;
 
 /// Buffer size for reading and writing packet-address frames.
 const BUFFER_SIZE: usize = u16::MAX as usize + 1 + 1 + u8::MAX as usize + 2 + 2 + 2;
-
-type ParseFn = fn(&[u8]) -> std::io::Result<Option<(NetLocation, usize)>>;
-
-struct AddressCodec {
-    parse: ParseFn,
-    write: fn(&mut [u8], &NetLocation) -> std::io::Result<usize>,
-}
-
-const UOT_ADDR_CODEC: AddressCodec = AddressCodec {
-    parse: parse_uot_address,
-    write: write_uot_address,
-};
-
-const SOCKS_ADDR_CODEC: AddressCodec = AddressCodec {
-    parse: parse_socks_packet_address,
-    write: write_socks_packet_address,
-};
 
 /// Packet-address stream for multi-destination UDP transports.
 pub struct PacketAddrStream<S> {
@@ -79,17 +61,17 @@ impl<S: AsyncStream> PacketAddrStream<S> {
 
     /// Create a stream that uses sing UoT `AddrParser` packet addresses.
     pub fn new_uot(stream: S) -> Self {
-        Self::new_with_codec(stream, &UOT_ADDR_CODEC)
+        Self::new_with_codec(stream, &UOT)
     }
 
     /// Create a stream that uses sing-mux SOCKS packet addresses.
     pub fn new_socks(stream: S) -> Self {
-        Self::new_with_codec(stream, &SOCKS_ADDR_CODEC)
+        Self::new_with_codec(stream, &SOCKS)
     }
 
     /// Trojan uses SOCKS addresses and CRLF between the length and payload.
     pub(crate) fn new_trojan(stream: S) -> Self {
-        let mut framed = Self::new_with_codec(stream, &SOCKS_ADDR_CODEC);
+        let mut framed = Self::new_with_codec(stream, &SOCKS);
         framed.separator = b"\r\n";
         framed
     }
@@ -112,7 +94,7 @@ impl<S: AsyncStream> PacketAddrStream<S> {
         let data = self.read_buf.as_slice();
 
         // Try to parse the address
-        let (location, addr_len) = match (self.codec.parse)(data)? {
+        let (location, addr_len) = match self.codec.parse(data)? {
             Some(result) => result,
             None => return Ok(None),
         };
@@ -274,7 +256,7 @@ impl<S: AsyncStream> AsyncWriteSourcedMessage for PacketAddrStream<S> {
         this.write_buf_sent = 0;
 
         // Calculate required space: address + length(2) + payload
-        let offset = (this.codec.write)(&mut this.write_buf, source)?;
+        let offset = this.codec.write(&mut this.write_buf, source)?;
         let total_len = offset + 2 + this.separator.len() + buf.len();
 
         if buf.len() > u16::MAX as usize || total_len > this.write_buf.len() {
@@ -396,13 +378,9 @@ mod tests {
         poll_fn(|cx| Pin::new(&mut *stream).poll_flush_message(cx)).await
     }
 
-    fn encode_packet(
-        write_addr: fn(&mut [u8], &NetLocation) -> std::io::Result<usize>,
-        addr: &NetLocation,
-        payload: &[u8],
-    ) -> Vec<u8> {
+    fn encode_packet(codec: &AddressCodec, addr: &NetLocation, payload: &[u8]) -> Vec<u8> {
         let mut frame = vec![0u8; BUFFER_SIZE];
-        let addr_len = write_addr(&mut frame, addr).unwrap();
+        let addr_len = codec.write(&mut frame, addr).unwrap();
         frame[addr_len..addr_len + 2].copy_from_slice(&(payload.len() as u16).to_be_bytes());
         frame[addr_len + 2..addr_len + 2 + payload.len()].copy_from_slice(payload);
         frame.truncate(addr_len + 2 + payload.len());
@@ -411,16 +389,11 @@ mod tests {
 
     #[tokio::test]
     async fn coalesced_small_frame_does_not_starve_maximum_frame() {
-        for socks in [false, true] {
+        for codec in [&UOT, &SOCKS] {
             let source = NetLocation::new(crate::address::Address::Hostname("h".repeat(255)), 9001);
             let payload = vec![7; u16::MAX as usize];
-            let codec = if socks {
-                &SOCKS_ADDR_CODEC
-            } else {
-                &UOT_ADDR_CODEC
-            };
-            let mut frames = encode_packet(codec.write, &NetLocation::UNSPECIFIED, b"first");
-            frames.extend_from_slice(&encode_packet(codec.write, &source, &payload));
+            let mut frames = encode_packet(codec, &NetLocation::UNSPECIFIED, b"first");
+            frames.extend_from_slice(&encode_packet(codec, &source, &payload));
             let (left, mut right) = tcp_pair().await.unwrap();
             let mut reader = PacketAddrStream::new_with_codec(left, codec);
             reader.feed_initial_data(&frames[..BUFFER_SIZE]);
@@ -474,7 +447,7 @@ mod tests {
     async fn test_new_uot_reads_uot_packets() {
         let source = NetLocation::from_ip_addr(Ipv4Addr::new(198, 51, 100, 10).into(), 4444);
         let payload = b"uot payload";
-        let frame = encode_packet(write_uot_address, &source, payload);
+        let frame = encode_packet(&UOT, &source, payload);
 
         let (client, mut server) = tcp_pair().await.unwrap();
         let mut stream = PacketAddrStream::new_uot(client);
@@ -494,7 +467,7 @@ mod tests {
     async fn test_new_socks_reads_socks_packets() {
         let source = NetLocation::from_ip_addr(Ipv4Addr::new(203, 0, 113, 20).into(), 5353);
         let payload = b"socks payload";
-        let frame = encode_packet(write_socks_packet_address, &source, payload);
+        let frame = encode_packet(&SOCKS, &source, payload);
 
         let (client, mut server) = tcp_pair().await.unwrap();
         let mut stream = PacketAddrStream::new_socks(client);
@@ -536,7 +509,7 @@ mod tests {
     #[tokio::test]
     async fn test_new_socks_rejects_uot_packets() {
         let source = NetLocation::from_ip_addr(Ipv4Addr::new(198, 51, 100, 11).into(), 7001);
-        let frame = encode_packet(write_uot_address, &source, b"wrong codec");
+        let frame = encode_packet(&UOT, &source, b"wrong codec");
 
         let (client, mut server) = tcp_pair().await.unwrap();
         let mut stream = PacketAddrStream::new_socks(client);
@@ -555,7 +528,7 @@ mod tests {
     async fn test_new_socks_writes_socks_packets() {
         let source = NetLocation::from_ip_addr(Ipv4Addr::new(203, 0, 113, 22).into(), 9000);
         let payload = b"write socks";
-        let expected = encode_packet(write_socks_packet_address, &source, payload);
+        let expected = encode_packet(&SOCKS, &source, payload);
 
         let (client, mut server) = tcp_pair().await.unwrap();
         let mut stream = PacketAddrStream::new_socks(client);
@@ -571,7 +544,7 @@ mod tests {
     async fn test_new_uot_writes_uot_packets() {
         let source = NetLocation::from_ip_addr(Ipv4Addr::new(198, 51, 100, 12).into(), 9001);
         let payload = b"write uot";
-        let expected = encode_packet(write_uot_address, &source, payload);
+        let expected = encode_packet(&UOT, &source, payload);
 
         let (client, mut server) = tcp_pair().await.unwrap();
         let mut stream = PacketAddrStream::new_uot(client);

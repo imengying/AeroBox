@@ -17,17 +17,18 @@ use tokio_util::sync::CancellationToken;
 
 use super::stream::{Body, Memory, Reader, Tasks, Upload, UploadSignal, UploadWatch, Writer, pipe};
 use crate::transport::http2::transport::TransportErrors;
+use crate::transport::http3_transport;
 use crate::{
     config::xhttp::XhttpVersion, transport::async_stream::AsyncStream,
     transport::tcp::carrier_dialer::QuicCarrier,
 };
 
-type H3Sender = h3::client::SendRequest<super::h3::Opener, Bytes>;
+type H3Sender = h3::client::SendRequest<http3_transport::Opener, Bytes>;
 
 const H2_RECEIVE_IDLE: Duration = Duration::from_secs(45);
 const H2_PONG_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub struct Reservation(Option<super::h3::Bidi>);
+pub struct Reservation(Option<http3_transport::Bidi>);
 
 #[derive(Clone)]
 pub(super) struct ReceiveGuard {
@@ -120,7 +121,7 @@ enum Sender {
     },
     H3 {
         sender: H3Sender,
-        opener: super::h3::Opener,
+        opener: http3_transport::Reserver,
         headers: tokio::sync::Mutex<()>,
     },
 }
@@ -245,8 +246,8 @@ impl Carrier {
     }
 
     pub async fn quic(carrier: QuicCarrier, header_limit: usize) -> io::Result<Arc<Self>> {
-        let connection = super::h3::Connection::new(carrier.connection.clone());
-        let opener = connection.opener();
+        let (connection, opener) =
+            http3_transport::Connection::with_reservations(carrier.connection.clone());
         let (mut driver, sender) = h3::client::builder()
             .max_field_section_size(header_limit as u64)
             // Known-length peers can stop receiving before finish() writes its optional GREASE frame.
@@ -599,7 +600,7 @@ impl Carrier {
 
 async fn send_h3(
     body: &mut Body,
-    send: &mut h3::client::RequestStream<super::h3::Send, Bytes>,
+    send: &mut h3::client::RequestStream<http3_transport::Send, Bytes>,
     upload: &mut Option<Upload>,
 ) -> io::Result<()> {
     loop {

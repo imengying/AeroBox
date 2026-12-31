@@ -2,37 +2,29 @@ use super::{FlatNode, FlatNodeBatch, normalize_tls_fingerprint};
 use serde_json::{Map, Value};
 
 pub fn parse_canonical_outbounds(content: &str) -> FlatNodeBatch {
-    let trimmed = content.trim_start();
-    let items = if trimmed.starts_with('[') {
-        match serde_json::from_str::<Value>(trimmed) {
-            Ok(Value::Array(arr)) => arr,
-            _ => return invalid_content(),
-        }
-    } else if trimmed.starts_with('{') {
-        match serde_json::from_str::<Value>(trimmed) {
-            Ok(Value::Object(mut map)) => match map.remove("outbounds") {
-                Some(Value::Array(arr)) => arr,
-                Some(_) => return invalid_content(),
-                None => vec![Value::Object(map)],
-            },
-            _ => return invalid_content(),
-        }
-    } else {
-        return invalid_content();
+    let items = match serde_json::from_str::<Value>(content) {
+        Ok(Value::Array(items)) => items,
+        Ok(Value::Object(mut map)) => match map.remove("outbounds") {
+            Some(Value::Array(items)) => items,
+            Some(_) => return invalid_content(),
+            None => vec![Value::Object(map)],
+        },
+        _ => return invalid_content(),
     };
+    FlatNodeBatch::from_outbounds(items)
+}
 
-    let mut batch = FlatNodeBatch::default();
-    for item in items {
-        if !item.is_object() {
-            *batch.ignored.entry("invalid_json_item".into()).or_insert(0) += 1;
-            continue;
+impl FlatNodeBatch {
+    pub fn from_outbounds(items: Vec<Value>) -> Self {
+        let mut batch = Self::default();
+        for item in items {
+            match canonical_outbound_to_flat(&item) {
+                Ok(node) => batch.nodes.push(node),
+                Err(reason) => *batch.ignored.entry(reason).or_default() += 1,
+            }
         }
-        match canonical_outbound_to_flat(&item) {
-            Ok(node) => batch.nodes.push(node),
-            Err(reason) => *batch.ignored.entry(reason).or_insert(0) += 1,
-        }
+        batch
     }
-    batch
 }
 
 fn invalid_content() -> FlatNodeBatch {

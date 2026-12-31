@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 const BBR_HIGH_GAIN: f64 = 2.885;
 const BW_ROUNDS: usize = 10;
+const MIN_DELIVERY_RATIO: f64 = 0.6;
 const MIN_RTT_WINDOW: Duration = Duration::from_secs(10);
 const PROBE_RTT_TIME: Duration = Duration::from_millis(200);
 const MIN_CWND_PACKETS: usize = 4;
@@ -35,37 +36,37 @@ struct PhaseFate {
 #[derive(Default, Clone, Copy)]
 struct MaxSlot {
     round: u64,
-    v: f64,
-    set: bool,
+    rate: f64,
+    delivery_share: f64,
 }
 
 #[derive(Default)]
 struct MaxFilter {
     slots: [MaxSlot; BW_ROUNDS],
-    max: f64,
+    best: MaxSlot,
 }
 
 impl MaxFilter {
-    fn update(&mut self, round: u64, v: f64) {
-        let s = &mut self.slots[(round as usize) % BW_ROUNDS];
-        if !s.set || s.round != round {
-            s.round = round;
-            s.v = v;
-            s.set = true;
-        } else if v > s.v {
-            s.v = v;
+    fn update(&mut self, round: u64, rate: f64, delivery_share: f64) {
+        let slot = &mut self.slots[round as usize % BW_ROUNDS];
+        if slot.round != round || rate > slot.rate {
+            *slot = MaxSlot {
+                round,
+                rate,
+                delivery_share,
+            };
         }
-        self.max = 0.0;
-        for slot in &self.slots {
-            if slot.set && round.saturating_sub(slot.round) < BW_ROUNDS as u64 && slot.v > self.max
+        self.best = MaxSlot::default();
+        for &sample in &self.slots {
+            if round.saturating_sub(sample.round) < BW_ROUNDS as u64 && sample.rate > self.best.rate
             {
-                self.max = slot.v;
+                self.best = sample;
             }
         }
     }
 
     fn get(&self) -> f64 {
-        self.max
+        self.best.rate
     }
 }
 
@@ -89,7 +90,9 @@ pub struct Bbr {
     probe_rtt_until: Option<Instant>,
     probe_rtt_from: u64,
     probe_rtt_min: Option<Duration>,
-    fate: [PhaseFate; 3],
+    fate: [PhaseFate; 2],
+    round_fate: PhaseFate,
+    previous_fate: PhaseFate,
     pub loss_down: f64,
     pub loss_up: f64,
     pub fate_runs: usize,
@@ -120,7 +123,9 @@ impl Bbr {
             probe_rtt_until: None,
             probe_rtt_from: 0,
             probe_rtt_min: None,
-            fate: [PhaseFate::default(); 3],
+            fate: [PhaseFate::default(); 2],
+            round_fate: PhaseFate::default(),
+            previous_fate: PhaseFate::default(),
             loss_down: 0.0,
             loss_up: 0.0,
             fate_runs: 0,
@@ -150,7 +155,9 @@ impl Bbr {
     }
 
     pub fn fate_of(&mut self, phase: u8, delivered: f64, lost: f64) {
-        if phase > 2 {
+        self.round_fate.delivered += delivered;
+        self.round_fate.lost += lost;
+        if phase > 1 {
             return;
         }
         self.fate[phase as usize].delivered += delivered;
@@ -179,7 +186,6 @@ impl Bbr {
             self.cruise_runs += 1;
             self.fate[1] = PhaseFate::default();
         }
-        self.fate[2] = PhaseFate::default();
         self.congested = self.cruise_runs > 0
             && self.fate_runs > 0
             && self.loss_up > self.loss_down + (self.loss_down / 2.0).max(0.02);
@@ -187,15 +193,18 @@ impl Bbr {
 
     /// Compensates sending rate for random path loss when not congested.
     pub fn loss_factor(&self) -> f64 {
-        if self.fate_runs == 0 || self.congested {
+        if self.fate_runs == 0 || self.congested || self.loss_down >= 1.0 {
             return 1.0;
         }
-        let p = self.loss_down.clamp(0.0, 0.75);
-        1.0 / (1.0 - p)
+        // A short burst through a rate limiter can overstate sustainable
+        // bandwidth. Bound compensation by the delivery share at that peak.
+        let floor = MIN_DELIVERY_RATIO * self.bw.best.delivery_share;
+        1.0 / (1.0 - self.loss_down).max(floor).max(0.25)
     }
 
     pub fn on_ack(&mut self, now: Instant, delivered: u64, rs: RateSample, inflight: usize) {
         if rs.prior_delivered >= self.next_round_at {
+            self.previous_fate = std::mem::take(&mut self.round_fate);
             self.round += 1;
             self.next_round_at = delivered;
             if !self.filled && !rs.app_limited {
@@ -212,7 +221,10 @@ impl Bbr {
             }
         }
         if rs.rate > 0.0 && (!rs.app_limited || rs.rate > self.bw.get()) {
-            self.bw.update(self.round, rs.rate);
+            let received = self.round_fate.delivered + self.previous_fate.delivered;
+            let lost = self.round_fate.lost + self.previous_fate.lost;
+            self.bw
+                .update(self.round, rs.rate, received / (received + lost).max(1.0));
             self.path_sampled |= !rs.app_limited;
         }
         let stale = self
@@ -358,5 +370,24 @@ impl Bbr {
         } else {
             initial.max(floor)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loss_compensation_tracks_the_delivery_share_at_peak_rate() {
+        let mut cc = Bbr::new(1200);
+        cc.fate_of(0, 16_384.0, 49_152.0);
+        assert_eq!(cc.loss_factor(), 4.0);
+        cc.bw.update(1, 100.0, 1.0);
+        cc.bw.update(2, 20.0, 0.25);
+        assert_eq!(cc.loss_factor(), 1.0 / MIN_DELIVERY_RATIO);
+        cc.bw.update(1 + BW_ROUNDS as u64, 25.0, 0.25);
+        assert_eq!(cc.loss_factor(), 4.0);
+        cc.loss_down = 1.0;
+        assert_eq!(cc.loss_factor(), 1.0);
     }
 }

@@ -501,6 +501,20 @@ class SubscriptionFieldParsingTest {
         assertEquals(false, officialNone.tsubasaObfs)
     }
 
+    @Test fun repeatedRejectionsAndDuplicateNodesAreCountedIndependently() {
+        val parsed = parse(
+            """
+            ss://aes-128-gcm:fixture@proxy.test:443#Tokyo-01
+            ss://aes-128-gcm:fixture@proxy.test:443#Tokyo-01
+            ss://aes-128-gcm:fixture@proxy.test:0
+            ss://aes-128-gcm:fixture@proxy.test:0
+            """.trimIndent()
+        )
+        assertEquals(listOf("Tokyo-01"), parsed.nodes.map { it.name })
+        assertEquals(1, parsed.diagnostics.reasonCounts["duplicate_entry"])
+        assertEquals(listOf(1, 2), parsed.diagnostics.reasonCounts.values.sorted())
+    }
+
     @Test fun informationalNodesAreFilteredAndExtractTrafficAndExpiry() {
         val parsed = parse(
             """

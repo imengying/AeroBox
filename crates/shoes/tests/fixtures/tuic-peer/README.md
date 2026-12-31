@@ -32,4 +32,4 @@ before asserting actual early data. Merely choosing accept is not evidence of
 
 Its Go code is solely an independent test counterpart and is never linked into
 the kernel. The Rust ignored test uses AEROBOX_TUIC_PEER to locate the binary;
-scripts/test-interop.sh builds and runs it alongside the other independent peers.
+`tools/test-protocols.sh` builds and runs it alongside the other independent peers.

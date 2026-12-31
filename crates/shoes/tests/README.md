@@ -1,23 +1,20 @@
-# Runtime tests retained for AeroBox Android
+# AeroBox core tests
 
-The default application checks live in `android/scripts/ci/run-regression-tests.sh`
-relative to the AeroBox repository root. Run `cd android` before invoking these
-checks with the shared build wrapper. They cover configuration, the JNI/runtime
-boundary and Kotlin behavior. Run protocol tests only when changing that code.
+Run these commands from the repository root.
 
-This directory retains routing/allocation checks, protocol interoperability
-fixtures and shared test helpers. Standalone CLI process tests, external-network
-smoke tests, privileged Linux network tests, stress/throughput benchmarks and
-integration suites for protocols absent from the Android app have been removed.
-Memory-release and allocation checks remain because they protect mobile resource
-usage.
+| Check | Command |
+| --- | --- |
+| Shared core unit tests | `cargo test --locked -p shoes --lib` |
+| CLI lifecycle and reload | `cargo test --locked -p shoes --features network-fixtures --test process_contract` |
+| Android platform callbacks on Linux | `bash android/rust/scripts/test-android-platform.sh` |
+| Local Go peers and Linux import tests | `tools/test-protocols.sh` |
+| Tsubasa unit and Go interoperability tests | `tools/test-protocols.sh --tsubasa` |
 
-For a protocol change, select its target and module from the parent
-`Cargo.toml` (one job on small hosts). Integration and optional-peer targets
-require their named feature and may require an explicitly supplied peer binary.
-The vendored `shoes` command is retained as a protocol test peer; Android embeds
-the library through `aerobox-android`.
+The Go peers in [fixtures](fixtures/) are test executables. Their modules are
+pinned separately from the application dependencies. The Linux interoperability
+workflow also supplies the optional sing-box and Xray binaries using
+`AEROBOX_TEST_PEER` and `AEROBOX_TEST_XRAY`.
 
-`fixtures/` and `support/` are shared by retained library and interoperability
-tests. Keep them with the corresponding tests. This directory is not a second
-application test gate or a requirement to run the entire vendored test suite.
+[Cargo.toml](../Cargo.toml) lists the features required by the integration,
+external-network, optional-peer, privileged and stress suites. Run privileged
+network tests in an isolated test environment.

@@ -143,7 +143,7 @@ const PERMANENT_TRIM: &[char] = &[
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FilteredNodes {
     pub nodes: Vec<Value>,
-    pub informational_names: Vec<String>,
+    pub informational_count: usize,
     pub traffic_bytes: Option<u64>,
     pub expire_timestamp_millis: Option<i64>,
 }
@@ -156,34 +156,32 @@ struct InformationalEntry {
 /// Partition informational banner entries out of parsed proxy nodes and extract
 /// fallback traffic quota and expiry timestamps from them.
 pub fn filter_informational_nodes(
-    nodes: Vec<Value>,
+    mut nodes: Vec<Value>,
     now_millis: i64,
     tz_offset_secs: i32,
 ) -> FilteredNodes {
-    let mut kept = Vec::with_capacity(nodes.len());
-    let mut informational_names = Vec::new();
+    let total = nodes.len();
     let mut traffic_bytes = None;
     let mut expire_timestamp_millis = None;
 
-    for node in nodes {
+    nodes.retain(|node| {
         let tag = node["tag"].as_str().unwrap_or_default();
-        if is_informational_node_name(tag) {
-            if traffic_bytes.is_none() {
-                traffic_bytes = extract_traffic_bytes(tag);
-            }
-            if expire_timestamp_millis.is_none() {
-                expire_timestamp_millis =
-                    extract_expire_timestamp_millis(tag, now_millis, tz_offset_secs);
-            }
-            informational_names.push(tag.to_owned());
-        } else {
-            kept.push(node);
+        if !is_informational_node_name(tag) {
+            return true;
         }
-    }
+        if traffic_bytes.is_none() {
+            traffic_bytes = extract_traffic_bytes(tag);
+        }
+        if expire_timestamp_millis.is_none() {
+            expire_timestamp_millis =
+                extract_expire_timestamp_millis(tag, now_millis, tz_offset_secs);
+        }
+        false
+    });
 
     FilteredNodes {
-        nodes: kept,
-        informational_names,
+        informational_count: total - nodes.len(),
+        nodes,
         traffic_bytes,
         expire_timestamp_millis,
     }
@@ -715,7 +713,7 @@ mod tests {
         assert_eq!(filtered.nodes.len(), 2);
         assert_eq!(filtered.nodes[0]["tag"], "HK-01");
         assert_eq!(filtered.nodes[1]["tag"], "JP-01");
-        assert_eq!(filtered.informational_names.len(), 3);
+        assert_eq!(filtered.informational_count, 3);
         assert_eq!(filtered.traffic_bytes, Some(120 * 1024 * 1024 * 1024));
         assert_eq!(filtered.expire_timestamp_millis, Some(1_798_761_600_000));
     }

@@ -734,7 +734,7 @@ async fn check_alias_and_validation_exit_codes() {
 #[test]
 fn version_commands_report_application_build_metadata() {
     let directory = tempfile::tempdir().unwrap();
-    let short = format!("AeroBox network fixture {}\n", env!("SHOES_VERSION"));
+    let short = format!("AeroBox network fixture {}\n", env!("CARGO_PKG_VERSION"));
     let long = format!(
         "{short}target: {}\ncompiler: {}\n",
         env!("SHOES_TARGET"),

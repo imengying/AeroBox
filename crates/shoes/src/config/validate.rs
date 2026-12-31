@@ -29,22 +29,17 @@ pub use client::{validate_client_config, validate_single_client_group};
 pub(crate) use server::validate_resolved_server_vision;
 
 #[cfg(test)]
-#[allow(unused_imports)]
 use super::types::{
-    ClientChainHop, ClientProxyConfig, DEFAULT_REALITY_SHORT_ID, DnsServerSpec, ExpandedDnsSpec,
-    ServerProxyConfig, ServerQuicConfig, ShadowsocksConfig, TlsServerConfig, Transport,
-    direct_allow_rule,
+    ClientChainHop, ClientProxyConfig, DnsServerSpec, ServerProxyConfig, ShadowsocksConfig,
+    Transport, direct_allow_rule,
 };
 #[cfg(test)]
-#[allow(unused_imports)]
 use crate::option_util::NoneOrOne;
 #[cfg(test)]
-#[allow(unused_imports)]
 use client::*;
 use dns::*;
 use graph::*;
 #[cfg(test)]
-#[allow(unused_imports)]
 use server::*;
 use server::{resolve_server_config, resolve_tun_config};
 

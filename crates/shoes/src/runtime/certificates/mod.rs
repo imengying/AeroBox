@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, PemSource, ServerProxyConfig, Transport};
 
 pub(crate) use quic::quic_config;
-#[allow(unused_imports)]
 pub(crate) use runtime::Registry;
 
 const MAX_PEM_BYTES: u64 = 1024 * 1024;

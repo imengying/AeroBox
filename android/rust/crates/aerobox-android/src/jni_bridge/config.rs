@@ -17,7 +17,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeTunOpti
     config: JString<'local>,
 ) -> JString<'local> {
     let config = read_string(&mut env, &config);
-    emit_serialized(&mut env, || AndroidRuntime::tun_options(&config?))
+    emit(&mut env, || AndroidRuntime::tun_options(&config?))
 }
 
 #[unsafe(no_mangle)]
@@ -47,7 +47,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSu
     tz_offset_secs: jint,
 ) -> JString<'local> {
     let content = read_string(&mut env, &content);
-    emit_serialized(&mut env, || {
+    emit(&mut env, || {
         crate::parse_subscription(&content?, strip_local_paths, now_millis, tz_offset_secs)
     })
 }
@@ -65,7 +65,7 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseSu
     let source = read_string(&mut env, &source);
     let source_url = read_optional_string(&mut env, &source_url);
     let headers_json = read_optional_string(&mut env, &headers_json);
-    emit_serialized(&mut env, || {
+    emit(&mut env, || {
         crate::parse_subscription_metadata(
             &source?,
             source_url?.as_deref(),
@@ -201,5 +201,9 @@ pub extern "system" fn Java_com_aerobox_core_native_RustCoreNative_nativeParseCa
     content: JString<'local>,
 ) -> JString<'local> {
     let content = read_string(&mut env, &content);
-    emit_serialized(&mut env, || Ok(crate::parse_canonical_outbounds(&content?)))
+    emit(&mut env, || {
+        Ok(aerobox_config::flat_node::parse_canonical_outbounds(
+            &content?,
+        ))
+    })
 }

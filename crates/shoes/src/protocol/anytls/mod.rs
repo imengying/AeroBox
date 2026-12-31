@@ -6,7 +6,7 @@
 //! - Password authentication: SHA256-based user authentication
 //!
 //! Portions are derived from anytls-rs (<https://github.com/jxo-me/anytls-rs>)
-//! under the MIT License; see `THIRD_PARTY_NOTICES.md`.
+//! under the MIT License.
 
 mod anytls_client_handler;
 mod anytls_client_pool;

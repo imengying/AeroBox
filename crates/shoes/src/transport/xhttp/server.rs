@@ -21,6 +21,7 @@ use super::{
     stream::{Activity, Body, Event, Memory, Reader, Stream, Tasks, Writer, pipe},
     wire::{self, Kind, Path},
 };
+use crate::transport::http3_transport;
 use crate::{
     config::xhttp::{ResolvedXhttpServerConfig, XhttpVersion},
     network::client_proxy_selector::ClientProxySelector,
@@ -314,7 +315,7 @@ impl XhttpServer {
         let peer = connection.remote_address();
         let mut driver = h3::server::builder()
             .max_field_section_size(self.state.config.header_limit() as u64)
-            .build(super::h3::Connection::new(connection))
+            .build(http3_transport::Connection::new(connection))
             .await
             .map_err(io::Error::other)?;
         let mut requests = tokio::task::JoinSet::new();

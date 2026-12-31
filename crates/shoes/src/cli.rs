@@ -128,22 +128,17 @@ fn run(mode: Mode) -> i32 {
             }
             "--dry-run" | "-d" => dry_run = true,
             "--no-reload" => no_reload = true,
-            "-V" => {
-                match mode {
-                    Mode::Standalone => println!("shoes {}", env!("SHOES_VERSION")),
+            flag @ ("-V" | "--version") => {
+                let name = match mode {
+                    Mode::Standalone => "shoes",
                     #[cfg(feature = "network-fixtures")]
-                    Mode::Fixture => println!("AeroBox network fixture {}", env!("SHOES_VERSION")),
+                    Mode::Fixture => "AeroBox network fixture",
+                };
+                println!("{name} {}", env!("CARGO_PKG_VERSION"));
+                if flag == "--version" {
+                    println!("target: {}", env!("SHOES_TARGET"));
+                    println!("compiler: {}", env!("SHOES_COMPILER"));
                 }
-                return 0;
-            }
-            "--version" => {
-                match mode {
-                    Mode::Standalone => println!("shoes {}", env!("SHOES_VERSION")),
-                    #[cfg(feature = "network-fixtures")]
-                    Mode::Fixture => println!("AeroBox network fixture {}", env!("SHOES_VERSION")),
-                }
-                println!("target: {}", env!("SHOES_TARGET"));
-                println!("compiler: {}", env!("SHOES_COMPILER"));
                 return 0;
             }
             other => {

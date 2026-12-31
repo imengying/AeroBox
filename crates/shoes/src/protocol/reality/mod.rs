@@ -20,16 +20,13 @@ pub(crate) use tests::reality_fixtures::{default_target_records, established_pai
 
 pub use reality_cipher_suite::{CipherSuite, DEFAULT_CIPHER_SUITES};
 pub(crate) use reality_config::parse_server_name;
-#[cfg(any(test, feature = "standalone"))]
-pub use reality_mldsa::generate_mldsa65_keypair;
-#[allow(unused_imports)]
-pub use reality_mldsa::{
-    VerifyKey as Mldsa65VerifyKey, decode_mldsa65_seed, decode_mldsa65_verify, mldsa65_signing_key,
-};
-// generate_keypair is used by binary, not by library's public API
-#[allow(unused_imports)]
 pub use reality_config::{
     decode_private_key, decode_public_key, decode_short_id, generate_keypair,
+};
+#[cfg(any(test, feature = "standalone"))]
+pub use reality_mldsa::generate_mldsa65_keypair;
+pub use reality_mldsa::{
+    VerifyKey as Mldsa65VerifyKey, decode_mldsa65_seed, decode_mldsa65_verify, mldsa65_signing_key,
 };
 
 pub use reality_client::RealityClientConfig;

@@ -79,7 +79,7 @@ cargo test --locked -p shoes --lib tsubasa::
 android/gradlew -p android :app:testDebugUnitTest
 ```
 
-Linux 协议测试会自动构建 Tsubasa 的 Go 参考程序，在本机回环地址上验证 Rust 和 Go 两个方向的 TCP、UDP 收发和多客户端并发。参考程序使用 `crates/shoes/tests/fixtures/tsubasa-peer/go.mod` 锁定的上游版本，仅供测试，不随应用发布。常规 `cargo test` 跳过 Go 用例。安装 Go 1.27.5 后，可在仓库根目录单独运行这组测试。
+Linux 协议测试会自动构建 Tsubasa 的 Go 参考程序，在本机回环地址上验证 Rust 和 Go 两个方向的 TCP、UDP 收发和多客户端并发。参考程序使用 `crates/shoes/tests/fixtures/tsubasa-peer/go.mod` 锁定的上游版本，仅供测试，不随应用发布。常规 `cargo test` 跳过 Go 用例。安装 Go 1.27.5 后，可在仓库根目录运行 `tools/test-protocols.sh` 验证各协议，也可单独运行 Tsubasa 互测。
 
 ```sh
 tools/test-protocols.sh --tsubasa

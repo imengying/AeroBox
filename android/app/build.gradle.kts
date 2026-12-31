@@ -49,7 +49,7 @@ val rustSources = rootProject.fileTree("..") {
     exclude("**/target/**", "**/.git/**", "**/*.md")
     exclude("android/rust/tests/**", "android/rust/android/tests/**", "android/rust/scripts/test-*.sh")
     exclude("android/rust/crates/*/tests/**", "android/rust/crates/*/validation/**")
-    exclude("crates/*/tests/**", "crates/*/validation/**", "crates/shoes/benches/**")
+    exclude("crates/*/tests/**")
     exclude("vendor/softbuffer/**", "vendor/shadowsocks-service/**")
 }
 

@@ -7,14 +7,9 @@ mod server;
 use server::apply_sysctl;
 pub use server::serve;
 
-use futures::StreamExt;
-use rtnetlink::{
-    packet_core::{
-        NLM_F_ACK, NLM_F_CREATE, NLM_F_EXCL, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
-    },
-    packet_route::RouteNetlinkMessage,
-};
+use rtnetlink::{packet_core::NetlinkMessage, packet_route::RouteNetlinkMessage};
 use serde::{Deserialize, Serialize};
+use shoes::platform::privileges::{execute_route, route_flags};
 use std::{
     io,
     os::{
@@ -26,7 +21,6 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 const NETWORK: u32 = (1 << 12) | (1 << 13);
@@ -418,46 +412,6 @@ pub(crate) async fn route(
     } else {
         execute_route(handle.clone(), packet).await
     }
-}
-
-fn route_flags(packet: &NetlinkMessage<RouteNetlinkMessage>) -> io::Result<u16> {
-    let create = match &packet.payload {
-        NetlinkPayload::InnerMessage(
-            RouteNetlinkMessage::SetLink(_)
-            | RouteNetlinkMessage::NewAddress(_)
-            | RouteNetlinkMessage::NewRoute(_)
-            | RouteNetlinkMessage::NewRule(_),
-        ) => true,
-        NetlinkPayload::InnerMessage(
-            RouteNetlinkMessage::DelLink(_) | RouteNetlinkMessage::DelRule(_),
-        ) => false,
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "unsupported network mutation",
-            ));
-        }
-    };
-    Ok(NLM_F_REQUEST | NLM_F_ACK | if create { NLM_F_CREATE | NLM_F_EXCL } else { 0 })
-}
-
-async fn execute_route(
-    mut handle: rtnetlink::Handle,
-    packet: NetlinkMessage<RouteNetlinkMessage>,
-) -> io::Result<()> {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let mut responses = handle.request(packet).map_err(io::Error::other)?;
-        while let Some(response) = responses.next().await {
-            if let NetlinkPayload::Error(error) = response.payload
-                && let Some(code) = error.code
-            {
-                return Err(io::Error::from_raw_os_error(-code.get()));
-            }
-        }
-        Ok(())
-    })
-    .await
-    .map_err(io::Error::other)?
 }
 
 pub(crate) async fn nft(lease: BorrowedFd<'_>, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {

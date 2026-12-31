@@ -1,4 +1,4 @@
-use crate::{process, root, target};
+use crate::{process, repo_root, target};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -42,7 +42,7 @@ fn copy(source: &Path, destination: &Path) -> Result<()> {
 }
 
 pub fn build() -> Result<()> {
-    let here = root().join("../crates/shoes/tests/fixtures/tls12-renegotiation-peer");
+    let here = repo_root().join("crates/shoes/tests/fixtures/tls12-renegotiation-peer");
     let meta: Upstream = serde_json::from_slice(&fs::read(here.join("upstream.json"))?)?;
     let go = || {
         let mut command = Command::new("go");

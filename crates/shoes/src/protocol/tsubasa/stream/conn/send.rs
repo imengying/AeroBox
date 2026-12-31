@@ -16,10 +16,11 @@ use crate::protocol::tsubasa::stream::wire::{
     append_report_part, append_reset, append_stream_header, append_windows, put_uv, uv_len,
 };
 
-use super::handle::StreamInner;
+use super::handle::{StreamInner, StreamState};
 use super::{
     ACK_EVERY, CtrlFrame, DATAGRAM_MAX_AGE, MAX_PTO_PROBES, MAX_SHORT_BURST, MIN_PACKET_BYTES,
-    NO_PACKET_POLL, PACING_QUANTUM, SentFrameInfo, SentPacket, StreamConnDriver, WINDOW_STEP,
+    NO_PACKET_POLL, PACING_QUANTUM, ReadyStream, SentFrameInfo, SentPacket, StreamConnDriver,
+    WINDOW_STEP,
 };
 
 impl StreamConnDriver {
@@ -73,7 +74,7 @@ impl StreamConnDriver {
             && now >= due
             && self.arr.settle(now)
         {
-            self.ack_now = true;
+            self.request_ack(now);
         }
         if let Some(due) = self.quiet_due
             && now >= due
@@ -228,18 +229,39 @@ impl StreamConnDriver {
         let stream_win = self.shared.cfg.stream_window;
         let max_pkt = self.shared.transport.max_packet();
 
+        // Count recent bytes over at least one RTT. On slow links allow up to
+        // a second for each busy stream to send 64 KiB before halving its score.
+        let bdp = self.cc.bdp().max(1);
+        let span = self.ready_streams.len() * (64 << 10);
+        let mut period = rtt.max(Duration::from_millis(1));
+        if span > bdp {
+            period =
+                Duration::from_secs_f64((period.as_secs_f64() * span as f64 / bdp as f64).min(1.0));
+        }
+        let shifts = (now.saturating_duration_since(self.halved_at).as_nanos() / period.as_nanos())
+            .min(63) as u32;
+        if shifts > 0 {
+            self.halved_at = now;
+        }
+
         // Snapshot once per send batch. Writes and new streams wake the next batch.
         let mut streams = std::mem::take(&mut self.ready_streams);
         streams.clear();
         {
             let tbl = self.shared.mu.lock();
             self.backlog = tbl.dg_out.iter().map(|d| d.data.len() as u64).sum();
-            streams.extend(tbl.streams.values().cloned());
+            streams.extend(
+                tbl.streams
+                    .values()
+                    .cloned()
+                    .map(|stream| ReadyStream { stream, recent: 0 }),
+            );
         }
 
         let mut consumed = 0u64;
         let conn_credit = self.conn_peer_max > self.conn_sent;
-        streams.retain(|s| {
+        streams.retain_mut(|ready| {
+            let s = &ready.stream;
             let mut st = s.state.lock();
             if st.want_reset && !st.reset_sent && !st.reset_recv {
                 let code = st.reset_code;
@@ -251,6 +273,8 @@ impl StreamConnDriver {
             if st.reset_sent || st.reset_recv {
                 return false;
             }
+            st.recent_sent >>= shifts;
+            ready.recent = st.recent_sent;
             self.backlog += st.send_q.len() as u64;
             if !st.fin_recv {
                 st.reader_pace(now, rtt, stream_win);
@@ -266,6 +290,7 @@ impl StreamConnDriver {
             }
             st.has_sendable(s.local, conn_credit)
         });
+        streams.sort_unstable_by_key(|ready| std::cmp::Reverse(ready.recent));
         self.ready_streams = streams;
 
         let conn_consumed = self.conn_consumed_base + consumed;
@@ -345,7 +370,12 @@ impl StreamConnDriver {
                 .max(self.delivered + self.inflight as u64 + waiting + 1);
         }
 
-        for _ in 0..256 {
+        // Revisit incoming data during long transfers instead of draining a
+        // full send batch before looking at pending requests.
+        for sent in 0..256 {
+            if sent >= 128 && !self.in_rx.is_empty() {
+                return;
+            }
             let mp = self.shared.transport.max_packet();
             if mp < MIN_PACKET_BYTES {
                 return;
@@ -541,6 +571,7 @@ impl StreamConnDriver {
             return (false, false);
         }
         if has_ack {
+            self.last_ack = Some(now);
             self.ack_now = false;
             self.ack_due = None;
             self.elicited_no_ack = 0;
@@ -739,31 +770,42 @@ impl StreamConnDriver {
             }
         }
 
-        let n = self.ready_streams.len();
-        if n == 0 {
-            return;
-        }
-        let start_idx = (self.pn as usize) % n;
-        for k in 0..n {
-            if max_packet.saturating_sub(b.len()) <= STREAM_FRAME_OVERHEAD {
+        // Least recently served bytes first. Reinsert after charging the
+        // payload, behind streams at the same score. Never hold two stream locks.
+        while max_packet.saturating_sub(b.len()) > STREAM_FRAME_OVERHEAD {
+            let Some(mut ready) = self.ready_streams.pop() else {
+                break;
+            };
+            let s = &ready.stream;
+            let mut st = s.state.lock();
+            if !st.has_sendable(s.local, self.conn_peer_max > self.conn_sent) {
+                continue;
+            }
+            let before = b.len();
+            self.fill_stream(s, &mut st, b, max_packet, frames);
+            if !st.has_sendable(s.local, self.conn_peer_max > self.conn_sent) {
+                continue;
+            }
+            ready.recent = st.recent_sent;
+            drop(st);
+            let at = self
+                .ready_streams
+                .partition_point(|other| other.recent > ready.recent);
+            self.ready_streams.insert(at, ready);
+            if b.len() == before {
                 break;
             }
-            self.fill_stream((start_idx + k) % n, b, max_packet, frames);
         }
     }
 
     fn fill_stream(
         &mut self,
-        index: usize,
+        s: &StreamInner,
+        st: &mut StreamState,
         b: &mut Vec<u8>,
         max_packet: usize,
         frames: &mut Vec<SentFrameInfo>,
     ) {
-        let s = &self.ready_streams[index];
-        let mut st = s.state.lock();
-        if st.want_reset || st.reset_sent || st.reset_recv {
-            return;
-        }
         if s.local && !st.open_sent {
             let start = b.len();
             append_open(b, s.id, &st.addr);
@@ -818,6 +860,7 @@ impl StreamConnDriver {
                 }
                 st.send_q.drain(..take);
                 st.send_next += n;
+                st.recent_sent += n;
                 st.unacked += n;
                 if let Some(writer) = st.write_waker.take() {
                     self.writers.push(writer);

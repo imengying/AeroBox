@@ -296,7 +296,7 @@ class AeroBoxVpnService : VpnService() {
         // Coroutine cancellation cannot interrupt JNI. closeService cancels the native startup context.
         val server = coreSession
         val interrupt = serviceScope.launch {
-            runCatching { server?.closeService() }
+            server?.interruptStartup()
         }
         launchLifecycleOperation {
             interrupt.join()
@@ -473,6 +473,16 @@ class AeroBoxVpnService : VpnService() {
         VpnStateManager.stopped(generation)
     }
 
+    private fun RustVpnSession.interruptStartup() {
+        runCatching { closeService() }
+            .onFailure { Log.w(TAG, "Unable to interrupt native startup", it) }
+    }
+
+    private fun RustVpnSession.collectCoreLogs() {
+        runCatching { drainLogs(RuntimeLogBuffer::appendCore) }
+            .onFailure { Log.w(TAG, "Core log drain failed", it) }
+    }
+
     private suspend fun releaseRuntimeResources(stopping: Boolean) {
         trafficMonitor.stop()
         DefaultNetworkMonitor.stop()
@@ -480,14 +490,16 @@ class AeroBoxVpnService : VpnService() {
         val server = coreSession
         coreSession = null
         runCatching { server?.close() }
+            .onFailure { Log.w(TAG, "Core session close failed", it) }
 
         coreLogJob?.cancel()
         coreLogJob = null
-        runCatching { server?.drainLogs(RuntimeLogBuffer::appendCore) }
+        server?.collectCoreLogs()
         if (stopping) cachedConnectedNode = null
 
         if (stopping && receiverRegistered) {
             runCatching { unregisterReceiver(closeReceiver) }
+                .onFailure { Log.w(TAG, "Unable to unregister VPN receiver", it) }
             receiverRegistered = false
         }
 
@@ -523,8 +535,7 @@ class AeroBoxVpnService : VpnService() {
         coreLogJob?.cancel()
         coreLogJob = serviceScope.launch {
             while (coreSession === session && !destroyed) {
-                runCatching { session.drainLogs(RuntimeLogBuffer::appendCore) }
-                    .onFailure { Log.w(TAG, "Core log drain failed", it) }
+                session.collectCoreLogs()
                 delay(250)
             }
         }
@@ -597,7 +608,7 @@ class AeroBoxVpnService : VpnService() {
         // A replacement service must wait for this instance to release shared native resources.
         val cleanup = serviceScope.launch(NonCancellable + Dispatchers.Main.immediate) {
             previousCleanup?.join()
-            withContext(Dispatchers.IO) { runCatching { coreSession?.closeService() } }
+            withContext(Dispatchers.IO) { coreSession?.interruptStartup() }
             lifecycleMutex.withLock {
                 withContext(Dispatchers.IO) { stopService("Stopping service: onDestroy", generation) }
             }
