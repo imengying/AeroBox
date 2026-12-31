@@ -148,6 +148,7 @@ fn android_tsubasa_outbound_validates_fields_and_rejects_tcp_or_tls() {
             "look":"quic",
             "sni":"www.bing.com",
             "hop":"10m",
+            "also":["192.0.2.1", "[2001:db8::1]:8443"],
             "paths":2
         }],
         "route":{"final":"proxy"}
@@ -165,6 +166,8 @@ fn android_tsubasa_outbound_validates_fields_and_rejects_tcp_or_tls() {
     for (field, value) in [
         ("password", json!("")),
         ("obfs_mode", json!("quic")),
+        ("also", json!(["192.0.2.1", 42])),
+        ("also", json!("192.0.2.1:0")),
         ("paths", json!(0)),
         ("paths", json!(17)),
         ("tcp_fast_open", json!(true)),

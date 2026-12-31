@@ -78,6 +78,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tsubasa_import_uses_the_shared_node_rules() {
+        let nodes = parse(
+            "tsubasa://secret@example.com:443?paths=2&also=192.0.2.1,[2001:db8::1]:8443#test",
+        )
+        .unwrap();
+        assert!(crate::model::is_connection_node(&nodes[0]));
+        let mut invalid = nodes[0].clone();
+        invalid["domain_resolver"] = serde_json::json!("custom");
+        assert!(crate::protocol::validate(&invalid).is_err());
+        assert!(parse("tsubasa://secret@example.com:443?also=192.0.2.1:0").is_err());
+    }
+
+    #[test]
     fn import_links_and_local_content_keep_their_meaning() {
         for input in [
             "https://example.com/sub?token=x%2Fy#%E8%AE%A2%E9%98%85",

@@ -39,6 +39,6 @@ if [[ "$actual_version" != "aerobox-server $version" ]]; then
   printf 'Expected aerobox-server %s, got %s\n' "$version" "$actual_version" >&2
   exit 1
 fi
-install -m 644 "$server_dir/config.example.json" "$dest/"
+install -m 644 "$server_dir/config.example.json" "$server_dir/tsubasa.example.json" "$dest/"
 tar -C "$staging" -czf "$staging/$bundle.tar.gz" "$bundle"
 mv "$staging/$bundle.tar.gz" "$output/$bundle.tar.gz"

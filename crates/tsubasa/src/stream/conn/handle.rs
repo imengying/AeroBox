@@ -105,16 +105,16 @@ impl StreamState {
     }
 
     pub(super) fn has_sendable(&self, local: bool, conn_credit: bool) -> bool {
-        if self.reset_sent || self.reset_recv {
+        if self.want_reset || self.reset_sent || self.reset_recv {
             return false;
         }
         if local && !self.open_sent {
             return true;
         }
-        if self.send_next < self.fin_off() && self.send_next < self.peer_max && conn_credit {
+        if !self.send_q.is_empty() && self.send_next < self.peer_max && conn_credit {
             return true;
         }
-        self.write_closed && !self.fin_sent && self.send_next == self.fin_off()
+        self.write_closed && !self.fin_sent && self.send_q.is_empty()
     }
 
     pub(super) fn window(&self, stream_win: u64, max_pkt: usize) -> u64 {
@@ -127,9 +127,9 @@ impl StreamState {
         w.max(floor).min(stream_win)
     }
 
-    pub(super) fn recv_limit(&self, stream_win: u64, max_pkt: usize) -> u64 {
+    pub(super) fn recv_limit(&self, window: u64) -> u64 {
         self.consumed
-            .saturating_add(self.window(stream_win, max_pkt))
+            .saturating_add(window)
             .saturating_add(self.recv_high.saturating_sub(self.recv_next))
     }
 
@@ -182,6 +182,12 @@ impl StreamState {
         send_done && recv_done
     }
 
+    fn fail(&mut self, kind: io::ErrorKind) {
+        self.send_q = VecDeque::new();
+        self.err.get_or_insert(kind);
+        self.wake_all();
+    }
+
     pub(super) fn wake_all(&mut self) {
         if let Some(w) = self.read_waker.take() {
             w.wake();
@@ -205,12 +211,7 @@ pub(super) struct StreamInner {
 
 impl StreamInner {
     pub(super) fn fail(&self, kind: io::ErrorKind) {
-        let mut st = self.state.lock();
-        if st.err.is_none() {
-            st.err = Some(kind);
-        }
-        st.wake_all();
-        drop(st);
+        self.state.lock().fail(kind);
         self.dg_notify.notify_waiters();
     }
 
@@ -261,14 +262,17 @@ impl ConnShared {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
-        let streams: Vec<Arc<StreamInner>> = {
-            let tbl = self.mu.lock();
-            tbl.streams.values().cloned().collect()
+        // Break the ConnShared -> StreamInner -> ConnShared cycle even on cancellation.
+        // Wake users only after releasing the table lock.
+        let streams = {
+            let mut tbl = self.mu.lock();
+            tbl.dg_out.clear();
+            std::mem::take(&mut tbl.streams)
         };
-        for s in streams {
+        for s in streams.into_values() {
             s.fail(io::ErrorKind::ConnectionAborted);
         }
-        self.wake.notify_waiters();
+        self.wake.notify_one();
     }
 }
 
@@ -293,10 +297,7 @@ impl TsubasaStream {
                 st.want_reset = true;
                 st.reset_code = code;
             }
-            if st.err.is_none() {
-                st.err = Some(io::ErrorKind::ConnectionReset);
-            }
-            st.wake_all();
+            st.fail(io::ErrorKind::ConnectionReset);
         }
         self.inner.dg_notify.notify_waiters();
         self.inner.shared.wake.notify_one();
@@ -329,11 +330,11 @@ impl TsubasaStream {
                 return Err(Error::Closed);
             }
         }
-        if self.inner.shared.closed.load(Ordering::Acquire) {
-            return Err(Error::Closed);
-        }
         {
             let mut tbl = self.inner.shared.mu.lock();
+            if self.inner.shared.closed.load(Ordering::Acquire) {
+                return Err(Error::Closed);
+            }
             if tbl.dg_out.len() >= MAX_DATAGRAMS_OUT {
                 tbl.dg_out.pop_front();
             }
@@ -446,8 +447,9 @@ impl AsyncRead for TsubasaStream {
             }
             let stream_win = self.inner.shared.cfg.stream_window;
             let max_pkt = self.inner.shared.transport.max_packet();
-            let should_wake = st.recv_limit(stream_win, max_pkt)
-                >= st.recv_max + st.window(stream_win, max_pkt) / WINDOW_STEP;
+            let window = st.window(stream_win, max_pkt);
+            let should_wake =
+                st.recv_limit(window) >= st.recv_max.saturating_add(window / WINDOW_STEP);
             drop(st);
             if should_wake {
                 self.inner.shared.wake.notify_one();

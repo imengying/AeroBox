@@ -265,6 +265,59 @@ fn kernel_tls_flags_reach_only_ordinary_direct_stream_tls() {
 }
 
 #[test]
+fn tsubasa_client_settings_keep_node_errors_and_runtime_defaults_in_sync() {
+    use aerobox_config::tsubasa::TsubasaClientConfig;
+
+    let mut base = node("tsubasa");
+    base["password"] = json!("secret");
+    for (key, value, field) in [
+        ("paths", json!(17), "paths"),
+        ("hop", json!("29s"), "hop"),
+        ("hop", json!("30.5s"), "hop"),
+        ("hop", json!("24h1s"), "hop"),
+        ("sni", json!("example.com"), "sni"),
+    ] {
+        let mut invalid = base.clone();
+        invalid[key] = value;
+        assert_eq!(
+            convert_outbound(invalid, "n").unwrap_err().path,
+            format!("n.{field}")
+        );
+    }
+    let mut raw = serde_json::json!({"password": "secret"});
+    let defaults: TsubasaClientConfig = serde_json::from_value(raw.clone()).unwrap();
+    let converted = convert_outbound(base.clone(), "n").unwrap();
+    let mut defaults = serde_json::to_value(defaults).unwrap();
+    defaults["type"] = json!("tsubasa");
+    assert_eq!(
+        converted["client_chains"][0]["chain"][0]["protocol"],
+        defaults
+    );
+    raw["also"] = json!(["127.0.0.1:0"]);
+    assert!(serde_json::from_value::<TsubasaClientConfig>(raw).is_err());
+
+    base["look"] = json!("quic");
+    base["hop"] = json!("24h");
+    base["also"] = json!("192.0.2.1, [2001:db8::1]:8443");
+    let mut converted = convert_outbound(base.clone(), "n").unwrap();
+    let mut protocol = converted["client_chains"][0]["chain"][0]["protocol"].take();
+    protocol.as_object_mut().unwrap().remove("type");
+    let settings: TsubasaClientConfig = serde_json::from_value(protocol).unwrap();
+    settings.validate().unwrap();
+    assert_eq!(settings.hop_secs, 86_400);
+    assert_eq!(settings.also[0].socket_addr().port(), 0);
+    assert_eq!(settings.also[1].socket_addr().port(), 8443);
+    for (field, value) in [("obfs", true), ("pq", false)] {
+        let mut invalid = base.clone();
+        invalid[field] = json!(value);
+        assert_eq!(
+            convert_outbound(invalid, "n").unwrap_err().path,
+            format!("n.{field}")
+        );
+    }
+}
+
+#[test]
 fn tsubasa_outbound_conversion_sets_udp_and_rejects_invalid_options() {
     let converted = convert_outbound(
         json!({

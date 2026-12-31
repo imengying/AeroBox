@@ -29,7 +29,7 @@ pub use uri::uri;
 /// Subscription format negotiation follows FlClash's request identifier.
 pub const USER_AGENT: &str = "FlClash/v0.9.4 clash-verge Platform/linux";
 
-pub(crate) const SUPPORTED_PROTOCOLS: [&str; 11] = [
+pub const SUPPORTED_PROTOCOLS: &[&str] = &[
     "shadowsocks",
     "vmess",
     "vless",
@@ -144,11 +144,8 @@ pub fn strip_untrusted_local_paths(node: &mut Value) {
     }
 }
 
-/// Default structural validator using `aerobox-config` alone.
-///
-/// Callers with access to `shoes` (Linux and Android) should also run
-/// `shoes::config::validate_client_config` on the converted outbound.
-pub fn validate_outbound(node: &Value) -> Result<()> {
+/// Convert an imported node once so each host can run its native client validator.
+pub fn convert_subscription_outbound(node: &Value) -> Result<Value> {
     ensure!(
         node.get("domain_resolver").is_none(),
         "节点域名解析由设置中的直连 DNS 控制，不支持单节点 domain_resolver"
@@ -159,8 +156,15 @@ pub fn validate_outbound(node: &Value) -> Result<()> {
         "不支持的节点协议：{kind}"
     );
     let name = node["tag"].as_str().unwrap_or("未命名节点");
-    aerobox_config::convert_outbound(node.clone(), &format!("节点「{name}」"))?;
-    Ok(())
+    Ok(aerobox_config::convert_outbound(
+        node.clone(),
+        &format!("节点「{name}」"),
+    )?)
+}
+
+/// Structural validator for callers without a native client validator.
+pub fn validate_outbound(node: &Value) -> Result<()> {
+    convert_subscription_outbound(node).map(drop)
 }
 
 /// Strict parser for manual editing and exact validation: fails on the first

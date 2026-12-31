@@ -468,21 +468,11 @@ pub fn canonical_outbound_to_flat(value: &Value) -> Result<FlatNode, String> {
             None
         },
         tsubasa_also: if node_type == "TSUBASA" {
-            match obj.get("also") {
-                Some(Value::String(s)) => {
-                    let t = s.trim();
-                    (!t.is_empty()).then(|| t.to_string())
-                }
-                Some(Value::Array(arr)) => {
-                    let parts: Vec<&str> = arr
-                        .iter()
-                        .filter_map(|v| v.as_str().map(str::trim))
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    (!parts.is_empty()).then(|| parts.join(","))
-                }
-                _ => None,
-            }
+            obj.get("also")
+                .map(crate::tsubasa::also_text)
+                .transpose()
+                .map_err(|_| "invalid_node_option:also".to_owned())?
+                .filter(|s| !s.is_empty())
         } else {
             None
         },

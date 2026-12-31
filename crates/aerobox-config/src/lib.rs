@@ -13,6 +13,7 @@ mod outbound;
 mod quic;
 mod singbox;
 mod ss_plugin;
+pub mod tsubasa;
 pub mod xhttp;
 pub use dns_spec::{DnsServerSpec, normalize_direct_dns, normalize_remote_dns, parse_dns_server};
 pub use document::{normalize_json, normalize_value};

@@ -112,6 +112,7 @@ path = "tests/stress.rs"
 required-features = ["stress-tests"]
 
 [dependencies]
+aerobox-config.workspace = true
 aerobox-net-common.workspace = true
 aerobox-tls-cert-policy.workspace = true
 aerobox-tsubasa.workspace = true

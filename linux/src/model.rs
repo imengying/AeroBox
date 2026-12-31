@@ -501,20 +501,8 @@ pub fn is_connection_node(node: &Value) -> bool {
         .as_str()
         .is_some_and(|s| !s.trim().is_empty())
         && crate::protocol::server_port(node).is_some()
-        && [
-            "shadowsocks",
-            "vmess",
-            "vless",
-            "trojan",
-            "anytls",
-            "hysteria2",
-            "tuic",
-            "tsubasa",
-            "naive",
-            "socks",
-            "http",
-        ]
-        .contains(&node["type"].as_str().unwrap_or_default())
+        && aerobox_subscription::SUPPORTED_PROTOCOLS
+            .contains(&node["type"].as_str().unwrap_or_default())
 }
 
 pub fn selectable_nodes(nodes: &[Value]) -> impl Iterator<Item = &Value> {

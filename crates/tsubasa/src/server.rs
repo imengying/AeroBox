@@ -1,4 +1,4 @@
-//! Multi-user, multi-port Tsubasa `v313.43` auto-wire UDP server engine (`TsubasaServer`).
+//! Multi-user, multi-port Tsubasa auto-wire UDP server engine (`TsubasaServer`).
 //!
 //! Automatically detects each client's wire dress on arrival (bare, Section 7 full/short
 //! AES-256 obfuscation in plain or TLS-record prefix mode, and Section 8 QUIC look with
@@ -114,7 +114,7 @@ impl ServerUser {
     }
 }
 
-/// `v313.43` auto-wire server configuration. Wire dress (bare, obfs, or QUIC look) is chosen
+/// Auto-wire server configuration. Wire dress (bare, obfs, or QUIC look) is chosen
 /// by each client and detected automatically per session.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {

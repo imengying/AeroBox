@@ -22,7 +22,7 @@ use crate::{Error, Result};
 
 const MAX_PORT_VIA: usize = 8192;
 
-/// Outer wire dress automatically detected per client session (`v313.43` auto-wire).
+/// Outer wire dress automatically detected per client session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Dress {
     Bare,

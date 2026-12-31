@@ -432,7 +432,11 @@ impl RecvSet {
             return None;
         }
         let cut = if self.uncut { 1 } else { 2 };
-        let mut have: Vec<Option<Vec<u8>>> = vec![None; self.k];
+        // Even if all received members are distinct we still need this many repairs.
+        if self.repairs.len() < cut * self.k.saturating_sub(self.got) {
+            return None;
+        }
+        let mut have: Vec<Option<&[u8]>> = vec![None; self.k];
         let mut missing = self.k;
         for pn in self.first..=self.first + self.span {
             if let Some(sl) = store.slot(pn)
@@ -441,8 +445,7 @@ impl RecvSet {
                 && sl.index < self.k
                 && have[sl.index].is_none()
             {
-                let b = sl.b.as_ref()?;
-                have[sl.index] = Some(b.clone());
+                have[sl.index] = Some(sl.b.as_deref()?);
                 missing -= 1;
             }
         }
@@ -455,8 +458,7 @@ impl RecvSet {
         }
         let mut rebuilt: Vec<Vec<u8>> = Vec::with_capacity(missing);
         let ok = if self.uncut {
-            let refs: Vec<Option<&[u8]>> = have.iter().map(|opt| opt.as_deref()).collect();
-            rebuild_mixed_each(&refs, &self.repairs, self.e, |_idx, sym| {
+            rebuild_mixed_each(&have, &self.repairs, self.e, |_idx, sym| {
                 rebuilt.push(sym.to_vec());
             })
         } else {

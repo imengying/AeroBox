@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::stream::bbr::BbrMode;
 use crate::stream::stripe::{MAX_STRIPE_SPAN, STRIPE_MAX, STRIPE_QUIET, SenderStripe};
-use crate::stream::tally::{HeldStripe, MAX_STRIPES_ALL, MAX_STRIPES_NAMED, Tally, append_tally};
+use crate::stream::tally::{HeldStripe, append_tally};
 use crate::stream::wire::{
     F_ACK_FREQ, F_DATAGRAM, F_MAX_DATA, F_OPEN, F_PING, F_REPAIR, F_RESET, F_STREAM, F_WINDOWS,
     MEMBER_ROOM, REPAIR_HEADER, STREAM_FRAME_OVERHEAD, append_ack_freq, append_datagram,
@@ -155,7 +155,7 @@ impl StreamConnDriver {
         }
         for s in tbl.streams.values() {
             let st = s.state.lock();
-            if !st.reset_sent && !st.reset_recv && st.send_next < st.fin_off() {
+            if !st.send_q.is_empty() {
                 return true;
             }
         }
@@ -222,48 +222,49 @@ impl StreamConnDriver {
     }
 
     pub(super) fn queue_window_updates(&mut self, now: Instant) {
-        self.backlog = 0;
         let rtt = self.srtt.unwrap_or(self.shared.cfg.initial_rtt);
         let stream_win = self.shared.cfg.stream_window;
         let max_pkt = self.shared.transport.max_packet();
 
-        let streams: Vec<Arc<StreamInner>> = {
+        // Snapshot once per send batch. Writes and new streams wake the next batch.
+        let mut streams = std::mem::take(&mut self.ready_streams);
+        streams.clear();
+        {
             let tbl = self.shared.mu.lock();
-            for d in &tbl.dg_out {
-                self.backlog += d.data.len() as u64;
-            }
-            tbl.streams.values().cloned().collect()
-        };
+            self.backlog = tbl.dg_out.iter().map(|d| d.data.len() as u64).sum();
+            streams.extend(tbl.streams.values().cloned());
+        }
 
         let mut consumed = 0u64;
-        let mut resets: Vec<(Arc<StreamInner>, u8)> = Vec::new();
-        for s in streams {
+        let conn_credit = self.conn_peer_max > self.conn_sent;
+        streams.retain(|s| {
             let mut st = s.state.lock();
-            if st.want_reset && !st.reset_sent {
-                resets.push((Arc::clone(&s), st.reset_code));
+            if st.want_reset && !st.reset_sent && !st.reset_recv {
+                let code = st.reset_code;
+                drop(st);
+                self.reset_stream(s, code);
+                st = s.state.lock();
             }
             consumed += st.consumed;
-            if !st.reset_sent && !st.reset_recv {
-                self.backlog += st.fin_off().saturating_sub(st.send_next);
+            if st.reset_sent || st.reset_recv {
+                return false;
             }
-            st.reader_pace(now, rtt, stream_win);
-            let limit = st.recv_limit(stream_win, max_pkt);
-            let step = st.window(stream_win, max_pkt) / WINDOW_STEP;
-            if !st.fin_recv
-                && !st.reset_recv
-                && !st.reset_sent
-                && limit >= st.recv_max.saturating_add(step)
-            {
-                st.recv_max = limit;
-                self.ctrl.push_back(CtrlFrame::MaxData {
-                    id: s.id,
-                    max: st.recv_max,
-                });
+            self.backlog += st.send_q.len() as u64;
+            if !st.fin_recv {
+                st.reader_pace(now, rtt, stream_win);
+                let window = st.window(stream_win, max_pkt);
+                let limit = st.recv_limit(window);
+                if limit >= st.recv_max.saturating_add(window / WINDOW_STEP) {
+                    st.recv_max = limit;
+                    self.ctrl.push_back(CtrlFrame::MaxData {
+                        id: s.id,
+                        max: st.recv_max,
+                    });
+                }
             }
-        }
-        for (s, code) in resets {
-            self.reset_stream(&s, code);
-        }
+            st.has_sendable(s.local, conn_credit)
+        });
+        self.ready_streams = streams;
 
         let conn_consumed = self.conn_consumed_base + consumed;
         let cw = self.shared.cfg.conn_window;
@@ -296,16 +297,15 @@ impl StreamConnDriver {
     }
 
     pub(super) fn reset_stream(&mut self, s: &Arc<StreamInner>, code: u8) {
-        let already = {
+        {
             let mut st = s.state.lock();
-            let a = st.reset_sent;
+            if st.reset_sent {
+                return;
+            }
             st.reset_sent = true;
             st.write_off();
-            a
-        };
-        if !already {
-            self.ctrl.push_back(CtrlFrame::Reset { id: s.id, code });
         }
+        self.ctrl.push_back(CtrlFrame::Reset { id: s.id, code });
         s.fail(io::ErrorKind::ConnectionReset);
     }
 
@@ -380,33 +380,24 @@ impl StreamConnDriver {
         }
     }
 
-    fn append_report(&mut self, b: &mut Vec<u8>, now: Instant) {
+    fn append_report(&mut self, b: &mut Vec<u8>, now: Instant, budget: usize) {
         self.arr.settle(now);
         let next = self.recv_next();
         self.sets_below(next);
-        let limit = if self.shared.cfg.reads_312 {
-            MAX_STRIPES_ALL
-        } else {
-            MAX_STRIPES_NAMED
-        };
-        let n = self.sets.len().min(limit);
-        let stripes: Vec<HeldStripe> = self.sets[..n]
-            .iter()
-            .map(|s| HeldStripe {
-                first: s.first,
-                whole: s.whole,
-                packets: s.got,
-                repairs: s.repairs.len(),
-            })
-            .collect();
-        let t = Tally {
-            largest: self.arr.top,
-            settled: self.arr.settled,
-            next: next.min(self.arr.top + 1),
+        let stripes = self.sets.iter().map(|s| HeldStripe {
+            first: s.first,
+            whole: s.whole,
+            packets: s.got,
+            repairs: s.repairs.len(),
+        });
+        append_tally(
+            b,
+            self.arr.top,
+            self.arr.settled,
+            next.min(self.arr.top + 1),
             stripes,
-            more: n < self.sets.len(),
-        };
-        append_tally(b, &t);
+            budget,
+        );
     }
 
     fn build_and_queue_packet(
@@ -453,7 +444,9 @@ impl StreamConnDriver {
         let ack_rides = !self.ack_now;
         if (self.ack_now || (self.ack_due.is_some() && with_data)) && self.arr.top_at.is_some() {
             let mut ack = Vec::new();
-            self.append_report(&mut ack, now);
+            // Reserve the report prefix, packet header and one possible ping.
+            let budget = max_packet.saturating_sub(2 + uv_len(max_packet as u64) + head_len);
+            self.append_report(&mut ack, now, budget);
             let n = before(ack.len());
             let too_big = (rep_idx.is_some() && n + REPAIR_HEADER + rep_sym.len() > max_packet)
                 || (need_dg > 0 && n + need_dg > max_packet.saturating_sub(MEMBER_ROOM));
@@ -559,8 +552,6 @@ impl StreamConnDriver {
         }
 
         let pkt_len = b.len();
-        let own_bytes = b[own_start..].to_vec();
-        self.out_batch.push(b);
         self.ping_due = false;
         self.last_send_at = now;
         if self.inflight == 0 {
@@ -595,8 +586,8 @@ impl StreamConnDriver {
             };
             self.last_member = pn;
             s.member_pns.push(pn);
-            s.size += own_bytes.len();
-            s.member_bytes.push(own_bytes);
+            s.size += pkt_len - own_start;
+            s.member_bytes.push(b[own_start..].to_vec());
             s.k = s.member_pns.len();
             s.span = pn - s.first;
             s.fly += 1;
@@ -610,6 +601,7 @@ impl StreamConnDriver {
             self.quiet_done = false;
         }
 
+        self.out_batch.push(b);
         self.unacked.push_back(SentPacket {
             pn,
             at: now,
@@ -745,12 +737,7 @@ impl StreamConnDriver {
             }
         }
 
-        // Fill stream OPEN + STREAM data round-robin.
-        let streams: Vec<Arc<StreamInner>> = {
-            let tbl = self.shared.mu.lock();
-            tbl.streams.values().cloned().collect()
-        };
-        let n = streams.len();
+        let n = self.ready_streams.len();
         if n == 0 {
             return;
         }
@@ -759,20 +746,20 @@ impl StreamConnDriver {
             if max_packet.saturating_sub(b.len()) <= STREAM_FRAME_OVERHEAD {
                 break;
             }
-            let s = &streams[(start_idx + k) % n];
-            self.fill_stream(s, b, max_packet, frames);
+            self.fill_stream((start_idx + k) % n, b, max_packet, frames);
         }
     }
 
     fn fill_stream(
         &mut self,
-        s: &Arc<StreamInner>,
+        index: usize,
         b: &mut Vec<u8>,
         max_packet: usize,
         frames: &mut Vec<SentFrameInfo>,
     ) {
+        let s = &self.ready_streams[index];
         let mut st = s.state.lock();
-        if st.reset_sent || st.reset_recv {
+        if st.want_reset || st.reset_sent || st.reset_recv {
             return;
         }
         if s.local && !st.open_sent {
@@ -830,7 +817,9 @@ impl StreamConnDriver {
                 st.send_q.drain(..take);
                 st.send_next += n;
                 st.unacked += n;
-                self.fed_streams.push(Arc::clone(s));
+                if let Some(writer) = st.write_waker.take() {
+                    self.writers.push(writer);
+                }
             }
             if fin {
                 st.fin_sent = true;
@@ -843,15 +832,6 @@ impl StreamConnDriver {
             });
             if n == 0 {
                 return;
-            }
-        }
-    }
-
-    pub(super) fn wake_writers(&mut self) {
-        for s in self.fed_streams.drain(..) {
-            let mut st = s.state.lock();
-            if let Some(w) = st.write_waker.take() {
-                w.wake();
             }
         }
     }

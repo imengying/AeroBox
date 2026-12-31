@@ -1,7 +1,7 @@
 //! Wire codec for Tsubasa's reliable stream layer (carried inside `0x0F` / `0x13` STREAM).
 //!
 //! Uses unsigned LEB128 varints (Go `binary.Uvarint`), NOT QUIC varints.
-//! Supports all `v313.43` frames (`0x10..=0x1F`: brief/whole repairs, fused `LAST`/`LREPAIR`,
+//! Supports stream frames (`0x10..=0x1F`: brief/whole repairs, fused `LAST`/`LREPAIR`,
 //! `AGAIN`, `WAYS`, `COPY`).
 
 use crate::gf256::repair_seed;
@@ -406,7 +406,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
     }
     let pn = r.uv()?;
     let below = r.uv()?;
-    if pn == 0 {
+    if pn == 0 || pn == u64::MAX {
         return Err(Error::StreamFrame);
     }
     let mut frames = InlineFrames::new();

@@ -19,12 +19,8 @@ pub use tun::TunOptions;
 /// Validate a canonical sing-box outbound against `aerobox-config` and `shoes`.
 /// Keeps Android import validation identical to Linux.
 pub fn validate_subscription_outbound(node: &serde_json::Value) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        node.get("domain_resolver").is_none(),
-        "节点域名解析由设置中的直连 DNS 控制，不支持单节点 domain_resolver"
-    );
     let name = node["tag"].as_str().unwrap_or("未命名节点");
-    let value = aerobox_config::convert_outbound(node.clone(), &format!("节点「{name}」"))?;
+    let value = aerobox_subscription::convert_subscription_outbound(node)?;
     shoes::config::validate_single_client_group(value)
         .map_err(|error| anyhow::anyhow!("节点「{name}」参数无效：{error}"))?;
     Ok(())

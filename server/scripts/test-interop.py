@@ -190,8 +190,9 @@ def test(server, sing, xray, directory):
         check=True,
         stderr=subprocess.DEVNULL,
     )
-    example = Path(__file__).resolve().parents[1] / "config.example.json"
-    vless, ss_example, tsubasa_example = json.loads(example.read_text())["inbounds"]
+    examples = Path(__file__).resolve().parents[1]
+    vless, ss_example = json.loads((examples / "config.example.json").read_text())["inbounds"]
+    (tsubasa_example,) = json.loads((examples / "tsubasa.example.json").read_text())["inbounds"]
     user_id = generate("uuid")
     other_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, "aerobox-interop.local"))
     vless.update(
@@ -380,7 +381,11 @@ def test(server, sing, xray, directory):
     invalid_key = base64.b64encode(b"bad").decode()
     invalid_cases = [
         dict(ss_last, password=invalid_key),
-        dict(tsubasa_in, password=""),
+        tsubasa_example,
+        dict(tsubasa_in, listen_port=invalid_key),
+        dict(tsubasa_in, listen_ports=[0]),
+        dict(tsubasa_in, listen_ports=list(range(1, 66))),
+        dict(tsubasa_in, users=[dict(name="duplicate", password=tsubasa_in["password"])]),
         dict(tsubasa_in, obfs=True),
         dict(tsubasa_in, look="quic"),
         dict(tsubasa_in, look_site="invalid-no-port"),

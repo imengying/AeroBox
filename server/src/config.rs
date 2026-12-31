@@ -56,7 +56,7 @@ enum Inbound {
         method: String,
         password: String,
         #[serde(default)]
-        users: Vec<SsUser>,
+        users: Vec<PasswordUser>,
         network: Option<Network>,
     },
     Tsubasa {
@@ -67,7 +67,7 @@ enum Inbound {
         listen_ports: Vec<u16>,
         password: Option<String>,
         #[serde(default)]
-        users: Vec<TsubasaUser>,
+        users: Vec<PasswordUser>,
         look_site: Option<String>,
         #[serde(default)]
         fec: bool,
@@ -83,7 +83,7 @@ fn default_true() -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TsubasaUser {
+struct PasswordUser {
     name: String,
     password: String,
 }
@@ -137,13 +137,6 @@ struct Handshake {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SsUser {
-    name: String,
-    password: String,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Network {
     Tcp,
@@ -161,8 +154,17 @@ impl Listeners {
     pub fn load(path: &Path) -> Result<Self> {
         let file =
             std::fs::File::open(path).with_context(|| format!("读取配置 {}", path.display()))?;
-        let doc: Document =
-            serde_json::from_reader(BufReader::new(file)).context("解析服务端 JSON")?;
+        let doc: Document = serde_json::from_reader(BufReader::new(file)).map_err(|err| {
+            if err.is_io() {
+                return anyhow::Error::new(err).context("读取服务端 JSON");
+            }
+            // Serde's data errors can include a supplied password or private key.
+            anyhow::anyhow!(
+                "服务端 JSON 格式或字段无效（第 {} 行，第 {} 列）",
+                err.line(),
+                err.column()
+            )
+        })?;
         ensure!(!doc.inbounds.is_empty(), "inbounds 至少需要一个入站");
         let level = shoes::logging::parse_log_level(doc.log.level.as_deref().unwrap_or("error"))
             .context("未知日志级别")?;
@@ -207,16 +209,16 @@ impl Listeners {
                     ..
                 } => {
                     let mut all_ports = vec![*listen_port];
-                    for &p in listen_ports {
-                        if !all_ports.contains(&p) {
-                            all_ports.push(p);
+                    for &port in listen_ports {
+                        if !all_ports.contains(&port) {
+                            ensure!(
+                                all_ports.len() < aerobox_tsubasa::MAX_PORTS,
+                                "Tsubasa 监听端口数量不能超过 {}",
+                                aerobox_tsubasa::MAX_PORTS
+                            );
+                            all_ports.push(port);
                         }
                     }
-                    ensure!(
-                        all_ports.len() <= aerobox_tsubasa::MAX_PORTS,
-                        "Tsubasa 监听端口数量不能超过 {}",
-                        aerobox_tsubasa::MAX_PORTS
-                    );
                     (tag, listen, all_ports, false, true)
                 }
             };
@@ -509,7 +511,7 @@ fn shadowsocks(
     address: SocketAddr,
     method: &str,
     password: String,
-    users: Vec<SsUser>,
+    users: Vec<PasswordUser>,
     network: Option<Network>,
 ) -> Result<ServerConfig> {
     ensure!(
@@ -557,11 +559,10 @@ fn shadowsocks(
     Ok(config)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn tsubasa(
     listen_addrs: Vec<SocketAddr>,
     password: Option<String>,
-    users: Vec<TsubasaUser>,
+    users: Vec<PasswordUser>,
     look_site: Option<String>,
     fec: bool,
     pq: bool,
@@ -581,40 +582,36 @@ fn tsubasa(
             "无效的 Tsubasa look_site"
         );
     }
-    let max_rate = match max_rate.as_deref() {
-        None => 0,
-        Some(raw) => parse_tsubasa_rate(raw)?,
-    };
-    let mut resolved_users = Vec::new();
-    let mut seen_passwords = HashSet::new();
-    if let Some(password) = password {
-        ensure!(!password.trim().is_empty(), "Tsubasa password 不能为空");
-        seen_passwords.insert(password.clone());
-        resolved_users.push(TsubasaServerUser {
-            name: "default".to_string(),
-            password,
-            psk: None,
-        });
-    }
-    for user in users {
-        ensure!(
-            !user.name.trim().is_empty() && !user.password.trim().is_empty(),
-            "Tsubasa 用户的 name 和 password 不能为空"
-        );
-        ensure!(
-            seen_passwords.insert(user.password.clone()),
-            "Tsubasa 用户密码重复"
-        );
-        resolved_users.push(TsubasaServerUser {
+    let max_rate = max_rate
+        .as_deref()
+        .map(parse_tsubasa_rate)
+        .transpose()?
+        .unwrap_or_default();
+    let default_user = password.map(|password| PasswordUser {
+        name: "default".into(),
+        password,
+    });
+    let resolved_users: Vec<_> = default_user
+        .into_iter()
+        .chain(users)
+        .map(|user| TsubasaServerUser {
             name: user.name,
             password: user.password,
             psk: None,
-        });
-    }
+        })
+        .collect();
     ensure!(
         !resolved_users.is_empty(),
         "Tsubasa 入站需要设置 password 或至少一个用户"
     );
+    let mut seen = HashSet::with_capacity(resolved_users.len());
+    for user in &resolved_users {
+        ensure!(
+            !user.name.trim().is_empty() && !user.password.trim().is_empty(),
+            "Tsubasa 用户的 name 和 password 不能为空"
+        );
+        ensure!(seen.insert(user.password.as_str()), "Tsubasa 用户密码重复");
+    }
     Ok(TsubasaServerConfig {
         listen_addrs,
         users: resolved_users,

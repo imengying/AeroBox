@@ -291,6 +291,64 @@ fn tsubasa_uri_clash_and_json_roundtrip_and_validate() {
 }
 
 #[test]
+fn tsubasa_addresses_match_across_imports_and_runtime() {
+    use aerobox_config::{convert_outbound, flat_node::canonical_outbound_to_flat};
+
+    let addresses = json!(["192.0.2.1", "2001:db8::2", "[2001:db8::1]:8443"]);
+    let text = "192.0.2.1,2001:db8::2,[2001:db8::1]:8443";
+    let clash = json!({"proxies":[{
+        "name":"test","type":"tsubasa","server":"example.com","port":443,
+        "password":"secret","paths":3,"also":[" 192.0.2.1 ","2001:db8::2","[2001:db8::1]:8443"]
+    }]});
+    let canonical = json!([{
+        "tag":"test","type":"tsubasa","server":"example.com","server_port":443,
+        "password":"secret","paths":3,"also":addresses
+    }]);
+    for source in [
+        format!("tsubasa://secret@example.com:443?paths=3&also={text}#test"),
+        clash.to_string(),
+        canonical.to_string(),
+    ] {
+        let nodes = parse_default(&source).unwrap();
+        let flat = canonical_outbound_to_flat(&nodes[0]).unwrap();
+        assert_eq!(flat.tsubasa_also.as_deref(), Some(text));
+        let runtime = convert_outbound(nodes.into_iter().next().unwrap(), "test").unwrap();
+        assert_eq!(
+            runtime["client_chains"][0]["chain"][0]["protocol"]["also"],
+            addresses
+        );
+    }
+
+    for bad in [
+        json!(["192.0.2.1", 3]),
+        json!(false),
+        json!([""]),
+        json!("192.0.2.1,,::1"),
+        json!("[::1]:0"),
+    ] {
+        let mut clash = clash.clone();
+        clash["proxies"][0]["also"] = bad.clone();
+        assert!(
+            parse_default(&clash.to_string()).is_err(),
+            "Clash accepted {bad}"
+        );
+        let mut node = canonical[0].clone();
+        node["also"] = bad.clone();
+        assert_eq!(
+            canonical_outbound_to_flat(&node).unwrap_err(),
+            "invalid_node_option:also"
+        );
+        assert_eq!(
+            convert_outbound(node, "test").unwrap_err().path,
+            "test.also"
+        );
+        if let Some(s) = bad.as_str() {
+            assert!(uri(&format!("tsubasa://secret@example.com:443?also={s}")).is_err());
+        }
+    }
+}
+
+#[test]
 fn unsupported_protocols_and_plugins_are_rejected() {
     for link in [
         "shadowtls://p@example.com:443?version=3#ST",

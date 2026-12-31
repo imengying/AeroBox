@@ -40,34 +40,41 @@ pub(crate) fn validate(config: &ClientConfig, first: bool) -> io::Result<()> {
     let ClientProxyConfig::Tsubasa(settings) = &config.protocol else {
         return Ok(());
     };
-    if !first
-        || config.transport != Transport::Udp
-        || config.tcp_settings.is_some()
-        || config.quic_settings.is_some()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Tsubasa clients require transport: udp at hop 0 without TCP or QUIC settings",
-        ));
-    }
-    settings.validate()
+    validate_settings(
+        settings,
+        first,
+        &config.transport,
+        config.tcp_settings.is_some() || config.quic_settings.is_some(),
+    )
 }
 
 pub(crate) fn validate_resolved(config: &ResolvedClientConfig, first: bool) -> io::Result<()> {
     let ResolvedClientProxyConfig::Tsubasa(settings) = &config.protocol else {
         return Ok(());
     };
-    if !first
-        || config.transport != Transport::Udp
-        || config.tcp_settings.is_some()
-        || config.quic_settings.is_some()
-    {
+    validate_settings(
+        settings,
+        first,
+        &config.transport,
+        config.tcp_settings.is_some() || config.quic_settings.is_some(),
+    )
+}
+
+fn validate_settings(
+    settings: &TsubasaClientConfig,
+    first: bool,
+    transport: &Transport,
+    has_extra_settings: bool,
+) -> io::Result<()> {
+    if !first || *transport != Transport::Udp || has_extra_settings {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Tsubasa clients require transport: udp at hop 0 without TCP or QUIC settings",
         ));
     }
-    settings.validate()
+    settings
+        .validate()
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
 }
 
 #[derive(Clone, Debug)]
@@ -193,23 +200,9 @@ impl Pool {
                     TsubasaLookMode::None => LookMode::None,
                     TsubasaLookMode::Quic => LookMode::Quic,
                 };
-                let also_addrs: Vec<SocketAddr> = config
-                    .also
-                    .iter()
-                    .filter_map(|raw| {
-                        let t = raw.trim();
-                        if let Ok(addr) = t.parse::<SocketAddr>() {
-                            (addr.port() != 0).then_some(addr)
-                        } else {
-                            t.parse::<std::net::IpAddr>()
-                                .ok()
-                                .map(|ip| SocketAddr::new(ip, 0))
-                        }
-                    })
-                    .collect();
                 let proto_cfg = ProtoClientConfig {
                     server_addr,
-                    also_addrs,
+                    also_addrs: config.also.iter().map(|addr| addr.socket_addr()).collect(),
                     password: String::new(),
                     psk: Some(psk),
                     obfs: config.obfs,

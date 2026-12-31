@@ -39,24 +39,15 @@ impl StreamConnDriver {
     }
 
     pub(super) fn sets_below(&mut self, next: u64) {
-        let mut after = [false; 2];
-        let n = self.sets.partition_point(|s| s.first <= next);
-        let mut keep = vec![true; n];
-        for i in (0..n).rev() {
-            let k = usize::from(self.sets[i].brief);
-            if after[k] && self.sets[i].got > 0 {
-                keep[i] = false;
-            }
-            if self.sets[i].got > 0 {
-                after[k] = true;
+        // Keep the most recent populated stripe of each kind below the watermark.
+        let mut latest = [0; 2];
+        for s in self.sets.iter().take_while(|s| s.first <= next) {
+            if s.got > 0 {
+                latest[usize::from(s.brief)] = s.first;
             }
         }
-        let mut idx = 0usize;
-        self.sets.retain(|_| {
-            let k = if idx < n { keep[idx] } else { true };
-            idx += 1;
-            k
-        });
+        self.sets
+            .retain(|s| s.got == 0 || s.first >= latest[usize::from(s.brief)]);
     }
 
     fn find_set(&self, first: u64) -> std::result::Result<usize, usize> {

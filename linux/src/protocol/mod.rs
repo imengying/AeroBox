@@ -14,28 +14,6 @@ use std::{
 
 /// Validate external subscription fields before they can become stored nodes.
 pub fn validate(node: &Value) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        node.get("domain_resolver").is_none(),
-        "节点域名解析由设置中的直连 DNS 控制，不支持单节点 domain_resolver"
-    );
-    let kind = node["type"].as_str().unwrap_or_default();
-    anyhow::ensure!(
-        [
-            "shadowsocks",
-            "vmess",
-            "vless",
-            "trojan",
-            "anytls",
-            "hysteria2",
-            "tuic",
-            "tsubasa",
-            "naive",
-            "socks",
-            "http"
-        ]
-        .contains(&kind),
-        "不支持的节点协议：{kind}"
-    );
     // State validation runs on ordinary settings saves too. Cache only pure
     // static successes, keyed by every source field; never retain credential
     // copies or let cached results replace startup's file/connection checks.
@@ -51,7 +29,7 @@ pub fn validate(node: &Value) -> anyhow::Result<()> {
         return Ok(());
     }
     let name = node["tag"].as_str().unwrap_or("未命名节点");
-    let value = convert_outbound(node.clone(), &format!("节点「{name}」"))?;
+    let value = aerobox_subscription::convert_subscription_outbound(node)?;
     crate::net::config::validate_single_client_group(value)
         .with_context(|| format!("节点「{name}」参数无效"))?;
     cache

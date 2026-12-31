@@ -1,4 +1,4 @@
-//! Tsubasa `v313.43` async UDP client engine (`TsubasaClient` + `TsubasaClientDriver`).
+//! Tsubasa async UDP client engine (`TsubasaClient` + `TsubasaClientDriver`).
 //!
 //! Uses a host-supplied [`UdpSocketFactory`] (never calls `UdpSocket::bind` directly),
 //! so Linux (`fwmark` / `bind_interface`) and Android (`VpnService.protect()` /
@@ -13,7 +13,6 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
@@ -264,7 +263,6 @@ struct ClientShared {
     active: RwLock<ActiveSession>,
     pending_back: Mutex<Option<PendingBack>>,
     back_wake: Notify,
-    closed: AtomicBool,
     rekey_notify: Notify,
 }
 
@@ -397,18 +395,6 @@ pub struct TsubasaClient {
     streams: StreamConn,
 }
 
-struct DriverCloseGuard {
-    shared: Arc<ClientShared>,
-    streams: StreamConn,
-}
-
-impl Drop for DriverCloseGuard {
-    fn drop(&mut self) {
-        self.shared.closed.store(true, Ordering::Release);
-        self.streams.close();
-    }
-}
-
 /// Background driver owning the UDP receive loops, PQ/keepalive/multipath/hop/re-handshake tasks,
 /// and the `StreamConnDriver`. Callers run `driver.run().await` inside their own supervisor.
 pub struct TsubasaClientDriver {
@@ -416,7 +402,6 @@ pub struct TsubasaClientDriver {
     streams: StreamConn,
     stream_driver: StreamConnDriver,
     _accept_rx: mpsc::Receiver<TsubasaStream>,
-    _close_guard: DriverCloseGuard,
 }
 
 impl TsubasaClient {
@@ -465,7 +450,6 @@ impl TsubasaClient {
             }),
             pending_back: Mutex::new(None),
             back_wake: Notify::new(),
-            closed: AtomicBool::new(false),
             rekey_notify: Notify::new(),
         });
 
@@ -478,26 +462,20 @@ impl TsubasaClient {
             shared: Arc::clone(&shared),
             streams: streams.clone(),
         };
-        let close_guard = DriverCloseGuard {
-            shared: Arc::clone(&shared),
-            streams: streams.clone(),
-        };
         let driver = TsubasaClientDriver {
             shared,
             streams,
             stream_driver,
             _accept_rx: accept_rx,
-            _close_guard: close_guard,
         };
         Ok((client, driver))
     }
 
     pub fn is_closed(&self) -> bool {
-        self.shared.closed.load(Ordering::Acquire) || self.streams.is_closed()
+        self.streams.is_closed()
     }
 
     pub fn close(&self) {
-        self.shared.closed.store(true, Ordering::Release);
         self.streams.close();
     }
 
@@ -510,9 +488,6 @@ impl TsubasaClient {
 
     /// Opens a reliable TCP stream tunneled to `target_addr` (`"host:port"`).
     pub fn open_tcp(&self, target_addr: &str) -> Result<TsubasaStream> {
-        if self.is_closed() {
-            return Err(Error::Closed);
-        }
         self.streams.open(target_addr)
     }
 
@@ -537,7 +512,6 @@ impl TsubasaClientDriver {
             streams,
             stream_driver,
             _accept_rx,
-            _close_guard,
         } = self;
 
         let want_paths = shared.cfg.effective_paths();
@@ -552,13 +526,12 @@ impl TsubasaClientDriver {
             }
         }
 
-        let udp_loop = drive_client_udp(Arc::clone(&shared), streams.clone());
+        let udp_loop = drive_client_udp(shared, streams);
         let stream_loop = stream_driver.run();
         tokio::select! {
             _ = udp_loop => {}
             _ = stream_loop => {}
         }
-        drop(_close_guard);
     }
 }
 
@@ -625,7 +598,7 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
         path_jobs = open_extra_paths(&shared, &known_ports);
     }
 
-    while !shared.closed.load(Ordering::Acquire) && !streams.is_closed() {
+    while !streams.is_closed() {
         let wake_at = next_hop.map_or(next_ka, |at| at.min(next_ka));
         let link_due = shared.current_link().due();
         tokio::select! {

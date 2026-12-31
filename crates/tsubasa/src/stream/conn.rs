@@ -77,7 +77,7 @@ pub struct StreamConfig {
     pub keepalive: Option<Duration>,
     /// Optional transmit rate ceiling in bytes/sec (0 = unlimited).
     pub max_rate: u64,
-    /// True when the peer announced `Cap312` (enables v312 compact stream frames & >32 stripe tallies).
+    /// True when the peer announced `Cap312` (enables compact repair frames).
     pub reads_312: bool,
 }
 
@@ -106,21 +106,8 @@ impl StreamConfig {
     pub fn server(initial_rtt: Duration, tail_repair: bool) -> Self {
         Self {
             is_client: false,
-            stream_window: DEFAULT_STREAM_WINDOW,
-            conn_window: DEFAULT_CONN_WINDOW,
-            send_buffer: DEFAULT_SEND_BUFFER,
-            max_ack_delay: DEFAULT_MAX_ACK_DELAY,
-            max_streams: DEFAULT_MAX_STREAMS,
-            initial_rtt: if initial_rtt.is_zero() {
-                Duration::from_millis(300)
-            } else {
-                initial_rtt
-            },
-            tail_repair,
-            idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             keepalive: None,
-            max_rate: 0,
-            reads_312: false,
+            ..Self::client(initial_rtt, tail_repair)
         }
     }
 }
@@ -225,7 +212,8 @@ impl StreamConn {
             far: FarState::default(),
             tell_whole: 0,
             out_batch: Vec::new(),
-            fed_streams: Vec::new(),
+            ready_streams: Vec::new(),
+            writers: Vec::new(),
         };
 
         (Self { shared }, driver, accept_rx)
@@ -257,9 +245,6 @@ impl StreamConn {
             return Err(Error::InvalidConfig(
                 "stream target address > 255 bytes".into(),
             ));
-        }
-        if self.shared.closed.load(Ordering::Acquire) {
-            return Err(Error::Closed);
         }
         let inner = {
             let mut tbl = self.shared.mu.lock();
@@ -389,7 +374,14 @@ pub struct StreamConnDriver {
     tell_whole: usize,
 
     out_batch: Vec<Vec<u8>>,
-    fed_streams: Vec<Arc<StreamInner>>,
+    ready_streams: Vec<Arc<StreamInner>>,
+    writers: Vec<std::task::Waker>,
+}
+
+impl Drop for StreamConnDriver {
+    fn drop(&mut self) {
+        self.shared.close_all();
+    }
 }
 
 impl StreamConnDriver {
@@ -428,18 +420,17 @@ impl StreamConnDriver {
                 break;
             }
             self.send_all(now);
+            self.ready_streams.clear();
             self.reap(now);
 
-            // Transmit all built packets outside any lock.
-            if !self.out_batch.is_empty() {
-                let batch = std::mem::take(&mut self.out_batch);
-                for pkt in batch {
-                    let _ = self.shared.transport.send_packet(pkt).await;
-                }
+            // Wake writers before the first await so cancellation cannot lose a waker.
+            for writer in self.writers.drain(..) {
+                writer.wake();
             }
-            self.wake_writers();
+            for pkt in self.out_batch.drain(..) {
+                let _ = self.shared.transport.send_packet(pkt).await;
+            }
         }
-        self.shared.close_all();
     }
 
     // ---- Receiving ----
@@ -805,6 +796,85 @@ mod tests {
         fn max_packet(&self) -> usize {
             1200
         }
+    }
+
+    #[test]
+    fn dropping_driver_releases_streams_and_queued_datagrams() {
+        let (conn, driver, _) = StreamConn::new(
+            StreamConfig::client(Duration::ZERO, false),
+            Arc::new(DummyTransport),
+        );
+        let stream = conn.open("local.test:80").unwrap();
+        stream.send_datagram(b"queued").unwrap();
+        let weak = Arc::downgrade(&conn.shared);
+        drop(driver);
+        assert!(conn.is_closed());
+        assert_eq!(conn.open_stream_count(), 0);
+        assert!(conn.shared.mu.lock().dg_out.is_empty());
+        assert!(matches!(stream.send_datagram(b"late"), Err(Error::Closed)));
+        drop(stream);
+        drop(conn);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn reset_releases_unsent_bytes_and_does_not_block_other_streams() {
+        use tokio::io::AsyncWriteExt;
+        let (conn, mut driver, _) = StreamConn::new(
+            StreamConfig::client(Duration::ZERO, false),
+            Arc::new(DummyTransport),
+        );
+        let mut local = conn.open("local.test:80").unwrap();
+        let mut remote = conn.open("remote.test:80").unwrap();
+        let mut active = conn.open("active.test:80").unwrap();
+        for stream in [&mut local, &mut remote, &mut active] {
+            stream.write_all(&[1; 4096]).await.unwrap();
+        }
+        local.reset(RESET_STOPPED);
+        let now = Instant::now();
+        driver.on_frames(
+            &[StreamFrame::Reset {
+                id: remote.id(),
+                code: RESET_STOPPED,
+            }],
+            now,
+        );
+        assert_eq!(local.inner.state.lock().send_q.capacity(), 0);
+        assert_eq!(remote.inner.state.lock().send_q.capacity(), 0);
+        driver.queue_window_updates(now);
+        assert_eq!(driver.ready_streams.len(), 1);
+        assert_eq!(driver.ready_streams[0].id, active.id());
+        assert_eq!(driver.backlog, 4096);
+        driver.send_all(now);
+        assert!(active.inner.state.lock().send_next > 0);
+    }
+
+    #[test]
+    fn repeated_member_does_not_replace_missing_packet() {
+        use crate::gf256::FecBlock;
+        use crate::stream::wire::{append_member, append_open};
+        let (_conn, mut driver, mut accept) = StreamConn::new(
+            StreamConfig::server(Duration::ZERO, true),
+            Arc::new(DummyTransport),
+        );
+        let mut first = vec![1, 0];
+        append_member(&mut first, 0, false, 0);
+        append_open(&mut first, 1, "first.test:80");
+        let mut second = vec![2, 1];
+        append_member(&mut second, 1, false, 1);
+        append_open(&mut second, 3, "second.test:80");
+        let block = FecBlock::new(vec![first, second.clone()]);
+        let now = Instant::now();
+        driver.on_packet(&second, now);
+        driver.on_packet(&second, now);
+        assert_eq!(accept.try_recv().unwrap().id(), 3);
+        assert_eq!(driver.sets[0].got, 1);
+        assert_eq!(driver.store.held, second.len());
+        let repair = block.repair(0);
+        driver.on_repair(1, 1, 2, repair.seed, &repair.coded, false, true, now);
+        assert_eq!(accept.try_recv().unwrap().id(), 1);
+        assert!(accept.try_recv().is_err());
+        assert_eq!(driver.store.held, 0);
     }
 
     /// Mirrors upstream PR #26 (`TestTrailingDataAfterCloseCreditsConnectionWindow`):

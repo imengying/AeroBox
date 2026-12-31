@@ -1,7 +1,6 @@
 //! Optional wire-level interoperability test against the official Go Tsubasa implementation.
 //!
-//! Set `TSUBASA_GO_INTEROP_BIN` to the built `interopcheck` helper and run
-//! `cargo test -p aerobox-tsubasa --test go_interop -- --ignored`.
+//! Run `linux/scripts/test-protocols.sh --tsubasa` from the repository root.
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -15,6 +14,29 @@ use aerobox_tsubasa::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
+use tokio::task::JoinSet;
+
+async fn echo_pair() -> (SocketAddr, SocketAddr, JoinSet<()>) {
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addrs = (tcp.local_addr().unwrap(), udp.local_addr().unwrap());
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok((mut stream, _)) = tcp.accept().await {
+            tokio::spawn(async move {
+                let (mut reader, mut writer) = stream.split();
+                let _ = tokio::io::copy(&mut reader, &mut writer).await;
+            });
+        }
+    });
+    tasks.spawn(async move {
+        let mut buf = [0u8; 4096];
+        while let Ok((n, peer)) = udp.recv_from(&mut buf).await {
+            let _ = udp.send_to(&buf[..n], peer).await;
+        }
+    });
+    (addrs.0, addrs.1, tasks)
+}
 
 fn go_bin() -> String {
     std::env::var("TSUBASA_GO_INTEROP_BIN")
@@ -43,53 +65,15 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
     let password = "aerobox-interop-secret";
     let psk = derive_psk(password.as_bytes());
 
-    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let tcp_addr = tcp_listener.local_addr().unwrap();
-    let tcp_task = tokio::spawn(async move {
-        while let Ok((mut s, _)) = tcp_listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = s.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    if s.write_all(&buf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
+    let (tcp_addr, udp_addr, _echo) = echo_pair().await;
 
-    let udp_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let udp_addr = udp_sock.local_addr().unwrap();
-    let udp_task = tokio::spawn(async move {
-        let mut buf = [0u8; 4096];
-        while let Ok((n, peer)) = udp_sock.recv_from(&mut buf).await {
-            let _ = udp_sock.send_to(&buf[..n], peer).await;
-        }
-    });
-
-    let mode_arg = if look == LookMode::Quic {
-        "quic"
-    } else {
-        match obfs_mode {
-            ObfsMode::Plain => "none",
-            ObfsMode::Tls => "tls",
-        }
-    };
     let mut child = Command::new(&bin)
         .args([
             "server",
-            "127.0.0.1:0",
             password,
-            if obfs && look == LookMode::None {
-                "1"
-            } else {
-                "0"
-            },
-            mode_arg,
             if fec { "1" } else { "0" },
+            &tcp_addr.to_string(),
+            &udp_addr.to_string(),
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -116,7 +100,7 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
             obfs: obfs && look == LookMode::None,
             obfs_mode,
             look,
-            sni: "www.cloudflare.com".into(),
+            sni: "local.test".into(),
             fec,
             paths: 1,
             pq: true,
@@ -138,7 +122,7 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
     let mut echoed = Vec::new();
     tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut echoed))
         .await
-        .expect("tcp echo timeout")
+        .unwrap_or_else(|_| panic!("TCP echo timed out after {} bytes", echoed.len()))
         .unwrap();
     assert_eq!(echoed, payload);
 
@@ -158,61 +142,18 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
     client.close();
     cli_task.abort();
     drop(child.stdin.take());
-    let _ = child.kill();
-    let _ = child.wait();
-    tcp_task.abort();
-    udp_task.abort();
+    assert!(child.wait().expect("wait for go server").success());
 }
 
-async fn run_go_client_vs_rust_server(
-    obfs: bool,
-    obfs_mode: ObfsMode,
-    look: LookMode,
-    fec: bool,
-    paths: u8,
-) {
-    let bin = go_bin();
+async fn run_go_clients(cases: &[(&'static str, bool, u8)]) {
     let password = "aerobox-interop-secret";
     let psk = derive_psk(password.as_bytes());
-
-    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let tcp_addr = tcp_listener.local_addr().unwrap();
-    let tcp_task = tokio::spawn(async move {
-        while let Ok((mut s, _)) = tcp_listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = s.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    if s.write_all(&buf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
-
-    let udp_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let udp_addr = udp_sock.local_addr().unwrap();
-    let udp_task = tokio::spawn(async move {
-        let mut buf = [0u8; 4096];
-        while let Ok((n, peer)) = udp_sock.recv_from(&mut buf).await {
-            let _ = udp_sock.send_to(&buf[..n], peer).await;
-        }
-    });
-
-    let listen_addrs: Vec<SocketAddr> = if paths > 1 {
-        vec![
-            "127.0.0.1:0".parse().unwrap(),
-            "127.0.0.1:0".parse().unwrap(),
-        ]
-    } else {
-        vec!["127.0.0.1:0".parse().unwrap()]
-    };
+    let (tcp_addr, udp_addr, _echo) = echo_pair().await;
+    let fec = cases.iter().any(|&(_, fec, _)| fec);
+    let ports = cases.iter().map(|&(_, _, paths)| paths).max().unwrap();
     let srv = TsubasaServer::bind(
         ServerConfig {
-            listen_addrs,
+            listen_addrs: vec!["127.0.0.1:0".parse().unwrap(); usize::from(ports)],
             users: vec![ServerUser {
                 name: "interop".into(),
                 password: password.into(),
@@ -233,52 +174,34 @@ async fn run_go_client_vs_rust_server(
         let _ = srv.run().await;
     });
 
-    let bin_owned = bin.clone();
-    let srv_str = srv_addr.to_string();
-    let tcp_str = tcp_addr.to_string();
-    let udp_str = udp_addr.to_string();
-    let prefix = if look == LookMode::Quic {
-        "quic"
-    } else {
-        match obfs_mode {
-            ObfsMode::Plain => "none",
-            ObfsMode::Tls => "tls",
-        }
-    };
-    let output = tokio::task::spawn_blocking(move || {
-        Command::new(&bin_owned)
-            .args([
-                "client",
-                &srv_str,
-                password,
-                if obfs && look == LookMode::None {
-                    "1"
-                } else {
-                    "0"
-                },
-                prefix,
-                if fec { "1" } else { "0" },
-                &paths.to_string(),
-                &tcp_str,
-                &udp_str,
-            ])
-            .output()
-            .expect("run go client")
-    })
-    .await
-    .unwrap();
-
+    let mut clients = JoinSet::new();
+    for &(mode, fec, paths) in cases {
+        clients.spawn_blocking(move || {
+            let out = Command::new(go_bin())
+                .args([
+                    "client",
+                    password,
+                    if fec { "1" } else { "0" },
+                    &tcp_addr.to_string(),
+                    &udp_addr.to_string(),
+                    &srv_addr.to_string(),
+                    mode,
+                    &paths.to_string(),
+                ])
+                .output()
+                .expect("run go client");
+            assert!(
+                out.status.success(),
+                "Go {mode} client failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "OK");
+        });
+    }
+    while let Some(result) = clients.join_next().await {
+        result.unwrap();
+    }
     srv_task.abort();
-    tcp_task.abort();
-    udp_task.abort();
-
-    assert!(
-        output.status.success(),
-        "Go client vs Rust server failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "OK");
 }
 
 #[tokio::test]
@@ -302,19 +225,19 @@ async fn rust_client_vs_go_server_quic_look() {
 #[tokio::test]
 #[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn go_client_vs_rust_server_plain_pq() {
-    run_go_client_vs_rust_server(false, ObfsMode::Plain, LookMode::None, false, 1).await;
+    run_go_clients(&[("bare", false, 1)]).await;
 }
 
 #[tokio::test]
 #[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn go_client_vs_rust_server_obfs_tls_fec_multipath_pq() {
-    run_go_client_vs_rust_server(true, ObfsMode::Tls, LookMode::None, true, 2).await;
+    run_go_clients(&[("tls", true, 2)]).await;
 }
 
 #[tokio::test]
 #[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn go_client_vs_rust_server_quic_look() {
-    run_go_client_vs_rust_server(false, ObfsMode::Tls, LookMode::Quic, false, 1).await;
+    run_go_clients(&[("quic", false, 1)]).await;
 }
 
 #[tokio::test]
@@ -322,32 +245,7 @@ async fn rust_quic_look_end_to_end_tcp_udp_and_probe_fallback() {
     let password = "quic-look-rust-e2e-password";
     let psk = derive_psk(password.as_bytes());
 
-    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let tcp_addr = tcp_listener.local_addr().unwrap();
-    let tcp_task = tokio::spawn(async move {
-        while let Ok((mut s, _)) = tcp_listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = s.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    if s.write_all(&buf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
-
-    let udp_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let udp_addr = udp_sock.local_addr().unwrap();
-    let udp_task = tokio::spawn(async move {
-        let mut buf = [0u8; 4096];
-        while let Ok((n, peer)) = udp_sock.recv_from(&mut buf).await {
-            let _ = udp_sock.send_to(&buf[..n], peer).await;
-        }
-    });
+    let (tcp_addr, udp_addr, _echo) = echo_pair().await;
 
     // Fake HTTP/3 fallback site that echoes any probe datagram with a "SITE:" prefix.
     let site_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -448,106 +346,17 @@ async fn rust_quic_look_end_to_end_tcp_udp_and_probe_fallback() {
     client.close();
     cli_task.abort();
     srv_task.abort();
-    tcp_task.abort();
-    udp_task.abort();
     site_task.abort();
 }
 
 #[tokio::test]
 #[ignore = "requires TSUBASA_GO_INTEROP_BIN"]
 async fn single_rust_server_serves_all_go_clients_simultaneously() {
-    let bin = go_bin();
-    let password = "aerobox-interop-auto-wire-secret";
-    let psk = derive_psk(password.as_bytes());
-
-    let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let tcp_addr = tcp_listener.local_addr().unwrap();
-    let tcp_task = tokio::spawn(async move {
-        while let Ok((mut s, _)) = tcp_listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = s.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    if s.write_all(&buf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
-
-    let udp_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let udp_addr = udp_sock.local_addr().unwrap();
-    let udp_task = tokio::spawn(async move {
-        let mut buf = [0u8; 4096];
-        while let Ok((n, peer)) = udp_sock.recv_from(&mut buf).await {
-            let _ = udp_sock.send_to(&buf[..n], peer).await;
-        }
-    });
-
-    let srv = TsubasaServer::bind(
-        ServerConfig {
-            listen_addrs: vec![
-                "127.0.0.1:0".parse().unwrap(),
-                "127.0.0.1:0".parse().unwrap(),
-            ],
-            users: vec![ServerUser {
-                name: "interop".into(),
-                password: password.into(),
-                psk: Some(psk),
-            }],
-            look_site: None,
-            fec: true,
-            pq: true,
-            max_rate: 0,
-            max_wire: 0,
-        },
-        Arc::new(DefaultOutboundDialer),
-    )
-    .await
-    .unwrap();
-    let srv_addr = srv.local_addrs()[0].to_string();
-    let srv_task = tokio::spawn(async move {
-        let _ = srv.run().await;
-    });
-
-    let cases = [
-        ("bare", "0", "none", "0", "1"),
-        ("obfs-plain", "1", "none", "0", "1"),
-        ("obfs-tls", "1", "tls", "1", "2"),
-        ("quic-look", "0", "quic", "0", "1"),
-    ];
-    let mut handles = Vec::new();
-    for (label, obfs, prefix, fec, paths) in cases {
-        let bin_owned = bin.clone();
-        let srv_str = srv_addr.clone();
-        let tcp_str = tcp_addr.to_string();
-        let udp_str = udp_addr.to_string();
-        handles.push(tokio::task::spawn_blocking(move || {
-            let out = Command::new(&bin_owned)
-                .args([
-                    "client", &srv_str, password, obfs, prefix, fec, paths, &tcp_str, &udp_str,
-                ])
-                .output()
-                .expect("run go client");
-            (label, out)
-        }));
-    }
-    for h in handles {
-        let (label, out) = h.await.unwrap();
-        assert!(
-            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "OK",
-            "Go {label} client failed against single auto-wire Rust server:
-stdout: {}
-stderr: {}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        );
-    }
-
-    srv_task.abort();
-    tcp_task.abort();
-    udp_task.abort();
+    run_go_clients(&[
+        ("bare", false, 1),
+        ("plain", false, 1),
+        ("tls", true, 2),
+        ("quic", false, 1),
+    ])
+    .await;
 }

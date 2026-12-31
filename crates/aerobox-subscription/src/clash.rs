@@ -276,18 +276,7 @@ pub(crate) fn parse(v: &Value) -> Result<Value> {
             n["hop"] = hop.clone();
         }
         if let Some(also) = v.get("also") {
-            if let Some(text) = also.as_str() {
-                n["also"] = text.into();
-            } else if let Some(arr) = also.as_array() {
-                let parts: Vec<&str> = arr
-                    .iter()
-                    .filter_map(|item| item.as_str().map(str::trim))
-                    .filter(|item| !item.is_empty())
-                    .collect();
-                if !parts.is_empty() {
-                    n["also"] = parts.join(",").into();
-                }
-            }
+            n["also"] = aerobox_config::tsubasa::also_text(also)?.into();
         }
     }
     if matches!(typ, "naive" | "socks" | "http")

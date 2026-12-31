@@ -3,12 +3,11 @@
 use std::time::{Duration, Instant};
 
 use crate::stream::stripe::STRIPE_MAX;
-use crate::stream::wire::{F_TALLY, WireReader, put_uv};
+use crate::stream::wire::{F_TALLY, WireReader, put_uv, uv_len};
 use crate::{Error, Result};
 
 const ARRIVAL_SPAN: usize = 4096;
 const LATE_SPAN: usize = 512;
-pub const MAX_STRIPES_NAMED: usize = 32;
 pub const MAX_STRIPES_ALL: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,27 +29,46 @@ pub struct Tally {
     pub more: bool,
 }
 
-pub fn append_tally(b: &mut Vec<u8>, t: &Tally) {
+/// Write only complete stripe entries, reserving space for the count before the first one.
+pub fn append_tally(
+    b: &mut Vec<u8>,
+    largest: u64,
+    settled: u64,
+    next: u64,
+    stripes: impl ExactSizeIterator<Item = HeldStripe>,
+    budget: usize,
+) {
     b.push(F_TALLY);
-    put_uv(b, t.largest);
-    put_uv(b, t.largest + 1 - t.settled);
-    put_uv(b, t.largest + 1 - t.next);
-    let n = ((t.stripes.len() as u64) << 1) | u64::from(t.more);
-    put_uv(b, n);
-    let mut prev = t.largest;
-    for (i, s) in t.stripes.iter().enumerate() {
-        if i == 0 {
-            put_uv(b, prev - s.first);
-        } else {
-            put_uv(b, s.first - prev);
-        }
-        prev = s.first;
-        if s.whole {
+    put_uv(b, largest);
+    put_uv(b, largest + 1 - settled);
+    put_uv(b, largest + 1 - next);
+    let total = stripes.len();
+    let start = b.len();
+    b.push(0);
+    let mut count = 0;
+    let mut prev = largest;
+    for stripe in stripes.take(MAX_STRIPES_ALL) {
+        let entry = b.len();
+        put_uv(b, prev.abs_diff(stripe.first));
+        if stripe.whole {
             b.push(0);
         } else {
-            put_uv(b, s.packets as u64 + 1);
-            put_uv(b, s.repairs as u64);
+            put_uv(b, stripe.packets as u64 + 1);
+            put_uv(b, stripe.repairs as u64);
         }
+        if b.len() + (uv_len((count + 1) << 1) - 1) > budget {
+            b.truncate(entry);
+            break;
+        }
+        prev = stripe.first;
+        count += 1;
+    }
+    let n = (count << 1) | u64::from(count < total as u64);
+    // A count up to 400 plus the continuation bit needs at most two varint bytes.
+    b[start] = n as u8;
+    if n >= 128 {
+        b[start] |= 0x80;
+        b.insert(start + 1, (n >> 7) as u8);
     }
 }
 
@@ -59,19 +77,19 @@ pub fn read_tally(r: &mut WireReader<'_>) -> Result<Tally> {
     let settled_delta = r.uv()?;
     let next_delta = r.uv()?;
     let n = r.uv()?;
-    if settled_delta > largest + 1
-        || next_delta > largest + 1
-        || (n >> 1) as usize > MAX_STRIPES_NAMED
-    {
+    let after = largest.checked_add(1).ok_or(Error::StreamFrame)?;
+    if settled_delta > after || next_delta > after || n >> 1 > MAX_STRIPES_ALL as u64 {
         return Err(Error::StreamFrame);
     }
-    let settled = largest + 1 - settled_delta;
-    let next = largest + 1 - next_delta;
+    let settled = after - settled_delta;
+    let next = after - next_delta;
     let more = (n & 1) != 0;
     let count = (n >> 1) as usize;
 
-    let cap = if count <= r.b.len() / 2 { count } else { 0 };
-    let mut stripes = Vec::with_capacity(cap);
+    if count > r.b.len() / 2 {
+        return Err(Error::StreamFrame);
+    }
+    let mut stripes = Vec::with_capacity(count);
     let mut prev = largest;
     for i in 0..count {
         let gap = r.uv()?;
@@ -290,6 +308,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extended_tally_respects_packet_and_stripe_limits() {
+        for (total, budget, expected) in [
+            (63, 1200, 63),
+            (64, 1200, 64),
+            (400, 1200, 400),
+            (401, 1200, 400),
+            (400, 256, 124),
+        ] {
+            let stripes = (0..total).map(|i| HeldStripe {
+                first: i as u64 + 1,
+                whole: true,
+                packets: 0,
+                repairs: 0,
+            });
+            let mut buf = Vec::new();
+            append_tally(&mut buf, 500, 500, 500, stripes, budget);
+            assert!(buf.len() <= budget);
+            let mut reader = WireReader::new(&buf[1..]);
+            let report = read_tally(&mut reader).unwrap();
+            assert_eq!(report.stripes.len(), expected);
+            assert_eq!(report.more, total > expected);
+            assert!(reader.b.is_empty());
+        }
+    }
+
+    #[test]
     fn tally_roundtrip_with_stripes() {
         let t = Tally {
             largest: 500,
@@ -312,7 +356,14 @@ mod tests {
             more: true,
         };
         let mut buf = Vec::new();
-        append_tally(&mut buf, &t);
+        let mut all = t.stripes.clone();
+        all.push(HeldStripe {
+            first: 480,
+            whole: true,
+            packets: 0,
+            repairs: 0,
+        });
+        append_tally(&mut buf, t.largest, t.settled, t.next, all.into_iter(), 11);
         // Wire v2 TALLY has no delay/missing/bytes/ahead varints:
         // 0x0D | largest(500) | 501-480(21) | 501-450(51) | (2<<1)|1(5) | stripes...
         assert_eq!(&buf[..6], &[F_TALLY, 0xF4, 0x03, 21, 51, 5]);

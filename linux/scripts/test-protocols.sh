@@ -6,8 +6,8 @@ project_dir=$(pwd)
 repo_root=$(cd "$project_dir/.." && pwd)
 mode=${1:-interop}
 case "$mode" in
-    --unit|--crypto|--ktls|interop) ;;
-    *) printf 'Usage: %s [--unit|--crypto|--ktls]\n' "$0" >&2; exit 2 ;;
+    --unit|--crypto|--ktls|--tsubasa|interop) ;;
+    *) printf 'Usage: %s [--unit|--crypto|--ktls|--tsubasa]\n' "$0" >&2; exit 2 ;;
 esac
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$repo_root/target"}
 mkdir -p "$CARGO_TARGET_DIR"
@@ -44,6 +44,13 @@ fi
 test_output=$CARGO_TARGET_DIR/protocol-peers
 mkdir -p "$test_output"
 test_output=$(cd "$test_output" && pwd)
+
+export TSUBASA_GO_INTEROP_BIN="$test_output/interopcheck"
+CGO_ENABLED=0 go -C ../crates/tsubasa/tests/interopcheck build -mod=readonly -trimpath -o "$TSUBASA_GO_INTEROP_BIN" .
+cargo test --locked -p aerobox-tsubasa --test go_interop -- --include-ignored --test-threads=2
+if [ "$mode" = --tsubasa ]; then
+    exit 0
+fi
 
 for peer in vmess obfs tuic ech tls-profile naive; do
     (cd "../crates/shoes/tests/fixtures/$peer-peer" &&
