@@ -2,7 +2,7 @@ module aerobox-tsubasa-peer
 
 go 1.27.5
 
-require github.com/AFK-in-RL/tsubasa v1.314.67
+require github.com/AFK-in-RL/tsubasa v1.314.72
 
 require (
 	github.com/google/btree v1.1.3 // indirect

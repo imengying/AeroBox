@@ -81,6 +81,8 @@ pub struct Bbr {
     min_at: Option<Instant>,
     pub round: u64,
     next_round_at: u64,
+    round_started: Option<Instant>,
+    idle_peak: Option<MaxSlot>,
     full_bw: f64,
     full_bw_rounds: usize,
     pub filled: bool,
@@ -114,6 +116,8 @@ impl Bbr {
             min_at: None,
             round: 0,
             next_round_at: 0,
+            round_started: None,
+            idle_peak: None,
             full_bw: 0.0,
             full_bw_rounds: 0,
             filled: false,
@@ -207,6 +211,7 @@ impl Bbr {
             self.previous_fate = std::mem::take(&mut self.round_fate);
             self.round += 1;
             self.next_round_at = delivered;
+            self.track_idle_peak(now, rs.app_limited);
             if !self.filled && !rs.app_limited {
                 let bw = self.bw.get();
                 if bw >= self.full_bw * 1.25 {
@@ -297,6 +302,42 @@ impl Bbr {
         }
     }
 
+    // A short response sharing the link with a download can age a good sample
+    // out of the filter. Reuse it at the next pause, for at most two gain
+    // cycles. Without a separate limiter estimate, discard it on any loss.
+    fn track_idle_peak(&mut self, now: Instant, app_limited: bool) {
+        let Some(start) = self.round_started.replace(now) else {
+            return;
+        };
+        let elapsed = now.saturating_duration_since(start);
+        if self.mode != BbrMode::ProbeBw
+            || self.congested
+            || self.previous_fate.lost > 0.0
+            || elapsed >= MIN_RTT_WINDOW
+        {
+            self.idle_peak = None;
+            return;
+        }
+        let peak = self.bw.best;
+        if !app_limited
+            || peak.delivery_share == 0.0
+            || self.previous_fate.delivered * peak.delivery_share
+                >= peak.rate * elapsed.as_secs_f64() / 2.0
+        {
+            return;
+        }
+        if let Some(saved) = self.idle_peak
+            && self.round - saved.round <= 2 * PROBE_BW_GAINS.len() as u64
+            && saved.rate > peak.rate
+        {
+            self.bw.update(self.round, saved.rate, saved.delivery_share);
+        }
+        self.idle_peak = Some(MaxSlot {
+            round: self.round,
+            ..self.bw.best
+        });
+    }
+
     fn enter_probe_bw(&mut self, now: Instant) {
         self.mode = BbrMode::ProbeBw;
         self.cwnd_gain = 2.0;
@@ -376,6 +417,70 @@ impl Bbr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_responses_recover_the_previous_peak_only_after_a_lossless_pause() {
+        let mut cc = Bbr::new(1200);
+        let start = Instant::now();
+        cc.enter_probe_bw(start);
+        cc.filled = true;
+        let mut now = start;
+        let mut delivered = 0;
+        let mut ack = |cc: &mut Bbr, bytes: u64, lost: f64, app_limited: bool| {
+            now += Duration::from_millis(100);
+            let sample = RateSample {
+                prior_delivered: delivered,
+                rate: bytes as f64 * 10.0,
+                app_limited,
+                rtt: Some(Duration::from_millis(100)),
+            };
+            delivered += bytes;
+            cc.fate_of(0, bytes as f64, lost);
+            cc.on_ack(now, delivered, sample, 0);
+        };
+        ack(&mut cc, 100_000, 0.0, false);
+        ack(&mut cc, 1_200, 0.0, true);
+        for _ in 0..BW_ROUNDS {
+            ack(&mut cc, 25_000, 0.0, false);
+        }
+        assert_eq!(cc.bw(), 250_000.0);
+        ack(&mut cc, 1_200, 0.0, true);
+        assert_eq!(cc.bw(), 1_000_000.0);
+        assert_eq!(cc.bw.best.delivery_share, 1.0);
+
+        // A loss during the next burst invalidates that estimate.
+        ack(&mut cc, 25_000, 1_200.0, false);
+        for _ in 0..BW_ROUNDS {
+            ack(&mut cc, 25_000, 0.0, false);
+        }
+        ack(&mut cc, 1_200, 0.0, true);
+        assert_eq!(cc.bw(), 250_000.0);
+    }
+
+    #[test]
+    fn idle_peak_expires_after_two_probe_cycles_or_a_long_silence() {
+        let now = Instant::now();
+        for (rounds, elapsed) in [
+            (
+                2 * PROBE_BW_GAINS.len() as u64 + 1,
+                Duration::from_millis(100),
+            ),
+            (1, MIN_RTT_WINDOW),
+        ] {
+            let mut cc = Bbr::new(1200);
+            cc.enter_probe_bw(now);
+            cc.round_started = Some(now);
+            cc.round = rounds;
+            cc.idle_peak = Some(MaxSlot {
+                round: 0,
+                rate: 1_000_000.0,
+                delivery_share: 1.0,
+            });
+            cc.bw.update(rounds, 250_000.0, 1.0);
+            cc.track_idle_peak(now + elapsed, true);
+            assert_eq!(cc.bw(), 250_000.0);
+        }
+    }
 
     #[test]
     fn loss_compensation_tracks_the_delivery_share_at_peak_rate() {
