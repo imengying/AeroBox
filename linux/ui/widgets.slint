@@ -117,68 +117,74 @@ export component NavItem inherits Rectangle {
     }
 }
 
-export component PillButton inherits Rectangle {
+component ActionButton inherits Rectangle {
+    in property <bool> enabled: true;
+    /// 0 = normal, 1 = success, 2 = failure
+    in property <int> feedback: 0;
+    in property <length> feedback-size: Theme.icon-md;
+    in property <color> normal-bg;
+    out property <bool> hovered: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
+    callback clicked();
+
+    background: feedback == 1 ? Theme.success-fill
+        : feedback == 2 ? Theme.error-bg
+        : normal-bg;
+    animate background { duration: 160ms; easing: ease-out; }
+
+    ta := TouchArea {
+        enabled: root.enabled && root.feedback == 0;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    if root.feedback != 0: AppIcon {
+        name: root.feedback == 1 ? "check" : "close";
+        tint: root.feedback == 1 ? #ffffff : Theme.error;
+        icon-size: root.feedback-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    @children
+}
+
+export component PillButton inherits ActionButton {
     in property <string> label;
     in property <string> icon: "";
     /// "tonal" | "primary" | "ghost" | "destructive"
     in property <string> variant: "tonal";
-    in property <bool> enabled: true;
-    /// 0 = normal, 1 = success (green check), 2 = error (red cross)
-    in property <int> feedback: 0;
-    callback clicked();
 
     height: Theme.btn-h;
-    min-width: feedback != 0 ? Math.round(64 * Theme.scale) * 1px : 0px;
     border-radius: Theme.radius-pill;
-    border-width: (feedback == 0 && variant == "ghost") ? 1px : 0px;
+    border-width: (self.feedback == 0 && variant == "ghost") ? 1px : 0px;
     border-color: Theme.outline;
-    background: feedback == 1 ? Theme.success-fill
-        : feedback == 2 ? Theme.danger-fill
-        : !enabled ? Theme.disabled-bg
-        : variant == "primary" ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
-        : variant == "destructive" ? (ta.has-hover ? Theme.error : Theme.error-bg)
-        : variant == "ghost" ? (ta.has-hover ? Theme.card-hover : transparent)
-        : (ta.has-hover ? Theme.primary-container-hover : Theme.primary-container);
-    animate background { duration: 160ms; easing: ease-out; }
+    normal-bg: !self.enabled ? Theme.disabled-bg
+        : variant == "primary" ? (self.hovered ? Theme.accent-hover : Theme.accent)
+        : variant == "destructive" ? (self.hovered ? Theme.error : Theme.error-bg)
+        : variant == "ghost" ? (self.hovered ? Theme.card-hover : transparent)
+        : (self.hovered ? Theme.primary-container-hover : Theme.primary-container);
 
-    property <color> text-col: feedback != 0 ? #ffffff
-        : !enabled ? Theme.disabled-fg
+    property <color> text-col: !self.enabled ? Theme.disabled-fg
         : variant == "primary" ? Theme.accent-fg
-        : variant == "destructive" ? (ta.has-hover ? #ffffff : Theme.error-fg)
+        : variant == "destructive" ? (self.hovered ? #ffffff : Theme.error-fg)
         : variant == "ghost" ? Theme.fg
         : Theme.on-primary-container;
 
-    ta := TouchArea {
-        enabled: root.enabled && root.feedback == 0;
-        mouse-cursor: (root.enabled && root.feedback == 0) ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-
     HorizontalLayout {
+        visible: root.feedback == 0;
         padding-left: Math.round(14 * Theme.scale) * 1px;
         padding-right: Math.round(14 * Theme.scale) * 1px;
         spacing: Math.round(6 * Theme.scale) * 1px;
         alignment: center;
 
-        if root.feedback == 1: AppIcon {
-            name: "check";
-            icon-size: Theme.icon-md;
-            tint: #ffffff;
-            y: (parent.height - self.height) / 2;
-        }
-        if root.feedback == 2: AppIcon {
-            name: "close";
-            icon-size: Theme.icon-md;
-            tint: #ffffff;
-            y: (parent.height - self.height) / 2;
-        }
-        if root.feedback == 0 && root.icon != "": AppIcon {
+        if root.icon != "": AppIcon {
             name: root.icon;
             icon-size: Theme.icon-sm;
             tint: root.text-col;
             y: (parent.height - self.height) / 2;
         }
-        if root.feedback == 0: Text {
+        Text {
             text: root.label;
             color: root.text-col;
             font-size: Theme.font-sm;
@@ -188,41 +194,27 @@ export component PillButton inherits Rectangle {
     }
 }
 
-export component IconBtn inherits Rectangle {
+export component IconBtn inherits ActionButton {
     in property <string> icon;
-    in property <bool> enabled: true;
     in property <bool> destructive: false;
     in property <color> tint-override: transparent;
     in property <length> btn-size: Math.round(34 * Theme.scale) * 1px;
     in property <length> icon-size: Theme.icon-sm;
-    /// 0 = normal, 1 = success (green check), 2 = error (red cross)
-    in property <int> feedback: 0;
-    callback clicked();
 
     width: btn-size;
     height: btn-size;
     border-radius: btn-size / 2;
-    background: feedback == 1 ? Theme.success-fill
-        : feedback == 2 ? Theme.danger-fill
-        : !enabled ? transparent
-        : ta.pressed ? Theme.card-active
-        : ta.has-hover ? (root.destructive ? Theme.error-bg : Theme.card-hover)
+    feedback-size: icon-size;
+    normal-bg: !self.enabled ? transparent
+        : self.pressed ? Theme.card-active
+        : self.hovered ? (root.destructive ? Theme.error-bg : Theme.card-hover)
         : transparent;
-    animate background { duration: 160ms; easing: ease-out; }
-
-    ta := TouchArea {
-        enabled: root.enabled && root.feedback == 0;
-        mouse-cursor: (root.enabled && root.feedback == 0) ? pointer : default;
-        clicked => { root.clicked(); }
-    }
 
     AppIcon {
-        name: root.feedback == 1 ? "check"
-            : root.feedback == 2 ? "close"
-            : root.icon;
+        visible: root.feedback == 0;
+        name: root.icon;
         icon-size: root.icon-size;
-        tint: root.feedback != 0 ? #ffffff
-            : !root.enabled ? Theme.disabled-fg
+        tint: !root.enabled ? Theme.disabled-fg
             : root.tint-override != transparent ? root.tint-override
             : root.destructive ? Theme.error
             : Theme.muted;

@@ -33,7 +33,7 @@ export AEROBOX_TEST_WIDTH="$test_width"
 
 "$binary" --data-dir "$test_dir/data" --smoke-test "$output_dir/home.png"
 
-for name in home.png home-dark.png home-16pt.png nodes.png subscriptions.png import-sub-dark.png rules.png rule-editor.png connections.png logs.png settings.png settings-menu.png settings-full.png settings-dark.png recovery.png; do
+for name in home.png home-dark.png home-16pt.png nodes.png subscriptions.png subscriptions-error.png import-sub-dark.png import-sub-error.png rules.png rule-editor.png connections.png logs.png settings.png settings-error.png settings-menu.png settings-full.png settings-dark.png recovery.png; do
   if [ ! -s "$output_dir/$name" ]; then
     printf 'Missing or empty screenshot: %s\n' "$output_dir/$name" >&2
     exit 1

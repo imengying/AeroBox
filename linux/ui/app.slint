@@ -110,9 +110,11 @@ export component AppWindow inherits Window {
 
     // Dialog / Editor states (import-sub-source kept separate so validation never clobbers pasted text)
     in-out property <ImportSubState> import-sub;
+    in property <int> import-paste-feedback: 0;
     in-out property <string> import-sub-source: "";
     in-out property <SubEditorState> sub-editor;
     in-out property <RuleEditorState> rule-editor;
+    in property <int> rule-quick-add-feedback: 0;
     in property <bool> rule-editor-show-content-tab: false;
     in property <bool> rule-editor-show-interval: false;
     in-out property <CodeEditorState> code-editor;
@@ -489,6 +491,7 @@ export component AppWindow inherits Window {
             width: 100%;
             height: 100%;
             state <=> root.import-sub;
+            paste-feedback: root.import-paste-feedback;
             source <=> root.import-sub-source;
             source-edited(v) => { root.import-sub-source-edited(v); }
             paste-clicked => { root.import-sub-paste(); }
@@ -510,6 +513,7 @@ export component AppWindow inherits Window {
             width: 100%;
             height: 100%;
             state <=> root.rule-editor;
+            quick-add-feedback: root.rule-quick-add-feedback;
             show-content-tab: root.rule-editor-show-content-tab;
             show-interval: root.rule-editor-show-interval;
             source-or-format-changed => { root.rule-editor-meta-changed(); }
@@ -537,9 +541,12 @@ export component AppWindow inherits Window {
 
         // Floating Toast Notification
         if root.toast-text != "": Rectangle {
-            y: parent.height - self.height - 28px;
+            // Keep the floating settings save button visible while showing its error.
+            y: parent.height - self.height - 28px
+                - (root.active-page == 6 && (root.settings-dirty || root.settings-form.busy || root.settings-save-feedback != 0)
+                    ? Math.round(44 * Theme.scale) * 1px : 0px);
             x: (parent.width - self.width) / 2;
-            max-width: parent.width - 32px;
+            width: Math.min(parent.width - 32px, message.preferred-width + 36px);
             height: Math.round(38 * Theme.scale) * 1px;
             border-radius: Theme.radius-pill;
             background: Theme.toast-bg;
@@ -550,7 +557,7 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 padding-left: 18px;
                 padding-right: 18px;
-                Text {
+                message := Text {
                     text: root.toast-text;
                     overflow: elide;
                     color: Theme.toast-fg;

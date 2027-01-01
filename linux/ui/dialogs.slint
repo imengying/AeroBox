@@ -63,6 +63,7 @@ component FormBody inherits AppScrollView {
 
 export component ImportSubOverlay inherits ModalSurface {
     in-out property <ImportSubState> state;
+    in property <int> paste-feedback;
     in-out property <string> source;
 
     callback source-edited(string);
@@ -104,6 +105,7 @@ export component ImportSubOverlay inherits ModalSurface {
                 }
                 PillButton {
                     label: "粘贴";
+                    feedback: root.paste-feedback;
                     icon: "paste";
                     variant: "ghost";
                     enabled: !root.state.busy;
@@ -289,6 +291,7 @@ export component SubEditorOverlay inherits ModalSurface {
 
 export component RuleEditorOverlay inherits ModalSurface {
     in-out property <RuleEditorState> state;
+    in property <int> quick-add-feedback;
     property <length> field-width: Math.min(Math.round(176 * Theme.scale) * 1px, root.width * 0.42);
     in property <bool> show-content-tab: false;
     in property <bool> show-interval: false;
@@ -399,6 +402,7 @@ export component RuleEditorOverlay inherits ModalSurface {
             }
             PillButton {
                 label: "添加规则";
+                feedback: root.quick-add-feedback;
                 variant: "tonal";
                 enabled: !root.state.busy;
                 clicked => { root.quick-add-rule(); }

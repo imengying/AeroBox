@@ -68,6 +68,7 @@ impl AppController {
     pub fn open_import_subscription(self: &Rc<Self>) {
         let Some(win) = self.window() else { return };
         self.clear_editor_feedback();
+        self.clear_feedback(FeedbackSlot::ImportPaste);
         win.set_import_sub_source("".into());
         win.set_import_sub(ImportSubState {
             open: true,
@@ -90,13 +91,14 @@ impl AppController {
                 win.set_import_sub_source(text.clone().into());
                 self.import_sub_source_edited(text);
             }
-            Err(err) => self.show_toast(&format!("{err:#}")),
+            Err(err) => self.flash_feedback_error(FeedbackSlot::ImportPaste, "粘贴失败", "", &err),
         }
     }
 
     pub fn import_sub_source_edited(self: &Rc<Self>, raw: String) {
         let Some(win) = self.window() else { return };
         let mut st = win.get_import_sub();
+        self.clear_editor_feedback();
         let trimmed = raw.trim();
         st.save_feedback = 0;
         if trimmed.is_empty() {
@@ -127,6 +129,7 @@ impl AppController {
                     st.hint = format!("无法识别：{err:#}").into();
                     st.hint_is_error = true;
                     st.can_submit = false;
+                    st.save_feedback = 2;
                     st.auto_update_enabled = false;
                 }
             }

@@ -5,32 +5,63 @@ use flate2::{Compression, write::ZlibEncoder};
 use slint::{
     ComponentHandle, Model, PhysicalSize, Rgb8Pixel, SharedPixelBuffer,
     platform::{
-        Platform, WindowAdapter,
+        EventLoopProxy, Platform, WindowAdapter,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
     },
 };
-use std::{cell::RefCell, fs, io::Write, path::Path, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    io::Write,
+    path::Path,
+    rc::Rc,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
 
-struct HeadlessPlatform {
-    start: Instant,
+type UiEvent = Box<dyn FnOnce() + Send>;
+
+struct SmokeEvents(mpsc::Sender<UiEvent>);
+
+impl EventLoopProxy for SmokeEvents {
+    fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+        Ok(())
+    }
+
+    fn invoke_from_event_loop(&self, event: UiEvent) -> Result<(), slint::EventLoopError> {
+        self.0
+            .send(event)
+            .map_err(|_| slint::EventLoopError::EventLoopTerminated)
+    }
+}
+
+struct HeadlessState {
+    now: Cell<Duration>,
+    events: mpsc::Sender<UiEvent>,
     window: RefCell<Option<Rc<MinimalSoftwareWindow>>>,
     scale: f32,
     size: PhysicalSize,
 }
 
+struct HeadlessPlatform(Rc<HeadlessState>);
+
 impl Platform for HeadlessPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-        win.set_size(self.size);
+        win.set_size(self.0.size);
         win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
-            scale_factor: self.scale,
+            scale_factor: self.0.scale,
         });
-        *self.window.borrow_mut() = Some(win.clone());
+        *self.0.window.borrow_mut() = Some(win.clone());
         Ok(win)
     }
 
-    fn duration_since_start(&self) -> core::time::Duration {
-        self.start.elapsed()
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
+        Some(Box::new(SmokeEvents(self.0.events.clone())))
+    }
+
+    fn duration_since_start(&self) -> Duration {
+        self.0.now.get()
     }
 }
 
@@ -61,24 +92,15 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     let phys_w = ((logical_w as f32) * scale).round() as u32;
     let phys_h = ((logical_h as f32) * scale).round() as u32;
 
-    let platform = Rc::new(HeadlessPlatform {
-        start: Instant::now(),
-        window: RefCell::new(None),
+    let (events, queue) = mpsc::channel();
+    let platform = Rc::new(HeadlessState {
+        now: Cell::default(),
+        events,
+        window: RefCell::default(),
         scale,
         size: PhysicalSize::new(phys_w, phys_h),
     });
-
-    struct ProxyPlatform(Rc<HeadlessPlatform>);
-    impl Platform for ProxyPlatform {
-        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-            self.0.create_window_adapter()
-        }
-        fn duration_since_start(&self) -> core::time::Duration {
-            self.0.duration_since_start()
-        }
-    }
-
-    slint::platform::set_platform(Box::new(ProxyPlatform(platform.clone())))
+    slint::platform::set_platform(Box::new(HeadlessPlatform(platform.clone())))
         .map_err(|e| anyhow::anyhow!("安装 Slint 无头软件渲染平台失败：{e}"))?;
 
     // Seed sample local subscription so every page exercises realistic cards.
@@ -135,6 +157,23 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     window
         .show()
         .map_err(|e| anyhow::anyhow!("显示无头窗口失败：{e}"))?;
+
+    let finish_job = || -> Result<()> {
+        ensure!(window.get_job_busy(), "后台操作未启动");
+        while window.get_job_busy() {
+            let event = queue
+                .recv_timeout(Duration::from_secs(5))
+                .context("未收到后台操作结果")?;
+            event();
+        }
+        Ok(())
+    };
+    let advance = |ms| {
+        platform
+            .now
+            .set(platform.now.get() + Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
 
     let out_dir = output_path
         .parent()
@@ -327,6 +366,8 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
                 window.get_toast_text().contains("MTU"),
                 "设置校验应提示具体错误字段"
             );
+            advance(200);
+            render_png(&out_dir.join("settings-error.png"), phys_w, phys_h)?;
             window.set_toast_text("".into());
             // Editing restores normal save button state
             controller.update_settings_dirty_flag();
@@ -342,20 +383,61 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     window.global::<Theme>().invoke_set_theme_mode(2);
     render_png(&out_dir.join("settings-dark.png"), phys_w, tall_h)?;
 
-    // Verify Import Subscription dialog renders pasted URL clearly in Dark mode without URL hint
+    // Check clipboard, input and submission failures on their respective buttons.
     window.set_active_page(2);
-    controller.open_import_subscription();
+    window.invoke_subs_open_import();
+    window.invoke_import_sub_paste();
+    ensure!(
+        window.get_import_paste_feedback() == 2 && window.get_import_sub().save_feedback == 0,
+        "剪贴板为空时应在粘贴按钮显示红叉"
+    );
+    window.invoke_import_sub_cancel();
+    window.invoke_subs_open_import();
+    ensure!(
+        window.get_import_paste_feedback() == 0,
+        "重新打开导入窗口后仍保留粘贴错误"
+    );
+    window.set_toast_text("".into());
+    let invalid = "not-a-supported-subscription";
+    window.set_import_sub_source(invalid.into());
+    window.invoke_import_sub_source_edited(invalid.into());
+    let state = window.get_import_sub();
+    ensure!(
+        !state.can_submit && state.hint_is_error && state.save_feedback == 2,
+        "无法识别订阅时应在导入按钮显示红叉"
+    );
+
     let sample_url = "https://sub.example.com/api/v1/client/subscribe?token=aerobox-demo";
     window.set_import_sub_source(sample_url.into());
-    controller.import_sub_source_edited(sample_url.into());
+    window.invoke_import_sub_source_edited(sample_url.into());
     ensure!(
-        window.get_import_sub().hint.is_empty() && window.get_import_sub().can_submit,
+        window.get_import_sub().hint.is_empty()
+            && window.get_import_sub().can_submit
+            && window.get_import_sub().save_feedback == 0,
         "粘贴订阅链接后不应显示底部识别提示"
     );
     render_png(&out_dir.join("import-sub-dark.png"), phys_w, phys_h)?;
     let mut sub_st = window.get_import_sub();
-    sub_st.open = false;
+    sub_st.interval_minutes = "0".into();
     window.set_import_sub(sub_st);
+    window.invoke_import_sub_submit();
+    ensure!(
+        !window.get_dialog().open
+            && window.get_import_sub().save_feedback == 2
+            && window.get_toast_text().contains("更新间隔"),
+        "导入校验失败应在按钮上显示红叉并保留错误原因"
+    );
+    advance(200);
+    render_png(&out_dir.join("import-sub-error.png"), phys_w, phys_h)?;
+    window.set_import_sub_source(invalid.into());
+    window.invoke_import_sub_source_edited(invalid.into());
+    advance(1600);
+    ensure!(
+        window.get_import_sub().save_feedback == 2,
+        "上一次提交的定时器清除了当前输入错误"
+    );
+    window.invoke_import_sub_cancel();
+    window.set_toast_text("".into());
 
     // Verify inline button feedback on update/refresh/action buttons (no alert dialog)
     {
@@ -375,8 +457,37 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
             !window.get_dialog().open && row_fb == 1,
             "单条订阅更新成功后应保留按钮绿色勾号反馈"
         );
-        controller.clear_feedback(FeedbackSlot::SubsUpdateAll);
-        controller.clear_sub_update_feedback();
+        // Missing local source exercises both update jobs without a network dependency.
+        let state = controller.service.snapshot();
+        let original = &state.subscriptions[0];
+        let mut edited = original.clone();
+        let missing = controller
+            .service
+            .dir()
+            .join("missing.json")
+            .display()
+            .to_string();
+        edited.source = missing.clone();
+        controller.service.save_subscription(original, edited)?;
+        controller.refresh_subscriptions();
+        window.invoke_subs_update(sub_id.clone().into());
+        finish_job()?;
+        window.invoke_subs_update_all();
+        finish_job()?;
+        ensure!(
+            !window.get_dialog().open
+                && window.get_subs_update_all_feedback() == 2
+                && controller
+                    .subs_model
+                    .row_data(0)
+                    .is_some_and(|r| r.has_source && r.update_feedback == 2),
+            "单条与全部更新失败后应保留对应按钮的红叉"
+        );
+        window.global::<Theme>().invoke_set_theme_mode(1);
+        advance(200);
+        render_png(&out_dir.join("subscriptions-error.png"), phys_w, phys_h)?;
+        window.global::<Theme>().invoke_set_theme_mode(2);
+        advance(1600);
         ensure!(
             window.get_subs_update_all_feedback() == 0
                 && controller
@@ -402,6 +513,35 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
             );
             controller.clear_rule_reload_feedback();
         }
+
+        window.set_active_page(3);
+        controller.open_rule_editor(None);
+        let mut rule = window.get_rule_editor();
+        rule.active_tab = 1;
+        window.set_rule_editor(rule);
+        window.invoke_rule_editor_quick_add();
+        ensure!(
+            window.get_rule_quick_add_feedback() == 2
+                && window.get_rule_editor().save_feedback == 0,
+            "快速添加规则失败时应在添加按钮上显示红叉"
+        );
+        let mut rule = window.get_rule_editor();
+        rule.active_tab = 0;
+        rule.source = missing.into();
+        window.set_rule_editor(rule);
+        window.invoke_rule_editor_meta_changed();
+        window.invoke_rule_editor_submit();
+        finish_job()?;
+        let rule = window.get_rule_editor();
+        ensure!(
+            rule.open
+                && !rule.busy
+                && rule.save_feedback == 2
+                && window.get_toast_text().contains("导入失败"),
+            "后台导入规则失败后应保留编辑器并在导入按钮显示红叉"
+        );
+        window.invoke_rule_editor_cancel();
+        window.set_toast_text("".into());
 
         controller.flash_feedback(FeedbackSlot::ConnsRefresh, 1);
         ensure!(
@@ -442,7 +582,7 @@ pub fn run(service: Arc<Service>, output_path: &Path) -> Result<()> {
     render_png(&out_dir.join("recovery.png"), rec_w, rec_h)?;
     check_corners(recovery.window(), false)?;
 
-    println!("Slint smoke test rendered 15 views at scale {scale}x ({phys_w}x{phys_h})");
+    println!("Slint smoke test rendered 18 views at scale {scale}x ({phys_w}x{phys_h})");
     Ok(())
 }
 

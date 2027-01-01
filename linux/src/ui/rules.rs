@@ -1,6 +1,6 @@
 use super::{
-    AppController, CodeEditorState, CodeEditorTarget, DialogState, EditorContext, RuleEditorState,
-    RuleItem, format,
+    AppController, CodeEditorState, CodeEditorTarget, DialogState, EditorContext, FeedbackSlot,
+    RuleEditorState, RuleItem, format,
 };
 use aerobox_for_linux::{
     engine::Service,
@@ -160,6 +160,7 @@ impl AppController {
         let show_content = rule.source.trim().is_empty() && !rule.binary;
         let show_interval = model::is_online_source(rule.source.trim());
         self.clear_editor_feedback();
+        self.clear_feedback(FeedbackSlot::RuleQuickAdd);
         self.editors.borrow_mut().rule_original = Some((rule.clone(), content_json.clone()));
 
         win.set_rule_editor(RuleEditorState {
@@ -204,8 +205,11 @@ impl AppController {
                 st.content_json = updated.into();
                 st.quick_value = "".into();
                 win.set_rule_editor(st);
+                self.flash_feedback(FeedbackSlot::RuleQuickAdd, 1);
             }
-            Err(err) => self.show_toast(&format!("{err:#}")),
+            Err(err) => {
+                self.flash_feedback_error(FeedbackSlot::RuleQuickAdd, "添加规则失败", "", &err)
+            }
         }
     }
 
@@ -295,10 +299,11 @@ impl AppController {
     }
 
     fn flash_rule_editor_error(self: &Rc<Self>, err: &anyhow::Error) {
-        self.service.log_error(format!("保存规则失败: {err:#}"));
-        self.show_toast(&format!("保存失败，{err:#}"));
         if let Some(win) = self.window() {
             let mut st = win.get_rule_editor();
+            let action = if st.is_new { "导入" } else { "保存" };
+            self.service.log_error(format!("{action}规则失败: {err:#}"));
+            self.show_toast(&format!("{action}失败，{err:#}"));
             st.busy = false;
             st.save_feedback = 2;
             win.set_rule_editor(st);
