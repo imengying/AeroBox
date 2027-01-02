@@ -1113,7 +1113,7 @@ fn spawn_path_job(jobs: &mut PathJobs, shared: &Arc<ClientShared>, ports: &[u16]
     let targets = path_targets(primary, &shared.cfg.also_addrs, ports, count);
     let target = targets[(path as usize) % targets.len()];
     let shared = Arc::clone(shared);
-    jobs.spawn(async move {
+    crate::runtime::network_tasks::spawn_in(jobs, async move {
         let sock = shared.factory.open_udp(target).await?;
         maybe_knock_before_open(&shared, &sock, target).await;
         if shared.cfg.look == LookMode::Quic {
