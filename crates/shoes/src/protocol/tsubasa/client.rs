@@ -8,7 +8,7 @@
 //! `also_addrs` multi-address UDP multipath, and `CapBack` QUIC-look idle flow rest + 0-RTT
 //! come-back.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
@@ -46,6 +46,9 @@ use super::{Error, LookMode, ObfsMode, Result};
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
 const HANDSHAKE_RETRY: Duration = Duration::from_millis(250);
 const QUIC_HANDSHAKE_RETRY: Duration = Duration::from_millis(300);
+const SNI_FAIL_COOLDOWN: Duration = Duration::from_secs(600);
+const KNOCK_BACKOFF_MIN: Duration = Duration::from_secs(10);
+const KNOCK_BACKOFF_MAX: Duration = Duration::from_secs(600);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const QUIC_FLOW_SAYS: Duration = Duration::from_secs(27);
 const QUIC_FLOW_OVER: Duration = Duration::from_secs(29);
@@ -182,9 +185,16 @@ impl ClientConfig {
         out
     }
 
-    fn effective_sni(&self, target: SocketAddr, failed: &HashSet<String>, skip: usize) -> String {
+    fn effective_sni(
+        &self,
+        target: SocketAddr,
+        failed: &mut HashMap<String, Instant>,
+        skip: usize,
+    ) -> String {
+        let now = Instant::now();
+        failed.retain(|_, at| now.saturating_duration_since(*at) < SNI_FAIL_COOLDOWN);
         let cands = self.site_candidates(target);
-        let live: Vec<&String> = cands.iter().filter(|s| !failed.contains(*s)).collect();
+        let live: Vec<&String> = cands.iter().filter(|s| !failed.contains_key(*s)).collect();
         if !live.is_empty() {
             return live[skip % live.len()].clone();
         }
@@ -302,6 +312,39 @@ struct ActiveSession {
     resting: bool,
 }
 
+#[derive(Default)]
+struct KnockBackoff {
+    failed_once: bool,
+    until: Option<Instant>,
+    delay: Duration,
+}
+
+impl KnockBackoff {
+    fn can_try(&self, now: Instant) -> bool {
+        self.until.is_none_or(|at| now >= at)
+    }
+
+    fn record_result(&mut self, ok: bool, now: Instant) {
+        if ok {
+            self.failed_once = false;
+            self.until = None;
+            self.delay = Duration::ZERO;
+        } else if !self.failed_once {
+            // v314.75: first failed/cut knock retries immediately on the next flow.
+            self.failed_once = true;
+            self.until = None;
+        } else {
+            let next = if self.delay.is_zero() {
+                KNOCK_BACKOFF_MIN
+            } else {
+                (self.delay * 2).min(KNOCK_BACKOFF_MAX)
+            };
+            self.delay = next;
+            self.until = Some(now + next);
+        }
+    }
+}
+
 struct ClientShared {
     cfg: ClientConfig,
     factory: Arc<dyn UdpSocketFactory>,
@@ -310,7 +353,8 @@ struct ClientShared {
     pending_back: Mutex<Option<PendingBack>>,
     peer_thirds: AtomicBool,
     cut_observed: AtomicBool,
-    failed_snis: Mutex<HashSet<String>>,
+    knock_backoff: Mutex<KnockBackoff>,
+    failed_snis: Mutex<HashMap<String, Instant>>,
     saved_line: Mutex<Option<LineHint>>,
     back_wake: Notify,
     rekey_notify: Notify,
@@ -374,8 +418,8 @@ impl ClientShared {
         };
         let sock = self.factory.open_udp(self.cfg.server_addr).await?;
         let sni = {
-            let failed = self.failed_snis.lock();
-            self.cfg.effective_sni(self.cfg.server_addr, &failed, 0)
+            let mut failed = self.failed_snis.lock();
+            self.cfg.effective_sni(self.cfg.server_addr, &mut failed, 0)
         };
         let mut hs = QuicClientHandshake::new(
             self.cfg.psk,
@@ -465,7 +509,7 @@ impl TsubasaClient {
         cfg: ClientConfig,
         factory: Arc<dyn UdpSocketFactory>,
     ) -> Result<(Self, TsubasaClientDriver)> {
-        let failed_snis = Mutex::new(HashSet::new());
+        let failed_snis = Mutex::new(HashMap::new());
         let ports = cfg.initial_ports();
         let mut last_err = None;
         let mut dialed = None;
@@ -520,6 +564,7 @@ impl TsubasaClient {
             pending_back: Mutex::new(None),
             peer_thirds: AtomicBool::new(peer_thirds),
             cut_observed: AtomicBool::new(false),
+            knock_backoff: Mutex::new(KnockBackoff::default()),
             failed_snis,
             saved_line: Mutex::new(None),
             back_wake: Notify::new(),
@@ -833,8 +878,10 @@ async fn drive_client_udp(shared: Arc<ClientShared>, streams: StreamConn) {
                             }
                         }
                         LinkEvent::Line(hint) => {
-                            *shared.saved_line.lock() = Some(hint);
-                            streams.apply_line(hint);
+                            if link.id() == shared.current_link().id() {
+                                *shared.saved_line.lock() = Some(hint);
+                                streams.apply_line(hint);
+                            }
                         }
                         LinkEvent::Keepalive { .. }
                         | LinkEvent::Carry
@@ -1040,6 +1087,9 @@ async fn maybe_knock_before_open(shared: &ClientShared, sock: &UdpSocket, target
     if !link.has(CAP_KNOCK) || link.knock_refused(target.port()) {
         return;
     }
+    if !shared.knock_backoff.lock().can_try(Instant::now()) {
+        return;
+    }
     let Ok(local) = sock.local_addr() else {
         return;
     };
@@ -1048,7 +1098,11 @@ async fn maybe_knock_before_open(shared: &ClientShared, sock: &UdpSocket, target
         let _ = shared.send_raw_on(p, pkt).await;
     }
     let timeout = (link.handshake_rtt() * 4).max(Duration::from_millis(250));
-    let _ = link.await_knock(k, timeout).await;
+    let ok = link.await_knock(k, timeout).await;
+    shared
+        .knock_backoff
+        .lock()
+        .record_result(ok, Instant::now());
 }
 
 fn spawn_path_job(jobs: &mut PathJobs, shared: &Arc<ClientShared>, ports: &[u16], path: u8) {
@@ -1064,8 +1118,8 @@ fn spawn_path_job(jobs: &mut PathJobs, shared: &Arc<ClientShared>, ports: &[u16]
         maybe_knock_before_open(&shared, &sock, target).await;
         if shared.cfg.look == LookMode::Quic {
             let sni = {
-                let failed = shared.failed_snis.lock();
-                shared.cfg.effective_sni(target, &failed, path as usize)
+                let mut failed = shared.failed_snis.lock();
+                shared.cfg.effective_sni(target, &mut failed, path as usize)
             };
             if let Err(err) = dial_quic_handshake(
                 &sock,
@@ -1082,11 +1136,16 @@ fn spawn_path_job(jobs: &mut PathJobs, shared: &Arc<ClientShared>, ports: &[u16]
             .await
             {
                 let mut failed = shared.failed_snis.lock();
+                if failed.len() >= 64 {
+                    let now = Instant::now();
+                    failed.retain(|_, at| now.saturating_duration_since(*at) < SNI_FAIL_COOLDOWN);
+                }
                 if failed.len() < 64 {
-                    failed.insert(sni);
+                    failed.insert(sni, Instant::now());
                 }
                 return Err(err);
             }
+            shared.failed_snis.lock().remove(&sni);
         }
         Ok((path, sock))
     });
@@ -1151,18 +1210,20 @@ async fn dial_quic_multi_sni(
     cfg: &ClientConfig,
     target: SocketAddr,
     factory: &dyn UdpSocketFactory,
-    failed_snis: &Mutex<HashSet<String>>,
+    failed_snis: &Mutex<HashMap<String, Instant>>,
 ) -> Result<(
     crate::protocol::tsubasa::crypto::Session,
     Duration,
     Arc<UdpSocket>,
 )> {
     let candidates = {
-        let failed = failed_snis.lock();
+        let mut failed = failed_snis.lock();
+        let now = Instant::now();
+        failed.retain(|_, at| now.saturating_duration_since(*at) < SNI_FAIL_COOLDOWN);
         let all = cfg.site_candidates(target);
         let mut live: Vec<String> = all
             .iter()
-            .filter(|s| !failed.contains(*s))
+            .filter(|s| !failed.contains_key(*s))
             .cloned()
             .collect();
         if live.is_empty() {
@@ -1212,14 +1273,19 @@ async fn dial_quic_multi_sni(
     let mut last_err = Error::Timeout;
     while let Some(joined) = race.join_next().await {
         match joined {
-            Ok((_, sock, Ok((sess, rtt)))) => {
+            Ok((sni, sock, Ok((sess, rtt)))) => {
+                failed_snis.lock().remove(&sni);
                 race.abort_all();
                 return Ok((sess, rtt, sock));
             }
             Ok((sni, _, Err(e))) => {
                 let mut failed = failed_snis.lock();
+                if failed.len() >= 64 {
+                    let now = Instant::now();
+                    failed.retain(|_, at| now.saturating_duration_since(*at) < SNI_FAIL_COOLDOWN);
+                }
                 if failed.len() < 64 {
-                    failed.insert(sni);
+                    failed.insert(sni, Instant::now());
                 }
                 last_err = e;
             }
@@ -1298,7 +1364,7 @@ async fn dial_session(
     target: SocketAddr,
     factory: &dyn UdpSocketFactory,
     use_thirds: bool,
-    failed_snis: &Mutex<HashSet<String>>,
+    failed_snis: &Mutex<HashMap<String, Instant>>,
 ) -> Result<(Arc<Link>, WireCodec, Arc<UdpSocket>)> {
     if cfg.look == LookMode::Quic {
         let (sess, hs_rtt, sock) = dial_quic_multi_sni(cfg, target, factory, failed_snis).await?;

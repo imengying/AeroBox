@@ -88,6 +88,8 @@ pub struct Bbr {
     full_bw: f64,
     full_bw_rounds: usize,
     pub filled: bool,
+    seeded: bool,
+    seeded_round: u64,
     path_sampled: bool,
     cycle_idx: usize,
     cycle_at: Option<Instant>,
@@ -123,6 +125,8 @@ impl Bbr {
             full_bw: 0.0,
             full_bw_rounds: 0,
             filled: false,
+            seeded: false,
+            seeded_round: 0,
             path_sampled: false,
             cycle_idx: 0,
             cycle_at: None,
@@ -155,6 +159,9 @@ impl Bbr {
         let clamped_bw = (hint.bandwidth_bps * 0.5).clamp(64_000.0, 250_000_000.0);
         let delivery_share = (1.0 - hint.seen.clamp(0.0, 0.5)).max(0.5);
         self.bw.update(self.round, clamped_bw, delivery_share);
+        self.idle_peak = None;
+        self.seeded = true;
+        self.seeded_round = self.round;
         let rtt = Duration::from_millis(hint.min_rtt_ms.clamp(1, 5_000) as u64);
         if self.min_rtt.is_none() {
             self.min_rtt = Some(rtt);
@@ -261,6 +268,22 @@ impl Bbr {
                         self.filled = true;
                     }
                 }
+            }
+        }
+        if self.seeded && self.mode == BbrMode::Startup {
+            let received = self.round_fate.delivered + self.previous_fate.delivered;
+            let lost = self.round_fate.lost + self.previous_fate.lost;
+            let excess_loss = lost > 0.0 && lost / (received + lost) > 0.25;
+            if self.congested || excess_loss {
+                // Careful Resume retreat: discard inflated seeded rate and idle_peak.
+                self.bw = MaxFilter::default();
+                self.idle_peak = None;
+                self.full_bw = 0.0;
+                self.full_bw_rounds = 0;
+                self.filled = false;
+                self.seeded = false;
+            } else if self.filled || self.round >= self.seeded_round.saturating_add(2) {
+                self.seeded = false;
             }
         }
         if rs.rate > 0.0 && (!rs.app_limited || rs.rate > self.bw.get()) {
@@ -532,5 +555,43 @@ mod tests {
         assert_eq!(cc.loss_factor(), 4.0);
         cc.loss_down = 1.0;
         assert_eq!(cc.loss_factor(), 1.0);
+    }
+
+    #[test]
+    fn seed_line_retreats_and_clears_idle_peak_on_excess_loss() {
+        let now = Instant::now();
+        let mut cc = Bbr::new(1200);
+        cc.seed_line(
+            LineHint {
+                bandwidth_bps: 10_000_000.0,
+                min_rtt_ms: 40,
+                loss: 0.0,
+                seen: 0.0,
+                all_bps: 10_000_000.0,
+            },
+            now,
+        );
+        assert_eq!(cc.bw(), 5_000_000.0);
+        assert!(cc.seeded);
+        cc.idle_peak = Some(MaxSlot {
+            round: 0,
+            rate: 5_000_000.0,
+            delivery_share: 1.0,
+        });
+        cc.fate_of(3, 1_000.0, 2_000.0);
+        cc.on_ack(
+            now + Duration::from_millis(40),
+            1_000,
+            RateSample {
+                rate: 400_000.0,
+                prior_delivered: 0,
+                app_limited: false,
+                rtt: Some(Duration::from_millis(45)),
+            },
+            0,
+        );
+        assert!(!cc.seeded);
+        assert!(cc.idle_peak.is_none());
+        assert_eq!(cc.bw(), 400_000.0);
     }
 }

@@ -814,7 +814,8 @@ impl TsubasaServer {
                     };
                     let mut reply = already_named;
                     for k in to_send {
-                        let to = SocketAddr::new(peer.ip(), k.port);
+                        let mut to = peer;
+                        to.set_port(k.port);
                         match self.ports.send_knock(k.server, to).await {
                             Ok(()) => {
                                 ss.knock.lock().sent.push(k);
