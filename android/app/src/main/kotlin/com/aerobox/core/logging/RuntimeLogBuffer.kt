@@ -51,8 +51,9 @@ object RuntimeLogBuffer {
 
     fun appendCore(message: String) {
         // Rust BufferedLogs prefixes every native log with its uppercase level.
-        if (message.startsWith("ERROR ")) {
-            appendError(message.substring(6))
+        when {
+            message.startsWith("ERROR ") -> appendError(message.substring(6))
+            message.startsWith("WARN ") -> appendError(message.substring(5))
         }
     }
 

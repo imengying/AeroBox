@@ -290,7 +290,7 @@ async fn ntp_initial_query_does_not_consume_the_reload_bind_retry_window() {
         {"address": address.to_string(), "protocol": {"type": "socks"}}
     ]);
     write(&path, &config);
-    let mut child = Process::start(&path, &["--no-reload"]);
+    let mut child = Process::start_with_log(&path, &["--no-reload"], "info");
     child.wait_for("Servers ready").await;
     let silent = TimeServer::start(None).await;
     config[0]["global_settings"]["ntp"] = silent.settings();

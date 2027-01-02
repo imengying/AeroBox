@@ -116,7 +116,8 @@ pub fn index_to_log_level(index: i32) -> model::LogLevel {
         1 => model::LogLevel::Debug,
         2 => model::LogLevel::Info,
         3 => model::LogLevel::Warn,
-        _ => model::LogLevel::Error,
+        4 => model::LogLevel::Error,
+        _ => model::LogLevel::Warn,
     }
 }
 

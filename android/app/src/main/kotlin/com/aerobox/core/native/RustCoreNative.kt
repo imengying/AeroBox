@@ -74,8 +74,8 @@ object RustCoreNative {
         return json.opt("value").takeUnless { it === JSONObject.NULL }
     }
 
-    /** Match the App's error-only log policy; storage also allows offline configuration checks. */
-    fun initialize(level: String = "error", storage: java.io.File): JSONObject =
+    /** Default to warn-level native logs; storage also allows offline configuration checks. */
+    fun initialize(level: String = "warn", storage: java.io.File): JSONObject =
         value(nativeInit(level, storage.absolutePath)) as JSONObject
 
     /** Reports deferredRemoteRules; their contents are checked during start. */

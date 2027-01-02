@@ -481,11 +481,11 @@ async fn run_tun_from_config_inner(
 
     if let Some(ref name) = config.device_name {
         tun_server_config = tun_server_config.tun_name(name.clone());
-        println!("Starting TUN server on device {}", name);
+        info!("Starting TUN server on device {}", name);
     }
     if let Some(fd) = config.device_fd {
         tun_server_config = tun_server_config.raw_fd(fd);
-        println!("Starting TUN server from device FD {}", fd);
+        info!("Starting TUN server from device FD {}", fd);
     }
     if let Some(addr) = config.address {
         tun_server_config = tun_server_config.address(addr);

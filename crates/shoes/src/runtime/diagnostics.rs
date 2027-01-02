@@ -113,6 +113,15 @@ impl fmt::Display for FlowCancelled {
 impl Error for FlowCancelled {}
 
 #[derive(Debug)]
+pub(crate) struct NetworkRetired;
+impl fmt::Display for NetworkRetired {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DNS network retired")
+    }
+}
+impl Error for NetworkRetired {}
+
+#[derive(Debug)]
 pub(crate) struct DnsResponse(pub hickory_resolver::proto::op::ResponseCode);
 impl fmt::Display for DnsResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -150,6 +159,7 @@ pub(crate) fn connection_level(error: &io::Error) -> log::Level {
     use io::ErrorKind;
     use log::Level;
     if contains::<FlowCancelled>(error)
+        || contains::<NetworkRetired>(error)
         || contains::<DnsPolicyRejection>(error)
         || contains::<DnsNoData>(error)
         || crate::network::routing::ingress::is_policy_block(error)
@@ -291,6 +301,13 @@ mod tests {
             connection_level(&stage(
                 "outbound_setup",
                 crate::runtime::control::tracked_stream::cancelled()
+            )),
+            Level::Debug
+        );
+        assert_eq!(
+            connection_level(&stage(
+                "outbound_setup",
+                io::Error::new(ErrorKind::Interrupted, NetworkRetired)
             )),
             Level::Debug
         );

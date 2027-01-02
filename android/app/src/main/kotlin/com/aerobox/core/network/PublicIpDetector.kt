@@ -60,9 +60,9 @@ class PublicIpDetector internal constructor(
     // dispatcher.cancelAll() does not cancel subscription refreshes or Geo-asset
     // downloads running on the shared pool.
     private val client = OkHttpClient.Builder()
-        .callTimeout(5, TimeUnit.SECONDS)
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
         .retryOnConnectionFailure(false)
         .followRedirects(false)

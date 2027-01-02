@@ -221,8 +221,12 @@ pub(super) async fn run_server(
             _ = hup.recv() => {
                 match config::Listeners::load(path) {
                     Ok(new_listeners) => {
+                        let next_log_level = new_listeners.log_level;
                         match running.reload(new_listeners, ssrf_policy).await {
-                            Ok(()) => log::info!("SIGHUP config reload succeeded"),
+                            Ok(()) => {
+                                shoes::logging::set_default_level(next_log_level);
+                                log::info!("SIGHUP config reload succeeded");
+                            }
                             Err(ReloadError::Rejected(err)) => log::error!("SIGHUP config reload failed; keeping active config: {err:#}"),
                             Err(ReloadError::Fatal(err)) => break Err(err.context("SIGHUP 重载失败，无法恢复监听器")),
                         }

@@ -139,7 +139,7 @@ pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
 
 static LOGS: Mutex<Option<Weak<crate::logs::Logs>>> = Mutex::new(None);
 static LOG_LEVEL: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(log::LevelFilter::Error as usize);
+    std::sync::atomic::AtomicUsize::new(log::LevelFilter::Warn as usize);
 struct Logger;
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {

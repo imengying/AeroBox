@@ -48,11 +48,17 @@ impl<C> RuleRecord<C> {
             &mut self.criteria.expression,
             Expression::Legacy(OneOrSome::Some(Vec::new())),
         );
+        let literal_family_block = matches!(
+            &expression,
+            Expression::IpCidr(cidrs)
+                if cidrs.len() == 1 && matches!(cidrs[0].as_str(), "::/0" | "0.0.0.0/0")
+        );
         let predicate = match expression {
             Expression::Legacy(masks) => compiler.legacy(masks.into_vec())?,
             expression => compiler.compile(expression)?,
         };
-        if matches!(self.action, RuleActionRecord::Block)
+        if !literal_family_block
+            && matches!(self.action, RuleActionRecord::Block)
             && predicate.dependencies.ip
             && (self.criteria.no_resolve || predicate.has_no_resolve_ip())
         {

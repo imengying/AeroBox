@@ -244,3 +244,51 @@ fn reality_mldsa65_seed_validates_and_reaches_server_config() {
         .is_err()
     );
 }
+
+#[test]
+fn default_log_level_is_warn_and_disabled_turns_logging_off() {
+    let dir = std::env::temp_dir().join(format!("aerobox-server-log-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _cleanup = std::mem::DropGuard::new(dir.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let base_inbound = json!({
+        "type": "tsubasa",
+        "listen_port": 19443,
+        "password": "fixture-password"
+    });
+
+    let default_path = dir.join("default.json");
+    std::fs::write(
+        &default_path,
+        json!({"inbounds": [&base_inbound]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        Listeners::load(&default_path).unwrap().log_level,
+        log::LevelFilter::Warn
+    );
+
+    let info_path = dir.join("info.json");
+    std::fs::write(
+        &info_path,
+        json!({"log": {"level": "info"}, "inbounds": [&base_inbound]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        Listeners::load(&info_path).unwrap().log_level,
+        log::LevelFilter::Info
+    );
+
+    let disabled_path = dir.join("disabled.json");
+    std::fs::write(
+        &disabled_path,
+        json!({"log": {"disabled": true, "level": "debug"}, "inbounds": [&base_inbound]})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        Listeners::load(&disabled_path).unwrap().log_level,
+        log::LevelFilter::Off
+    );
+}

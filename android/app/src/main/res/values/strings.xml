@@ -123,6 +123,14 @@
     <!-- Parse / network / generic errors -->
     <string name="error_no_valid_nodes">未解析到可用节点，请检查订阅格式</string>
     <string name="error_no_valid_nodes_hints_format">未解析到可用节点。可能原因：%1$s</string>
+    <string name="error_network_timeout">连接超时</string>
+    <string name="error_network_dns">DNS 解析失败</string>
+    <string name="error_network_tls_cert">TLS 证书验证失败</string>
+    <string name="error_network_tls">TLS 握手失败</string>
+    <string name="error_network_connect">连接建立失败</string>
+    <string name="error_network_refused">连接被拒绝</string>
+    <string name="error_network_reset">连接被重置</string>
+    <string name="error_network_request_failed">网络请求失败</string>
 
     <!-- Parse diagnostics hints -->
     <string name="diag_unsupported_subscription_content">订阅内容不是受支持的 sing-box、Clash 或节点链接格式</string>

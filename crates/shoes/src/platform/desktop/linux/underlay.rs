@@ -12,10 +12,14 @@ use rtnetlink::packet_route::{
 };
 use rtnetlink::{Handle, MulticastGroup, RouteMessageBuilder};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::routes;
+
+const EVENT_QUIET_PERIOD: Duration = Duration::from_millis(600);
+const EVENT_MAX_DEBOUNCE: Duration = Duration::from_millis(2000);
+const ROUTE_REPLACE_WINDOW: Duration = Duration::from_millis(50);
 
 /// Read-only route/link observation shared by managed TUN and ordinary proxy sessions.
 /// The socket and multicast membership never require a privileged network mutation.
@@ -30,6 +34,8 @@ pub(crate) struct NetworkMonitor {
     observed_route: bool,
     reconcile_after: tokio::time::Instant,
     poll_at: tokio::time::Instant,
+    quiet_until: Option<tokio::time::Instant>,
+    debounce_deadline: Option<tokio::time::Instant>,
 }
 
 impl NetworkMonitor {
@@ -69,6 +75,8 @@ impl NetworkMonitor {
             observed_route: false,
             reconcile_after: tokio::time::Instant::now(),
             poll_at: tokio::time::Instant::now() + Duration::from_secs(10),
+            quiet_until: None,
+            debounce_deadline: None,
         };
         monitor.initialize(0).await?;
         Ok(monitor)
@@ -76,21 +84,26 @@ impl NetworkMonitor {
 
     pub(super) async fn initialize(&mut self, owned_index: u32) -> io::Result<()> {
         self.owned_index = owned_index;
+        while self.changes.try_recv().is_ok() {}
         let snapshot = snapshot(&self.handle, owned_index, self.mark).await?;
         self.observed_route |= snapshot.available();
         self.state.initialize(snapshot);
+        self.reconcile_after = tokio::time::Instant::now() + Duration::from_secs(1);
+        self.poll_at = tokio::time::Instant::now() + Duration::from_secs(10);
+        self.quiet_until = None;
+        self.debounce_deadline = None;
         Ok(())
     }
 
     pub(crate) async fn changed(&mut self) {
         tokio::time::sleep_until(self.reconcile_after).await;
-        tokio::select! {
-            _ = self.changes.recv() => {
-                self.poll_at = tokio::time::Instant::now() + Duration::from_millis(250);
-                tokio::time::sleep_until(self.poll_at).await;
-            },
-            _ = tokio::time::sleep_until(self.poll_at) => {},
-        }
+        wait_for_change(
+            &mut self.changes,
+            self.poll_at,
+            &mut self.quiet_until,
+            &mut self.debounce_deadline,
+        )
+        .await;
     }
 
     pub(super) fn physical_route_available(&self) -> bool {
@@ -109,7 +122,54 @@ impl NetworkMonitor {
         self.observed_route |= snapshot.available();
         self.reconcile_after = tokio::time::Instant::now() + Duration::from_secs(1);
         self.poll_at = tokio::time::Instant::now() + Duration::from_secs(10);
+        self.quiet_until = None;
+        self.debounce_deadline = None;
         Ok(self.state.update(snapshot))
+    }
+}
+
+/// Cancel-safe trailing debounce over netlink notifications so multi-step
+/// DHCPv6 / IPv6 RA / DAD bursts collapse into one reconcile without starving
+/// recovery under continuous unrelated churn.
+async fn wait_for_change(
+    changes: &mut tokio::sync::mpsc::Receiver<()>,
+    poll_at: tokio::time::Instant,
+    quiet_until: &mut Option<tokio::time::Instant>,
+    debounce_deadline: &mut Option<tokio::time::Instant>,
+) {
+    loop {
+        if let (Some(quiet), Some(deadline)) = (*quiet_until, *debounce_deadline) {
+            let wake_at = quiet.min(deadline);
+            tokio::select! {
+                biased;
+                event = changes.recv() => {
+                    let now = tokio::time::Instant::now();
+                    if event.is_none() || now >= deadline {
+                        *quiet_until = None;
+                        *debounce_deadline = None;
+                        return;
+                    }
+                    *quiet_until = Some(now + EVENT_QUIET_PERIOD);
+                }
+                _ = tokio::time::sleep_until(wake_at) => {
+                    *quiet_until = None;
+                    *debounce_deadline = None;
+                    return;
+                }
+            }
+        } else {
+            tokio::select! {
+                event = changes.recv() => {
+                    if event.is_none() {
+                        return;
+                    }
+                    let now = tokio::time::Instant::now();
+                    *quiet_until = Some(now + EVENT_QUIET_PERIOD);
+                    *debounce_deadline = Some(now + EVENT_MAX_DEBOUNCE);
+                }
+                _ = tokio::time::sleep_until(poll_at) => return,
+            }
+        }
     }
 }
 
@@ -158,6 +218,7 @@ impl Snapshot {
 struct State {
     snapshot: Snapshot,
     disrupted: [u8; 2],
+    route_deleted_at: [Option<Instant>; 2],
 }
 
 #[derive(Default)]
@@ -168,6 +229,7 @@ impl Monitor {
         *self.0.lock() = State {
             snapshot,
             disrupted: [0; 2],
+            route_deleted_at: [None; 2],
         };
     }
 
@@ -217,6 +279,7 @@ impl Monitor {
         }
         state.snapshot = snapshot;
         state.disrupted = [0; 2];
+        state.route_deleted_at = [None; 2];
         changed
     }
 
@@ -226,35 +289,66 @@ impl Monitor {
 
     // Retains losses even when a down/up burst finishes before the next dump.
     pub fn event(&self, message: &RouteNetlinkMessage) {
+        self.event_at(message, Instant::now());
+    }
+
+    fn event_at(&self, message: &RouteNetlinkMessage, now: Instant) {
         let mut state = self.0.lock();
         for family in 0..2 {
             let Some(path) = &state.snapshot.0[family] else {
                 continue;
             };
-            let (lost, reason) = match message {
-            RouteNetlinkMessage::DelLink(link) => (link.header.index == path.index, 1),
-            RouteNetlinkMessage::NewLink(link) => {
-                (link.header.index == path.index
-                    && !link
-                        .header
-                        .flags
-                        .contains(LinkFlags::Up | LinkFlags::LowerUp), 1)
-            }
-            RouteNetlinkMessage::DelAddress(address) => {
-                (address.header.index == path.index && address.attributes.iter().any(|attribute| {
-                    matches!(attribute, AddressAttribute::Local(ip) | AddressAttribute::Address(ip)
-                            if Some(*ip) == path.source)
-                }), 2)
-            }
-            RouteNetlinkMessage::DelRoute(route) => {
-                (routes::native_default(route)
-                    && matches_path(route, path.index, path.gateway, path.nexthop)
-                    && metric(route) == path.metric, 4)
-            }
-            _ => (false, 0),
-            };
-            if lost {
-                state.disrupted[family] |= reason;
+            match message {
+                RouteNetlinkMessage::DelLink(link) if link.header.index == path.index => {
+                    state.disrupted[family] |= 1;
+                    state.route_deleted_at[family] = None;
+                }
+                RouteNetlinkMessage::NewLink(link)
+                    if link.header.index == path.index
+                        && !link
+                            .header
+                            .flags
+                            .contains(LinkFlags::Up | LinkFlags::LowerUp) =>
+                {
+                    state.disrupted[family] |= 1;
+                    state.route_deleted_at[family] = None;
+                }
+                RouteNetlinkMessage::DelAddress(address)
+                    if address.header.index == path.index
+                        && address.attributes.iter().any(|attribute| {
+                            matches!(
+                                attribute,
+                                AddressAttribute::Local(ip) | AddressAttribute::Address(ip)
+                                    if Some(*ip) == path.source
+                            )
+                        }) =>
+                {
+                    state.disrupted[family] |= 2;
+                    state.route_deleted_at[family] = None;
+                }
+                RouteNetlinkMessage::DelRoute(route)
+                    if routes::native_default(route)
+                        && matches_path(route, path.index, path.gateway, path.nexthop)
+                        && metric(route) == path.metric =>
+                {
+                    if state.disrupted[family] & 4 == 0 {
+                        state.route_deleted_at[family] = Some(now);
+                    }
+                    state.disrupted[family] |= 4;
+                }
+                RouteNetlinkMessage::NewRoute(route)
+                    if routes::native_default(route)
+                        && matches_path(route, path.index, path.gateway, path.nexthop)
+                        && metric(route) == path.metric =>
+                {
+                    if let Some(deleted_at) = state.route_deleted_at[family].take()
+                        && (state.disrupted[family] & (1 | 2)) == 0
+                        && now.saturating_duration_since(deleted_at) <= ROUTE_REPLACE_WINDOW
+                    {
+                        state.disrupted[family] &= !4;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -356,6 +450,7 @@ fn usable_addresses(addresses: &[AddressMessage], index: u32, ipv6: bool) -> BTr
             && ip.is_ipv6() == ipv6
             && !ip.is_loopback()
             && !ip.is_unspecified()
+            && !matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local())
         {
             usable.insert(ip);
         }
@@ -696,5 +791,106 @@ mod tests {
                 "{ip}"
             );
         }
+    }
+
+    #[test]
+    fn ipv6_link_local_addresses_are_not_usable_global_sources() {
+        let mut link_local = AddressMessage::default();
+        link_local.header.index = 2;
+        link_local
+            .attributes
+            .push(AddressAttribute::Address("fe80::1".parse().unwrap()));
+        assert!(usable_addresses(&[link_local], 2, true).is_empty());
+    }
+
+    #[test]
+    fn atomic_route_refresh_does_not_reset_but_outage_or_link_flap_does() {
+        use rtnetlink::packet_route::route::RouteType;
+        let initial = sample(true);
+        let path = initial.0[1].as_ref().unwrap();
+        let mut route = RouteMessage::default();
+        route.header.table = 254;
+        route.header.kind = RouteType::Unicast;
+        route.attributes = vec![
+            RouteAttribute::Oif(path.index),
+            RouteAttribute::Gateway(RouteAddress::Inet6("2001:db8::2".parse().unwrap())),
+            RouteAttribute::Priority(path.metric),
+        ];
+        let base = Instant::now();
+
+        // Back-to-back DelRoute + identical NewRoute within ROUTE_REPLACE_WINDOW is a harmless RA/DHCPv6 refresh.
+        let monitor = Monitor::default();
+        monitor.initialize(initial.clone());
+        monitor.event_at(&RouteNetlinkMessage::DelRoute(route.clone()), base);
+        monitor.event_at(
+            &RouteNetlinkMessage::NewRoute(route.clone()),
+            base + Duration::from_millis(10),
+        );
+        assert!(!monitor.update(initial.clone()));
+
+        // A longer gap between DelRoute and NewRoute still triggers recovery.
+        monitor.initialize(initial.clone());
+        monitor.event_at(&RouteNetlinkMessage::DelRoute(route.clone()), base);
+        monitor.event_at(
+            &RouteNetlinkMessage::NewRoute(route.clone()),
+            base + ROUTE_REPLACE_WINDOW + Duration::from_millis(10),
+        );
+        assert!(monitor.update(initial.clone()));
+
+        // A link flap combined with quick route replacement still triggers recovery.
+        monitor.initialize(initial.clone());
+        let mut link = rtnetlink::packet_route::link::LinkMessage::default();
+        link.header.index = path.index;
+        monitor.event_at(&RouteNetlinkMessage::NewLink(link), base);
+        monitor.event_at(&RouteNetlinkMessage::DelRoute(route.clone()), base);
+        monitor.event_at(
+            &RouteNetlinkMessage::NewRoute(route),
+            base + Duration::from_millis(5),
+        );
+        assert!(monitor.update(initial));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn trailing_debounce_coalesces_burst_bounds_churn_and_survives_cancellation() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let poll_at = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut quiet = None;
+        let mut deadline = None;
+
+        // Burst of events resets the quiet period; cancellation mid-wait preserves deadlines.
+        tx.try_send(()).unwrap();
+        let start = tokio::time::Instant::now();
+        {
+            let fut = wait_for_change(&mut rx, poll_at, &mut quiet, &mut deadline);
+            tokio::pin!(fut);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), &mut fut)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(quiet.is_some() && deadline.is_some());
+        tx.try_send(()).unwrap();
+        wait_for_change(&mut rx, poll_at, &mut quiet, &mut deadline).await;
+        assert_eq!(
+            start.elapsed(),
+            Duration::from_millis(300) + EVENT_QUIET_PERIOD
+        );
+        assert!(quiet.is_none() && deadline.is_none());
+
+        // Continuous churn still exits at EVENT_MAX_DEBOUNCE.
+        let start = tokio::time::Instant::now();
+        tx.try_send(()).unwrap();
+        let feeder = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if tx.try_send(()).is_err() && tx.is_closed() {
+                    break;
+                }
+            }
+        });
+        wait_for_change(&mut rx, poll_at, &mut quiet, &mut deadline).await;
+        feeder.abort();
+        assert_eq!(start.elapsed(), EVENT_MAX_DEBOUNCE);
     }
 }

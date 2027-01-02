@@ -273,9 +273,9 @@ impl Service {
             .get(url)
             .header(reqwest::header::USER_AGENT, user_agent)
             .send()
-            .map_err(reqwest::Error::without_url)?
+            .map_err(|error| anyhow::anyhow!(network::request_failure(&error)))?
             .error_for_status()
-            .map_err(reqwest::Error::without_url)?;
+            .map_err(|error| anyhow::anyhow!(network::request_failure(&error)))?;
         let headers = r.headers().clone();
         let mut bytes = vec![];
         const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;

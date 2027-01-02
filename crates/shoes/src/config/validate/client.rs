@@ -45,7 +45,7 @@ pub(super) fn normalize_fingerprints(
     peer: &str,
 ) -> std::io::Result<()> {
     if !fingerprints.is_unspecified() && fingerprints.is_empty() {
-        println!("WARNING: {peer} fingerprints provided but empty, defaulting to 'any'");
+        log::warn!("{peer} fingerprints provided but empty, defaulting to 'any'");
     }
 
     if fingerprints.iter().any(|fp| fp == "any") {

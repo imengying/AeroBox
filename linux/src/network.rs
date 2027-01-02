@@ -86,10 +86,12 @@ fn client_builder(port: Option<NonZeroU16>) -> Result<reqwest::blocking::ClientB
     Ok(builder)
 }
 
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub(crate) fn client(port: Option<NonZeroU16>, timeout: Duration) -> Result<Client> {
     Ok(client_builder(port)?
         .timeout(timeout)
-        .connect_timeout(Duration::from_secs(5))
+        .connect_timeout(timeout.min(DOWNLOAD_CONNECT_TIMEOUT))
         .build()?)
 }
 

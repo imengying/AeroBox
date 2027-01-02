@@ -181,7 +181,7 @@ impl Listeners {
             )
         })?;
         ensure!(!doc.inbounds.is_empty(), "inbounds 至少需要一个入站");
-        let level = shoes::logging::parse_log_level(doc.log.level.as_deref().unwrap_or("error"))
+        let level = shoes::logging::parse_log_level(doc.log.level.as_deref().unwrap_or("warn"))
             .context("未知日志级别")?;
         let mut listeners = Self {
             log_level: if doc.log.disabled {

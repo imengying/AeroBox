@@ -34,7 +34,7 @@ object DiagnosticReport {
             .put("protocol", state.currentNode?.type?.name ?: "")
             .put("routingMode", settings.routingMode.name)
             .put("ipv6Mode", settings.ipv6Mode.name)
-            .put("logLevel", "error")
+            .put("logLevel", "warn")
             .put("logs", JSONArray().apply {
                 logs.forEach { put(JSONObject().put("time", it.timestamp).put("message", it.message)) }
             }).toString(2)

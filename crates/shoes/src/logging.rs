@@ -14,9 +14,11 @@ pub use file::{FILE_LOG_FLUSH_TIMEOUT, FileLogStats, FileLogWriter};
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 static DEFAULT_LEVEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static NAMED_MAX_LEVEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static INSTALLED_DEFAULT: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>> =
+    std::sync::OnceLock::new();
 
-pub fn default_level() -> LevelFilter {
-    let value = DEFAULT_LEVEL.load(std::sync::atomic::Ordering::Relaxed);
+fn filter_from_usize(value: usize) -> LevelFilter {
     [
         LevelFilter::Off,
         LevelFilter::Error,
@@ -26,6 +28,21 @@ pub fn default_level() -> LevelFilter {
         LevelFilter::Trace,
     ][value]
         .min(log::STATIC_MAX_LEVEL)
+}
+
+pub fn default_level() -> LevelFilter {
+    filter_from_usize(DEFAULT_LEVEL.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Updates the catch-all (`name: None`) log level installed by [`init_multi_logger`].
+pub fn set_default_level(level: LevelFilter) {
+    let level = level.min(log::STATIC_MAX_LEVEL);
+    DEFAULT_LEVEL.store(level as usize, std::sync::atomic::Ordering::Relaxed);
+    if let Some(slot) = INSTALLED_DEFAULT.get() {
+        slot.store(level as usize, std::sync::atomic::Ordering::Relaxed);
+    }
+    let named_max = filter_from_usize(NAMED_MAX_LEVEL.load(std::sync::atomic::Ordering::Relaxed));
+    log::set_max_level(level.max(named_max));
 }
 
 /// Receives pre-formatted log lines. Implementations handle one output destination.
@@ -85,6 +102,8 @@ pub struct MultiLogger {
     writers: Vec<Box<dyn LogWriter>>,
     /// Sorted by name length ascending; walked in reverse for longest-prefix match.
     directives: Vec<Directive>,
+    /// Shared catch-all level for live reloads (`None` in standalone test loggers).
+    dynamic_default: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl MultiLogger {
@@ -92,7 +111,16 @@ impl MultiLogger {
         for directive in self.directives.iter().rev() {
             match &directive.name {
                 Some(name) if !target.starts_with(name.as_str()) => continue,
-                _ => return level <= directive.level,
+                Some(_) => return level <= directive.level,
+                None => {
+                    let effective = self
+                        .dynamic_default
+                        .as_ref()
+                        .map_or(directive.level, |slot| {
+                            filter_from_usize(slot.load(std::sync::atomic::Ordering::Relaxed))
+                        });
+                    return level <= effective;
+                }
             }
         }
         false
@@ -155,20 +183,26 @@ pub fn init_multi_logger(
         .iter()
         .rev()
         .find(|directive| directive.name.is_none())
-        .map_or(LevelFilter::Off, |directive| directive.level);
-    directives.sort_by_key(|d| d.name.as_ref().map_or(0, |n| n.len()));
-    let max_level = directives
+        .map_or(LevelFilter::Off, |directive| directive.level)
+        .min(log::STATIC_MAX_LEVEL);
+    let named_max = directives
         .iter()
-        .map(|d| d.level)
+        .filter(|directive| directive.name.is_some())
+        .map(|directive| directive.level)
         .max()
-        .unwrap_or(LevelFilter::Off);
+        .unwrap_or(LevelFilter::Off)
+        .min(log::STATIC_MAX_LEVEL);
+    directives.sort_by_key(|d| d.name.as_ref().map_or(0, |n| n.len()));
+    let dynamic_default = Arc::new(std::sync::atomic::AtomicUsize::new(default_level as usize));
     let logger = MultiLogger {
         writers,
         directives,
+        dynamic_default: Some(Arc::clone(&dynamic_default)),
     };
     log::set_boxed_logger(Box::new(logger))?;
-    DEFAULT_LEVEL.store(default_level as usize, std::sync::atomic::Ordering::Relaxed);
-    log::set_max_level(max_level);
+    let _ = INSTALLED_DEFAULT.set(dynamic_default);
+    NAMED_MAX_LEVEL.store(named_max as usize, std::sync::atomic::Ordering::Relaxed);
+    set_default_level(default_level);
     Ok(())
 }
 
@@ -272,6 +306,49 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_default_updates_unmatched_targets_without_overriding_named_directives() {
+        let slot = Arc::new(std::sync::atomic::AtomicUsize::new(
+            LevelFilter::Error as usize,
+        ));
+        let logger = MultiLogger {
+            writers: Vec::new(),
+            directives: vec![
+                Directive {
+                    name: None,
+                    level: LevelFilter::Error,
+                },
+                Directive {
+                    name: Some("shoes::net".into()),
+                    level: LevelFilter::Debug,
+                },
+            ],
+            dynamic_default: Some(Arc::clone(&slot)),
+        };
+
+        slot.store(
+            LevelFilter::Warn as usize,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        assert!(logger.matches(Level::Warn, "other::target"));
+        assert!(!logger.matches(Level::Info, "other::target"));
+        assert!(logger.matches(Level::Debug, "shoes::net::dns"));
+
+        slot.store(
+            LevelFilter::Info as usize,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        assert!(logger.matches(Level::Info, "other::target"));
+        assert!(!logger.matches(Level::Debug, "other::target"));
+
+        slot.store(
+            LevelFilter::Off as usize,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        assert!(!logger.matches(Level::Error, "other::target"));
+        assert!(logger.matches(Level::Debug, "shoes::net::dns"));
+    }
+
+    #[test]
     fn file_writer_escapes_controls_and_preserves_unicode() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("log");
@@ -312,6 +389,7 @@ mod tests {
         MultiLogger {
             writers: vec![],
             directives,
+            dynamic_default: None,
         }
     }
 

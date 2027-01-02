@@ -302,9 +302,26 @@ private fun androidBindingFailureIsReportedFromWorker() {
     check(RustCoreNative.refreshes.get() == 0)
     session.close()
 }
+private fun rapidBackToBackChangesCoalesceIntoSingleRefresh() {
+    RustCoreNative.reset()
+    val service = VpnService()
+    val session = session(service)
+    session.startOrReloadService(TUN_CONFIG)
+    session.networkChanged(physical(2))
+    Thread.sleep(40)
+    PhysicalNetworkRegistry.latest.candidateChange()
+    Thread.sleep(40)
+    session.networkChanged(physical(3))
+    eventually { RustCoreNative.refreshes.get() == 1 && RustCoreNative.inFlight.get() == 0 }
+    Thread.sleep(350)
+    check(RustCoreNative.refreshes.get() == 1) { "Expected 1 coalesced refresh, got ${RustCoreNative.refreshes.get()}" }
+    check(service.networkUpdates.last() == listOf(Network(3)))
+    session.close()
+}
 fun main() {
     val cases = listOf(
         ::burstChangesAreSerializedAndStopUnregisters,
+        ::rapidBackToBackChangesCoalesceIntoSingleRefresh,
         ::startupChangesWaitForNativeAndCoalesce,
         ::stopCancelsPendingWorkerAndRestartUsesFreshEpoch,
         ::failureCallbackMayCloseWithoutJoiningOrInterruptingItself,

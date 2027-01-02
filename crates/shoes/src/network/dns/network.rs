@@ -31,7 +31,7 @@ impl NetworkResolver {
         Box::pin(async move {
             tokio::select! {
                 biased;
-                _ = network.cancelled.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, "DNS network retired")),
+                _ = network.cancelled.cancelled() => Err(io::Error::new(io::ErrorKind::Interrupted, crate::runtime::diagnostics::NetworkRetired)),
                 result = network.scope(async move { operation(inner).await }) => result,
             }
         })

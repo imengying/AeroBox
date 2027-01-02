@@ -201,7 +201,7 @@ impl Default for Settings {
             remote_dns: "https://cloudflare-dns.com/dns-query".into(),
             bypass_lan: true,
             auto_detect_ip: true,
-            log_level: LogLevel::Error,
+            log_level: LogLevel::Warn,
             test_url: "https://www.gstatic.com/generate_204".into(),
             test_timeout: 5000,
         }
@@ -651,7 +651,7 @@ mod tests {
     fn defaults_are_single_subscription_and_enable_desktop_proxy() {
         let state = State::default();
         assert!(state.settings.system_proxy);
-        assert_eq!(state.settings.log_level, LogLevel::Error);
+        assert_eq!(state.settings.log_level, LogLevel::Warn);
         assert!(state.settings.active_subscription.is_empty());
         let value = serde_json::to_value(&state).unwrap();
         assert!(value.get("profiles").is_none());

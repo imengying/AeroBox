@@ -37,7 +37,7 @@ async fn controller_accept_recovers_after_descriptor_exhaustion() {
     command
         .args(["-t", "1", "--no-reload"])
         .arg(&config)
-        .env("RUST_LOG", "warn")
+        .env("RUST_LOG", "info")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     unsafe {

@@ -223,11 +223,15 @@ fn reality_mldsa_keygen_outputs_interoperable_seed_and_key() {
 
 impl Process {
     fn start(path: &Path, arguments: &[&str]) -> Self {
+        Self::start_with_log(path, arguments, "error")
+    }
+
+    fn start_with_log(path: &Path, arguments: &[&str], rust_log: &str) -> Self {
         let child = Command::new(env!("CARGO_BIN_EXE_shoes-fixture"))
             .args(["-t", "1"])
             .args(arguments)
             .arg(path)
-            .env("RUST_LOG", "error")
+            .env("RUST_LOG", rust_log)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -1301,7 +1305,7 @@ async fn partial_quic_activation_rolls_back_or_shuts_down_without_leaking_listen
         let live = forward(address, echo.local_addr())
             .replace("reload_grace_secs: 2", "reload_grace_secs: 60");
         std::fs::write(&path, &live).unwrap();
-        let mut child = Process::start(&path, &["--no-reload"]);
+        let mut child = Process::start_with_log(&path, &["--no-reload"], "info");
         child.wait_for("Servers ready").await;
         let mut retained = TcpStream::connect(address).await.unwrap();
         roundtrip(&mut retained).await;

@@ -716,10 +716,7 @@ async fn start_tcp_servers(
         }
         BindLocation::Path(path_buf) => {
             if tokio::fs::symlink_metadata(&path_buf).await.is_ok() {
-                println!(
-                    "WARNING: replacing file at socket path {}",
-                    path_buf.display()
-                );
+                log::warn!("Replacing file at socket path {}", path_buf.display());
                 tokio::fs::remove_file(&path_buf).await?;
             }
             let listener = crate::network::socket_util::new_unix_listener(path_buf, 4096)?;

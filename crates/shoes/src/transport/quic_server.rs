@@ -144,7 +144,7 @@ pub async fn start_quic_servers(
         ..
     } = config;
 
-    println!("Starting {} QUIC server at {}", protocol, bind_location);
+    log::info!("Starting {} QUIC server at {}", protocol, bind_location);
 
     let rules = rules.into_vec();
     // A direct entry must always exist

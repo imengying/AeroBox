@@ -28,7 +28,8 @@ class RustVpnSession(
     val platform = VpnPlatformCallbacks(service, connectivity, initialNetwork)
     private val tunnels = RustTunController(service)
     private val lifecycle = ReentrantLock()
-    private val networkLock = Any()
+    private val networkLock = ReentrantLock()
+    private val networkStateChanged = networkLock.newCondition()
     private val networkRevision = AtomicLong()
     private val stopping = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
@@ -36,10 +37,16 @@ class RustVpnSession(
     private var networkWorkQueued = false
     private var networkWorkId = 0L
     private var networkWorkerEpoch = 0L
+    private var lastNetworkEventNanos = 0L
     private val insideNetworkWorker = ThreadLocal<Boolean>()
     private var descriptor: ParcelFileDescriptor? = null
     @Volatile private var network: PhysicalNetwork? = initialNetwork
     @Volatile private var active = false
+
+    private companion object {
+        val REFRESH_QUIET_NANOS = TimeUnit.MILLISECONDS.toNanos(250)
+        val REFRESH_MAX_DEBOUNCE_NANOS = TimeUnit.MILLISECONDS.toNanos(1000)
+    }
 
     /** A node switch deliberately starts a fresh TUN and resets its traffic totals. */
     fun startOrReloadService(config: String, applications: RustTunController.Applications = RustTunController.Applications()) {
@@ -51,7 +58,10 @@ class RustVpnSession(
             retireNetworkWorker()
             RustCoreNative.stop()
             platform.stopNetworkMonitoring()
-            synchronized(networkLock) { active = false }
+            networkLock.withLock {
+                active = false
+                networkStateChanged.signalAll()
+            }
             descriptor?.close()
             descriptor = null
             check(!stopping.get()) { "VPN start cancelled" }
@@ -64,7 +74,7 @@ class RustVpnSession(
                 RustCoreNative.start(config, tun.fd, platform)
                 check(!stopping.get()) { "VPN start cancelled" }
                 descriptor = tun
-                val changedDuringStart = synchronized(networkLock) {
+                val changedDuringStart = networkLock.withLock {
                     platform.applyUnderlyingNetwork()
                     active = true
                     networkRevision.get() != startedOnRevision
@@ -87,20 +97,46 @@ class RustVpnSession(
      * Native refresh failures are delivered to onNetworkRefreshFailure.
      */
     fun networkChanged(replacement: PhysicalNetwork?) {
-        synchronized(networkLock) {
+        networkLock.withLock {
             if (closed.get()) return
             network = replacement
             platform.publishNetwork(replacement)
+            lastNetworkEventNanos = System.nanoTime()
             networkRevision.incrementAndGet()
+            networkStateChanged.signalAll()
             enqueueNetworkRefreshLocked()
         }
     }
 
     private fun candidateNetworksChanged() {
-        synchronized(networkLock) {
+        networkLock.withLock {
             if (closed.get()) return
+            lastNetworkEventNanos = System.nanoTime()
             networkRevision.incrementAndGet()
+            networkStateChanged.signalAll()
             enqueueNetworkRefreshLocked()
+        }
+    }
+
+    // Coalesce back-to-back DefaultNetworkMonitor / PhysicalNetworkRegistry /
+    // DHCPv6 bursts into one native refresh without delaying total loss (network == null).
+    private fun awaitNetworkDebounceLocked(epoch: Long): Boolean {
+        val deadline = System.nanoTime() + REFRESH_MAX_DEBOUNCE_NANOS
+        while (true) {
+            if (epoch != networkWorkerEpoch || !active || stopping.get() || closed.get()) {
+                return false
+            }
+            if (network == null) return true
+            val now = System.nanoTime()
+            val quietRemaining = (lastNetworkEventNanos + REFRESH_QUIET_NANOS) - now
+            val maxRemaining = deadline - now
+            val waitNanos = minOf(quietRemaining, maxRemaining)
+            if (waitNanos <= 0L) return true
+            try {
+                networkStateChanged.awaitNanos(waitNanos)
+            } catch (_: InterruptedException) {
+                return false
+            }
         }
     }
 
@@ -118,29 +154,33 @@ class RustVpnSession(
             insideNetworkWorker.set(true)
             var attemptedRevision: Long? = null
             try {
-                lifecycle.withLock {
-                    while (true) {
-                        val revision = synchronized(networkLock) {
+                while (true) {
+                    val ready = networkLock.withLock { awaitNetworkDebounceLocked(epoch) }
+                    if (!ready) return@execute
+                    var finished = false
+                    lifecycle.withLock {
+                        val revision = networkLock.withLock {
                             if (epoch != networkWorkerEpoch || !active || stopping.get() || closed.get()) {
-                                return@withLock
+                                null
+                            } else {
+                                networkRevision.get()
                             }
-                            networkRevision.get()
-                        }
+                        } ?: return@execute
                         attemptedRevision = revision
                         platform.applyUnderlyingNetwork()
                         RustCoreNative.networkChanged()
-                        val repeat = synchronized(networkLock) {
+                        finished = networkLock.withLock {
                             if (epoch != networkWorkerEpoch || !active || stopping.get() || closed.get()) {
-                                false
-                            } else if (revision != networkRevision.get()) {
                                 true
+                            } else if (revision != networkRevision.get()) {
+                                false
                             } else {
                                 networkWorkQueued = false
-                                false
+                                true
                             }
                         }
-                        if (!repeat) return@withLock
                     }
+                    if (finished) return@execute
                 }
             } catch (failure: Throwable) {
                 if (!stopping.get() && !closed.get()) {
@@ -149,7 +189,7 @@ class RustVpnSession(
                     }
                 }
             } finally {
-                synchronized(networkLock) {
+                networkLock.withLock {
                     if (epoch == networkWorkerEpoch && workId == networkWorkId) {
                         networkWorkQueued = false
                         if (attemptedRevision != networkRevision.get()) enqueueNetworkRefreshLocked()
@@ -160,9 +200,10 @@ class RustVpnSession(
         }
     }
 
-    private fun retireNetworkWorker(): ExecutorService? = synchronized(networkLock) {
+    private fun retireNetworkWorker(): ExecutorService? = networkLock.withLock {
         networkWorkerEpoch++
         networkWorkQueued = false
+        networkStateChanged.signalAll()
         networkWorker.also {
             networkWorker = null
             // An error callback may close the session on this worker. Do not

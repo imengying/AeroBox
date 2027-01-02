@@ -11,6 +11,13 @@ import com.aerobox.data.repository.SubscriptionUpdateResult
 import com.aerobox.data.repository.SubscriptionUpdateSummary
 import com.aerobox.utils.AppLocaleManager
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /** Presentation of subscription outcomes; importing and storage stay in the repository. */
 internal class SubscriptionMessages(private val context: Context) {
@@ -75,19 +82,62 @@ internal class SubscriptionMessages(private val context: Context) {
                     else -> error.message?.takeIf { it.isNotBlank() }
                         ?: appString(R.string.operation_failed)
                 }
-            is IOException -> {
-                val text = error.message.orEmpty()
-                when {
-                    text == SubscriptionRepository.SUBSCRIPTION_RESPONSE_TOO_LARGE_ERROR ->
-                        appString(R.string.subscription_response_too_large)
-                    text.isNotBlank() -> text
-                    else -> error.toString()
-                }
-            }
+            is IOException -> describeNetworkError(error)
             else -> error.message?.takeIf { it.isNotBlank() }
                 ?: error.toString().takeIf { it.isNotBlank() }
                 ?: appString(R.string.operation_failed)
         }
+    }
+
+    private fun describeNetworkError(error: IOException): String {
+        val text = error.message.orEmpty().trim()
+        if (text == SubscriptionRepository.SUBSCRIPTION_RESPONSE_TOO_LARGE_ERROR) {
+            return appString(R.string.subscription_response_too_large)
+        }
+        if (text.startsWith("HTTP ") && text.substring(5).all { it.isDigit() } && text.length > 5) {
+            return text
+        }
+        val causes = buildString {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth < 8) {
+                append(current.message.orEmpty().lowercase())
+                append(' ')
+                current = current.cause?.takeIf { it !== current }
+                depth++
+            }
+        }
+        return when {
+            error is SocketTimeoutException ||
+                (error is InterruptedIOException && causes.contains("timeout")) ||
+                causes.contains("timed out") ->
+                appString(R.string.error_network_timeout)
+            error is UnknownHostException ->
+                appString(R.string.error_network_dns)
+            error is SSLPeerUnverifiedException || hasCause<CertificateException>(error) || causes.contains("certificate") ->
+                appString(R.string.error_network_tls_cert)
+            error is SSLException ->
+                appString(R.string.error_network_tls)
+            causes.contains("refused") ->
+                appString(R.string.error_network_refused)
+            causes.contains("reset") ->
+                appString(R.string.error_network_reset)
+            error is ConnectException ->
+                appString(R.string.error_network_connect)
+            else ->
+                appString(R.string.error_network_request_failed)
+        }
+    }
+
+    private inline fun <reified T : Throwable> hasCause(error: Throwable): Boolean {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 8) {
+            if (current is T) return true
+            current = current.cause?.takeIf { it !== current }
+            depth++
+        }
+        return false
     }
 
     private fun friendlyNoValidNodesMessage(diagnostics: ParseDiagnostics): String {

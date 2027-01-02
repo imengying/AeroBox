@@ -13,12 +13,12 @@ use std::{
 use support::{App, Server, runtime_lock};
 
 #[test]
-fn error_level_omits_application_and_network_lifecycle_records() {
+fn default_warn_level_omits_info_records_and_error_level_omits_warnings() {
     let _serial = runtime_lock();
     let app = App::new();
     assert_eq!(
         app.service.settings().log_level,
-        aerobox_for_linux::model::LogLevel::Error
+        aerobox_for_linux::model::LogLevel::Warn
     );
     app.import(
         "fixture",
@@ -38,11 +38,26 @@ fn error_level_omits_application_and_network_lifecycle_records() {
             .is_empty()
     );
 
+    log::warn!(target: "aerobox::network", "network warning");
     app.service.log_error("explicit failure");
     log::error!(target: "aerobox::network", "network failure");
     let logs = app.service.logs();
-    assert_eq!(logs.lines().count(), 2, "{logs}");
-    assert!(logs.contains("explicit failure") && logs.contains("network failure"));
+    assert_eq!(logs.lines().count(), 3, "{logs}");
+    assert!(
+        logs.contains("network warning")
+            && logs.contains("explicit failure")
+            && logs.contains("network failure")
+    );
+
+    let mut settings = app.service.settings();
+    settings.log_level = aerobox_for_linux::model::LogLevel::Error;
+    app.service.apply_settings(settings).unwrap();
+    app.service.clear_logs();
+    log::warn!(target: "aerobox::network", "suppressed warning");
+    log::error!(target: "aerobox::network", "only error");
+    let logs = app.service.logs();
+    assert_eq!(logs.lines().count(), 1, "{logs}");
+    assert!(logs.contains("only error"));
 }
 
 #[test]

@@ -39,14 +39,18 @@ class DiagnosticsTest {
         RuntimeLogBuffer.clear()
     }
 
-    @Test fun rustLogEnvelopeKeepsOnlyRedactedErrors() = runBlocking {
+    @Test fun rustLogEnvelopeKeepsRedactedWarningsAndErrors() = runBlocking {
         RuntimeLogBuffer.clear()
+        RuntimeLogBuffer.appendCore("DEBUG [2026-11-28T16:00:00.000 DEBUG shoes::tun] detail")
         RuntimeLogBuffer.appendCore("INFO [2026-11-28T16:00:00.000 INFO shoes::tun] service ready")
-        RuntimeLogBuffer.appendCore("WARN [2026-11-28T16:00:00.000 WARN shoes::tun] transient warning")
+        RuntimeLogBuffer.appendCore("WARN [2026-11-28T16:00:00.000 WARN shoes::tun] transient warning token=warn-secret")
         RuntimeLogBuffer.appendCore("ERROR [2026-11-28T16:00:00.000 ERROR shoes::tun] tunnel failed password=private-secret")
-        val message = RuntimeLogBuffer.lines.value.single().message
-        assertTrue(message.contains("ERROR shoes::tun] tunnel failed"))
-        assertFalse(message.contains("private-secret"))
+        val messages = RuntimeLogBuffer.lines.value.map { it.message }
+        assertEquals(2, messages.size)
+        assertTrue(messages[0].contains("WARN shoes::tun] transient warning"))
+        assertFalse(messages[0].contains("warn-secret"))
+        assertTrue(messages[1].contains("ERROR shoes::tun] tunnel failed"))
+        assertFalse(messages[1].contains("private-secret"))
         RuntimeLogBuffer.clear()
     }
 }
