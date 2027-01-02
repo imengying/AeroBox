@@ -136,6 +136,7 @@ struct Reality {
     short_id: OneOrSome<String>,
     handshake: Handshake,
     max_time_difference: Option<DialDuration>,
+    mldsa65_seed: Option<String>,
 }
 
 #[derive(Deserialize)]

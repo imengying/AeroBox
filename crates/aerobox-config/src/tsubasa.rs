@@ -66,9 +66,13 @@ pub struct TsubasaClientConfig {
     pub hop_secs: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<AdditionalAddress>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub udp_enabled: bool,
 }
+
+pub const MAX_CONFIG_PORTS: usize = 8;
 
 /// A bare IP uses the ports advertised by the server. An explicit port must be nonzero.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -145,6 +149,87 @@ pub fn also_text(value: &Value) -> Result<String> {
         .join(","))
 }
 
+fn parse_port_item(raw: &str) -> Result<u16> {
+    let port: u16 = raw
+        .trim()
+        .parse()
+        .map_err(|_| error("ports", "expected UDP ports in 1..=65535"))?;
+    if port == 0 {
+        return Err(error("ports", "expected UDP ports in 1..=65535"));
+    }
+    Ok(port)
+}
+
+fn parse_ports(value: &Value) -> Result<Vec<u16>> {
+    let mut out = Vec::new();
+    match value {
+        Value::String(s) if s.trim().is_empty() => return Ok(out),
+        Value::String(s) => {
+            for item in s.split(',') {
+                out.push(parse_port_item(item)?);
+            }
+        }
+        Value::Array(list) => {
+            for item in list {
+                let port = if let Some(n) = item.as_u64() {
+                    u16::try_from(n)
+                        .ok()
+                        .filter(|&p| p != 0)
+                        .ok_or_else(|| error("ports", "expected UDP ports in 1..=65535"))?
+                } else if let Some(s) = item.as_str() {
+                    parse_port_item(s)?
+                } else {
+                    return Err(error(
+                        "ports",
+                        "expected comma-separated ports or a port array",
+                    ));
+                };
+                out.push(port);
+            }
+        }
+        Value::Number(n) => {
+            let port = n
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&p| p != 0)
+                .ok_or_else(|| error("ports", "expected UDP ports in 1..=65535"))?;
+            out.push(port);
+        }
+        _ => {
+            return Err(error(
+                "ports",
+                "expected comma-separated ports or a port array",
+            ));
+        }
+    }
+    validate_ports(&out)?;
+    Ok(out)
+}
+
+fn validate_ports(ports: &[u16]) -> Result<()> {
+    if ports.len() > MAX_CONFIG_PORTS {
+        return Err(error("ports", "at most 8 ports are allowed"));
+    }
+    for (idx, &port) in ports.iter().enumerate() {
+        if port == 0 {
+            return Err(error("ports", "expected UDP ports in 1..=65535"));
+        }
+        if ports[..idx].contains(&port) {
+            return Err(error("ports", "duplicate port"));
+        }
+    }
+    Ok(())
+}
+
+/// Text representation of Tsubasa `ports=` for subscription imports and the Android node editor.
+pub fn ports_text(value: &Value) -> Result<String> {
+    Ok(parse_ports(value)?
+        .into_iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
 impl TsubasaClientConfig {
     pub fn validate(&self) -> Result<()> {
         if self.password.is_empty() {
@@ -169,6 +254,7 @@ impl TsubasaClientConfig {
                 "expected 0 or a duration between 30s and 24h",
             ));
         }
+        validate_ports(&self.ports)?;
         Ok(())
     }
 }
@@ -223,6 +309,13 @@ pub(crate) fn convert(f: &mut Fields, path: &str) -> Result<Value> {
             .take("also")
             .as_ref()
             .map(parse_also)
+            .transpose()
+            .map_err(at_node)?
+            .unwrap_or_default(),
+        ports: f
+            .take("ports")
+            .as_ref()
+            .map(parse_ports)
             .transpose()
             .map_err(at_node)?
             .unwrap_or_default(),

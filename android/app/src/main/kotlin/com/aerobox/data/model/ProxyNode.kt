@@ -107,6 +107,7 @@ data class ProxyNode(
     val fingerprint: String? = null,
     val publicKey: String? = null,
     val shortId: String? = null,
+    val mldsa65Verify: String? = null,
     val packetEncoding: String? = null,
     val subscriptionId: Long = 0,
     val latency: Int = NodeLatencyState.UNTESTED,
@@ -166,6 +167,7 @@ data class ProxyNode(
     val tsubasaPq: Boolean? = null,
     val tsubasaHop: String? = null,
     val tsubasaAlso: String? = null,
+    val tsubasaPorts: String? = null,
     // Naive-specific
     val naiveProtocol: String? = null,
     val naiveExtraHeaders: String? = null,

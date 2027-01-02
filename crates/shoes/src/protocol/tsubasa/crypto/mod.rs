@@ -62,10 +62,34 @@ pub const CAP_312: u64 = 1 << 15;
 pub const CAP_TWO_KEYS: u64 = 1 << 16;
 /// v313 server & client keep idle stream sessions up to 24h when room permits.
 pub const CAP_WAITS: u64 = 1 << 18;
+/// v313.70 3-piece 1-RTT PQ handshake over bare/obfs UDP (`FIELD_LONG_PIECE`).
+pub const CAP_THIRDS: u64 = 1 << 24;
+/// v313.70 compact 17-byte path reports (`FIELD_BRIEF`).
+pub const CAP_BRIEF: u64 = 1 << 25;
+/// v313.90 per-flow datagram credit declaration (`FIELD_CREDIT`).
+pub const CAP_CREDIT: u64 = 1 << 28;
+/// v314.67 line bandwidth/RTT startup hint (`FIELD_LINE`).
+pub const CAP_LINE: u64 = 1 << 29;
+/// v314.67 server-initiated UDP knock for cut-resistant flows (`FIELD_KNOCK`/`FIELD_KNOCKED`).
+pub const CAP_KNOCK: u64 = 1 << 31;
+/// v314.67 low-priority background stream (`last/` address prefix).
+pub const CAP_LAST: u64 = 1 << 32;
 /// Full capability set announced by this build.
 #[cfg(test)]
-pub const CAPABILITIES_ALL: u64 =
-    CAP_PQ | CAP_STREAM | CAP_DATAGRAM | CAP_310 | CAP_BACK | CAP_312 | CAP_TWO_KEYS | CAP_WAITS;
+pub const CAPABILITIES_ALL: u64 = CAP_PQ
+    | CAP_STREAM
+    | CAP_DATAGRAM
+    | CAP_310
+    | CAP_BACK
+    | CAP_312
+    | CAP_TWO_KEYS
+    | CAP_WAITS
+    | CAP_THIRDS
+    | CAP_BRIEF
+    | CAP_CREDIT
+    | CAP_LINE
+    | CAP_KNOCK
+    | CAP_LAST;
 
 const FIELD_END: u8 = 0;
 const FIELD_VERSIONS: u8 = 1;
@@ -73,6 +97,8 @@ const FIELD_CAPS: u8 = 2;
 const FIELD_PATH: u8 = 3;
 const FIELD_HERE: u8 = 4;
 const FIELD_PIECE: u8 = 5;
+const FIELD_LONG_PIECE: u8 = 7;
+const THIRD_SPREAD: usize = 64;
 
 /// Size of an ML-KEM-768 encapsulation key in bytes.
 pub const HYBRID_KEM_KEY_SIZE: usize = 1184;
@@ -86,7 +112,7 @@ const HYBRID_LABEL: &[u8] = b"tsubasa-hybrid-v1|";
 
 const PHASE_BIT: u64 = 1u64 << 63;
 const PATH_SHIFT: u32 = 56;
-const NUMBER_MASK: u64 = (1u64 << PATH_SHIFT) - 1;
+pub const NUMBER_MASK: u64 = (1u64 << PATH_SHIFT) - 1;
 const SHORT_NUMBERS: u64 = 1u64 << 24;
 
 /// Maximum number of concurrent paths per session.
@@ -120,13 +146,18 @@ pub fn is_init(pkt: &[u8]) -> bool {
     pkt.len() >= 4 && u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]) == 0
 }
 
-/// Draws a random handshake packet length in `[least.max(HS_PAD_TO), HS_MAX]`.
+/// Draws a random handshake packet length in `[least.max(HS_PAD_TO), HS_MAX]`,
+/// or `[least, least + THIRD_SPREAD)` when carrying a `CapThirds` long piece.
 pub(super) fn handshake_size_at_least(least: usize) -> usize {
-    let lo = least.clamp(HS_PAD_TO, HS_MAX);
-    let span = (HS_MAX - lo + 1) as u16;
     let mut b = [0u8; 2];
     let _ = getrandom::fill(&mut b);
-    lo + (u16::from_le_bytes(b) % span) as usize
+    let r = u16::from_le_bytes(b) as usize;
+    if least > HS_MAX {
+        return least + (r % THIRD_SPREAD);
+    }
+    let lo = least.max(HS_PAD_TO);
+    let span = HS_MAX - lo + 1;
+    lo + (r % span)
 }
 
 /// Byte length written by `put_fields`.
@@ -443,5 +474,55 @@ mod tests {
         );
         let _ = hi_gone.finish(&reply2).unwrap();
         assert!(hi_gone.gone());
+    }
+
+    #[test]
+    fn handshake_in_thirds_roundtrip() {
+        let psk = [0x88u8; 32];
+        let caps = CAP_PQ | CAP_312 | CAP_THIRDS | CAP_STREAM;
+        let mut init = Initiator::new(psk, caps).unwrap();
+        init.in_thirds().unwrap();
+        assert_eq!(init.pieces(), 3);
+        let resp = Responder::new(vec![psk], caps);
+        let from: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+
+        // Drop source piece 1 to verify GF(256) repair recovery in 3-piece long mode.
+        let h0 = init.hello().unwrap();
+        let _dropped_h1 = init.hello().unwrap();
+        let h2 = init.hello().unwrap();
+        let h3_repair = init.hello().unwrap();
+        assert!(h0.len() > HS_MAX && h0.len() < 600);
+
+        let mut all_resps = Vec::new();
+        let mut srv_sess = None;
+        for h in [h0, h2, h3_repair] {
+            let (resps, maybe_s, key_idx) = resp.accept_key_from(&h, None, from).unwrap();
+            assert_eq!(key_idx, 0);
+            all_resps.extend(resps);
+            if let Some(s) = maybe_s {
+                srv_sess = Some(s);
+            }
+        }
+        let srv_sess = srv_sess.expect("responder built session from 3 long pieces");
+        assert_eq!(all_resps.len(), 3);
+
+        let mut cli_sess = None;
+        for r in all_resps {
+            match init.finish(&r) {
+                Ok(s) => {
+                    cli_sess = Some(s);
+                    break;
+                }
+                Err(Error::More) => continue,
+                Err(e) => panic!("unexpected thirds finish error: {e:?}"),
+            }
+        }
+        let cli_sess = cli_sess.expect("initiator finished thirds");
+        assert_eq!(cli_sess.id(), srv_sess.id());
+        assert!(cli_sess.has(CAP_PQ | CAP_THIRDS));
+
+        let wire = cli_sess.seal(b"pq in thirds");
+        let (pt, _) = srv_sess.open_packet(&wire).unwrap();
+        assert_eq!(pt, b"pq in thirds");
     }
 }

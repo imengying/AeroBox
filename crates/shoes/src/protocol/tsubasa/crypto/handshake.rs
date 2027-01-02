@@ -16,13 +16,13 @@ use super::hybrid::{
     HybridInit, HybridReply, PathJoin, hybrid_init_key, hybrid_reply_key, hybrid_session,
     parse_path_join,
 };
-use super::pieces::{ANSWERED_FOR, Began, Cut, Pieces};
+use super::pieces::{ANSWERED_FOR, Began, Cut, Pieces, piece_in};
 use super::{
-    CAP_312, CAP_PQ, FIELD_HERE, FIELD_PIECE, HS_INIT_HEAD, HS_INIT_MIN, HS_RESP_HEAD, HS_RESP_MIN,
+    CAP_312, CAP_PQ, FIELD_HERE, HS_INIT_HEAD, HS_INIT_MIN, HS_RESP_HEAD, HS_RESP_MIN,
     HYBRID_INIT_MIN, HYBRID_KEM_CIPHER_SIZE, HYBRID_KEM_KEY_SIZE, HYBRID_REPLY_MIN, MAX_SKEW_SECS,
-    MIN_VERSION, NONCE_SIZE, PUB_SIZE, Session, TAG_SIZE, VERSION, fields_len, find_field,
-    gcm_open, gcm_seal_append, handshake_key, handshake_size_at_least, is_init, parse_fields,
-    put_fields, random_bytes, random_sid, unix_now,
+    MIN_VERSION, NONCE_SIZE, PUB_SIZE, Session, TAG_SIZE, VERSION, fields_len, gcm_open,
+    gcm_seal_append, handshake_key, handshake_size_at_least, is_init, parse_fields, put_fields,
+    random_bytes, random_sid, unix_now,
 };
 
 /// Client-side handshake state.
@@ -65,12 +65,25 @@ impl Initiator {
 
     /// Enables 1-RTT post-quantum handshake in pieces (`v313+`). Call before `hello()`.
     pub fn in_pieces(&mut self) -> Result<()> {
+        self.enable_pieces(false)
+    }
+
+    /// Enables 3-piece (`CapThirds`, `v313.70+`) 1-RTT PQ handshake. Call before `hello()`.
+    pub fn in_thirds(&mut self) -> Result<()> {
+        self.enable_pieces(true)
+    }
+
+    fn enable_pieces(&mut self, thirds: bool) -> Result<()> {
         let mut kem_seed = Zeroizing::new([0u8; 64]);
         getrandom::fill(kem_seed.as_mut()).map_err(|_| Error::RandomFailed)?;
         let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed((*kem_seed).into());
         let ek_bytes = dk.encapsulation_key().to_bytes().to_vec();
         debug_assert_eq!(ek_bytes.len(), HYBRID_KEM_KEY_SIZE);
-        self.out_cut = Some(Cut::random_cut(&ek_bytes));
+        self.out_cut = Some(if thirds {
+            Cut::in_thirds(&ek_bytes)
+        } else {
+            Cut::random_cut(&ek_bytes)
+        });
         self.ek_bytes = ek_bytes;
         self.dk = Some(dk);
         self.caps |= CAP_PQ;
@@ -151,14 +164,14 @@ impl Initiator {
         }
 
         let mut kem_cipher: Option<Vec<u8>> = None;
-        if let Some(p) = find_field(&pt[12..], FIELD_PIECE)
+        if let Some(p) = piece_in(&pt[12..], HYBRID_KEM_CIPHER_SIZE)
             && self.dk.is_some()
         {
             if self.resp_eph_s != Some(eph_s) {
                 self.resp_eph_s = Some(eph_s);
                 self.in_pieces = Pieces::new(HYBRID_KEM_CIPHER_SIZE);
             }
-            self.in_pieces.add(p);
+            self.in_pieces.add(&p);
             let Some(whole) = self.in_pieces.whole() else {
                 return Err(Error::More);
             };
@@ -207,18 +220,55 @@ impl Initiator {
     }
 }
 
-struct Taken {
-    at: i64,
-    began: Option<Arc<Mutex<Began>>>,
+const SEEN_MOST: usize = 1 << 17;
+const PARTS_MOST: usize = 1 << 12;
+
+/// O(1) ping-pong bounded bank matching upstream `crypto.banks`: forgets whole banks by age or capacity.
+struct Banks<V> {
+    now: HashMap<[u8; 32], V>,
+    before: HashMap<[u8; 32], V>,
+    since: i64,
 }
 
-/// Server-side multi-PSK handshake responder with 240s `ephC` replay protection.
+impl<V> Default for Banks<V> {
+    fn default() -> Self {
+        Self {
+            now: HashMap::new(),
+            before: HashMap::new(),
+            since: 0,
+        }
+    }
+}
+
+impl<V> Banks<V> {
+    fn get(&self, k: &[u8; 32]) -> Option<&V> {
+        self.now.get(k).or_else(|| self.before.get(k))
+    }
+
+    fn put(&mut self, k: [u8; 32], v: V, at: i64, keep: i64, most: usize) {
+        if self.since == 0 {
+            self.since = at;
+        } else if at - self.since >= keep || self.now.len() >= most {
+            self.before = std::mem::take(&mut self.now);
+            self.since = at;
+        }
+        self.now.insert(k, v);
+    }
+}
+
+#[derive(Default)]
+struct ReplayBanks {
+    seen: Banks<()>,
+    parts: Banks<Arc<Mutex<Began>>>,
+}
+
+/// Server-side multi-PSK handshake responder with bounded O(1) `ephC` replay protection.
 pub struct Responder {
     psks: Vec<Zeroizing<[u8; 32]>>,
     min_version: u8,
     max_version: u8,
     caps: u64,
-    seen: Mutex<HashMap<[u8; 32], Taken>>,
+    replay: Mutex<ReplayBanks>,
 }
 
 impl Responder {
@@ -228,7 +278,7 @@ impl Responder {
             min_version: MIN_VERSION,
             max_version: VERSION,
             caps,
-            seen: Mutex::new(HashMap::new()),
+            replay: Mutex::new(ReplayBanks::default()),
         }
     }
 
@@ -273,9 +323,8 @@ impl Responder {
         let ct = &pkt[HS_INIT_HEAD..];
 
         let hint_key = only_key.or_else(|| {
-            let seen = self.seen.lock();
-            seen.get(&eph_c)
-                .and_then(|t| t.began.as_ref().map(|b| b.lock().key))
+            let replay = self.replay.lock();
+            replay.parts.get(&eph_c).map(|b| b.lock().key)
         });
 
         let mut matched: Option<(usize, Vec<u8>)> = None;
@@ -308,11 +357,11 @@ impl Responder {
         }
 
         const PIECES_CAPS: u64 = CAP_PQ | CAP_312;
-        if let Some(piece) = find_field(&pt[8..], FIELD_PIECE)
+        if let Some(piece) = piece_in(&pt[8..], HYBRID_KEM_KEY_SIZE)
             && (self.caps & PIECES_CAPS) == PIECES_CAPS
         {
             let (resps, sess) =
-                self.take_piece(key_idx, psk, &eph_c, piece, peer_caps, version, now, from)?;
+                self.take_piece(key_idx, psk, &eph_c, &piece, peer_caps, version, now, from)?;
             return Ok((resps, sess, key_idx));
         }
 
@@ -509,28 +558,23 @@ impl Responder {
         now: i64,
         began: Option<Arc<Mutex<Began>>>,
     ) -> Result<Option<Arc<Mutex<Began>>>> {
-        let mut seen = self.seen.lock();
-        if let Some(existing) = seen.get(eph_c) {
+        let mut replay = self.replay.lock();
+        if replay.seen.get(eph_c).is_some() {
             if began.is_some()
-                && let Some(prev) = &existing.began
+                && let Some(prev) = replay.parts.get(eph_c)
             {
                 return Ok(Some(Arc::clone(prev)));
             }
             return Err(Error::Replay);
         }
-        seen.retain(|_, t| now - t.at <= 2 * MAX_SKEW_SECS);
-        for t in seen.values_mut() {
-            if t.began.is_some() && now - t.at > ANSWERED_FOR {
-                t.began = None;
-            }
+        replay
+            .seen
+            .put(*eph_c, (), now, 2 * MAX_SKEW_SECS, SEEN_MOST);
+        if let Some(b) = &began {
+            replay
+                .parts
+                .put(*eph_c, Arc::clone(b), now, ANSWERED_FOR, PARTS_MOST);
         }
-        seen.insert(
-            *eph_c,
-            Taken {
-                at: now,
-                began: began.clone(),
-            },
-        );
         Ok(began)
     }
 

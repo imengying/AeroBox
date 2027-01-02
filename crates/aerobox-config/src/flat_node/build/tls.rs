@@ -49,6 +49,11 @@ pub(super) fn build_tls_object(node: &FlatNode, include_reality: bool) -> Value 
         reality.insert("enabled".into(), json!(true));
         reality.insert("public_key".into(), json!(pk));
         put_non_blank(&mut reality, "short_id", node.short_id.as_deref());
+        put_non_blank(
+            &mut reality,
+            "mldsa65_verify",
+            node.mldsa65_verify.as_deref(),
+        );
         tls.insert("reality".into(), Value::Object(reality));
     }
     if let Some(ech) = build_ech_object(node) {

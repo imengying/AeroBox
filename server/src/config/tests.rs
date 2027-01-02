@@ -175,3 +175,72 @@ fn parse_tsubasa_rate_distinguishes_bits_and_bytes() {
     assert!(parse_tsubasa_rate("4b/s").is_err());
     assert!(parse_tsubasa_rate("0").is_err());
 }
+
+#[test]
+fn reality_mldsa65_seed_validates_and_reaches_server_config() {
+    let (seed, _verify) = shoes::embedding::generate_reality_mldsa65_keypair().unwrap();
+    let tls: Tls = serde_json::from_value(json!({
+        "enabled": true,
+        "server_name": "EXAMPLE.COM",
+        "reality": {
+            "enabled": true,
+            "private_key": "test-key",
+            "short_id": "1234",
+            "mldsa65_seed": seed,
+            "handshake": {"server": "127.0.0.1", "server_port": 443}
+        }
+    }))
+    .unwrap();
+    let uid = Uuid::new_v4();
+    let mk_user = || VlessUser {
+        _name: None,
+        uuid: uid,
+        flow: Some("xtls-rprx-vision".into()),
+    };
+    let Config::Server(server) = vless(
+        "127.0.0.1:8443".parse().unwrap(),
+        None,
+        vec![mk_user()],
+        Some(tls),
+        None,
+        Path::new("."),
+    )
+    .unwrap() else {
+        panic!("expected a server");
+    };
+    let ServerProxyConfig::Tls {
+        reality_targets, ..
+    } = server.protocol
+    else {
+        panic!("expected REALITY");
+    };
+    assert_eq!(
+        reality_targets["example.com"].mldsa65_seed.as_deref(),
+        Some(seed.as_str())
+    );
+
+    // Invalid seed must be rejected at config load time.
+    let bad_tls: Tls = serde_json::from_value(json!({
+        "enabled": true,
+        "server_name": "EXAMPLE.COM",
+        "reality": {
+            "enabled": true,
+            "private_key": "test-key",
+            "short_id": "1234",
+            "mldsa65_seed": "not-valid-seed",
+            "handshake": {"server": "127.0.0.1", "server_port": 443}
+        }
+    }))
+    .unwrap();
+    assert!(
+        vless(
+            "127.0.0.1:8443".parse().unwrap(),
+            None,
+            vec![mk_user()],
+            Some(bad_tls),
+            None,
+            Path::new("."),
+        )
+        .is_err()
+    );
+}

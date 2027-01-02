@@ -13,9 +13,10 @@ use zeroize::Zeroizing;
 use crate::protocol::tsubasa::{Error, Result};
 
 use super::{
-    CAP_312, CRYPTO_OVERHEAD, HEADER_SIZE, MAX_PATHS, NUMBER_MASK, PATH_SHIFT, PacketHeader,
-    PhaseKeys, REPLAY_BLOCK_BITS, REPLAY_RING_BLOCKS, REPLAY_WINDOW_SIZE, SHORT_HEADER,
-    SHORT_NUMBERS, SHORT_OVERHEAD, TAG_SIZE, directional_keys, nonce_for_counter, parse_counter,
+    CAP_312, CRYPTO_OVERHEAD, HEADER_SIZE, MAX_PATHS, NUMBER_MASK, PATH_SHIFT, PHASE_BIT,
+    PacketHeader, PhaseKeys, REPLAY_BLOCK_BITS, REPLAY_RING_BLOCKS, REPLAY_WINDOW_SIZE,
+    SHORT_HEADER, SHORT_NUMBERS, SHORT_OVERHEAD, TAG_SIZE, directional_keys, nonce_for_counter,
+    parse_counter,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +225,31 @@ impl Session {
     /// Reports whether this session uses `Cap312` 8-byte short data packet headers.
     pub fn short(&self) -> bool {
         self.has(CAP_312)
+    }
+
+    /// Number of packets sealed so far on `path`.
+    pub fn sealed_count(&self, path: u8) -> u64 {
+        if (path as usize) >= MAX_PATHS {
+            return 0;
+        }
+        self.state.lock().send_num[path as usize]
+    }
+
+    /// Reconstructs the full counter for a sent packet on `path` from its low 24 bits (`CapBrief`).
+    pub fn sent_counter(&self, path: u8, low24: u32) -> Option<u64> {
+        if (path as usize) >= MAX_PATHS {
+            return None;
+        }
+        let next = self.state.lock().send_num[path as usize];
+        if next == 0 {
+            return None;
+        }
+        let num = nearest(next - 1, (low24 as u64) & (SHORT_NUMBERS - 1));
+        if num >= next {
+            return None;
+        }
+        let ph = if self.upgraded { PHASE_BIT } else { 0 };
+        Some(ph | ((path as u64) << PATH_SHIFT) | num)
     }
 
     #[cfg(test)]

@@ -427,6 +427,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
             ClientConfig {
                 server_addr: allow_addr,
                 also_addrs: Vec::new(),
+                ports: Vec::new(),
                 psk,
                 obfs: true,
                 obfs_mode: ObfsMode::Tls,
@@ -481,6 +482,7 @@ async fn tsubasa_tcp_udp_echo_and_blocks_loopback_by_default() {
             ClientConfig {
                 server_addr: deny_addr,
                 also_addrs: Vec::new(),
+                ports: Vec::new(),
                 psk,
                 obfs: false,
                 obfs_mode: ObfsMode::Tls,

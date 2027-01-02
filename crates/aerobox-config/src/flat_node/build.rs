@@ -202,6 +202,7 @@ pub fn build_proxy_outbound(node: &FlatNode, dns_direct_tag: &str) -> Result<Val
             put_bool(&mut outbound, "pq", node.tsubasa_pq);
             put_non_blank(&mut outbound, "hop", node.tsubasa_hop.as_deref());
             put_non_blank(&mut outbound, "also", node.tsubasa_also.as_deref());
+            put_non_blank(&mut outbound, "ports", node.tsubasa_ports.as_deref());
         }
         "NAIVE" => {
             outbound.insert("type".into(), json!("naive"));

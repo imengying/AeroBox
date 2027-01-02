@@ -250,12 +250,11 @@ impl StreamConnDriver {
         {
             let tbl = self.shared.mu.lock();
             self.backlog = tbl.dg_out.iter().map(|d| d.data.len() as u64).sum();
-            streams.extend(
-                tbl.streams
-                    .values()
-                    .cloned()
-                    .map(|stream| ReadyStream { stream, recent: 0 }),
-            );
+            streams.extend(tbl.streams.values().cloned().map(|stream| ReadyStream {
+                stream,
+                recent: 0,
+                is_last: false,
+            }));
         }
 
         let mut consumed = 0u64;
@@ -275,6 +274,7 @@ impl StreamConnDriver {
             }
             st.recent_sent >>= shifts;
             ready.recent = st.recent_sent;
+            ready.is_last = st.is_last;
             self.backlog += st.send_q.len() as u64;
             if !st.fin_recv {
                 st.reader_pace(now, rtt, stream_win);
@@ -290,7 +290,12 @@ impl StreamConnDriver {
             }
             st.has_sendable(s.local, conn_credit)
         });
-        streams.sort_unstable_by_key(|ready| std::cmp::Reverse(ready.recent));
+        streams.sort_unstable_by_key(|ready| {
+            (
+                std::cmp::Reverse(ready.is_last),
+                std::cmp::Reverse(ready.recent),
+            )
+        });
         self.ready_streams = streams;
 
         let conn_consumed = self.conn_consumed_base + consumed;
@@ -788,9 +793,9 @@ impl StreamConnDriver {
             }
             ready.recent = st.recent_sent;
             drop(st);
-            let at = self
-                .ready_streams
-                .partition_point(|other| other.recent > ready.recent);
+            let at = self.ready_streams.partition_point(|other| {
+                (other.is_last, other.recent) > (ready.is_last, ready.recent)
+            });
             self.ready_streams.insert(at, ready);
             if b.len() == before {
                 break;

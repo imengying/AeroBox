@@ -287,9 +287,13 @@ pub(super) fn convert(
             out["type"] = "reality".into();
             out["public_key"] = r.required("public_key")?;
             r.copy("short_id", &mut out, "short_id");
+            if let Some(verify) = r.string("mldsa65_verify")?.filter(|v| !v.is_empty()) {
+                out["mldsa65_verify"] = verify.into();
+            }
         } else {
             r.string("public_key")?;
             r.string("short_id")?;
+            r.string("mldsa65_verify")?;
         }
         r.finish()?;
     }

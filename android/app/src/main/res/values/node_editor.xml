@@ -92,6 +92,8 @@
     <string name="node_edit_invalid_headers">每行填写一个“名称: 值”，或填写值为字符串或字符串数组的 JSON 对象。</string>
     <string name="node_edit_invalid_public_key">请输入以 URL 安全 Base64 编码的 32 字节 Reality 公钥。</string>
     <string name="node_edit_invalid_short_id">请输入偶数位十六进制字符，最多 16 位。</string>
+    <string name="node_edit_reality_mldsa65_verify">Reality ML-DSA-65 公钥</string>
+    <string name="node_edit_invalid_mldsa65_verify">请输入无填充 URL 安全 Base64 编码的 1952 字节 ML-DSA-65 验证密钥。</string>
     <string name="node_edit_invalid_ports">请输入以逗号分隔的端口或范围，例如 443,1000:2000。</string>
     <string name="node_edit_anytls_idle_check_interval">空闲会话检查间隔</string>
     <string name="node_edit_anytls_idle_timeout">空闲会话超时</string>
@@ -161,6 +163,8 @@
     <string name="node_edit_tsubasa_fec">前向纠错（FEC）</string>
     <string name="node_edit_tsubasa_paths">并发路径数（1–16）</string>
     <string name="node_edit_tsubasa_also">额外地址（IP 或 IP:端口，逗号分隔）</string>
+    <string name="node_edit_tsubasa_ports">指定端口列表（1–8 个，逗号分隔）</string>
+    <string name="node_edit_invalid_tsubasa_ports">请输入 1 至 8 个不重复的 UDP 端口（1–65535），用逗号分隔。</string>
     <string name="node_edit_tsubasa_hop">会话轮换间隔</string>
     <string name="node_edit_tsubasa_pq">后量子密钥升级（ML-KEM-768）</string>
     <string name="node_edit_invalid_tsubasa_paths">请输入 1–16 之间的整数，留空使用默认值 1。</string>

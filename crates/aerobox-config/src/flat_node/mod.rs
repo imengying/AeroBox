@@ -185,6 +185,8 @@ pub struct FlatNode {
     #[serde(default)]
     pub short_id: Option<String>,
     #[serde(default)]
+    pub mldsa65_verify: Option<String>,
+    #[serde(default)]
     pub ech_enabled: Option<bool>,
     #[serde(default)]
     pub ech_config: Option<String>,
@@ -274,6 +276,8 @@ pub struct FlatNode {
     pub tsubasa_hop: Option<String>,
     pub tsubasa_also: Option<String>,
     #[serde(default)]
+    pub tsubasa_ports: Option<String>,
+    #[serde(default)]
     pub naive_protocol: Option<String>,
     #[serde(default)]
     pub naive_extra_headers: Option<String>,
@@ -328,6 +332,7 @@ mod tests {
             tsubasa_pq: Some(true),
             tsubasa_hop: Some("5m".into()),
             tsubasa_also: Some("198.51.100.2,[2001:db8::1]:8444".into()),
+            tsubasa_ports: Some("443,8443".into()),
             tcp_fast_open: Some(true),
             connect_timeout: Some("5s".into()),
             ..FlatNode::default()
@@ -346,6 +351,31 @@ mod tests {
         assert_eq!(
             restored.tsubasa_also.as_deref(),
             Some("198.51.100.2,[2001:db8::1]:8444")
+        );
+        assert_eq!(restored.tsubasa_ports.as_deref(), Some("443,8443"));
+
+        let vless_pq = FlatNode {
+            name: "RealityPQ".into(),
+            node_type: "VLESS".into(),
+            server: "192.0.2.1".into(),
+            port: 443,
+            uuid: Some("11111111-2222-3333-4444-555555555555".into()),
+            tls: true,
+            sni: Some("example.com".into()),
+            public_key: Some("pk".into()),
+            mldsa65_verify: Some("mldsa65-key-token".into()),
+            ..FlatNode::default()
+        };
+        let mut vless_out = build_proxy_outbound(&vless_pq, "dns-direct").unwrap();
+        assert_eq!(
+            vless_out["tls"]["reality"]["mldsa65_verify"],
+            json!("mldsa65-key-token")
+        );
+        vless_out["tag"] = json!(vless_pq.name);
+        let restored_vless = canonical_outbound_to_flat(&vless_out).unwrap();
+        assert_eq!(
+            restored_vless.mldsa65_verify.as_deref(),
+            Some("mldsa65-key-token")
         );
 
         let vless = FlatNode {

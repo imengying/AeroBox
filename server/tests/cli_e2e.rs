@@ -145,6 +145,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         let obfs_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_obfs)),
             also_addrs: Vec::new(),
+            ports: Vec::new(),
             psk: psk_initial,
             obfs: true,
             obfs_mode: ObfsMode::Tls,
@@ -182,6 +183,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         let quic_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_quic)),
             also_addrs: Vec::new(),
+            ports: Vec::new(),
             psk: psk_initial,
             obfs: false,
             obfs_mode: ObfsMode::Tls,
@@ -221,6 +223,7 @@ async fn aerobox_server_binary_tsubasa_e2e_sighup_reload_and_sigterm() {
         let reloaded_cfg = ClientConfig {
             server_addr: SocketAddr::from(([127, 0, 0, 1], port_obfs)),
             also_addrs: Vec::new(),
+            ports: Vec::new(),
             psk: psk_reloaded,
             obfs: true,
             obfs_mode: ObfsMode::Tls,

@@ -34,6 +34,8 @@ pub const F_LAST_REPAIR: u8 = 0x1C;
 pub const FLAG_FIN: u8 = 0x01;
 pub const FLAG_UNCUT: u8 = 0x01;
 pub const FLAG_BRIEF: u8 = 0x02;
+/// Maximum valid stream packet number matching upstream `stream.lastNumber` (and QUIC).
+pub const LAST_NUMBER: u64 = (1u64 << 62) - 1;
 
 pub const STREAM_FRAME_OVERHEAD: usize = 1 + 1 + 10 + 10 + 10;
 pub const MEMBER_ROOM: usize = 1 + 2 + 3;
@@ -406,7 +408,7 @@ pub fn parse_packet(p: &[u8]) -> Result<ParsedPacket<'_>> {
     }
     let pn = r.uv()?;
     let below = r.uv()?;
-    if pn == 0 || pn == u64::MAX {
+    if pn == 0 || pn > LAST_NUMBER {
         return Err(Error::StreamFrame);
     }
     let mut frames = InlineFrames::new();
@@ -513,7 +515,8 @@ fn parse_frames<'a>(
             F_REPAIR | F_BRIEF_REPAIR | F_WHOLE_REPAIR => {
                 let brief = typ == F_BRIEF_REPAIR;
                 let mut uncut = typ == F_WHOLE_REPAIR;
-                let first = r.uv()?;
+                let raw_first = r.uv()?;
+                let first = if raw_first >= pn { 0 } else { raw_first };
                 let span = r.uv()?;
                 let raw_k = r.uv()?;
                 let k = if brief {
@@ -558,7 +561,11 @@ fn parse_frames<'a>(
                 let brief = (t & FLAG_BRIEF) != 0;
                 let h = r.bytes(8)?;
                 let back = ((h[0] as u64) << 16) | ((h[1] as u64) << 8) | (h[2] as u64);
-                let first = pn.saturating_sub(back);
+                let first = if back == 0 || back >= pn {
+                    0
+                } else {
+                    pn - back
+                };
                 let span = u16::from_be_bytes([h[3], h[4]]) as u64;
                 let k = (h[5] as u64) + 1;
                 let r_idx = u16::from_be_bytes([h[6], h[7]]) as usize;
@@ -634,6 +641,30 @@ mod tests {
                 brief: false,
                 uncut: true,
             } if seed == repair_seed(0, 3) && coded == b"coded-sym"
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_pn_and_sanitizes_future_repair_first() {
+        let mut bad = Vec::new();
+        put_uv(&mut bad, LAST_NUMBER + 1);
+        put_uv(&mut bad, 0);
+        assert!(parse_packet(&bad).is_err());
+
+        let mut raw = Vec::new();
+        put_uv(&mut raw, 10);
+        put_uv(&mut raw, 0);
+        raw.push(F_REPAIR);
+        put_uv(&mut raw, 10); // first == pn -> sanitized to 0
+        raw.push(2);
+        raw.push(1);
+        raw.extend_from_slice(&0u32.to_be_bytes());
+        put_uv(&mut raw, 4);
+        raw.extend_from_slice(b"abcd");
+        let parsed = parse_packet(&raw).unwrap();
+        assert!(matches!(
+            parsed.frames[0],
+            StreamFrame::Repair { first: 0, .. }
         ));
     }
 }

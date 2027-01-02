@@ -278,6 +278,9 @@ pub(crate) fn parse(v: &Value) -> Result<Value> {
         if let Some(also) = v.get("also") {
             n["also"] = aerobox_config::tsubasa::also_text(also)?.into();
         }
+        if let Some(ports) = v.get("ports") {
+            n["ports"] = aerobox_config::tsubasa::ports_text(ports)?.into();
+        }
     }
     if matches!(typ, "naive" | "socks" | "http")
         && let Some(value) = v.get("username")
@@ -494,6 +497,17 @@ pub(crate) fn parse(v: &Value) -> Result<Value> {
             tls_obj["reality"] = json!({"enabled": true, "public_key": r["public-key"]});
             if let Some(short_id) = r.get("short-id") {
                 tls_obj["reality"]["short_id"] = short_id.clone();
+            }
+            ensure!(
+                r.get("mldsa65-verify").is_none() || r.get("mldsa65_verify").is_none(),
+                "Clash reality-opts 重复设置 mldsa65_verify"
+            );
+            if let Some(verify) = r
+                .get("mldsa65-verify")
+                .or_else(|| r.get("mldsa65_verify"))
+                .filter(|value| *value != "")
+            {
+                tls_obj["reality"]["mldsa65_verify"] = verify.clone();
             }
         }
         n["tls"] = tls_obj;

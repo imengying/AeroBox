@@ -95,6 +95,7 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
         ClientConfig {
             server_addr: srv_addr,
             also_addrs: Vec::new(),
+            ports: Vec::new(),
             psk,
             obfs: obfs && look == LookMode::None,
             obfs_mode,
@@ -123,6 +124,52 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
         .unwrap();
     assert_eq!(echoed, payload);
 
+    // CapLast low-priority stream echo against Go v1.314.72 server
+    let mut last_stream = client.open_tcp_last(&tcp_addr.to_string()).unwrap();
+    last_stream
+        .write_all(b"last-priority-go-interop")
+        .await
+        .unwrap();
+    last_stream.shutdown().await.unwrap();
+    let mut last_echoed = Vec::new();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        last_stream.read_to_end(&mut last_echoed),
+    )
+    .await
+    .expect("CapLast TCP echo timeout")
+    .unwrap();
+    assert_eq!(last_echoed, b"last-priority-go-interop");
+
+    // CapKnock: Go v1.314.72 server sends 3x 32-byte knock datagrams and refuses unbound ports
+    let knock_rx = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let knock_port = knock_rx.local_addr().unwrap().port();
+    assert!(
+        client
+            .request_knock(knock_port, srv_addr.port(), Duration::from_secs(3))
+            .await,
+        "Go v1.314.72 server must confirm knock"
+    );
+    let mut kbuf = [0u8; 64];
+    for _ in 0..3 {
+        let (n, from) = tokio::time::timeout(Duration::from_secs(2), knock_rx.recv_from(&mut kbuf))
+            .await
+            .expect("knock datagram timeout")
+            .unwrap();
+        assert_eq!(n, 32);
+        assert_eq!(from.port(), srv_addr.port());
+        assert_eq!(kbuf[0] & 0xf0, 0x20);
+    }
+    let unbound = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let unbound_port = unbound.local_addr().unwrap().port();
+    drop(unbound);
+    assert!(
+        !client
+            .request_knock(knock_port, unbound_port, Duration::from_secs(3))
+            .await,
+        "Go v1.314.72 server must refuse knock on unbound port"
+    );
+
     // UDP datagram echo
     let udp_flow = client.open_udp(&udp_addr.to_string()).unwrap();
     for i in 0..5u8 {
@@ -135,6 +182,22 @@ async fn run_rust_client_vs_go_server(obfs: bool, obfs_mode: ObfsMode, look: Loo
             .expect("udp datagram");
         assert_eq!(reply, msg);
     }
+
+    // Rekey against Go v1.314.72 server (exercises CapThirds 3-piece PQ handshake over bare/obfs)
+    client.trigger_rekey();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let mut post_rekey = client.open_tcp(&tcp_addr.to_string()).unwrap();
+    post_rekey.write_all(b"after-rekey-go-v314").await.unwrap();
+    post_rekey.shutdown().await.unwrap();
+    let mut post_echo = Vec::new();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        post_rekey.read_to_end(&mut post_echo),
+    )
+    .await
+    .expect("post-rekey TCP echo timeout")
+    .unwrap();
+    assert_eq!(post_echo, b"after-rekey-go-v314");
 
     client.close();
     cli_task.abort();
@@ -291,6 +354,7 @@ async fn rust_quic_look_end_to_end_tcp_udp_and_probe_fallback() {
         ClientConfig {
             server_addr: srv_addr,
             also_addrs: Vec::new(),
+            ports: Vec::new(),
             psk,
             obfs: false,
             obfs_mode: ObfsMode::Tls,

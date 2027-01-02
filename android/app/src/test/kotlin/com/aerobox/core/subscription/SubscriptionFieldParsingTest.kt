@@ -475,19 +475,30 @@ class SubscriptionFieldParsingTest {
         assertFalse(exported.has("tls"))
 
         val quicUri = parse(
-            "tsubasa://secret@proxy.example:443?look=quic&sni=www.bing.com&hop=10m&paths=2&also=192.0.2.1:443#Tsubasa%20QUIC"
+            "tsubasa://secret@proxy.example:443?look=quic&sni=www.bing.com&hop=10m&paths=2&also=192.0.2.1:443&ports=443,8443#Tsubasa%20QUIC"
         ).nodes.single()
         assertEquals("quic", quicUri.tsubasaLook)
         assertEquals("www.bing.com", quicUri.sni)
         assertEquals("10m", quicUri.tsubasaHop)
         assertEquals("192.0.2.1:443", quicUri.tsubasaAlso)
+        assertEquals("443,8443", quicUri.tsubasaPorts)
         assertNotEquals(quicUri.connectionFingerprint(), quicUri.copy(tsubasaAlso = null).connectionFingerprint())
+        assertNotEquals(quicUri.connectionFingerprint(), quicUri.copy(tsubasaPorts = null).connectionFingerprint())
         val quicOut = nodeOutbound(quicUri)
         assertEquals("quic", quicOut.getString("look"))
         assertEquals("www.bing.com", quicOut.getString("sni"))
         assertEquals("10m", quicOut.getString("hop"))
         assertEquals("192.0.2.1:443", quicOut.getString("also"))
+        assertEquals("443,8443", quicOut.getString("ports"))
         assertFalse(quicOut.has("tls"))
+
+        val pqVerify = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(1952) { 7 })
+        val realityPq = parse(
+            "vless://$uuid@proxy.example:443?security=reality&sni=example.com&pbk=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk&sid=ab&pqv=$pqVerify#RealityPQ"
+        ).nodes.single()
+        assertEquals(pqVerify, realityPq.mldsa65Verify)
+        assertNotEquals(realityPq.connectionFingerprint(), realityPq.copy(mldsa65Verify = null).connectionFingerprint())
+        assertEquals(pqVerify, nodeOutbound(realityPq).getJSONObject("tls").getJSONObject("reality").getString("mldsa65_verify"))
 
         val officialTls = parse(
             "tsubasa://secret@proxy.example:443?obfs=tls#Main"

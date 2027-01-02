@@ -13,7 +13,7 @@ use parking_lot::{Mutex, RwLock};
 use tokio::net::UdpSocket;
 
 use crate::protocol::tsubasa::crypto::{CAP_BACK, CAP_WAITS, MAX_PATHS};
-use crate::protocol::tsubasa::frame::MAX_PORTS;
+use crate::protocol::tsubasa::frame::{Knock, MAX_PORTS};
 use crate::protocol::tsubasa::link::Link;
 use crate::protocol::tsubasa::mimic::{DATA_OVERHEAD_SERVER, QuicDataShaper};
 use crate::protocol::tsubasa::obfs::{OBFS_OVERHEAD, Obfuscator};
@@ -21,6 +21,43 @@ use crate::protocol::tsubasa::stream::{StreamConn, StreamTransport};
 use crate::protocol::tsubasa::{Error, ObfsMode, Result};
 
 const MAX_PORT_VIA: usize = 8192;
+const KNOCK_COPIES: usize = 3;
+const KNOCK_LEN: usize = 32;
+const KNOCK_BURST: u32 = 64;
+const KNOCK_WINDOW: Duration = Duration::from_secs(10);
+
+pub(super) enum KnockErr {
+    NoPort,
+    Io,
+}
+
+pub(super) struct KnockState {
+    pub(super) sent: Vec<Knock>,
+    since: Instant,
+    count: u32,
+}
+
+impl KnockState {
+    fn new(now: Instant) -> Self {
+        Self {
+            sent: Vec::new(),
+            since: now,
+            count: 0,
+        }
+    }
+
+    pub(super) fn allow(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.since) >= KNOCK_WINDOW {
+            self.since = now;
+            self.count = 0;
+        }
+        if self.count >= KNOCK_BURST {
+            return false;
+        }
+        self.count += 1;
+        true
+    }
+}
 
 /// Outer wire dress automatically detected per client session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -201,6 +238,30 @@ impl PortSet {
         Ok(())
     }
 
+    /// Sends `KNOCK_COPIES` random 32-byte UDP knock datagrams (`b[0] = 0x20 | (b[0] & 0x0f)`)
+    /// from the listener socket matching `server_port` to `to`.
+    pub(super) async fn send_knock(
+        &self,
+        server_port: u16,
+        to: SocketAddr,
+    ) -> std::result::Result<(), KnockErr> {
+        let Some(idx) = self.ports.iter().position(|&p| p == server_port) else {
+            return Err(KnockErr::NoPort);
+        };
+        for _ in 0..KNOCK_COPIES {
+            let mut pkt = [0u8; KNOCK_LEN];
+            if getrandom::fill(&mut pkt).is_err() {
+                return Err(KnockErr::Io);
+            }
+            pkt[0] = 0x20 | (pkt[0] & 0x0f);
+            self.socks[idx]
+                .send_to(&pkt, to)
+                .await
+                .map_err(|_| KnockErr::Io)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn prune(&self) {
         if self.socks.len() <= 1 {
             return;
@@ -224,6 +285,7 @@ pub(super) struct ServerSession {
     path_peers: Mutex<[Option<SocketAddr>; MAX_PATHS]>,
     primary_peer: Mutex<SocketAddr>,
     pub(super) last_rx: Mutex<Instant>,
+    pub(super) knock: Mutex<KnockState>,
 }
 
 impl ServerSession {
@@ -252,6 +314,7 @@ impl ServerSession {
             path_peers: Mutex::new(path_peers),
             primary_peer: Mutex::new(peer),
             last_rx: Mutex::new(now),
+            knock: Mutex::new(KnockState::new(now)),
         }
     }
 

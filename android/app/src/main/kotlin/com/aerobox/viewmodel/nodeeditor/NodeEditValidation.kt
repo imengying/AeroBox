@@ -46,6 +46,7 @@ internal object NodeEditValidation {
             "obfsMinPacketSize", "obfsMaxPacketSize" -> if ((value.toIntOrNull() ?: -1) !in 0..2048) R.string.node_edit_invalid_obfs_packet_size else null
             "tsubasaPaths" -> if ((value.toIntOrNull() ?: 0) !in 1..16) R.string.node_edit_invalid_tsubasa_paths else null
             "tsubasaHop" -> if (wholeSeconds(value)?.let { it == 0L || it in 30L..86_400L } != true) R.string.node_edit_invalid_tsubasa_hop else null
+            "tsubasaPorts" -> if (!validTsubasaPorts(value)) R.string.node_edit_invalid_tsubasa_ports else null
             "muxMaxConnections" -> if ((value.toIntOrNull() ?: 0) > 64) R.string.node_edit_invalid_mux_connections else null
             "muxMaxStreams", "muxMinStreams" -> if ((value.toIntOrNull() ?: 0) > 128) R.string.node_edit_invalid_mux_streams else null
             "tlsCertificatePublicKeySha256" -> if (!validList(value, ::validPublicKeyPin)) R.string.node_edit_invalid_public_key_pin else null
@@ -227,6 +228,16 @@ internal object NodeEditValidation {
     }
 
     private fun splitList(value: String) = value.split(',', '\n', '\r').map(String::trim).filter(String::isNotEmpty)
+
+    private fun validTsubasaPorts(value: String): Boolean {
+        val parts = value.split(',').map(String::trim)
+        if (parts.isEmpty() || parts.size > 8) return false
+        val seen = HashSet<Int>()
+        return parts.all { part ->
+            val port = part.toIntOrNull() ?: return@all false
+            port in 1..65535 && seen.add(port)
+        }
+    }
 
     private fun validList(value: String, valid: (String) -> Boolean): Boolean {
         val items = splitList(value)

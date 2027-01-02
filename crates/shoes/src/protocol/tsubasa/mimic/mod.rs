@@ -63,8 +63,11 @@ pub(super) const HRR_RANDOM: [u8; 32] = [
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
-pub(super) const ACCEPTOR_TTL: Duration = Duration::from_secs(15);
+pub(super) const ACCEPTOR_TTL: Duration = Duration::from_secs(10);
 pub(super) const ACCEPTOR_MAX_ENTRIES: usize = 1024;
+pub(super) const ACCEPTOR_MAX_BYTES: usize = 13 << 20;
+pub(super) const ACCEPTOR_MAX_DATAGRAM: usize = 1500;
+pub(super) const ACCEPTOR_RESEND_GAP: Duration = Duration::from_millis(100);
 pub(super) const ACCEPTOR_MAX_REJECTED: usize = 512;
 
 pub(super) fn random_bytes<const N: usize>() -> Result<[u8; N]> {

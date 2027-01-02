@@ -93,6 +93,7 @@ data class NodeEditDraft(
                     field.key == "publicKey" && value.isNotEmpty() && !validRealityKey(value) -> R.string.node_edit_invalid_public_key
                     field.key == "shortId" && value.isNotEmpty() &&
                         (value.length > 16 || value.length % 2 != 0 || !value.all { it in "0123456789abcdefABCDEF" }) -> R.string.node_edit_invalid_short_id
+                    field.key == "mldsa65Verify" && value.isNotEmpty() && !validMldsa65Verify(value) -> R.string.node_edit_invalid_mldsa65_verify
                     field.key == "sni" && !node.publicKey.isNullOrBlank() && value.isBlank() &&
                         ConfigGenerator.isIpLiteral(node.server.trim()) -> R.string.error_reality_requires_sni
                     field.key == "serverPorts" && !validPorts(value) -> R.string.node_edit_invalid_ports
@@ -113,6 +114,10 @@ data class NodeEditDraft(
 
     private fun validRealityKey(value: String) = runCatching {
         Base64.getUrlDecoder().decode(value).size == 32
+    }.getOrDefault(false)
+
+    private fun validMldsa65Verify(value: String) = !value.contains('=') && runCatching {
+        Base64.getUrlDecoder().decode(value).size == 1952
     }.getOrDefault(false)
 
     private fun validHeaders(value: String): Boolean = runCatching { NodeHeaders.parse(value) }.isSuccess

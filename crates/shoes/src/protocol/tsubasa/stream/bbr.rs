@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::protocol::tsubasa::frame::LineHint;
+
 const BBR_HIGH_GAIN: f64 = 2.885;
 const BW_ROUNDS: usize = 10;
 const MIN_DELIVERY_RATIO: f64 = 0.6;
@@ -140,6 +142,42 @@ impl Bbr {
 
     pub fn bw(&self) -> f64 {
         self.bw.get()
+    }
+
+    /// Seeds initial BBR estimates from a `CapLine` (`FIELD_LINE`) hint (Careful Resume).
+    pub fn seed_line(&mut self, hint: LineHint, now: Instant) {
+        if self.mode != BbrMode::Startup || self.filled || self.bw.get() > 0.0 {
+            return;
+        }
+        if !hint.bandwidth_bps.is_finite() || hint.bandwidth_bps <= 0.0 || hint.min_rtt_ms == 0 {
+            return;
+        }
+        let clamped_bw = (hint.bandwidth_bps * 0.5).clamp(64_000.0, 250_000_000.0);
+        let delivery_share = (1.0 - hint.seen.clamp(0.0, 0.5)).max(0.5);
+        self.bw.update(self.round, clamped_bw, delivery_share);
+        let rtt = Duration::from_millis(hint.min_rtt_ms.clamp(1, 5_000) as u64);
+        if self.min_rtt.is_none() {
+            self.min_rtt = Some(rtt);
+            self.min_at = Some(now);
+        }
+    }
+
+    /// Summarizes measured line performance for `FIELD_LINE` when enough data has flowed.
+    pub fn line_hint(&self) -> Option<LineHint> {
+        let bw = self.bw.get();
+        let min_rtt = self.min_rtt?;
+        if bw <= 0.0 || (!self.filled && !self.path_sampled) {
+            return None;
+        }
+        let min_rtt_ms = min_rtt.as_millis().clamp(1, u16::MAX as u128) as u16;
+        let seen = (1.0 - self.bw.best.delivery_share).clamp(0.0, 1.0);
+        Some(LineHint {
+            bandwidth_bps: bw,
+            min_rtt_ms,
+            loss: self.loss_down.clamp(0.0, 1.0),
+            seen,
+            all_bps: bw,
+        })
     }
 
     pub fn phase(&self, app_limited: bool) -> u8 {

@@ -27,9 +27,9 @@ use super::tls::{
     parse_client_hello, parse_server_hello,
 };
 use super::{
-    ACCEPTOR_MAX_ENTRIES, ACCEPTOR_MAX_REJECTED, ACCEPTOR_TTL, CONN_ID_LEN,
-    DEFAULT_HANDSHAKE_DATAGRAM, ECH_NONCE_LEN, ECH_PAYLOAD_LENS, HELLO_TAIL, MAX_HELD_HANDSHAKES,
-    MAX_HELD_INITIALS, random_bytes,
+    ACCEPTOR_MAX_BYTES, ACCEPTOR_MAX_DATAGRAM, ACCEPTOR_MAX_ENTRIES, ACCEPTOR_MAX_REJECTED,
+    ACCEPTOR_RESEND_GAP, ACCEPTOR_TTL, CONN_ID_LEN, DEFAULT_HANDSHAKE_DATAGRAM, ECH_NONCE_LEN,
+    ECH_PAYLOAD_LENS, HELLO_TAIL, MAX_HELD_HANDSHAKES, MAX_HELD_INITIALS, random_bytes,
 };
 #[cfg(test)]
 use super::{DATA_OVERHEAD_CLIENT, DATA_OVERHEAD_SERVER, QUIC_V1_SALT, hkdf_expand_label};
@@ -368,11 +368,13 @@ pub enum AcceptOutcome {
 
 struct PendingFlight {
     created: Instant,
+    last_sent_at: Option<Instant>,
     server_keys: InitialKeys,
     client_keys: InitialKeys,
     assembler: CryptoAssembler,
     recv_pns: Vec<u64>,
     raw_buffered: Vec<Vec<u8>>,
+    held_bytes: usize,
     bytes_in: usize,
     bytes_out: usize,
     cached_reply: Option<Vec<Vec<u8>>>,
@@ -381,6 +383,7 @@ struct PendingFlight {
 /// Server-side reassembler & responder for QUIC-look hybrid handshakes.
 pub struct QuicAcceptor {
     flights: HashMap<(SocketAddr, Vec<u8>), PendingFlight>,
+    held_bytes: usize,
     rejected: HashMap<(SocketAddr, Vec<u8>), Instant>,
     issued: HashMap<[u8; CONN_ID_LEN], Instant>,
     datagram_size: usize,
@@ -396,6 +399,7 @@ impl QuicAcceptor {
     pub fn new() -> Self {
         Self {
             flights: HashMap::new(),
+            held_bytes: 0,
             rejected: HashMap::new(),
             issued: HashMap::new(),
             datagram_size: DEFAULT_HANDSHAKE_DATAGRAM,
@@ -404,19 +408,45 @@ impl QuicAcceptor {
 
     pub fn prune(&mut self) {
         let now = Instant::now();
-        self.flights
-            .retain(|_, f| now.saturating_duration_since(f.created) <= ACCEPTOR_TTL);
+        let mut freed = 0usize;
+        self.flights.retain(|_, f| {
+            let keep = now.saturating_duration_since(f.created) <= ACCEPTOR_TTL;
+            if !keep {
+                freed = freed.saturating_add(f.held_bytes);
+            }
+            keep
+        });
+        self.held_bytes = self.held_bytes.saturating_sub(freed);
         self.rejected
             .retain(|_, at| now.saturating_duration_since(*at) <= ACCEPTOR_TTL);
         self.issued
             .retain(|_, at| now.saturating_duration_since(*at) <= ACCEPTOR_TTL);
     }
 
+    fn evict_one(&mut self) -> bool {
+        // Evict oldest unanswered flight before any answered flight (upstream `goesBefore`).
+        let victim = self
+            .flights
+            .iter()
+            .min_by_key(|(_, f)| (f.cached_reply.is_some(), f.created))
+            .map(|(k, _)| k.clone());
+        if let Some(victim) = victim
+            && let Some(removed) = self.flights.remove(&victim)
+        {
+            self.held_bytes = self.held_bytes.saturating_sub(removed.held_bytes);
+            return true;
+        }
+        false
+    }
+
     fn reject_flight(&mut self, key: (SocketAddr, Vec<u8>), server_name: String) -> AcceptOutcome {
         let buffered = self
             .flights
             .remove(&key)
-            .map(|f| f.raw_buffered)
+            .map(|f| {
+                self.held_bytes = self.held_bytes.saturating_sub(f.held_bytes);
+                f.raw_buffered
+            })
             .unwrap_or_default();
         let now = Instant::now();
         if self.rejected.len() >= ACCEPTOR_MAX_REJECTED && !self.rejected.contains_key(&key) {
@@ -490,25 +520,30 @@ impl QuicAcceptor {
             self.rejected.remove(&key);
         }
 
-        if self.flights.len() >= ACCEPTOR_MAX_ENTRIES && !self.flights.contains_key(&key) {
+        if datagram.len() > ACCEPTOR_MAX_DATAGRAM {
+            return AcceptOutcome::NotOurs {
+                buffered: vec![datagram.to_vec()],
+                server_name: String::new(),
+            };
+        }
+
+        let need_slot = !self.flights.contains_key(&key);
+        if (need_slot && self.flights.len() >= ACCEPTOR_MAX_ENTRIES)
+            || self.held_bytes.saturating_add(datagram.len()) > ACCEPTOR_MAX_BYTES
+        {
             self.prune();
-            if self.flights.len() >= ACCEPTOR_MAX_ENTRIES {
-                // Evict the oldest unaccepted pending flight so incomplete-Initial floods
-                // cannot lock out genuine clients for ACCEPTOR_TTL.
-                let victim = self
-                    .flights
-                    .iter()
-                    .filter(|(_, f)| f.cached_reply.is_none())
-                    .min_by_key(|(_, f)| f.created)
-                    .map(|(k, _)| k.clone());
-                if let Some(victim) = victim {
-                    self.flights.remove(&victim);
-                } else {
-                    return AcceptOutcome::NotOurs {
-                        buffered: vec![datagram.to_vec()],
-                        server_name: String::new(),
-                    };
+            while (need_slot && self.flights.len() >= ACCEPTOR_MAX_ENTRIES)
+                || self.held_bytes.saturating_add(datagram.len()) > ACCEPTOR_MAX_BYTES
+            {
+                if !self.evict_one() {
+                    break;
                 }
+            }
+            if need_slot && self.flights.len() >= ACCEPTOR_MAX_ENTRIES {
+                return AcceptOutcome::NotOurs {
+                    buffered: vec![datagram.to_vec()],
+                    server_name: String::new(),
+                };
             }
         }
 
@@ -516,11 +551,13 @@ impl QuicAcceptor {
             let (client_keys, server_keys) = InitialKeys::derive_pair(hdr.dcid);
             PendingFlight {
                 created: Instant::now(),
+                last_sent_at: None,
                 server_keys,
                 client_keys,
                 assembler: CryptoAssembler::default(),
                 recv_pns: Vec::new(),
                 raw_buffered: Vec::new(),
+                held_bytes: 0,
                 bytes_in: 0,
                 bytes_out: 0,
                 cached_reply: None,
@@ -529,16 +566,40 @@ impl QuicAcceptor {
 
         entry.bytes_in = entry.bytes_in.saturating_add(datagram.len());
         if let Some(cached) = &entry.cached_reply {
+            let now = Instant::now();
+            if entry
+                .last_sent_at
+                .is_some_and(|at| now.saturating_duration_since(at) < ACCEPTOR_RESEND_GAP)
+            {
+                return AcceptOutcome::Retransmit(Vec::new());
+            }
             let need: usize = cached.iter().map(Vec::len).sum();
             if entry.bytes_out + need <= 3 * entry.bytes_in {
                 entry.bytes_out += need;
+                entry.last_sent_at = Some(now);
                 return AcceptOutcome::Retransmit(cached.clone());
             }
-            return AcceptOutcome::Incomplete;
+            return AcceptOutcome::Retransmit(Vec::new());
         }
-        if entry.raw_buffered.len() < 16 {
-            entry.raw_buffered.push(datagram.to_vec());
+        if entry.raw_buffered.len() >= MAX_HELD_INITIALS {
+            let mut held = self
+                .flights
+                .remove(&key)
+                .map(|f| {
+                    self.held_bytes = self.held_bytes.saturating_sub(f.held_bytes);
+                    f.raw_buffered
+                })
+                .unwrap_or_default();
+            held.push(datagram.to_vec());
+            let mut rejected = self.reject_flight(key, String::new());
+            if let AcceptOutcome::NotOurs { buffered, .. } = &mut rejected {
+                *buffered = held;
+            }
+            return rejected;
         }
+        entry.raw_buffered.push(datagram.to_vec());
+        entry.held_bytes = entry.held_bytes.saturating_add(datagram.len());
+        self.held_bytes = self.held_bytes.saturating_add(datagram.len());
 
         let Ok(opened) = entry.client_keys.open_initial(datagram) else {
             return self.reject_flight(key, String::new());
@@ -643,10 +704,14 @@ impl QuicAcceptor {
 
                 let replies = vec![dg1, dg2];
                 let reply_bytes: usize = replies.iter().map(Vec::len).sum();
+                self.held_bytes = self.held_bytes.saturating_sub(entry.held_bytes);
                 entry.raw_buffered.clear();
+                entry.held_bytes = reply_bytes;
+                self.held_bytes = self.held_bytes.saturating_add(reply_bytes);
                 entry.cached_reply = Some(replies.clone());
                 let send_now = if entry.bytes_out + reply_bytes <= 3 * entry.bytes_in {
                     entry.bytes_out += reply_bytes;
+                    entry.last_sent_at = Some(Instant::now());
                     replies
                 } else {
                     Vec::new()

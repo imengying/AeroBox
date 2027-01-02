@@ -12,16 +12,18 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, mpsc};
 
+use crate::protocol::tsubasa::frame::LineHint;
 use crate::protocol::tsubasa::stream::bbr::INIT_CWND_PACKETS;
 use crate::protocol::tsubasa::{Error, Result};
 
 use super::{
-    DATAGRAM_OVERHEAD, MAX_DATAGRAMS_IN, MAX_DATAGRAMS_OUT, MIN_PACKET_BYTES, StreamConfig,
-    StreamTransport, WINDOW_STEP,
+    DATAGRAM_OVERHEAD, LAST_PREFIX, MAX_DATAGRAMS_IN, MAX_DATAGRAMS_OUT, MIN_PACKET_BYTES,
+    StreamConfig, StreamTransport, WINDOW_STEP,
 };
 
 pub(super) struct StreamState {
     pub(super) addr: String,
+    pub(super) is_last: bool,
     pub(super) accepted: bool,
     pub(super) send_q: VecDeque<u8>,
     pub(super) send_next: u64,
@@ -63,8 +65,10 @@ pub(super) struct StreamState {
 
 impl StreamState {
     pub(super) fn new(addr: String, peer_max: u64, recv_max: u64) -> Self {
+        let is_last = addr.starts_with(LAST_PREFIX);
         Self {
             addr,
+            is_last,
             accepted: false,
             send_q: VecDeque::new(),
             send_next: 0,
@@ -246,6 +250,8 @@ pub(super) struct ConnShared {
     pub(super) wake: Notify,
     pub(super) closed: AtomicBool,
     pub(super) ping_req: AtomicBool,
+    pub(super) pending_line: Mutex<Option<LineHint>>,
+    pub(super) measured_line: Mutex<Option<LineHint>>,
     pub(super) mu: Mutex<SharedTables>,
     pub(super) in_tx: mpsc::Sender<Vec<u8>>,
 }

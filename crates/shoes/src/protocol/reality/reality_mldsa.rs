@@ -41,7 +41,6 @@ pub fn mldsa65_signing_key(encoded: &str) -> io::Result<Arc<PqdsaKeyPair>> {
         .map_err(|_| io::Error::other("ML-DSA-65 key expansion failed"))
 }
 
-#[cfg(any(test, feature = "standalone"))]
 pub fn generate_mldsa65_keypair() -> io::Result<(String, String)> {
     use aerobox_primitives::signature::KeyPair;
     use rand::Rng;

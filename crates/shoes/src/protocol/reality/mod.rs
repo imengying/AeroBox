@@ -23,7 +23,6 @@ pub(crate) use reality_config::parse_server_name;
 pub use reality_config::{
     decode_private_key, decode_public_key, decode_short_id, generate_keypair,
 };
-#[cfg(any(test, feature = "standalone"))]
 pub use reality_mldsa::generate_mldsa65_keypair;
 pub use reality_mldsa::{
     VerifyKey as Mldsa65VerifyKey, decode_mldsa65_seed, decode_mldsa65_verify, mldsa65_signing_key,

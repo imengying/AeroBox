@@ -1,17 +1,20 @@
 //! Tsubasa wire protocol v2 Link layer binding [`Session`], sizing, inner framing,
 //! trailing control fields (`PROTOCOL.md` §5.2–5.9), PQ upgrade, and multipath tracking.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
+use tokio::sync::Notify;
 
-use super::crypto::{CAP_312, MAX_PATHS, Session};
+use super::crypto::{CAP_312, CAP_BRIEF, CAP_CREDIT, CAP_LINE, MAX_PATHS, NUMBER_MASK, Session};
 use super::frame::{
-    self, ACK_LEN, AckReport, FIELD_CARRY, FIELD_DECL_HI, FIELD_DECL_LO, FIELD_EVERY, FIELD_PLACE,
-    FIELD_PORTS, FIELD_REPORT, FIELD_SEEN, FIELD_SHAPE, FLAG_WANT, Frame, KeepaliveBody, MAX_PORTS,
-    NUM_DECLS, ProbeSpec, STREAM_HDR, STREAM_SHORT_HDR, TYPE_NONE,
+    self, ACK_LEN, AckReport, BRIEF_LEN, FIELD_BRIEF, FIELD_CARRY, FIELD_CREDIT, FIELD_DECL_HI,
+    FIELD_DECL_LO, FIELD_EVERY, FIELD_KNOCK, FIELD_KNOCKED, FIELD_LINE, FIELD_PLACE, FIELD_PORTS,
+    FIELD_REPORT, FIELD_SEEN, FIELD_SHAPE, FLAG_WANT, Frame, KeepaliveBody, Knock, LineHint,
+    MAX_PORTS, NUM_DECLS, ProbeSpec, STREAM_HDR, STREAM_SHORT_HDR, TYPE_NONE,
 };
 use super::sizing::{SizingParams, Window};
 use super::{Error, Result};
@@ -43,6 +46,10 @@ pub enum LinkEvent {
     Ports(Vec<u16>),
     /// Peer declared `FIELD_PLACE` (sealed `KeepMoved` datagram from an older session).
     Place(Vec<u8>),
+    /// Peer declared `FIELD_LINE` (saved/measured bandwidth & RTT resume hint).
+    Line(LineHint),
+    /// Peer declared `FIELD_KNOCK` (client asks server to send UDP knocks before new flows).
+    Knock(Vec<Knock>),
     /// Immediate control reply requested on `path` (`FLAG_WANT`, fresh declaration, or standalone repeat).
     Answer(u8),
 }
@@ -55,6 +62,10 @@ struct PathRx {
     told_at: Option<Instant>,
     min_rtt_us: u64,
     sent_pkts: u64,
+    flow_out_base: u64,
+    credit: u16,
+    missing: u64,
+    reached: u64,
     last_ack_pkts: u64,
     last_sent_at_ack: u64,
     loss_ewma: f64,
@@ -73,6 +84,10 @@ impl PathRx {
             told_at: None,
             min_rtt_us: 0,
             sent_pkts: 0,
+            flow_out_base: 0,
+            credit: 0,
+            missing: 0,
+            reached: 0,
             last_ack_pkts: 0,
             last_sent_at_ack: 0,
             loss_ewma: 0.0,
@@ -81,6 +96,21 @@ impl PathRx {
             sent_times: HashMap::new(),
         }
     }
+}
+
+#[derive(Default)]
+struct BriefClock {
+    said: u64,
+    at: Option<Instant>,
+}
+
+/// How many datagrams one end may spend on a flow whose two-way credit is `credit` (`link/flow.go`).
+pub fn spends(credit: u16) -> u16 {
+    if credit == 0 {
+        return 0;
+    }
+    let kept = (credit / 5).max(4);
+    (credit.saturating_sub(kept) / 2).max(1)
 }
 
 #[derive(Default)]
@@ -105,6 +135,11 @@ struct ControlState {
     theirs: [PeerDecl; NUM_DECLS],
     seen: Vec<u8>,
     want_us: u32,
+    knock_next: u16,
+    knock_want: Vec<Knock>,
+    knock_got: Vec<Knock>,
+    knock_refused: HashSet<u16>,
+    peer_line: Option<LineHint>,
 }
 
 impl Default for ControlState {
@@ -114,6 +149,11 @@ impl Default for ControlState {
             theirs: [PeerDecl::default(); NUM_DECLS],
             seen: Vec::new(),
             want_us: 0,
+            knock_next: 0,
+            knock_want: Vec::new(),
+            knock_got: Vec::new(),
+            knock_refused: HashSet::new(),
+            peer_line: None,
         }
     }
 }
@@ -162,7 +202,9 @@ pub struct Link {
     params: RwLock<LinkParams>,
     epoch: Instant,
     paths: Mutex<Vec<PathRx>>,
+    brief_clock: Mutex<BriefClock>,
     ctl: Mutex<ControlState>,
+    knock_notify: Arc<Notify>,
     said_tokens: Mutex<TokenRing>,
     heard_tokens: Mutex<TokenRing>,
     owed: AtomicU32,
@@ -193,7 +235,9 @@ impl Link {
             params: RwLock::new(LinkParams { p, obfs_overhead }),
             epoch,
             paths: Mutex::new(paths),
+            brief_clock: Mutex::new(BriefClock::default()),
             ctl: Mutex::new(ControlState::default()),
+            knock_notify: Arc::new(Notify::new()),
             said_tokens: Mutex::new(TokenRing::default()),
             heard_tokens: Mutex::new(TokenRing::default()),
             owed: AtomicU32::new(0),
@@ -358,7 +402,10 @@ impl Link {
             }
         }
         let bit = 1u32 << path;
-        if (self.owed.load(Ordering::Relaxed) & bit) != 0 && out.len() + 2 + ACK_LEN <= room {
+        let use_brief = self.sess.has(CAP_BRIEF);
+        let report_val_len = if use_brief { BRIEF_LEN } else { ACK_LEN };
+        if (self.owed.load(Ordering::Relaxed) & bit) != 0 && out.len() + 2 + report_val_len <= room
+        {
             let mut paths = self.paths.lock();
             if (self.owed.fetch_and(!bit, Ordering::Relaxed) & bit) != 0 {
                 let p = &mut paths[path as usize];
@@ -371,19 +418,23 @@ impl Link {
                         .saturating_duration_since(p.high_at)
                         .as_micros()
                         .min(u32::MAX as u128) as u32;
-                    out.push(FIELD_REPORT);
-                    out.push(ACK_LEN as u8);
-                    frame::append_ack(
-                        &mut out,
-                        AckReport {
-                            path,
-                            ctr: p.high,
-                            packets: p.pkts,
-                            bytes: p.bytes,
-                            recv_at,
-                            hold,
-                        },
-                    );
+                    let report = AckReport {
+                        path,
+                        ctr: p.high,
+                        packets: p.pkts,
+                        bytes: p.bytes,
+                        recv_at,
+                        hold,
+                    };
+                    if use_brief {
+                        out.push(FIELD_BRIEF);
+                        out.push(BRIEF_LEN as u8);
+                        frame::append_brief(&mut out, report);
+                    } else {
+                        out.push(FIELD_REPORT);
+                        out.push(ACK_LEN as u8);
+                        frame::append_ack(&mut out, report);
+                    }
                 }
             }
         }
@@ -411,7 +462,24 @@ impl Link {
         if live_len == 0 {
             return 0;
         }
-        let cand = &live[..live_len];
+        let mut credited = [0usize; MAX_PATHS];
+        let mut credited_len = 0usize;
+        for &idx in &live[..live_len] {
+            let p = &paths[idx];
+            let spent = self
+                .sess
+                .sealed_count(idx as u8)
+                .saturating_sub(p.flow_out_base);
+            if p.credit == 0 || spent < spends(p.credit) as u64 {
+                credited[credited_len] = idx;
+                credited_len += 1;
+            }
+        }
+        let cand = if credited_len > 0 {
+            &credited[..credited_len]
+        } else {
+            &live[..live_len]
+        };
         let mut best_loss = f64::INFINITY;
         for &idx in cand {
             let loss = if paths[idx].loss_samples > 0 {
@@ -602,6 +670,149 @@ impl Link {
         self.declare(FIELD_PORTS, &buf)
     }
 
+    /// Sets per-path two-way flow datagram credit (`0` = unlimited) and declares `FIELD_CREDIT`.
+    pub fn say_credit(&self, path: u8, credit: u16) -> bool {
+        if (path as usize) >= MAX_PATHS {
+            return false;
+        }
+        let entries: Vec<(u8, u16)> = {
+            let mut paths = self.paths.lock();
+            if paths[path as usize].credit == credit {
+                return false;
+            }
+            paths[path as usize].credit = credit;
+            paths
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| (p.credit > 0).then_some((i as u8, p.credit)))
+                .collect()
+        };
+        if !self.sess.has(CAP_CREDIT) {
+            return false;
+        }
+        let mut buf = Vec::with_capacity(entries.len() * 3);
+        frame::append_credit(&mut buf, &entries);
+        self.declare(FIELD_CREDIT, &buf)
+    }
+
+    /// Marks the start of a fresh underlying UDP flow on `path` (resets credit spend & loss stats).
+    pub fn note_flow_started(&self, path: u8) {
+        if (path as usize) >= MAX_PATHS {
+            return;
+        }
+        let sealed = self.sess.sealed_count(path);
+        let mut paths = self.paths.lock();
+        let p = &mut paths[path as usize];
+        p.flow_out_base = sealed;
+        p.loss_ewma = 0.0;
+        p.loss_samples = 0;
+        p.last_sent_at_ack = p.sent_pkts;
+        p.last_ack_pkts = p.pkts;
+    }
+
+    /// Returns `(loss_ewma, loss_samples)` for `path`.
+    pub fn path_loss(&self, path: u8) -> (f64, u32) {
+        if (path as usize) >= MAX_PATHS {
+            return (0.0, 0);
+        }
+        let paths = self.paths.lock();
+        let p = &paths[path as usize];
+        (p.loss_ewma, p.loss_samples)
+    }
+
+    /// Returns how many datagrams this end has sent on the current flow of `path`.
+    pub fn path_flow_sent(&self, path: u8) -> u64 {
+        if (path as usize) >= MAX_PATHS {
+            return 0;
+        }
+        let paths = self.paths.lock();
+        let p = &paths[path as usize];
+        self.sess.sealed_count(path).saturating_sub(p.flow_out_base)
+    }
+
+    /// Returns the configured flow credit for `path` (`0` = unlimited).
+    pub fn path_credit(&self, path: u8) -> u16 {
+        if (path as usize) >= MAX_PATHS {
+            return 0;
+        }
+        self.paths.lock()[path as usize].credit
+    }
+
+    /// Declares `FIELD_LINE` (`CapLine` bandwidth/RTT resume hint).
+    pub fn say_line(&self, hint: LineHint) -> bool {
+        if !self.sess.has(CAP_LINE) || hint.bandwidth_bps <= 0.0 || hint.min_rtt_ms == 0 {
+            return false;
+        }
+        let mut buf = Vec::with_capacity(14);
+        frame::append_line(&mut buf, hint);
+        self.declare(FIELD_LINE, &buf)
+    }
+
+    /// Returns the latest `FIELD_LINE` hint received from the peer, if any.
+    pub fn peer_line(&self) -> Option<LineHint> {
+        self.ctl.lock().peer_line
+    }
+
+    /// Asks the server to UDP-knock `(client_port, server_port)` via `FIELD_KNOCK`.
+    pub fn want_knock(&self, port: u16, server: u16) -> Knock {
+        let mut ctl = self.ctl.lock();
+        ctl.knock_next = ctl.knock_next.wrapping_add(1).max(1);
+        let k = Knock {
+            port,
+            server,
+            nonce: ctl.knock_next,
+        };
+        ctl.knock_want.push(k);
+        let mut buf = Vec::with_capacity(ctl.knock_want.len() * 6);
+        frame::append_knocks(&mut buf, &ctl.knock_want);
+        self.declare_locked(&mut ctl, FIELD_KNOCK, &buf);
+        k
+    }
+
+    /// Waits up to `timeout` for the server to confirm or refuse knock `k` via `FIELD_KNOCKED`.
+    pub async fn await_knock(&self, k: Knock, timeout: Duration) -> bool {
+        let refusal = Knock {
+            port: k.port,
+            server: 0,
+            nonce: k.nonce,
+        };
+        let deadline = tokio::time::Instant::now() + timeout;
+        let result = loop {
+            let notified = self.knock_notify.notified();
+            {
+                let mut ctl = self.ctl.lock();
+                if ctl.knock_got.contains(&k) {
+                    break true;
+                }
+                if ctl.knock_got.contains(&refusal) {
+                    ctl.knock_refused.insert(k.server);
+                    break false;
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                break false;
+            }
+        };
+        let mut ctl = self.ctl.lock();
+        ctl.knock_want.retain(|w| *w != k);
+        let mut buf = Vec::with_capacity(ctl.knock_want.len() * 6);
+        frame::append_knocks(&mut buf, &ctl.knock_want);
+        self.declare_locked(&mut ctl, FIELD_KNOCK, &buf);
+        result
+    }
+
+    /// Declares `FIELD_KNOCKED` (server -> client: confirmed or refused knocks).
+    pub fn say_knocked(&self, ks: &[Knock]) -> bool {
+        let mut buf = Vec::with_capacity(ks.len() * 6);
+        frame::append_knocks(&mut buf, ks);
+        self.declare(FIELD_KNOCKED, &buf)
+    }
+
+    /// Returns whether the server refused knocks from `server_port` on this link.
+    pub fn knock_refused(&self, server_port: u16) -> bool {
+        self.ctl.lock().knock_refused.contains(&server_port)
+    }
+
     /// Declares `FIELD_PLACE` proving this session replaces `old` (`PROTOCOL.md` §5.8).
     pub fn say_in_place_of(&self, old: &Link) -> bool {
         let moved = old.seal_with(
@@ -698,6 +909,13 @@ impl Link {
             match tag {
                 FIELD_REPORT => {
                     if let Some(ack) = frame::parse_ack(v) {
+                        self.reported(ack, now);
+                    }
+                }
+                FIELD_BRIEF => {
+                    if let Some(short) = frame::parse_brief(v)
+                        && let Some(ack) = self.whole_ack(short, now)
+                    {
                         self.reported(ack, now);
                     }
                 }
@@ -803,8 +1021,66 @@ impl Link {
                 self.every_us.store(us, Ordering::Relaxed);
                 None
             }
+            FIELD_CREDIT => {
+                let mut credits = [0u16; MAX_PATHS];
+                for (path, pkts) in frame::parse_credit(v) {
+                    if (path as usize) < MAX_PATHS {
+                        credits[path as usize] = pkts;
+                    }
+                }
+                let mut paths = self.paths.lock();
+                for (p, &c) in paths.iter_mut().zip(credits.iter()) {
+                    p.credit = c;
+                }
+                None
+            }
+            FIELD_LINE => {
+                if let Some(hint) = frame::parse_line(v) {
+                    self.ctl.lock().peer_line = Some(hint);
+                    Some(LinkEvent::Line(hint))
+                } else {
+                    None
+                }
+            }
+            FIELD_KNOCK => Some(LinkEvent::Knock(frame::parse_knocks(v))),
+            FIELD_KNOCKED => {
+                self.ctl.lock().knock_got = frame::parse_knocks(v);
+                self.knock_notify.notify_waiters();
+                None
+            }
             _ => None,
         }
+    }
+
+    fn whole_ack(&self, mut a: AckReport, now: Instant) -> Option<AckReport> {
+        if (a.path as usize) >= MAX_PATHS {
+            return None;
+        }
+        a.ctr = self.sess.sent_counter(a.path, a.ctr as u32)?;
+        let num = a.ctr & NUMBER_MASK;
+        let mut clock = self.brief_clock.lock();
+        let mut paths = self.paths.lock();
+        let p = &mut paths[a.path as usize];
+        if clock.at.is_none() {
+            clock.said = 1u64 << 32;
+            clock.at = Some(now);
+        }
+        let base_at = clock.at.unwrap();
+        a.packets = frame::near(num.saturating_sub(p.missing), a.packets, 24);
+        a.bytes = frame::near(p.reached, a.bytes, 32);
+        p.missing = num.saturating_sub(a.packets);
+        p.reached = p.reached.max(a.bytes);
+        let then = clock
+            .said
+            .wrapping_add(now.saturating_duration_since(base_at).as_micros() as u64);
+        if a.hold == u32::MAX {
+            a.recv_at = frame::near(then, a.recv_at, 24);
+            return Some(a);
+        }
+        a.recv_at = frame::near(then.wrapping_sub(a.hold as u64), a.recv_at, 24);
+        clock.said = a.recv_at.wrapping_add(a.hold as u64);
+        clock.at = Some(now);
+        Some(a)
     }
 
     fn reported(&self, ack: AckReport, now: Instant) {
@@ -970,5 +1246,60 @@ mod tests {
         let (cli_evs, _, _) = new_cli.decode_on(&report).unwrap();
         assert!(cli_evs.is_empty());
         assert!(!new_cli.due());
+    }
+
+    #[test]
+    fn brief_report_and_v314_declarations_roundtrip() {
+        use crate::protocol::tsubasa::crypto::{CAP_BRIEF, CAP_CREDIT, CAP_KNOCK, CAP_LINE};
+        let caps = CAP_STREAM | CAP_BRIEF | CAP_CREDIT | CAP_LINE | CAP_KNOCK;
+        let psk = [0x44u8; 32];
+        let mut init = Initiator::new(psk, caps).unwrap();
+        let resp = Responder::new(vec![psk], caps);
+        let hello = init.hello().unwrap();
+        let (resp_wire, srv_sess, _) = resp.accept_key(&hello, None).unwrap();
+        let cli_sess = init.finish(&resp_wire).unwrap();
+        let cli = Link::new(cli_sess, Window::default(), DEFAULT_MAX_WIRE, 0).unwrap();
+        let srv = Link::new(srv_sess, Window::default(), DEFAULT_MAX_WIRE, 0).unwrap();
+
+        cli.want_reports(Duration::from_millis(20));
+        let ka = cli.keepalive_on(0);
+        let (evs, path, _) = srv.decode_on(&ka).unwrap();
+        assert_eq!(path, 0);
+        assert!(evs.iter().any(|e| matches!(e, LinkEvent::Answer(0))));
+
+        let reply = srv.tell_on(0).expect("brief report");
+        let (cli_evs, _, _) = cli.decode_on(&reply).unwrap();
+        assert!(cli_evs.is_empty());
+        assert!(cli.paths.lock()[0].last_ack_at.is_some());
+
+        assert!(cli.say_credit(0, 100));
+        let hint = LineHint {
+            bandwidth_bps: 5_000_000.0,
+            min_rtt_ms: 42,
+            loss: 0.005,
+            seen: 0.01,
+            all_bps: 10_000_000.0,
+        };
+        assert!(cli.say_line(hint));
+        let k = cli.want_knock(41234, 443);
+        let decl_pkt = cli.tell_on(0).expect("declarations");
+        let (srv_evs, _, _) = srv.decode_on(&decl_pkt).unwrap();
+        assert_eq!(srv.path_credit(0), 100);
+        assert_eq!(spends(100), 40);
+        assert!(
+            srv_evs
+                .iter()
+                .any(|e| matches!(e, LinkEvent::Line(h) if h.min_rtt_ms == 42))
+        );
+        assert!(
+            srv_evs
+                .iter()
+                .any(|e| matches!(e, LinkEvent::Knock(ks) if ks == &[k]))
+        );
+
+        assert!(srv.say_knocked(&[k]));
+        let knocked_pkt = srv.tell_on(0).expect("knocked");
+        let _ = cli.decode_on(&knocked_pkt).unwrap();
+        assert!(cli.ctl.lock().knock_got.contains(&k));
     }
 }

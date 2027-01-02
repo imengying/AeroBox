@@ -35,6 +35,7 @@ async fn loopback_config(
     let config = ClientConfig {
         server_addr: server.local_addrs()[0],
         also_addrs: Vec::new(),
+        ports: Vec::new(),
         psk,
         obfs,
         obfs_mode,
@@ -298,6 +299,7 @@ async fn slow_probe_site_dial_does_not_stall_active_sessions() {
             ClientConfig {
                 server_addr: srv_addr,
                 also_addrs: Vec::new(),
+                ports: Vec::new(),
                 psk,
                 obfs: false,
                 obfs_mode: ObfsMode::Tls,
@@ -365,6 +367,7 @@ async fn aborting_client_driver_closes_client_and_unblocks_streams() {
         ClientConfig {
             server_addr: srv_addr,
             also_addrs: Vec::new(),
+            ports: Vec::new(),
             psk,
             obfs: true,
             obfs_mode: ObfsMode::Tls,
@@ -441,6 +444,7 @@ async fn trigger_rekey_switches_session_without_breaking_active_stream() {
             ClientConfig {
                 server_addr: srv_addr,
                 also_addrs: Vec::new(),
+                ports: Vec::new(),
                 psk,
                 obfs: true,
                 obfs_mode: ObfsMode::Tls,
@@ -540,6 +544,7 @@ async fn single_auto_wire_server_serves_bare_obfs_and_quic_simultaneously() {
             ClientConfig {
                 server_addr: srv_addr,
                 also_addrs: Vec::new(),
+                ports: Vec::new(),
                 psk,
                 obfs,
                 obfs_mode,
@@ -577,4 +582,125 @@ async fn single_auto_wire_server_serves_bare_obfs_and_quic_simultaneously() {
     }
     srv_task.abort();
     tcp_task.abort();
+}
+
+#[tokio::test]
+async fn e2e_cap_last_knock_and_ports_subset() {
+    let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let echo_addr = echo.local_addr().unwrap();
+    let echo_task = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut s, _) = echo.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                if s.read_to_end(&mut buf).await.is_ok() {
+                    let _ = s.write_all(&buf).await;
+                    let _ = s.shutdown().await;
+                }
+            });
+        }
+    });
+
+    let psk = super::derive_psk(b"v314-cap-test");
+    let server = TsubasaServer::bind(
+        ServerConfig {
+            listen_addrs: vec![
+                "127.0.0.1:0".parse().unwrap(),
+                "127.0.0.1:0".parse().unwrap(),
+            ],
+            credentials: vec![ServerCredential::Psk(psk)],
+            look_site: None,
+            fec: true,
+            pq: true,
+            max_rate: 0,
+        },
+        Arc::new(DefaultOutboundDialer),
+    )
+    .await
+    .unwrap();
+    let addrs = server.local_addrs();
+    let srv_port0 = addrs[0].port();
+    let srv_port1 = addrs[1].port();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let srv_task = tokio::spawn(async move {
+        server
+            .run_until(async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+    });
+
+    // Client configured with explicit `ports` list including an unreachable primary port + live port.
+    let dead_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead_sock.local_addr().unwrap();
+    drop(dead_sock);
+
+    let (client, driver) = TsubasaClient::connect(
+        ClientConfig {
+            server_addr: addrs[0],
+            also_addrs: Vec::new(),
+            ports: vec![srv_port0, srv_port1],
+            psk,
+            obfs: false,
+            obfs_mode: ObfsMode::Tls,
+            look: LookMode::None,
+            sni: String::new(),
+            fec: true,
+            paths: 2,
+            pq: true,
+            hop_secs: 0,
+        },
+        Arc::new(DefaultUdpSocketFactory),
+    )
+    .await
+    .unwrap();
+    let driver_task = tokio::spawn(driver.run());
+
+    // 1. CapLast: "last/" prefix is stripped on server and stream relays cleanly.
+    let mut s_last = client.open_tcp_last(&echo_addr.to_string()).unwrap();
+    s_last.write_all(b"background-last-stream").await.unwrap();
+    s_last.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    s_last.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"background-last-stream");
+
+    // 2. CapKnock: server sends 3x 32B knock datagrams from srv_port1 to client's new socket.
+    let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local_port = receiver.local_addr().unwrap().port();
+    let ok = client
+        .request_knock(local_port, srv_port1, Duration::from_secs(3))
+        .await;
+    assert!(ok, "server must confirm knock for bound port");
+    let mut buf = [0u8; 64];
+    for _ in 0..3 {
+        let (n, from) = tokio::time::timeout(Duration::from_secs(2), receiver.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(n, 32);
+        assert_eq!(from.port(), srv_port1);
+        assert_eq!(buf[0] & 0xf0, 0x20);
+    }
+
+    // 3. CapKnock refusal: unbound server port returns false immediately.
+    let refused = client
+        .request_knock(local_port, dead_addr.port(), Duration::from_secs(3))
+        .await;
+    assert!(!refused, "server must refuse knock for unbound port");
+
+    // 4. Trigger rekey (exercises CapThirds 3-piece PQ handshake since peer supports CAP_THIRDS).
+    client.trigger_rekey();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut s_after = client.open_tcp(&echo_addr.to_string()).unwrap();
+    s_after.write_all(b"after-thirds-rekey").await.unwrap();
+    s_after.shutdown().await.unwrap();
+    let mut got2 = Vec::new();
+    s_after.read_to_end(&mut got2).await.unwrap();
+    assert_eq!(got2, b"after-thirds-rekey");
+
+    client.close();
+    let _ = driver_task.await;
+    let _ = shutdown_tx.send(());
+    let _ = srv_task.await;
+    let _ = echo_task.await;
 }

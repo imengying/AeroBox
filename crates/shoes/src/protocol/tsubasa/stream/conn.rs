@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use tokio::sync::{Notify, mpsc};
 
+use crate::protocol::tsubasa::frame::LineHint;
 use crate::protocol::tsubasa::stream::bbr::Bbr;
 use crate::protocol::tsubasa::stream::stripe::{
     LossShare, RecvSet, RecvStore, STRIPE_MAX, SenderStripe,
@@ -37,6 +38,8 @@ pub const DEFAULT_MAX_STREAMS: usize = 4096;
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const DEFAULT_CLIENT_KEEPALIVE: Duration = Duration::from_secs(20);
 pub const UDP_PREFIX: &str = "udp:";
+/// Target address prefix for `CapLast` low-priority background streams.
+pub const LAST_PREFIX: &str = "last/";
 
 pub const RESET_DIAL_FAILED: u8 = 1;
 pub const RESET_FLOW_CONTROL: u8 = 2;
@@ -142,6 +145,8 @@ impl StreamConn {
             wake: Notify::new(),
             closed: AtomicBool::new(false),
             ping_req: AtomicBool::new(false),
+            pending_line: Mutex::new(None),
+            measured_line: Mutex::new(None),
             mu: Mutex::new(SharedTables {
                 streams: HashMap::new(),
                 next_id,
@@ -236,6 +241,17 @@ impl StreamConn {
     pub fn ping(&self) {
         self.shared.ping_req.store(true, Ordering::Release);
         self.shared.wake.notify_one();
+    }
+
+    /// Supplies a `CapLine` (`FIELD_LINE`) bandwidth/RTT hint to seed startup BBR.
+    pub fn apply_line(&self, hint: LineHint) {
+        *self.shared.pending_line.lock() = Some(hint);
+        self.shared.wake.notify_one();
+    }
+
+    /// Returns the latest measured BBR `LineHint`, if enough data has flowed.
+    pub fn measured_line(&self) -> Option<LineHint> {
+        *self.shared.measured_line.lock()
     }
 
     pub fn close(&self) {
@@ -389,6 +405,7 @@ pub struct StreamConnDriver {
 struct ReadyStream {
     stream: Arc<StreamInner>,
     recent: u64,
+    is_last: bool,
 }
 
 impl Drop for StreamConnDriver {
@@ -428,11 +445,17 @@ impl StreamConnDriver {
             }
 
             let now = Instant::now();
+            if let Some(hint) = self.shared.pending_line.lock().take() {
+                self.cc.seed_line(hint, now);
+            }
             self.on_timers(now);
             if self.shared.closed.load(Ordering::Acquire) {
                 break;
             }
             self.send_all(now);
+            if let Some(hint) = self.cc.line_hint() {
+                *self.shared.measured_line.lock() = Some(hint);
+            }
             self.reap(now);
 
             // Wake writers before the first await so cancellation cannot lose a waker.
@@ -507,6 +530,7 @@ impl StreamConnDriver {
                 return;
             }
             if let Some(rf) = repair_first
+                && rf != 0
                 && !self.set_fits(rf)
             {
                 return;

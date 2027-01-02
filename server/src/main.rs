@@ -36,7 +36,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback] [--block-private]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|vless-encryption [options]|ss2022-128|ss2022-256|tsubasa-password\naerobox-server --version";
+const USAGE: &str = "aerobox-server run -c config.json [--allow-loopback] [--block-private]\naerobox-server check -c config.json\naerobox-server generate uuid|reality-keypair|reality-mldsa65-keypair|vless-encryption [options]|ss2022-128|ss2022-256|tsubasa-password\naerobox-server --version";
 const OUTBOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -263,6 +263,10 @@ fn execute() -> Result<()> {
                 "reality-keypair" if rest.is_empty() => {
                     let (private, public) = shoes::embedding::generate_reality_keypair()?;
                     println!("public_key: {public}\nprivate_key: {private}");
+                }
+                "reality-mldsa65-keypair" if rest.is_empty() => {
+                    let (seed, verify) = shoes::embedding::generate_reality_mldsa65_keypair()?;
+                    println!("mldsa65_seed: {seed}\nmldsa65_verify: {verify}");
                 }
                 "vless-encryption" => {
                     let (public, private) = shoes::embedding::generate_vless_encryption(&rest)?;

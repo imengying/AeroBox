@@ -360,6 +360,11 @@ pub fn canonical_outbound_to_flat(value: &Value) -> Result<FlatNode, String> {
         } else {
             None
         },
+        mldsa65_verify: if reality_enabled {
+            non_blank_string(reality_obj, "mldsa65_verify")
+        } else {
+            None
+        },
         ech_enabled: opt_bool(ech_obj, "enabled"),
         ech_config: list_or_scalar_string(ech_obj.and_then(|e| e.get("config"))),
         ech_config_path: non_blank_string(ech_obj, "config_path"),
@@ -464,6 +469,15 @@ pub fn canonical_outbound_to_flat(value: &Value) -> Result<FlatNode, String> {
                 .map(crate::tsubasa::also_text)
                 .transpose()
                 .map_err(|_| "invalid_node_option:also".to_owned())?
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        },
+        tsubasa_ports: if node_type == "TSUBASA" {
+            obj.get("ports")
+                .map(crate::tsubasa::ports_text)
+                .transpose()
+                .map_err(|_| "invalid_node_option:ports".to_owned())?
                 .filter(|s| !s.is_empty())
         } else {
             None

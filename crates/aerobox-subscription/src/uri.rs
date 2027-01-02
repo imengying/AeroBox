@@ -282,6 +282,7 @@ pub fn uri(input: &str) -> Result<Value> {
             "stream-receive-window" => "stream_receive_window",
             "quic-session-receive-window" => "quic_session_receive_window",
             "extra-headers" => "extra_headers",
+            "mldsa65-verify" | "mldsa65_verify" => "pqv",
             "obfs-mode" => "obfs_mode",
             "obfs-min-packet-size" | "obfs_min_packet_size" => "minPacketSize",
             "obfs-max-packet-size" | "obfs_max_packet_size" => "maxPacketSize",
@@ -524,6 +525,10 @@ pub fn uri(input: &str) -> Result<Value> {
                 node["also"] =
                     aerobox_config::tsubasa::also_text(&Value::String(also.clone()))?.into();
             }
+            if let Some(ports) = query.get("ports").filter(|v| !v.is_empty()) {
+                node["ports"] =
+                    aerobox_config::tsubasa::ports_text(&Value::String(ports.clone()))?.into();
+            }
         }
         "naive" => {
             if !user.is_empty() {
@@ -662,8 +667,12 @@ pub fn uri(input: &str) -> Result<Value> {
             }
         }
         if q("security") == "reality" {
-            tls_obj["reality"] =
+            let mut reality =
                 json!({"enabled": true, "public_key": q("pbk"), "short_id": q("sid")});
+            if !q("pqv").is_empty() {
+                reality["mldsa65_verify"] = q("pqv").into();
+            }
+            tls_obj["reality"] = reality;
         }
         let mut optional = json!({});
         for field in tls::link_fields() {

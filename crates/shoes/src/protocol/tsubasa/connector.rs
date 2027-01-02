@@ -9,6 +9,7 @@ use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use super::frame::LineHint;
 use super::{
     ClientConfig as ProtoClientConfig, TsubasaClient, TsubasaStream, UdpSocketFactory, derive_psk,
 };
@@ -106,11 +107,17 @@ type Outcome = Option<Result<Arc<Session>, Failure>>;
 struct DriverCleanupGuard {
     client: TsubasaClient,
     slots: Weak<Mutex<HashMap<RouteKey, Slot>>>,
+    lines: Weak<Mutex<HashMap<RouteKey, LineHint>>>,
     key: RouteKey,
 }
 
 impl Drop for DriverCleanupGuard {
     fn drop(&mut self) {
+        if let Some(hint) = self.client.saved_line()
+            && let Some(lines) = self.lines.upgrade()
+        {
+            lines.lock().insert(self.key.clone(), hint);
+        }
         self.client.close();
         if let Some(slots) = self.slots.upgrade() {
             let mut guard = slots.lock();
@@ -137,6 +144,7 @@ struct Slot {
 #[derive(Default)]
 struct Pool {
     slots: Arc<Mutex<HashMap<RouteKey, Slot>>>,
+    lines: Arc<Mutex<HashMap<RouteKey, LineHint>>>,
 }
 
 impl Pool {
@@ -178,7 +186,9 @@ impl Pool {
     ) -> Slot {
         let (sender, result) = watch::channel(None);
         let slots = Arc::downgrade(&self.slots);
+        let lines = Arc::downgrade(&self.lines);
         let key = dialer.route_key().clone();
+        let cached_line = self.lines.lock().get(&key).copied();
         let task = crate::runtime::network_tasks::spawn(async move {
             let connect_res = async {
                 let psk = *psk_cell
@@ -193,6 +203,7 @@ impl Pool {
                 let proto_cfg = ProtoClientConfig {
                     server_addr,
                     also_addrs: config.also.iter().map(|addr| addr.socket_addr()).collect(),
+                    ports: config.ports,
                     psk,
                     obfs: config.obfs,
                     obfs_mode: config.obfs_mode,
@@ -226,9 +237,13 @@ impl Pool {
                 }
             };
 
+            if let Some(hint) = cached_line {
+                client.set_line_hint(hint);
+            }
             let cleanup_guard = DriverCleanupGuard {
                 client: client.clone(),
                 slots,
+                lines,
                 key,
             };
             let driver_handle =

@@ -8,10 +8,11 @@ use std::net::IpAddr;
 
 use crate::protocol::tsubasa::gf256::{FecBlock, Repair, rebuild_mixed_each, repair_seed};
 
-use super::{FIELD_PIECE, random_bytes};
+use super::{FIELD_LONG_PIECE, FIELD_PIECE, find_field, random_bytes};
 
 pub(super) const PIECES_LEAST: usize = 8;
 pub(super) const PIECES_MOST: usize = 10;
+pub(super) const THIRDS: usize = 3;
 pub(super) const PIECE_HEAD: usize = 4; // type(1) + len(1) + n(1) + idx(1)
 pub(super) const ANSWERED_FOR: i64 = 30;
 
@@ -39,12 +40,25 @@ impl Cut {
         Self::new(value, n)
     }
 
+    pub(super) fn in_thirds(value: &[u8]) -> Self {
+        Self::new(value, THIRDS)
+    }
+
     pub(super) fn k(&self) -> usize {
         self.block.k()
     }
 
+    fn is_long(&self) -> bool {
+        2 + self.block.e() > u8::MAX as usize
+    }
+
     pub(super) fn room(&self) -> usize {
-        PIECE_HEAD + self.block.e()
+        if self.is_long() {
+            // `FIELD_LONG_PIECE(1) | len=2(1) | n(1) | i(1) | FIELD_END(0)` + tail payload.
+            PIECE_HEAD + 1 + self.block.e()
+        } else {
+            PIECE_HEAD + self.block.e()
+        }
     }
 
     pub(super) fn put(&mut self, dst: &mut [u8]) {
@@ -58,12 +72,45 @@ impl Cut {
             piece_owned = self.block.repair(i - n).coded;
             &piece_owned
         };
+        if self.is_long() {
+            dst[0] = FIELD_LONG_PIECE;
+            dst[1] = 2;
+            dst[2] = n as u8;
+            dst[3] = i as u8;
+            let start = dst.len() - p.len();
+            dst[start..].copy_from_slice(p);
+            return;
+        }
         dst[0] = FIELD_PIECE;
         dst[1] = (2 + p.len()) as u8;
         dst[2] = n as u8;
         dst[3] = i as u8;
         dst[PIECE_HEAD..PIECE_HEAD + p.len()].copy_from_slice(p);
     }
+}
+
+pub(super) fn piece_len(size: usize, n: usize, i: usize) -> usize {
+    let each = size.div_ceil(n);
+    if i >= n { each + 2 } else { each }
+}
+
+/// Extracts either a `FIELD_LONG_PIECE` (CapThirds) or regular `FIELD_PIECE` payload
+/// normalized as `[n, i, payload..]`.
+pub(super) fn piece_in(fields: &[u8], size: usize) -> Option<Vec<u8>> {
+    if let Some(h) = find_field(fields, FIELD_LONG_PIECE)
+        && h.len() == 2
+        && h[0] != 0
+    {
+        let n = piece_len(size, h[0] as usize, h[1] as usize);
+        if n <= fields.len() {
+            let mut out = Vec::with_capacity(2 + n);
+            out.extend_from_slice(h);
+            out.extend_from_slice(&fields[fields.len() - n..]);
+            return Some(out);
+        }
+        return None;
+    }
+    find_field(fields, FIELD_PIECE).map(ToOwned::to_owned)
 }
 
 /// Reassembles a `size`-byte value from source and repair `FIELD_PIECE` payloads.
@@ -97,11 +144,10 @@ impl Pieces {
             return false;
         }
         let i = v[1] as usize;
-        let each = self.size.div_ceil(n);
         if self.have.is_empty() {
             self.have = vec![None; n];
         }
-        let want = if i < n { each } else { each + 2 };
+        let want = piece_len(self.size, n, i);
         if n != self.have.len() || v.len() - 2 != want || ((self.had[i / 64] >> (i % 64)) & 1) != 0
         {
             return false;

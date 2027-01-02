@@ -62,6 +62,7 @@ func main() {
 			return nil, fmt.Errorf("unexpected echo target %s %s", network, addr)
 		}
 		cfg.LookTarget = udp.String()
+		cfg.Knock = true
 		server := relay.NewServer(sock, net.UDPAddrFromAddrPort(udp), cfg)
 		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
 		fmt.Println("READY", sock.LocalAddr())

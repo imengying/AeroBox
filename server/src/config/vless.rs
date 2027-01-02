@@ -114,6 +114,14 @@ impl Tls {
                     )
                 }
             };
+            let mldsa65_seed = reality
+                .mldsa65_seed
+                .map(|seed| seed.trim().to_owned())
+                .filter(|seed| !seed.is_empty());
+            if let Some(seed) = &mldsa65_seed {
+                shoes::embedding::decode_reality_mldsa65_seed(seed)
+                    .context("无效的 REALITY mldsa65_seed")?;
+            }
             let target = RealityServerConfig {
                 private_key: reality.private_key,
                 dest,
@@ -121,7 +129,7 @@ impl Tls {
                 max_time_diff,
                 vision,
                 protocol,
-                mldsa65_seed: None,
+                mldsa65_seed,
                 min_client_version: None,
                 max_client_version: None,
                 cipher_suites: NoneOrSome::Unspecified,

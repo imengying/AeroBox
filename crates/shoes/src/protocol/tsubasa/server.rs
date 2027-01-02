@@ -22,15 +22,17 @@ use tokio::task::JoinSet;
 
 use super::argon2id::derive_psk;
 use super::crypto::{
-    CAP_310, CAP_312, CAP_BACK, CAP_DATAGRAM, CAP_PQ, CAP_STREAM, CAP_TWO_KEYS, CAP_WAITS,
-    Responder,
+    CAP_310, CAP_312, CAP_BACK, CAP_BRIEF, CAP_CREDIT, CAP_DATAGRAM, CAP_KNOCK, CAP_LAST, CAP_LINE,
+    CAP_PQ, CAP_STREAM, CAP_THIRDS, CAP_TWO_KEYS, CAP_WAITS, Responder,
 };
+use super::frame::Knock;
 use super::link::{Link, LinkEvent};
-use super::mimic::{AcceptOutcome, QuicAcceptor, is_quic_long_header};
+use super::mimic::{AcceptOutcome, DEFAULT_HANDSHAKE_DATAGRAM, QuicAcceptor, is_quic_long_header};
 use super::obfs::has_tls_record_prefix;
 use super::sizing::{DEFAULT_MAX_WIRE, Window};
 use super::stream::{
-    RESET_DIAL_FAILED, RESET_TARGET, StreamConfig, StreamConn, TsubasaStream, UDP_PREFIX,
+    LAST_PREFIX, RESET_DIAL_FAILED, RESET_TARGET, StreamConfig, StreamConn, TsubasaStream,
+    UDP_PREFIX,
 };
 use super::{Error, Result};
 
@@ -38,7 +40,7 @@ mod ports;
 mod probe;
 
 use ports::{
-    Dress, PortSet, ServerSession, ServerStreamEntry, ServerStreamTransport, ServerWire,
+    Dress, KnockErr, PortSet, ServerSession, ServerStreamEntry, ServerStreamTransport, ServerWire,
     UserCodecs, Worn,
 };
 use probe::ProbeRelay;
@@ -122,8 +124,19 @@ pub struct ServerConfig {
 
 impl ServerConfig {
     fn capabilities(&self) -> u64 {
-        let mut caps =
-            CAP_STREAM | CAP_DATAGRAM | CAP_310 | CAP_BACK | CAP_312 | CAP_TWO_KEYS | CAP_WAITS;
+        let mut caps = CAP_STREAM
+            | CAP_DATAGRAM
+            | CAP_310
+            | CAP_BACK
+            | CAP_312
+            | CAP_TWO_KEYS
+            | CAP_WAITS
+            | CAP_THIRDS
+            | CAP_BRIEF
+            | CAP_CREDIT
+            | CAP_LINE
+            | CAP_KNOCK
+            | CAP_LAST;
         if self.pq {
             caps |= CAP_PQ;
         }
@@ -381,7 +394,7 @@ impl TsubasaServer {
                                 match Link::new(
                                     *session,
                                     Window::default(),
-                                    DEFAULT_MAX_WIRE,
+                                    DEFAULT_HANDSHAKE_DATAGRAM,
                                     data_wire.overhead(),
                                 ) {
                                     Ok(link) => {
@@ -453,7 +466,16 @@ impl TsubasaServer {
                         };
                         now.saturating_duration_since(*ss.last_rx.lock()) < limit
                     });
-                    stream_conns.lock().retain(|_, e| !e.conn.is_closed());
+                    {
+                        let mut map = stream_conns.lock();
+                        map.retain(|_, e| !e.conn.is_closed());
+                        for e in map.values() {
+                            if let Some(hint) = e.conn.measured_line() {
+                                let ss = e.cur_sess.read();
+                                ss.link.say_line(hint);
+                            }
+                        }
+                    }
                     self.ports.prune();
                     quic_acceptor.prune();
                     probe_relay.prune();
@@ -766,6 +788,55 @@ impl TsubasaServer {
                         }
                     }
                 }
+                LinkEvent::Line(hint) => {
+                    let map = stream_conns.lock();
+                    for ((kidx, _), entry) in map.iter() {
+                        if *kidx == ss.key_idx {
+                            entry.conn.apply_line(hint);
+                        }
+                    }
+                }
+                LinkEvent::Knock(asked) => {
+                    let (to_send, already_named) = {
+                        let now = Instant::now();
+                        let mut kn = ss.knock.lock();
+                        kn.sent.retain(|k| asked.contains(k));
+                        let mut fresh = Vec::new();
+                        let mut named = Vec::new();
+                        for k in asked {
+                            if kn.sent.contains(&k) {
+                                named.push(k);
+                            } else if kn.allow(now) {
+                                fresh.push(k);
+                            }
+                        }
+                        (fresh, named)
+                    };
+                    let mut reply = already_named;
+                    for k in to_send {
+                        let to = SocketAddr::new(peer.ip(), k.port);
+                        match self.ports.send_knock(k.server, to).await {
+                            Ok(()) => {
+                                ss.knock.lock().sent.push(k);
+                                reply.push(k);
+                            }
+                            Err(KnockErr::NoPort) => {
+                                reply.push(Knock {
+                                    port: k.port,
+                                    server: 0,
+                                    nonce: k.nonce,
+                                });
+                            }
+                            Err(KnockErr::Io) => {}
+                        }
+                    }
+                    ss.link.say_knocked(&reply);
+                    if let Some(pkt) = ss.link.tell_on(path)
+                        && let Ok(out) = ss.wire.wrap(&pkt)
+                    {
+                        let _ = self.ports.send_to(&out, peer).await;
+                    }
+                }
                 LinkEvent::Keepalive { .. } | LinkEvent::Ports(_) => {}
                 LinkEvent::Stream { token, data } => {
                     let key = (ss.key_idx, token);
@@ -808,6 +879,9 @@ impl TsubasaServer {
                                 scfg.reads_312 = ss.link.has(CAP_312);
                                 let (conn, driver, mut accept_rx) =
                                     StreamConn::new(scfg, transport);
+                                if let Some(hint) = ss.link.peer_line() {
+                                    conn.apply_line(hint);
+                                }
                                 let entry = Arc::new(ServerStreamEntry {
                                     conn: conn.clone(),
                                     cur_sess,
@@ -872,13 +946,14 @@ fn record_hint(
 }
 
 async fn serve_stream(stream: TsubasaStream, dialer: Arc<dyn OutboundDialer>) {
-    let addr = stream.addr();
+    let raw_addr = stream.addr();
+    let addr = raw_addr.strip_prefix(LAST_PREFIX).unwrap_or(&raw_addr);
     if let Some(target) = addr.strip_prefix(UDP_PREFIX) {
         serve_udp(stream, target.to_string(), dialer).await;
         return;
     }
     let target_conn =
-        match tokio::time::timeout(Duration::from_secs(10), dialer.dial_tcp(&addr)).await {
+        match tokio::time::timeout(Duration::from_secs(10), dialer.dial_tcp(addr)).await {
             Ok(Ok(c)) => c,
             _ => {
                 stream.reset(RESET_DIAL_FAILED);

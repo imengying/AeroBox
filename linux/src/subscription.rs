@@ -80,14 +80,21 @@ mod tests {
     #[test]
     fn tsubasa_import_uses_the_shared_node_rules() {
         let nodes = parse(
-            "tsubasa://secret@example.com:443?paths=2&also=192.0.2.1,[2001:db8::1]:8443#test",
+            "tsubasa://secret@example.com:443?paths=2&also=192.0.2.1,[2001:db8::1]:8443&ports=443,8443#test",
         )
         .unwrap();
         assert!(crate::model::is_connection_node(&nodes[0]));
+        assert_eq!(nodes[0]["ports"], "443,8443");
+        let converted = crate::protocol::convert_outbound(nodes[0].clone(), "fixture").unwrap();
+        assert_eq!(
+            converted["client_chains"][0]["chain"][0]["protocol"]["ports"],
+            serde_json::json!([443, 8443])
+        );
         let mut invalid = nodes[0].clone();
         invalid["domain_resolver"] = serde_json::json!("custom");
         assert!(crate::protocol::validate(&invalid).is_err());
         assert!(parse("tsubasa://secret@example.com:443?also=192.0.2.1:0").is_err());
+        assert!(parse("tsubasa://secret@example.com:443?ports=443,443").is_err());
     }
 
     #[test]
@@ -143,5 +150,17 @@ mod tests {
         let reality = &converted["client_chains"][0]["chain"][0]["protocol"];
         assert_eq!(reality["fingerprint"], "firefox");
         assert_eq!(reality["short_id"], "ab");
+
+        let pqv = "A".repeat(2603);
+        let pq_node = uri(&format!(
+            "vless://00000000-0000-4000-8000-000000000001@example.com:443?security=reality&pbk=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk&sid=ab&pqv={pqv}#RPQ"
+        ))
+        .unwrap();
+        assert_eq!(pq_node["tls"]["reality"]["mldsa65_verify"], pqv);
+        let pq_converted = crate::protocol::convert_outbound(pq_node, "fixture").unwrap();
+        assert_eq!(
+            pq_converted["client_chains"][0]["chain"][0]["protocol"]["mldsa65_verify"],
+            pqv
+        );
     }
 }
